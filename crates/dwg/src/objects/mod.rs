@@ -20,6 +20,7 @@
 pub mod common;
 pub mod entities;
 pub mod fields;
+pub mod nonentities;
 pub mod types;
 
 use crate::bits::{
@@ -111,6 +112,7 @@ macro_rules! bodies {
 }
 
 use entities::*;
+use nonentities::*;
 
 bodies! {
     Text(Text) = "TEXT";
@@ -138,6 +140,16 @@ bodies! {
     Face3d(Face3d) = "3DFACE";
     Solid(Solid) = "SOLID" | "TRACE";
     Shape(Shape) = "SHAPE";
+    Viewport(Viewport) = "VIEWPORT";
+    Ellipse(Ellipse) = "ELLIPSE";
+    Spline(Spline) = "SPLINE";
+    Ray(Ray) = "RAY" | "XLINE";
+    Mtext(Mtext) = "MTEXT";
+    Leader(Leader) = "LEADER";
+    Tolerance(Tolerance) = "TOLERANCE";
+    Mline(Mline) = "MLINE";
+    Dictionary(Dictionary) = "DICTIONARY";
+    DictionaryWithDefault(Dictionary) = "ACDBDICTIONARYWDFLT" | "DICTIONARYWDFLT" => |_| Dictionary::with_default();
 }
 
 #[derive(Debug, Clone, PartialEq)]

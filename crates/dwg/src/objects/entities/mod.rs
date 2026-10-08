@@ -3,16 +3,22 @@
 //! Common entity data and handles are handled by [`super::EntityCommon`]; these
 //! contain only the type-specific fields.
 
+mod annotation;
 mod basic;
 mod block;
+mod curves;
 mod dimension;
 mod insert;
 mod polyline;
 mod text;
+mod viewport;
 
+pub use annotation::*;
 pub use basic::*;
 pub use block::*;
+pub use curves::*;
 pub use dimension::*;
 pub use insert::*;
 pub use polyline::*;
 pub use text::*;
+pub use viewport::*;
