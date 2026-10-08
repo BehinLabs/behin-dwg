@@ -5,8 +5,9 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         [cmd, path] if cmd == "info" => info(path),
         [cmd, path] if cmd == "header" => header(path),
+        [cmd, path] if cmd == "objects" => objects(path),
         _ => {
-            eprintln!("usage: dwgdump <info|header> <file.dwg>");
+            eprintln!("usage: dwgdump <info|header|objects> <file.dwg>");
             return ExitCode::from(2);
         }
     };
@@ -38,5 +39,18 @@ fn header(path: &str) -> dwg::Result<()> {
     for (name, value) in &h.vars {
         println!("{name}\t{value:?}");
     }
+    Ok(())
+}
+
+fn objects(path: &str) -> dwg::Result<()> {
+    let d = dwg::Drawing::open(path)?;
+    for o in &d.objects {
+        let owner = o.common.owner().map(|h| format!("{:X}", h.value)).unwrap_or_default();
+        println!("{:X}\t{}\towner={owner}\t{:?}", o.handle.value, o.type_name, o.data);
+    }
+    for (h, e) in &d.errors {
+        println!("{:X}\tERROR\t{e}", h.0);
+    }
+    eprintln!("{} objects, {} errors", d.objects.len(), d.errors.len());
     Ok(())
 }
