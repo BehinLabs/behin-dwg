@@ -142,26 +142,188 @@ pub fn decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Compress `data` (currently as one literal run, which is valid output; a real
-/// matcher is a later optimisation). Inputs of 1–3 bytes cannot be encoded, since
-/// a leading literal run is at least 4 bytes; pages are never that small.
+/// Largest back-reference distance (comp_offset 0x3FFF + 0x3FFF, plus one).
+const MAX_DISTANCE: usize = 0x7FFF;
+/// Candidates examined per position.
+const CHAIN_DEPTH: usize = 48;
+const HASH_BITS: u32 = 15;
+
+struct Matcher<'a> {
+    data: &'a [u8],
+    head: Vec<u32>,
+    prev: Vec<u32>,
+}
+
+const NONE: u32 = u32::MAX;
+
+impl<'a> Matcher<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Matcher {
+            data,
+            head: vec![NONE; 1 << HASH_BITS],
+            prev: vec![NONE; data.len()],
+        }
+    }
+
+    fn hash(&self, pos: usize) -> usize {
+        let d = self.data;
+        let v = (d[pos] as u32) | (d[pos + 1] as u32) << 8 | (d[pos + 2] as u32) << 16;
+        (v.wrapping_mul(0x9E37_79B1) >> (32 - HASH_BITS)) as usize
+    }
+
+    fn insert(&mut self, pos: usize) {
+        if pos + 3 <= self.data.len() {
+            let h = self.hash(pos);
+            self.prev[pos] = self.head[h];
+            self.head[h] = pos as u32;
+        }
+    }
+
+    /// The longest worthwhile match at `pos`: (length, distance).
+    fn find(&self, pos: usize) -> Option<(usize, usize)> {
+        let d = self.data;
+        if pos + 3 > d.len() {
+            return None;
+        }
+        let mut best: Option<(usize, usize)> = None;
+        let mut cand = self.head[self.hash(pos)];
+        for _ in 0..CHAIN_DEPTH {
+            if cand == NONE {
+                break;
+            }
+            let c = cand as usize;
+            let dist = pos - c;
+            if dist > MAX_DISTANCE {
+                break;
+            }
+            let len = d[c..]
+                .iter()
+                .zip(&d[pos..])
+                .take_while(|(a, b)| a == b)
+                .count();
+            // A 3-byte match only saves space in the short (0x40) form.
+            let min = if dist <= 0x400 { 3 } else { 4 };
+            if len >= min && best.is_none_or(|(l, _)| len > l) {
+                best = Some((len, dist));
+                if pos + len == d.len() {
+                    break;
+                }
+            }
+            cand = self.prev[c];
+        }
+        best
+    }
+}
+
+/// Compress `data` with greedy (one-step lazy) hash-chain matching. Inputs of
+/// 1–3 bytes cannot be encoded, since a leading literal run is at least 4
+/// bytes; pages are never that small.
 pub fn compress(data: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(data.len() + data.len() / 255 + 8);
-    match data.len() {
-        0 => {}
-        1..=3 => {
-            return Err(Error::invalid(
-                "R18 compression",
-                format!("{} bytes is too short to encode", data.len()),
-            ));
+    if (1..=3).contains(&data.len()) {
+        return Err(Error::invalid(
+            "R18 compression",
+            format!("{} bytes is too short to encode", data.len()),
+        ));
+    }
+    // (literal start, match position, length, distance)
+    let mut m = Matcher::new(data);
+    let mut matches: Vec<(usize, usize, usize)> = Vec::new();
+    let mut pos = 0;
+    // The leading literal run cannot be 1–3 bytes long, so matches start at 4.
+    while pos < 4.min(data.len()) {
+        m.insert(pos);
+        pos += 1;
+    }
+    while pos < data.len() {
+        let Some((mut len, mut dist)) = m.find(pos) else {
+            m.insert(pos);
+            pos += 1;
+            continue;
+        };
+        m.insert(pos);
+        // Lazy step: prefer a longer match starting one byte later.
+        if let Some((l2, d2)) = m.find(pos + 1)
+            && l2 > len + 1
+        {
+            pos += 1;
+            m.insert(pos);
+            (len, dist) = (l2, d2);
         }
-        n => {
-            write_literal_length(&mut out, n);
-            out.extend_from_slice(data);
+        matches.push((pos, len, dist));
+        for p in pos + 1..pos + len {
+            m.insert(p);
         }
+        pos += len;
+    }
+
+    let mut out = Vec::with_capacity(data.len() / 2 + 16);
+    let first = matches.first().map_or(data.len(), |m| m.0);
+    if first > 0 {
+        write_literal_length(&mut out, first);
+        out.extend_from_slice(&data[..first]);
+    }
+    for (k, &(at, len, dist)) in matches.iter().enumerate() {
+        let lits_end = matches.get(k + 1).map_or(data.len(), |m| m.0);
+        let lits = lits_end - (at + len);
+        let short = if (1..=3).contains(&lits) {
+            lits as u8
+        } else {
+            0
+        };
+        write_match(&mut out, len, dist - 1, short);
+        if lits >= 4 {
+            write_literal_length(&mut out, lits);
+        }
+        out.extend_from_slice(&data[at + len..lits_end]);
     }
     out.push(0x11);
     Ok(out)
+}
+
+/// One back-reference: `count` bytes from `offset + 1` back, followed by
+/// `lits` (0–3) literals announced in the low bits.
+fn write_match(out: &mut Vec<u8>, count: usize, offset: usize, lits: u8) {
+    let two_byte = |out: &mut Vec<u8>, off: usize| {
+        out.push(((off & 0x3F) << 2) as u8 | lits);
+        out.push((off >> 6) as u8);
+    };
+    if offset <= 0x3FF && (3..=14).contains(&count) {
+        out.push((((count + 1) << 4) | ((offset & 3) << 2)) as u8 | lits);
+        out.push((offset >> 2) as u8);
+    } else if offset <= 0x3FFF {
+        if count <= 0x21 {
+            out.push((count + 0x1E) as u8);
+        } else {
+            out.push(0x20);
+            write_long(out, count - 0x21);
+        }
+        two_byte(out, offset);
+    } else {
+        let off = offset - 0x3FFF;
+        if count <= 17 {
+            out.push(0x10 | (count - 2) as u8);
+        } else {
+            out.push(0x10);
+            write_long(out, count - 9);
+        }
+        two_byte(out, off);
+    }
+}
+
+/// Long Compression Offset (a value of at least 1).
+fn write_long(out: &mut Vec<u8>, v: usize) {
+    debug_assert!(v >= 1);
+    if v <= 0xFF {
+        out.push(v as u8);
+        return;
+    }
+    out.push(0);
+    let mut rem = v - 0xFF;
+    while rem > 0xFF {
+        out.push(0);
+        rem -= 0xFF;
+    }
+    out.push(rem as u8);
 }
 
 fn write_literal_length(out: &mut Vec<u8>, n: usize) {
@@ -223,6 +385,45 @@ mod tests {
             .unwrap(),
             0x232
         );
+    }
+
+    #[test]
+    fn compress_roundtrip() {
+        let mut inputs: Vec<Vec<u8>> = vec![
+            vec![0; 0x7400],
+            b"abcdabcdabcdabcd".repeat(100),
+            (0..0x7400).map(|i| (i * 31 % 251) as u8).collect(),
+        ];
+        // Pseudo-random text with long repeats at every distance class.
+        let mut x = 12345u32;
+        let mut v = Vec::new();
+        while v.len() < 0x7400 {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            if x >> 28 < 4 && v.len() > 64 {
+                let dist = 1 + (x as usize >> 8) % v.len().min(0x7FFF);
+                let len = 3 + (x as usize >> 4) % 300;
+                for _ in 0..len {
+                    v.push(v[v.len() - dist]);
+                }
+            } else {
+                v.push(b'a' + (x >> 24) as u8 % 6);
+            }
+        }
+        v.truncate(0x7400);
+        inputs.push(v);
+        for n in [4usize, 5, 7, 0x12, 0x13, 0x111] {
+            inputs.push((0..n).map(|i| (i % 3) as u8).collect());
+        }
+        for data in inputs {
+            let c = compress(&data).unwrap();
+            assert_eq!(
+                decompress(&c, data.len()).unwrap(),
+                data,
+                "len {}",
+                data.len()
+            );
+        }
+        assert!(compress(&vec![0; 0x7400]).unwrap().len() < 200);
     }
 
     #[test]

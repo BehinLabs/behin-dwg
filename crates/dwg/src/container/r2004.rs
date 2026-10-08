@@ -508,8 +508,9 @@ fn section_map_bytes(map: &SectionMap) -> Vec<u8> {
 /// (header, classes, handles, objects); all other sections are copied.
 ///
 /// The preview holds absolute addresses, so when its page
-/// moves it is relocated and the file written again; page sizes do not depend
-/// on content, so the second pass puts it at the same address.
+/// moves it is relocated and the file written again. Relocating changes only
+/// the preview's own pages, not those before it, so the second pass puts it at
+/// the same address.
 pub fn write(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
     let out = write_pass(c, version, replace)?;
     let preview = replace
@@ -602,8 +603,8 @@ fn write_pass(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> R
     pages.push((section_map_id, smap.len() as u32));
     file.extend_from_slice(&smap);
 
-    // The page map lists every page, itself included; its size does not depend
-    // on its own entry's value, so compute it with a placeholder first.
+    // The page map lists every page, itself included. It is compressed, so its
+    // size depends on its own entry: iterate to a fixed point.
     let page_map_addr = file.len() as u64;
     let mut entries = pages.clone();
     entries.push((page_map_id, 0));
@@ -615,11 +616,19 @@ fn write_pass(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> R
         }
         out
     };
-    let probe = system_page(PAGE_MAP_TYPE, &encode_map(&entries))?;
-    entries.last_mut().expect("page map entry").1 = probe.len() as u32;
-    let pmap = system_page(PAGE_MAP_TYPE, &encode_map(&entries))?;
-    if pmap.len() != probe.len() {
-        return Err(Error::invalid("R2004 writer", "page map size changed"));
+    let mut pmap = system_page(PAGE_MAP_TYPE, &encode_map(&entries))?;
+    for _ in 0..16 {
+        if entries.last().expect("page map entry").1 == pmap.len() as u32 {
+            break;
+        }
+        entries.last_mut().expect("page map entry").1 = pmap.len() as u32;
+        pmap = system_page(PAGE_MAP_TYPE, &encode_map(&entries))?;
+    }
+    if entries.last().expect("page map entry").1 != pmap.len() as u32 {
+        return Err(Error::invalid(
+            "R2004 writer",
+            "page map size does not converge",
+        ));
     }
     file.extend_from_slice(&pmap);
 
