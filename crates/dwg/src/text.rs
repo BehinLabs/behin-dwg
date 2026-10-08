@@ -25,6 +25,19 @@ impl Codepage {
         NAMES.get(self.0 as usize).copied()
     }
 
+    /// The codepage with this DXF name (case-insensitive, e.g. `"ansi_1252"`).
+    pub fn from_name(name: &str) -> Option<Codepage> {
+        NAMES
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(name.trim()))
+            .map(|i| Codepage(i as u16))
+    }
+
+    /// Whether `s` can be stored in this codepage without loss.
+    pub fn can_encode(self, s: &str) -> bool {
+        s.is_ascii() || self.0 == Self::UTF16 || !self.encoding().encode(s).2
+    }
+
     fn encoding(self) -> &'static Encoding {
         use encoding_rs::*;
         match self.0 {
