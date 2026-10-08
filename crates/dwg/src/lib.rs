@@ -5,7 +5,9 @@
 
 pub mod bits;
 pub mod checksum;
+pub mod container;
 pub mod error;
+pub mod sections;
 pub mod text;
 pub mod version;
 

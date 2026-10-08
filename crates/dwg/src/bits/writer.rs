@@ -362,3 +362,9 @@ impl BitWriter {
         }
     }
 }
+
+impl PartialEq for BitWriter {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.buf == other.buf
+    }
+}

@@ -76,20 +76,18 @@ impl Codepage {
             .into_owned()
     }
 
-    /// Encode for a `T` field, with a terminating NUL unless the string is empty.
+    /// Encode for a `T` field. AutoCAD does not NUL-terminate `T` strings.
     pub fn encode(self, s: &str) -> Vec<u8> {
         if s.is_empty() {
             return Vec::new();
         }
-        let mut out = if self.0 == Self::UTF16 {
+        if self.0 == Self::UTF16 {
             s.encode_utf16().flat_map(u16::to_le_bytes).collect()
         } else if s.is_ascii() {
             s.as_bytes().to_vec()
         } else {
             self.encoding().encode(s).0.into_owned()
-        };
-        out.push(0);
-        out
+        }
     }
 }
 
@@ -149,7 +147,7 @@ mod tests {
     fn roundtrip() {
         let cp = Codepage::ANSI_1252;
         assert_eq!(cp.name(), Some("ANSI_1252"));
-        assert_eq!(cp.encode("Ø 1€"), b"\xD8 1\x80\0");
+        assert_eq!(cp.encode("Ø 1€"), b"\xD8 1\x80");
         assert_eq!(cp.decode(b"\xD8 1\x80\0"), "Ø 1€");
         assert_eq!(cp.encode(""), b"");
         assert_eq!(Codepage(29).decode(&Codepage(29).encode("Слой")), "Слой");

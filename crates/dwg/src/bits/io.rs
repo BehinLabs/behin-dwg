@@ -58,6 +58,8 @@ pub trait BitIo {
     fn bytes(&mut self, v: &mut Vec<u8>, n: usize) -> Result<()>;
     /// Handle reference, routed to the handle stream when there is one.
     fn handle(&mut self, v: &mut HandleRef) -> Result<()>;
+    /// Handle reference that always lives in the main data stream (e.g. `HANDSEED`).
+    fn data_handle(&mut self, v: &mut HandleRef) -> Result<()>;
     /// `T`: codepage text in the data stream.
     fn t(&mut self, v: &mut String) -> Result<()>;
     /// `TU`: UTF-16 text, routed to the string stream when there is one.
@@ -218,6 +220,11 @@ impl BitIo for Decoder<'_> {
         Ok(())
     }
 
+    fn data_handle(&mut self, v: &mut HandleRef) -> Result<()> {
+        *v = self.data.handle()?;
+        Ok(())
+    }
+
     fn t(&mut self, v: &mut String) -> Result<()> {
         *v = self.ctx.codepage.decode(&self.data.t_bytes()?);
         Ok(())
@@ -316,6 +323,11 @@ impl BitIo for Encoder {
 
     fn handle(&mut self, v: &mut HandleRef) -> Result<()> {
         self.handles.as_mut().unwrap_or(&mut self.data).handle(*v);
+        Ok(())
+    }
+
+    fn data_handle(&mut self, v: &mut HandleRef) -> Result<()> {
+        self.data.handle(*v);
         Ok(())
     }
 

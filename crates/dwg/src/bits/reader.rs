@@ -163,6 +163,19 @@ impl<'a> BitReader<'a> {
         Ok(out)
     }
 
+    /// Copy the next `n` bits verbatim (for preserving unknown data).
+    pub fn take_bits(&mut self, n: u64) -> Result<super::BitWriter> {
+        self.need(n)?;
+        let mut w = super::BitWriter::new();
+        let mut left = n;
+        while left >= 8 {
+            w.rc(self.rc()?);
+            left -= 8;
+        }
+        w.bits(self.bits(left as u32)?, left as u32);
+        Ok(w)
+    }
+
     /// Read `n` raw bytes.
     pub fn bytes(&mut self, n: usize) -> Result<Vec<u8>> {
         self.check_bytes(n as u64)?;
