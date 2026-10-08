@@ -108,6 +108,8 @@ fn object_map_roundtrip_and_handles() {
 #[test]
 fn objects_roundtrip() {
     let mut failures = Vec::new();
+    let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
+    let mut typed_total = 0;
     for (name, s) in samples() {
         let header = Header::read(&s.header, s.version, &s.info).unwrap();
         let classes = Classes::read(&s.classes, s.version, &s.info).unwrap();
@@ -133,6 +135,11 @@ fn objects_roundtrip() {
             let st = stats.entry(obj.type_name.clone()).or_default();
             st.0 += 1;
             let typed = !matches!(obj.data, ObjectData::Unknown);
+            if typed {
+                typed_total += 1;
+            } else {
+                *unknown.entry(obj.type_name.clone()).or_default() += 1;
+            }
             let r = &obj.rest;
             if typed
                 && (r.data.bit_len() > 0 || r.strings.bit_len() > 0 || r.handles.bit_len() >= 8)
@@ -158,6 +165,18 @@ fn objects_roundtrip() {
             }
         }
     }
+    let undecoded: usize = unknown.values().sum();
+    eprintln!("decoded {typed_total} objects; {undecoded} not decoded yet, by type:");
+    let mut by_count: Vec<_> = unknown.into_iter().collect();
+    by_count.sort_by(|a, b| b.1.cmp(&a.1));
+    eprintln!(
+        "    {}",
+        by_count
+            .iter()
+            .map(|(t, n)| format!("{t}:{n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     assert!(failures.is_empty(), "{failures:#?}");
 }
 

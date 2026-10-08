@@ -90,9 +90,10 @@ macro_rules! bodies {
 
         impl ObjectData {
             /// An empty body for a type name (fixed type name or class DXF name).
+            /// Constructors given with `=>` are called with the name.
             pub fn for_name(name: &str) -> ObjectData {
                 match name {
-                    $($($name)|+ => ObjectData::$variant(bodies!(@new $ty $(, $ctor)?)),)*
+                    $($($name)|+ => ObjectData::$variant(bodies!(@new name, $ty $(, $ctor)?)),)*
                     _ => ObjectData::Unknown,
                 }
             }
@@ -105,8 +106,8 @@ macro_rules! bodies {
             }
         }
     };
-    (@new $ty:ty) => { <$ty>::default() };
-    (@new $ty:ty, $ctor:expr) => { $ctor };
+    (@new $n:ident, $ty:ty) => { <$ty>::default() };
+    (@new $n:ident, $ty:ty, $ctor:expr) => { ($ctor)($n) };
 }
 
 use entities::*;
@@ -119,11 +120,24 @@ bodies! {
     Endblk(Marker) = "ENDBLK";
     Seqend(Marker) = "SEQEND";
     Insert(Insert) = "INSERT";
-    Minsert(Insert) = "MINSERT" => Insert::minsert();
-    Line(Line) = "LINE";
-    Circle(Circle) = "CIRCLE";
+    Minsert(Insert) = "MINSERT" => |_| Insert::minsert();
+    Vertex2d(Vertex2d) = "VERTEX_2D";
+    Vertex3d(Vertex3d) = "VERTEX_3D" | "VERTEX_MESH" | "VERTEX_PFACE";
+    VertexPfaceFace(VertexPfaceFace) = "VERTEX_PFACE_FACE";
+    Polyline2d(Polyline2d) = "POLYLINE_2D";
+    Polyline3d(Polyline3d) = "POLYLINE_3D";
+    PolylinePface(PolylinePface) = "POLYLINE_PFACE";
+    PolylineMesh(PolylineMesh) = "POLYLINE_MESH";
     Arc(Arc) = "ARC";
+    Circle(Circle) = "CIRCLE";
+    Line(Line) = "LINE";
+    Dimension(Dimension) = "DIMENSION_ORDINATE" | "DIMENSION_LINEAR" | "DIMENSION_ALIGNED"
+        | "DIMENSION_ANG3PT" | "DIMENSION_ANG2LN" | "DIMENSION_RADIUS" | "DIMENSION_DIAMETER"
+        | "ARC_DIMENSION" | "LARGE_RADIAL_DIMENSION" => Dimension::for_name;
     Point(Point) = "POINT";
+    Face3d(Face3d) = "3DFACE";
+    Solid(Solid) = "SOLID" | "TRACE";
+    Shape(Shape) = "SHAPE";
 }
 
 #[derive(Debug, Clone, PartialEq)]

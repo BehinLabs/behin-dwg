@@ -97,3 +97,96 @@ impl Body for Point {
         s.bd(&mut self.x_axis_angle)
     }
 }
+
+/// §20.4.32 3DFACE (28).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Face3d {
+    pub corners: [Point3; 4],
+    pub invisible_edges: i16,
+    /// R2000+: how the face was stored (kept for round trips).
+    pub has_no_flags: bool,
+    pub z_is_zero: bool,
+}
+
+impl Body for Face3d {
+    fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        if s.version() <= Version::R14 {
+            for c in &mut self.corners {
+                s.bd3(c)?;
+            }
+            return s.bs(&mut self.invisible_edges);
+        }
+        if !s.is_reading() {
+            self.has_no_flags &= self.invisible_edges == 0;
+            self.z_is_zero &= self.corners[0].z.to_bits() == 0.0f64.to_bits();
+        }
+        s.b(&mut self.has_no_flags)?;
+        s.b(&mut self.z_is_zero)?;
+        let c = &mut self.corners;
+        s.rd(&mut c[0].x)?;
+        s.rd(&mut c[0].y)?;
+        if self.z_is_zero {
+            c[0].z = 0.0;
+        } else {
+            s.rd(&mut c[0].z)?;
+        }
+        for i in 1..4 {
+            let default = c[i - 1];
+            s.dd3(&mut c[i], default)?;
+        }
+        if self.has_no_flags {
+            self.invisible_edges = 0;
+            Ok(())
+        } else {
+            s.bs(&mut self.invisible_edges)
+        }
+    }
+}
+
+/// §20.4.35 SOLID (31) and §20.4.36 TRACE (32).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Solid {
+    pub thickness: f64,
+    pub elevation: f64,
+    pub corners: [crate::bits::Point2; 4],
+    pub extrusion: Point3,
+}
+
+impl Body for Solid {
+    fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        s.bt(&mut self.thickness)?;
+        s.bd(&mut self.elevation)?;
+        for c in &mut self.corners {
+            s.rd2(c)?;
+        }
+        s.be(&mut self.extrusion)
+    }
+}
+
+/// §20.4.37 SHAPE (33).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shape {
+    pub insertion: Point3,
+    pub scale: f64,
+    pub rotation: f64,
+    pub width_factor: f64,
+    pub oblique: f64,
+    pub thickness: f64,
+    pub shape_number: i16,
+    pub extrusion: Point3,
+    pub shapefile: crate::bits::HandleRef,
+}
+
+impl Body for Shape {
+    fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        s.bd3(&mut self.insertion)?;
+        s.bd(&mut self.scale)?;
+        s.bd(&mut self.rotation)?;
+        s.bd(&mut self.width_factor)?;
+        s.bd(&mut self.oblique)?;
+        s.bd(&mut self.thickness)?;
+        s.bs(&mut self.shape_number)?;
+        s.bd3(&mut self.extrusion)?;
+        s.handle(&mut self.shapefile)
+    }
+}
