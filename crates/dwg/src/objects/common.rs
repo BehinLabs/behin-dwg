@@ -96,7 +96,8 @@ pub struct EntityCommon {
     pub has_ds_data: bool,
     /// R13–R14: 1 if the linetype is BYLAYER (no linetype handle).
     pub is_bylayer_ltype: bool,
-    /// 1 if the previous/next entity links are the defaults (always 1 from R2004).
+    /// 1 if the previous/next entity links are the defaults (not stored, and
+    /// always true, from R2004).
     pub no_links: bool,
     pub color: EntityColor,
     pub ltype_scale: f64,
@@ -147,7 +148,13 @@ impl EntityCommon {
         if v <= Version::R14 {
             s.b(&mut self.is_bylayer_ltype)?;
         }
-        s.b(&mut self.no_links)?;
+        // The spec lists this bit for all versions, but R2004+ files don't store
+        // it (links are never used there).
+        if v <= Version::R2000 {
+            s.b(&mut self.no_links)?;
+        } else {
+            self.no_links = true;
+        }
         self.color.io(s)?;
         s.bd(&mut self.ltype_scale)?;
         if v >= Version::R2000 {

@@ -146,6 +146,13 @@ impl Object {
         let v = ctx.version;
         let mut r = BitReader::new(bytes);
         let size = r.ms()? as u64;
+        // R2010+: the handle-stream size sits between the MS and the data, and the
+        // MS does not count it.
+        let handle_bits = if v >= Version::R2010 {
+            Some(r.umc()?)
+        } else {
+            None
+        };
         let base = r.position();
         let end = base + size * 8;
         let crc_at = (end / 8) as usize;
@@ -165,12 +172,6 @@ impl Object {
             });
         }
         r.set_end(end);
-
-        let handle_bits = if v >= Version::R2010 {
-            Some(r.umc()?)
-        } else {
-            None
-        };
         let type_code = r.ot(v)?;
         let mut endbit = if (Version::R2000..=Version::R2007).contains(&v) {
             Some(base + r.rl()? as u32 as u64)
@@ -313,20 +314,19 @@ impl Object {
         let handles = enc.handles.expect("split encoder has a handle stream");
         let pad = (8 - (data.bit_len() + handles.bit_len()) % 8) % 8;
 
-        let mut body = BitWriter::new();
-        if v >= Version::R2010 {
-            body.umc(handles.bit_len() + pad);
-        }
-        let data_offset = body.bit_len();
-        body.append(&data);
+        let mut body = data;
         for at in endbit_at {
-            body.patch_rl(data_offset + at, (data_offset + data.bit_len()) as i32);
+            let endbit = body.bit_len() as i32;
+            body.patch_rl(at, endbit);
         }
         body.append(&handles);
         body.align_to_byte();
 
         let mut out = BitWriter::new();
         out.ms(body.as_bytes().len() as u32);
+        if v >= Version::R2010 {
+            out.umc(handles.bit_len() + pad);
+        }
         out.bytes(body.as_bytes());
         let crc = crc8(CRC_SEED, out.as_bytes());
         out.rs(crc as i16);

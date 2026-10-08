@@ -140,7 +140,7 @@ fn objects_roundtrip() {
                 st.1 += 1;
             }
             let out = obj.encode(ctx).unwrap();
-            if !bytes.starts_with(&out) || out.len() != object_len(bytes) {
+            if !bytes.starts_with(&out) || out.len() != object_len(bytes, s.version) {
                 st.2 += 1;
             }
         }
@@ -161,9 +161,12 @@ fn objects_roundtrip() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Total length of the object starting at `bytes`: MS, body and CRC.
-fn object_len(bytes: &[u8]) -> usize {
+/// Total length of the object starting at `bytes`: MS, (R2010+) MC, body and CRC.
+fn object_len(bytes: &[u8], version: dwg::Version) -> usize {
     let mut r = BitReader::new(bytes);
     let size = r.ms().unwrap() as usize;
+    if version >= dwg::Version::R2010 {
+        r.umc().unwrap();
+    }
     r.position() as usize / 8 + size + 2
 }
