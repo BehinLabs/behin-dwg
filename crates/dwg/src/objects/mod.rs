@@ -150,6 +150,21 @@ bodies! {
     Mline(Mline) = "MLINE";
     Dictionary(Dictionary) = "DICTIONARY";
     DictionaryWithDefault(Dictionary) = "ACDBDICTIONARYWDFLT" | "DICTIONARYWDFLT" => |_| Dictionary::with_default();
+    BlockControl(Control) = "BLOCK_CONTROL" => |_| Control::with_special(2);
+    LtypeControl(Control) = "LTYPE_CONTROL" => |_| Control::with_special(2);
+    Control(Control) = "LAYER_CONTROL" | "STYLE_CONTROL" | "VIEW_CONTROL" | "UCS_CONTROL"
+        | "VPORT_CONTROL" | "APPID_CONTROL" | "VX_CONTROL";
+    DimStyleControl(Control) = "DIMSTYLE_CONTROL" => |_| Control::dimstyle();
+    BlockHeader(BlockHeader) = "BLOCK_HEADER";
+    Layer(Layer) = "LAYER";
+    Style(Style) = "STYLE";
+    Ltype(Ltype) = "LTYPE";
+    View(View) = "VIEW";
+    Ucs(Ucs) = "UCS";
+    Vport(Vport) = "VPORT";
+    Appid(Appid) = "APPID";
+    DimStyle(DimStyle) = "DIMSTYLE";
+    VxTableRecord(VxTableRecord) = "VX_TABLE_RECORD";
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -2,5 +2,9 @@
 //! by [`super::ObjectCommon`].
 
 mod dictionary;
+mod dimstyle;
+mod tables;
 
 pub use dictionary::*;
+pub use dimstyle::*;
+pub use tables::*;

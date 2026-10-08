@@ -4,7 +4,7 @@
 //! duplicates use the DXF `P…` names. Undocumented values are named `UNKNOWN_n`.
 //! A name may appear more than once, but only in disjoint version ranges.
 
-use crate::version::Version::{self, *};
+use crate::version::Version;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
@@ -47,21 +47,24 @@ impl Var {
     }
 }
 
+/// Build a `&[Var]` table: `[min, max] TYPE "NAME", … ;` groups.
+#[macro_export]
+#[doc(hidden)]
 macro_rules! vars {
     ($( [$min:ident, $max:ident] $( $ty:ident $name:literal $(if $cn:literal == $cv:literal)? ),+ ;)+) => {
-        &[ $( $( Var {
+        &[ $( $( $crate::sections::header_vars::Var {
             name: $name,
-            ty: Ty::$ty,
-            min: $min,
-            max: $max,
-            cond: vars!(@cond $($cn, $cv)?),
+            ty: $crate::sections::header_vars::Ty::$ty,
+            min: $crate::version::Version::$min,
+            max: $crate::version::Version::$max,
+            cond: $crate::vars!(@cond $($cn, $cv)?),
         }, )+ )+ ]
     };
-    (@cond) => { Cond::Always };
-    (@cond $n:literal, $v:literal) => { Cond::IfEq($n, $v) };
+    (@cond) => { $crate::sections::header_vars::Cond::Always };
+    (@cond $n:literal, $v:literal) => { $crate::sections::header_vars::Cond::IfEq($n, $v) };
 }
 
-pub static VARS: &[Var] = vars! {
+pub static VARS: &[Var] = crate::vars! {
     [R2013, R2018] BLL "REQUIREDVERSIONS";
     [R13, R2018]
         BD "UNKNOWN_UNIT1_RATIO", BD "UNKNOWN_UNIT2_RATIO", BD "UNKNOWN_UNIT3_RATIO",

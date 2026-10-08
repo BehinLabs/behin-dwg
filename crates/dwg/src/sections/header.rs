@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::framed::{self, Frame, Sentinels};
-use super::header_vars::{Cond, Ty, VARS};
+use super::header_vars::{Cond, Ty, VARS, Var};
 use crate::bits::{BitIo, CmColor, Ctx, HandleRef, Point2, Point3, Rest};
 use crate::container::FileInfo;
 use crate::error::{Error, Result};
@@ -80,6 +80,38 @@ impl Value {
     }
 }
 
+/// Read or write a set of named values described by a [`Var`] table, in table
+/// order. Shared by the header and DIMSTYLE.
+pub fn io_table<S: BitIo>(
+    vars: &mut BTreeMap<&'static str, Value>,
+    table: &'static [Var],
+    s: &mut S,
+    what: &'static str,
+) -> Result<()> {
+    let version = s.version();
+    for var in table.iter().filter(|v| v.present_in(version)) {
+        if let Cond::IfEq(other, want) = var.cond
+            && vars.get(other).and_then(Value::as_i64) != Some(want as i64)
+        {
+            continue;
+        }
+        let mut value = if s.is_reading() {
+            Value::default_for(var.ty)
+        } else {
+            match vars.get(var.name) {
+                Some(v) => v.coerce(var.ty).unwrap_or_else(|| v.clone()),
+                None => Value::default_for(var.ty),
+            }
+        };
+        io_value(s, var.ty, &mut value)
+            .map_err(|e| Error::invalid(what, format!("{}: {e}", var.name)))?;
+        if s.is_reading() {
+            vars.insert(var.name, value);
+        }
+    }
+    Ok(())
+}
+
 fn io_value<S: BitIo>(s: &mut S, ty: Ty, v: &mut Value) -> Result<()> {
     match (ty, v) {
         (Ty::B, Value::Bool(x)) => s.b(x),
@@ -145,28 +177,7 @@ impl Header {
 
     /// Read or write every variable present in this version, in spec order.
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
-        let version = s.version();
-        for var in VARS.iter().filter(|v| v.present_in(version)) {
-            if let Cond::IfEq(other, want) = var.cond
-                && self.int(other) != Some(want as i64)
-            {
-                continue;
-            }
-            let mut value = if s.is_reading() {
-                Value::default_for(var.ty)
-            } else {
-                match self.vars.get(var.name) {
-                    Some(v) => v.coerce(var.ty).unwrap_or_else(|| v.clone()),
-                    None => Value::default_for(var.ty),
-                }
-            };
-            io_value(s, var.ty, &mut value)
-                .map_err(|e| Error::invalid("header variable", format!("{}: {e}", var.name)))?;
-            if s.is_reading() {
-                self.vars.insert(var.name, value);
-            }
-        }
-        Ok(())
+        io_table(&mut self.vars, VARS, s, "header variable")
     }
 
     /// Parse the header section, starting at its sentinel.
