@@ -93,13 +93,15 @@ impl Drawing {
     }
 
     /// The raw bytes of a named section (`"AcDb:SummaryInfo"`, …). For R13–R15,
-    /// `AcDb:AuxHeader` and `AcDb:Template` are the locator-5 and locator-4 data.
+    /// `AcDb:AuxHeader` and `AcDb:Template` are the locator-5 and locator-4 data,
+    /// and `AcDb:Preview` the image at the image seeker.
     pub fn section(&self, name: &str) -> Option<&[u8]> {
         match &self.sections.layout {
             container::Layout::R13(l) => {
                 let n = match name {
                     "AcDb:Template" => 4,
                     "AcDb:AuxHeader" => 5,
+                    "AcDb:Preview" => return (!l.image.is_empty()).then_some(&l.image[..]),
                     _ => return None,
                 };
                 l.raw_locators.iter().find(|r| r.0 == n).map(|r| &r.1[..])
@@ -109,6 +111,13 @@ impl Drawing {
             }
             container::Layout::R2007(c) => c.data.iter().find(|s| s.0 == name).map(|s| &s.1[..]),
         }
+    }
+
+    /// The thumbnail images (§14).
+    pub fn preview(&self) -> Option<Result<Vec<crate::sections::preview::PreviewImage>>> {
+        let data = self.section("AcDb:Preview")?;
+        let base = crate::sections::preview::base_of(data)?;
+        Some(crate::sections::preview::read(data, base))
     }
 
     /// The R2013+ DataStorage section (§24): SAB streams of REGION/3DSOLID/BODY

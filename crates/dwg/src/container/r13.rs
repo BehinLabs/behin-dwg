@@ -232,21 +232,6 @@ fn read_layout(file: &[u8], version: Version, fh: &FileHeader) -> Result<Layout>
     })
 }
 
-/// Add `delta` to the absolute addresses in an R13C3+ preview (§14.2).
-fn relocate_image(image: &mut [u8], delta: i64) {
-    if image.len() < 21 {
-        return;
-    }
-    let count = image[20] as usize;
-    for i in 0..count {
-        let at = 21 + i * 9 + 1;
-        if let Some(b) = image.get_mut(at..at + 4) {
-            let v = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as i64 + delta;
-            b.copy_from_slice(&(v as u32).to_le_bytes());
-        }
-    }
-}
-
 fn write_file_header(out: &mut [u8], version: Version, fh: &FileHeader) {
     let mut w = BitWriter::new();
     w.bytes(version.magic());
@@ -312,7 +297,7 @@ pub fn write(
                 }
                 Region::Image => {
                     let mut img = layout.image.clone();
-                    relocate_image(
+                    crate::sections::preview::relocate(
                         &mut img,
                         start as i64 - layout.file_header.image_seeker as i64,
                     );

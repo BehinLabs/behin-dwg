@@ -411,3 +411,42 @@ fn data_storage_records() {
     }
     eprintln!("{acis} ACIS records");
 }
+
+/// Preview images parse, and still do after writing (their absolute addresses
+/// follow the image to its new position).
+#[test]
+fn preview_images() {
+    for name in SAMPLES {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/libredwg")
+            .join(name);
+        let Ok(file) = std::fs::read(path) else {
+            continue;
+        };
+        let d = dwg::Drawing::from_bytes(&file).unwrap();
+        let Some(images) = d.preview() else { continue };
+        let images = images.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let seeker = u32::from_le_bytes(file[0x0D..0x11].try_into().unwrap());
+        assert_eq!(
+            dwg::sections::preview::base_of(d.section("AcDb:Preview").unwrap()),
+            Some(seeker),
+            "{name}"
+        );
+        let out = d.to_bytes().unwrap();
+        let d2 = dwg::Drawing::from_bytes(&out).unwrap();
+        let seeker2 = u32::from_le_bytes(out[0x0D..0x11].try_into().unwrap());
+        assert_eq!(
+            dwg::sections::preview::base_of(d2.section("AcDb:Preview").unwrap()),
+            Some(seeker2),
+            "{name} written"
+        );
+        assert_eq!(d2.preview().unwrap().unwrap(), images, "{name} written");
+        eprintln!(
+            "{name}: {:?}",
+            images
+                .iter()
+                .map(|i| (i.kind, i.data.len()))
+                .collect::<Vec<_>>()
+        );
+    }
+}

@@ -536,7 +536,43 @@ fn header_page(raw: &[u8], rng: &mut RandomEncoder) -> Vec<u8> {
 }
 
 /// Write an R2007 file. `replace` gives new contents for named sections.
-pub fn write(c: &Container, _version: Version, replace: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
+///
+/// The preview holds absolute addresses, so when its page
+/// moves it is relocated and the file written again; page sizes do not depend
+/// on content, so the second pass puts it at the same address.
+pub fn write(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
+    let out = write_pass(c, version, replace)?;
+    let preview = replace
+        .iter()
+        .find(|(n, _)| *n == "AcDb:Preview")
+        .map(|(_, d)| &d[..])
+        .or_else(|| {
+            c.data
+                .iter()
+                .find(|(n, _)| n == "AcDb:Preview")
+                .map(|(_, d)| &d[..])
+        });
+    let Some(old) = preview.and_then(crate::sections::preview::base_of) else {
+        return Ok(out);
+    };
+    let new = u32::from_le_bytes([out[0x0D], out[0x0E], out[0x0F], out[0x10]]);
+    if new == old {
+        return Ok(out);
+    }
+    let mut data = preview.unwrap_or_default().to_vec();
+    crate::sections::preview::relocate(&mut data, new as i64 - old as i64);
+    let mut replace: Vec<(&str, Vec<u8>)> = replace
+        .iter()
+        .filter(|(n, _)| *n != "AcDb:Preview")
+        .cloned()
+        .collect();
+    replace.push(("AcDb:Preview", data));
+    let out = write_pass(c, version, &replace)?;
+    debug_assert_eq!(&out[0x0D..0x11], &new.to_le_bytes());
+    Ok(out)
+}
+
+fn write_pass(c: &Container, _version: Version, replace: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
     let mut rng = RandomEncoder::new(c.header.random_seed());
     let mut sections = c.sections.clone();
     let mut pages_bytes: Vec<(i64, Vec<u8>)> = Vec::new();

@@ -50,6 +50,7 @@ shows each deviation once one is confirmed.
 | DataStorage data index local offset (§24.2.2.2) | Relative to the file segment's start | Relative to the end of the 48-byte segment header | All R2013+ samples |
 | DataStorage data start marker (§24.2.2.3) | Just after the list of record headers | At segment start + (object data alignment << 4). The gap is padded with 0x62 bytes. | `sample_2018.dwg` (1 header, 12 padding bytes) |
 | DataStorage contents (§24) | ACIS data only | LAYOUT objects also store a PNG thumbnail record | `example_2013/2018.dwg`, `sample_2018.dwg` |
+| Preview image codes (§14.2) | 1 header, 2 BMP, 3 WMF | R2013+ stores the thumbnail as code 6, a PNG. Entry addresses are absolute file positions in every version, counted from the image seeker at 0x0D (the start sentinel), including R2004+ where the preview is a paged section. | All samples |
 | Object size, R2010+ (§20.1) | `MS` size, then `MC` handle-stream size | The `MS` size does not count the `MC`. The body (and the object CRC range) ends `size` bytes after the `MC`. | All R2010–R2018 samples |
 | Header bit size (§9) | `RL` "Size in bits", R2007 only | Present in all R2007+ headers (and classes, §5.8). It gives the start of the handle stream, as for objects. | All R2007–R2018 samples |
 | Magic sequence table (§4.1) | "the 0x6c bytes … XOR … with the following magic number sequence" | The printed table has only 0x5C bytes. The generator code given right after it produces the full sequence. | Decrypted file headers pass their CRC-32 |
