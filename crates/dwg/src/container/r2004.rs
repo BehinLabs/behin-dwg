@@ -426,19 +426,6 @@ pub fn read(file: &[u8], version: Version) -> Result<Sections> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn magic_matches_spec() {
-        // The table printed in §4.1 stops after 0x5C of the 0x6C bytes.
-        let m = magic_sequence(0x6C);
-        assert_eq!(&m[..8], &[0x29, 0x23, 0xBE, 0x84, 0xE1, 0x6C, 0xD6, 0xAE]);
-        assert_eq!(&m[0x58..0x5C], &[0x6B, 0xC4, 0x30, 0xB7]);
-    }
-}
-
 // ---- writing ---------------------------------------------------------------------
 
 /// Encode one data page (§4.6): masked 32-byte header, data, magic-sequence padding
@@ -575,7 +562,6 @@ pub fn write(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> Re
     let section_map_id = data_pages + 3;
     let page_map_id = data_pages + 4;
 
-    let section_map_addr = file.len() as u64;
     let smap = system_page(SECTION_MAP_TYPE, &section_map_bytes(&map))?;
     pages.push((section_map_id, smap.len() as u32));
     file.extend_from_slice(&smap);
@@ -621,7 +607,6 @@ pub fn write(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> Re
     put32(&mut raw, 0x68, 0);
     let crc = crc32(0, &raw);
     put32(&mut raw, 0x68, crc);
-    let _ = section_map_addr;
     let magic = magic_sequence(0x100);
     let encrypted: Vec<u8> = raw.iter().zip(&magic).map(|(b, m)| b ^ m).collect();
     file.extend_from_slice(&encrypted);
@@ -636,4 +621,17 @@ pub fn write(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> Re
     file[0x80..0xEC].copy_from_slice(&encrypted);
     file[0xEC..0x100].copy_from_slice(&magic[0xEC..0x100]);
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn magic_matches_spec() {
+        // The table printed in §4.1 stops after 0x5C of the 0x6C bytes.
+        let m = magic_sequence(0x6C);
+        assert_eq!(&m[..8], &[0x29, 0x23, 0xBE, 0x84, 0xE1, 0x6C, 0xD6, 0xAE]);
+        assert_eq!(&m[0x58..0x5C], &[0x6B, 0xC4, 0x30, 0xB7]);
+    }
 }
