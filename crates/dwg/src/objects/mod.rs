@@ -43,7 +43,7 @@ pub struct Eed {
 /// The common part of an object.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Common {
-    Entity(EntityCommon),
+    Entity(Box<EntityCommon>),
     Object(ObjectCommon),
     /// The type could not be resolved (no class definition), so nothing after the
     /// frame prefix was interpreted.
@@ -239,7 +239,7 @@ impl Object {
         let (type_name, mut common, mut body) = match resolved {
             Some((name, true)) => {
                 let body = ObjectData::for_name(&name);
-                (name, Common::Entity(EntityCommon::default()), body)
+                (name, Common::Entity(Box::default()), body)
             }
             Some((name, false)) => {
                 let body = ObjectData::for_name(&name);

@@ -1,0 +1,437 @@
+//! R2004-family container (§4), used by R2004, R2010, R2013 and R2018.
+//!
+//! Layout: a 0x100-byte file header (the part at 0x80 is XOR-encrypted), then
+//! pages, each starting on a 0x20 boundary. Two system pages, the page map and the
+//! section map, say where every data page is and which section it belongs to.
+//! Data pages have a masked 32-byte header and usually LZ77-compressed data.
+
+use super::{FileInfo, Sections};
+use crate::checksum::{crc32, page_checksum};
+use crate::compress::lz_r18;
+use crate::error::{Error, Result};
+use crate::version::Version;
+
+pub const FILE_ID: &[u8; 12] = b"AcFssFcAJMB\0";
+pub const PAGE_MAP_TYPE: u32 = 0x4163_0E3B;
+pub const SECTION_MAP_TYPE: u32 = 0x4163_003B;
+pub const DATA_PAGE_TYPE: u32 = 0x4163_043B;
+const DATA_PAGE_MASK: u32 = 0x4164_536B;
+
+/// The pseudo-random sequence used to encrypt the file header and to fill gaps
+/// between pages (§4.1).
+pub fn magic_sequence(len: usize) -> Vec<u8> {
+    let mut seed: u32 = 1;
+    (0..len)
+        .map(|_| {
+            seed = seed.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
+            (seed >> 16) as u8
+        })
+        .collect()
+}
+
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().expect("4 bytes"))
+}
+
+fn u64_at(b: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(b[at..at + 8].try_into().expect("8 bytes"))
+}
+
+fn get<'a>(file: &'a [u8], at: u64, len: usize, what: &'static str) -> Result<&'a [u8]> {
+    usize::try_from(at)
+        .ok()
+        .and_then(|at| file.get(at..at.checked_add(len)?))
+        .ok_or_else(|| Error::invalid(what, format!("{len} bytes at {at:#x} outside file")))
+}
+
+/// The decrypted file header data (§4.1), in file order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderData {
+    pub raw: [u8; 0x6C],
+}
+
+impl HeaderData {
+    pub fn last_section_page_id(&self) -> u32 {
+        u32_at(&self.raw, 0x28)
+    }
+    pub fn second_header_address(&self) -> u64 {
+        u64_at(&self.raw, 0x34)
+    }
+    pub fn section_page_map_id(&self) -> u32 {
+        u32_at(&self.raw, 0x50)
+    }
+    /// File address of the page map (the stored value plus 0x100).
+    pub fn section_page_map_address(&self) -> u64 {
+        u64_at(&self.raw, 0x54) + 0x100
+    }
+    pub fn section_map_id(&self) -> u32 {
+        u32_at(&self.raw, 0x5C)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHeader {
+    pub info: FileInfo,
+    /// The plain first 0x80 bytes.
+    pub plain: [u8; 0x80],
+    pub data: HeaderData,
+}
+
+impl FileHeader {
+    pub fn security_flags(&self) -> u32 {
+        u32_at(&self.plain, 0x18)
+    }
+}
+
+pub fn read_file_header(file: &[u8]) -> Result<FileHeader> {
+    let head = get(file, 0, 0x100, "file header")?;
+    let plain: [u8; 0x80] = head[..0x80].try_into().expect("0x80 bytes");
+    let mut raw = [0u8; 0x6C];
+    for ((r, &b), m) in raw
+        .iter_mut()
+        .zip(&head[0x80..0xEC])
+        .zip(magic_sequence(0x6C))
+    {
+        *r = b ^ m;
+    }
+    if &raw[..12] != FILE_ID {
+        return Err(Error::invalid(
+            "file header",
+            "bad file ID after decryption",
+        ));
+    }
+    let stored = u32_at(&raw, 0x68);
+    let mut zeroed = raw;
+    zeroed[0x68..].fill(0);
+    let computed = crc32(0, &zeroed);
+    if stored != computed {
+        return Err(Error::Checksum {
+            what: "file header",
+            expected: stored as u64,
+            computed: computed as u64,
+        });
+    }
+    let info = FileInfo {
+        maint_version: plain[0x0B],
+        zero_one_or_three: plain[0x0C],
+        app_version: plain[0x11],
+        app_maint_version: plain[0x12],
+        codepage: u16::from_le_bytes([plain[0x13], plain[0x14]]),
+    };
+    Ok(FileHeader {
+        info,
+        plain,
+        data: HeaderData { raw },
+    })
+}
+
+/// Read a system page (§4.3) and return its decompressed data.
+fn read_system_page(file: &[u8], address: u64, page_type: u32) -> Result<Vec<u8>> {
+    let h = get(file, address, 0x14, "system page")?;
+    let ty = u32_at(h, 0);
+    if ty != page_type {
+        return Err(Error::invalid(
+            "system page",
+            format!("type {ty:#x}, expected {page_type:#x}"),
+        ));
+    }
+    let decompressed = u32_at(h, 4) as usize;
+    let compressed = u32_at(h, 8) as usize;
+    let compression = u32_at(h, 12);
+    let stored = u32_at(h, 16);
+    let data = get(file, address + 0x14, compressed, "system page data")?;
+    let mut hdr = h.to_vec();
+    hdr[16..20].fill(0);
+    let computed = page_checksum(page_checksum(0, &hdr), data);
+    if stored != computed {
+        return Err(Error::Checksum {
+            what: "system page",
+            expected: stored as u64,
+            computed: computed as u64,
+        });
+    }
+    match compression {
+        2 => lz_r18::decompress(data, decompressed),
+        _ => Ok(data.to_vec()),
+    }
+}
+
+/// One entry of the page map (§4.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageEntry {
+    /// Page number; negative for a gap.
+    pub number: i32,
+    pub size: u32,
+    pub address: u64,
+    /// For gaps: parent, left, right, 0.
+    pub gap: Option<[i32; 4]>,
+}
+
+fn parse_page_map(data: &[u8]) -> Result<Vec<PageEntry>> {
+    let mut pages = Vec::new();
+    let mut at = 0;
+    let mut address = 0x100u64;
+    while at + 8 <= data.len() {
+        let number = u32_at(data, at) as i32;
+        let size = u32_at(data, at + 4);
+        at += 8;
+        let gap = if number < 0 {
+            let g = data
+                .get(at..at + 16)
+                .ok_or_else(|| Error::invalid("page map", "truncated gap entry"))?;
+            at += 16;
+            Some([0, 4, 8, 12].map(|o| u32_at(g, o) as i32))
+        } else {
+            None
+        };
+        pages.push(PageEntry {
+            number,
+            size,
+            address,
+            gap,
+        });
+        address += size as u64;
+    }
+    Ok(pages)
+}
+
+/// One page reference in a section description (§4.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageRef {
+    pub number: u32,
+    pub data_size: u32,
+    pub start_offset: u64,
+}
+
+/// A data section description (§4.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionDesc {
+    pub size: u64,
+    pub page_count: u32,
+    pub max_page_size: u32,
+    pub unknown: u32,
+    /// 1 = not compressed, 2 = compressed.
+    pub compressed: u32,
+    pub id: u32,
+    pub encrypted: u32,
+    pub name: String,
+    pub pages: Vec<PageRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionMap {
+    /// The 0x14-byte prefix: count, 0x02, 0x7400, 0x00, unknown.
+    pub prefix: [u32; 5],
+    pub sections: Vec<SectionDesc>,
+}
+
+fn parse_section_map(data: &[u8]) -> Result<SectionMap> {
+    let trunc = || Error::invalid("section map", "truncated");
+    let prefix_bytes = data.get(..0x14).ok_or_else(trunc)?;
+    let prefix = [0, 4, 8, 12, 16].map(|o| u32_at(prefix_bytes, o));
+    let mut at = 0x14;
+    let mut sections = Vec::new();
+    for _ in 0..prefix[0] {
+        let d = data.get(at..at + 0x60).ok_or_else(trunc)?;
+        let name_bytes = &d[0x20..0x60];
+        let name_len = name_bytes.iter().position(|&b| b == 0).unwrap_or(64);
+        let mut desc = SectionDesc {
+            size: u64_at(d, 0),
+            page_count: u32_at(d, 8),
+            max_page_size: u32_at(d, 0x0C),
+            unknown: u32_at(d, 0x10),
+            compressed: u32_at(d, 0x14),
+            id: u32_at(d, 0x18),
+            encrypted: u32_at(d, 0x1C),
+            name: String::from_utf8_lossy(&name_bytes[..name_len]).into_owned(),
+            pages: Vec::new(),
+        };
+        at += 0x60;
+        for _ in 0..desc.page_count {
+            let p = data.get(at..at + 16).ok_or_else(trunc)?;
+            desc.pages.push(PageRef {
+                number: u32_at(p, 0),
+                data_size: u32_at(p, 4),
+                start_offset: u64_at(p, 8),
+            });
+            at += 16;
+        }
+        sections.push(desc);
+    }
+    Ok(SectionMap { prefix, sections })
+}
+
+/// The decoded 32-byte header of a data page (§4.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DataPageHeader {
+    page_type: u32,
+    section: u32,
+    data_size: u32,
+    page_size: u32,
+    start_offset: u64,
+    header_checksum: u32,
+    data_checksum: u32,
+}
+
+fn read_data_page_header(file: &[u8], address: u64) -> Result<DataPageHeader> {
+    let raw = get(file, address, 32, "data page header")?;
+    let mask = DATA_PAGE_MASK ^ address as u32;
+    let mut h = [0u8; 32];
+    for (i, w) in raw.chunks_exact(4).enumerate() {
+        let v = u32::from_le_bytes(w.try_into().expect("4 bytes")) ^ mask;
+        h[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    Ok(DataPageHeader {
+        page_type: u32_at(&h, 0),
+        section: u32_at(&h, 4),
+        data_size: u32_at(&h, 8),
+        page_size: u32_at(&h, 12),
+        start_offset: u64_at(&h, 16),
+        header_checksum: u32_at(&h, 24),
+        data_checksum: u32_at(&h, 28),
+    })
+}
+
+/// Assemble a data section from its pages (§4.5–4.6).
+fn read_section(file: &[u8], pages: &[PageEntry], desc: &SectionDesc) -> Result<Vec<u8>> {
+    if desc.encrypted == 1 {
+        return Err(Error::Encrypted);
+    }
+    const WHAT: &str = "data section";
+    let page_size = desc.max_page_size as u64;
+    let size = desc.size;
+    // Sizes come from the file: bound them by what this file could plausibly
+    // decompress to before allocating.
+    if size > (file.len() as u64).saturating_mul(64) + (16 << 20) || page_size == 0 {
+        return Err(Error::invalid(
+            WHAT,
+            format!("{}: implausible size {size}", desc.name),
+        ));
+    }
+    let mut out = Vec::with_capacity(size as usize);
+    for pr in &desc.pages {
+        if pr.start_offset >= size {
+            return Err(Error::invalid(
+                WHAT,
+                format!("{}: page starts past section end", desc.name),
+            ));
+        }
+        // Omitted all-zero pages precede a page whose start offset is ahead of us.
+        while (out.len() as u64) < pr.start_offset {
+            out.resize(out.len() + page_size as usize, 0);
+        }
+        if out.len() as u64 != pr.start_offset {
+            return Err(Error::invalid(
+                WHAT,
+                format!("{}: page start offset mismatch", desc.name),
+            ));
+        }
+        let entry = pages
+            .iter()
+            .find(|p| p.number == pr.number as i32)
+            .ok_or_else(|| {
+                Error::invalid(
+                    WHAT,
+                    format!("{}: page {} not in page map", desc.name, pr.number),
+                )
+            })?;
+        let hdr = read_data_page_header(file, entry.address)?;
+        if hdr.page_type != DATA_PAGE_TYPE {
+            return Err(Error::invalid(
+                WHAT,
+                format!("{}: bad data page type {:#x}", desc.name, hdr.page_type),
+            ));
+        }
+        let data = get(
+            file,
+            entry.address + 32,
+            hdr.data_size as usize,
+            "data page",
+        )?;
+        let computed = page_checksum(0, data);
+        if computed != hdr.data_checksum {
+            return Err(Error::Checksum {
+                what: "data page",
+                expected: hdr.data_checksum as u64,
+                computed: computed as u64,
+            });
+        }
+        let page = if desc.compressed == 2 {
+            lz_r18::decompress(data, page_size as usize)?
+        } else {
+            data.to_vec()
+        };
+        let logical = page_size.min(size.saturating_sub(pr.start_offset)) as usize;
+        out.extend_from_slice(&page[..logical.min(page.len())]);
+        out.resize(pr.start_offset as usize + logical, 0);
+    }
+    out.resize(size as usize, 0);
+    Ok(out)
+}
+
+/// Everything read from an R2004-family container.
+#[derive(Debug, Clone)]
+pub struct Container {
+    pub header: FileHeader,
+    pub pages: Vec<PageEntry>,
+    pub map: SectionMap,
+    /// Decoded sections, by name, in section-map order.
+    pub sections: Vec<(String, Vec<u8>)>,
+}
+
+pub fn read_container(file: &[u8]) -> Result<Container> {
+    let header = read_file_header(file)?;
+    if header.security_flags() & 0x3 != 0 {
+        return Err(Error::Encrypted);
+    }
+    let page_map = read_system_page(file, header.data.section_page_map_address(), PAGE_MAP_TYPE)?;
+    let pages = parse_page_map(&page_map)?;
+    let map_id = header.data.section_map_id() as i32;
+    let map_page = pages
+        .iter()
+        .find(|p| p.number == map_id)
+        .ok_or_else(|| Error::invalid("section map", "not in page map"))?;
+    let map = parse_section_map(&read_system_page(file, map_page.address, SECTION_MAP_TYPE)?)?;
+    let mut sections = Vec::new();
+    for desc in &map.sections {
+        sections.push((desc.name.clone(), read_section(file, &pages, desc)?));
+    }
+    Ok(Container {
+        header,
+        pages,
+        map,
+        sections,
+    })
+}
+
+pub fn read(file: &[u8], version: Version) -> Result<Sections> {
+    let c = read_container(file)?;
+    let take = |name: &str| -> Result<Vec<u8>> {
+        c.sections
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, d)| d.clone())
+            .ok_or_else(|| Error::invalid("container", format!("missing section {name}")))
+    };
+    Ok(Sections {
+        version,
+        info: c.header.info.clone(),
+        header: take("AcDb:Header")?,
+        classes: take("AcDb:Classes")?,
+        handles: take("AcDb:Handles")?,
+        objects: take("AcDb:AcDbObjects")?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn magic_matches_spec() {
+        // The table printed in §4.1 stops after 0x5C of the 0x6C bytes.
+        let m = magic_sequence(0x6C);
+        assert_eq!(&m[..8], &[0x29, 0x23, 0xBE, 0x84, 0xE1, 0x6C, 0xD6, 0xAE]);
+        assert_eq!(&m[0x58..0x5C], &[0x6B, 0xC4, 0x30, 0xB7]);
+    }
+}

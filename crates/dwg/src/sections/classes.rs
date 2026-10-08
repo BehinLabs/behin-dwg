@@ -1,7 +1,7 @@
 //! `AcDb:Classes` (§10, §5.8): the custom classes that object types ≥ 500 refer to.
 
 use super::framed::{self, Frame, Sentinels};
-use crate::bits::{BitIo, BitWriter, Ctx};
+use crate::bits::{BitIo, Ctx, Rest};
 use crate::container::FileInfo;
 use crate::error::Result;
 use crate::text::Codepage;
@@ -77,8 +77,8 @@ pub struct Classes {
     /// R2004+: two bytes (0x00) and a bit (true) after the maximum class number.
     pub r2004_marker: (u8, u8, bool),
     pub frame: Frame,
-    /// Bits after the last class (padding), kept verbatim.
-    pub trailing: BitWriter,
+    /// Bits left in each stream after the last class (padding), kept verbatim.
+    pub rest: Rest,
     pub t_nul: bool,
 }
 
@@ -89,7 +89,7 @@ impl Default for Classes {
             max_class_number: 0,
             r2004_marker: (0, 0, true),
             frame: Frame::default(),
-            trailing: BitWriter::new(),
+            rest: Rest::default(),
             t_nul: true,
         }
     }
@@ -126,7 +126,7 @@ impl Classes {
             c.io(&mut dec)?;
             out.classes.push(c);
         }
-        out.trailing = dec.data.take_bits(dec.data.remaining_bits())?;
+        dec.rest(&mut out.rest)?;
         out.t_nul = dec.t_nul_seen.unwrap_or(true);
         Ok(out)
     }
@@ -141,12 +141,7 @@ impl Classes {
         for c in &mut this.classes {
             c.io(&mut enc)?;
         }
-        Ok(framed::finish(
-            enc,
-            &self.trailing,
-            &SENTINELS,
-            info,
-            &self.frame,
-        ))
+        enc.rest(&mut this.rest)?;
+        Ok(framed::finish(enc, &SENTINELS, info, &self.frame))
     }
 }

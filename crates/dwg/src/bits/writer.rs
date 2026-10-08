@@ -203,15 +203,11 @@ impl BitWriter {
 
     /// `BLL`; the byte count must be one of the `3B` values 0, 2, 6, 7.
     pub fn bll(&mut self, v: u64) -> Result<()> {
-        let needed = (64 - v.leading_zeros()).div_ceil(8) as u8;
-        let len = match needed {
-            0 => 0,
-            1..=2 => 2,
-            3..=6 => 6,
-            7 => 7,
-            _ => return Err(Error::invalid("BLL", format!("{v:#x} needs 8 bytes"))),
-        };
-        self.b3(len)?;
+        let len = (64 - v.leading_zeros()).div_ceil(8);
+        if len > 7 {
+            return Err(Error::invalid("BLL", format!("{v:#x} needs 8 bytes")));
+        }
+        self.bits(len as u64, 3);
         for i in 0..len {
             self.rc((v >> (8 * i)) as u8);
         }
@@ -338,10 +334,10 @@ impl BitWriter {
         Ok(())
     }
 
-    /// `TU`: written with a terminating NUL (counted in the length) unless empty.
-    pub fn tu(&mut self, s: &str) -> Result<()> {
+    /// `TU`; with `nul`, non-empty strings get a terminating NUL counted in the length.
+    pub fn tu(&mut self, s: &str, nul: bool) -> Result<()> {
         let mut units: Vec<u16> = s.encode_utf16().collect();
-        if !units.is_empty() {
+        if nul && !units.is_empty() {
             units.push(0);
         }
         let len = u16::try_from(units.len()).map_err(|_| {

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use super::framed::{self, Frame, Sentinels};
 use super::header_vars::{Cond, Ty, VARS};
-use crate::bits::{BitIo, BitWriter, CmColor, Ctx, HandleRef, Point2, Point3};
+use crate::bits::{BitIo, CmColor, Ctx, HandleRef, Point2, Point3, Rest};
 use crate::container::FileInfo;
 use crate::error::{Error, Result};
 use crate::text::Codepage;
@@ -106,9 +106,9 @@ fn io_value<S: BitIo>(s: &mut S, ty: Ty, v: &mut Value) -> Result<()> {
 pub struct Header {
     pub vars: BTreeMap<&'static str, Value>,
     pub frame: Frame,
-    /// Bits after the last known variable (before the string stream in R2007+),
-    /// kept verbatim so the section can be written back unchanged.
-    pub trailing: BitWriter,
+    /// Bits left in each stream after the last known variable, kept verbatim so
+    /// the section can be written back unchanged.
+    pub rest: Rest,
     /// Whether `T` strings were NUL-terminated (see [`Ctx::t_nul`]).
     pub t_nul: bool,
 }
@@ -178,7 +178,7 @@ impl Header {
             ..Header::default()
         };
         header.io(&mut dec)?;
-        header.trailing = dec.data.take_bits(dec.data.remaining_bits())?;
+        dec.rest(&mut header.rest)?;
         header.t_nul = dec.t_nul_seen.unwrap_or(true);
         Ok(header)
     }
@@ -189,14 +189,10 @@ impl Header {
             .with_codepage(Codepage(info.codepage))
             .with_t_nul(self.t_nul);
         let mut enc = framed::encoder(ctx);
-        self.clone().io(&mut enc)?;
-        Ok(framed::finish(
-            enc,
-            &self.trailing,
-            &SENTINELS,
-            info,
-            &self.frame,
-        ))
+        let mut this = self.clone();
+        this.io(&mut enc)?;
+        enc.rest(&mut this.rest)?;
+        Ok(framed::finish(enc, &SENTINELS, info, &self.frame))
     }
 }
 
@@ -205,7 +201,7 @@ impl Default for Header {
         Header {
             vars: BTreeMap::new(),
             frame: Frame::default(),
-            trailing: BitWriter::new(),
+            rest: Rest::default(),
             t_nul: true,
         }
     }

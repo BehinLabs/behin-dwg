@@ -121,15 +121,8 @@ pub fn encoder(ctx: Ctx) -> Encoder {
 }
 
 /// Assemble the framed section from an encoder filled by the section's `io`.
-pub fn finish(
-    mut enc: Encoder,
-    trailing: &BitWriter,
-    sn: &Sentinels,
-    info: &FileInfo,
-    frame: &Frame,
-) -> Vec<u8> {
+pub fn finish(enc: Encoder, sn: &Sentinels, info: &FileInfo, frame: &Frame) -> Vec<u8> {
     let version = enc.ctx.version;
-    enc.data.append(trailing);
     let mut data = enc.data;
     if version.has_string_stream() {
         append_string_stream(&mut data, enc.strings.as_ref());

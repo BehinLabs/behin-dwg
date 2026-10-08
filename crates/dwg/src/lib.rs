@@ -5,6 +5,7 @@
 
 pub mod bits;
 pub mod checksum;
+pub mod compress;
 pub mod container;
 pub mod error;
 pub mod objects;

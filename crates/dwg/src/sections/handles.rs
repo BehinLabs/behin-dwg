@@ -3,9 +3,13 @@
 //! The map is a series of chunks. Each one is a big-endian `RS` size (counting the
 //! size bytes themselves), then pairs of (unsigned `MC` handle delta, signed `MC`
 //! location delta), then a big-endian CRC-8 over the size and pairs. Deltas restart
-//! from zero in each chunk. A chunk of size 2 (no pairs) ends the map. The spec says
-//! chunks are cut off at 2032 bytes; AutoCAD closes a chunk as soon as its pairs
-//! exceed 2030 bytes (checked after each pair), which is what the writer does.
+//! from zero in each chunk. A chunk of size 2 (no pairs) ends the map.
+//!
+//! The spec says chunks are cut off at 2032 bytes. In practice the cut-off differs
+//! slightly between writers (R13–R15 AutoCAD closes a chunk once its pairs exceed
+//! 2030 bytes; an R2004 file closes at exactly 2030). The reader therefore records
+//! how many entries each chunk held, and the writer reuses that layout while the
+//! entries are unchanged.
 
 use crate::bits::{BitReader, BitWriter, Handle};
 use crate::checksum::crc8;
@@ -21,6 +25,9 @@ pub struct ObjectMap {
     /// For R13–R15 locations are absolute file offsets; for R2004+ they are offsets
     /// into the `AcDb:AcDbObjects` section.
     pub entries: Vec<(Handle, u64)>,
+    /// Number of entries in each chunk, as read. Ignored by the writer if it no
+    /// longer adds up to `entries.len()`.
+    pub chunk_lens: Vec<usize>,
     /// Bytes after the terminating chunk.
     pub tail: Vec<u8>,
 }
@@ -28,6 +35,7 @@ pub struct ObjectMap {
 impl ObjectMap {
     pub fn read(data: &[u8]) -> Result<ObjectMap> {
         let mut entries = Vec::new();
+        let mut chunk_lens = Vec::new();
         let mut pos = 0usize;
         loop {
             let size = data
@@ -56,9 +64,11 @@ impl ObjectMap {
             if size == 2 {
                 return Ok(ObjectMap {
                     entries,
+                    chunk_lens,
                     tail: data[end + 2..].to_vec(),
                 });
             }
+            let before = entries.len();
             let mut r = BitReader::new(&data[pos + 2..end]);
             let (mut handle, mut loc) = (0u64, 0i64);
             while r.remaining_bytes() > 0 {
@@ -69,6 +79,7 @@ impl ObjectMap {
                 })?;
                 entries.push((Handle(handle), loc));
             }
+            chunk_lens.push(entries.len() - before);
             pos = end + 2;
         }
     }
@@ -85,13 +96,29 @@ impl ObjectMap {
             let crc = crc8(CRC_SEED, &out[start..]);
             out.extend_from_slice(&crc.to_be_bytes());
         };
+        let keep_layout = self.chunk_lens.iter().sum::<usize>() == self.entries.len();
+        let mut lens = self.chunk_lens.iter().copied();
+        let mut left = if keep_layout {
+            lens.next().unwrap_or(0)
+        } else {
+            usize::MAX
+        };
         for &(Handle(h), loc) in &self.entries {
             chunk.umc(h.wrapping_sub(last_h));
             chunk.mc((loc as i64).wrapping_sub(last_loc));
             (last_h, last_loc) = (h, loc as i64);
-            if chunk.as_bytes().len() > MAX_CHUNK {
+            left = left.saturating_sub(1);
+            let full = if keep_layout {
+                left == 0
+            } else {
+                chunk.as_bytes().len() > MAX_CHUNK
+            };
+            if full {
                 flush(&mut chunk, &mut out);
                 (last_h, last_loc) = (0, 0);
+                if keep_layout {
+                    left = lens.next().unwrap_or(0);
+                }
             }
         }
         if chunk.bit_len() > 0 {
@@ -114,9 +141,12 @@ mod tests {
             .collect();
         let map = ObjectMap {
             entries,
-            tail: vec![],
+            ..Default::default()
         };
         let bytes = map.write();
-        assert_eq!(ObjectMap::read(&bytes).unwrap(), map);
+        let back = ObjectMap::read(&bytes).unwrap();
+        assert_eq!(back.entries, map.entries);
+        assert!(back.chunk_lens.len() > 1);
+        assert_eq!(back.write(), bytes);
     }
 }

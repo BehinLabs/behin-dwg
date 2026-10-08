@@ -3,6 +3,7 @@
 //! `crate::objects` then interpret the same way for every version.
 
 pub mod r13;
+pub mod r2004;
 
 use crate::error::Result;
 use crate::version::{Container, Version};
@@ -43,7 +44,8 @@ pub fn read(file: &[u8]) -> Result<Sections> {
     let version = Version::detect(file)?;
     match version.container() {
         Container::R13 => r13::read(file, version),
-        Container::R2004 | Container::R2007 => Err(crate::Error::invalid(
+        Container::R2004 => r2004::read(file, version),
+        Container::R2007 => Err(crate::Error::invalid(
             "container",
             format!("{version:?} files are not supported yet"),
         )),

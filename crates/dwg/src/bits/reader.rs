@@ -250,7 +250,7 @@ impl<'a> BitReader<'a> {
 
     /// `BLL` (§2.4): a `3B` byte count followed by that many little-endian bytes.
     pub fn bll(&mut self) -> Result<u64> {
-        let len = self.b3()?;
+        let len = self.bits(3)? as u8;
         let mut v = 0u64;
         for i in 0..len {
             v |= (self.rc()? as u64) << (8 * i);
@@ -388,16 +388,18 @@ impl<'a> BitReader<'a> {
 
     /// `TU`: BS character count followed by UTF-16LE code units. Trailing NULs are dropped.
     pub fn tu(&mut self) -> Result<String> {
-        let len = self.bs()? as u16 as usize;
-        self.check_bytes(len as u64 * 2)?;
-        let mut units = Vec::with_capacity(len);
-        for _ in 0..len {
-            units.push(self.rs()? as u16);
-        }
+        let mut units = self.tu_units()?;
         while units.last() == Some(&0) {
             units.pop();
         }
         Ok(String::from_utf16_lossy(&units))
+    }
+
+    /// `TU` as raw UTF-16 code units, including any terminator.
+    pub fn tu_units(&mut self) -> Result<Vec<u16>> {
+        let len = self.bs()? as u16 as usize;
+        self.check_bytes(len as u64 * 2)?;
+        (0..len).map(|_| Ok(self.rs()? as u16)).collect()
     }
 
     /// `OT` (§2.12): object type.

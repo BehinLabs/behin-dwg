@@ -18,9 +18,9 @@ use crate::version::Version;
 pub struct Ctx {
     pub version: Version,
     pub codepage: Codepage,
-    /// Whether `T` strings carry a NUL terminator (counted in their length). This
-    /// depends on the application that wrote the file: AutoCAD R14+ writes one, while
-    /// some R13 files don't. Readers detect it (see [`Decoder::t_nul_seen`]).
+    /// Whether `T`/`TU` strings carry a NUL terminator (counted in their length). This
+    /// depends on the application that wrote the file and on the section. Readers
+    /// detect it (see [`Decoder::t_nul_seen`]).
     pub t_nul: bool,
 }
 
@@ -283,7 +283,14 @@ impl BitIo for Decoder<'_> {
     }
 
     fn tu(&mut self, v: &mut String) -> Result<()> {
-        *v = self.strings.as_mut().unwrap_or(&mut self.data).tu()?;
+        let mut units = self.strings.as_mut().unwrap_or(&mut self.data).tu_units()?;
+        if let Some(&last) = units.last() {
+            self.t_nul_seen.get_or_insert(last == 0);
+        }
+        while units.last() == Some(&0) {
+            units.pop();
+        }
+        *v = String::from_utf16_lossy(&units);
         Ok(())
     }
 
@@ -406,7 +413,8 @@ impl BitIo for Encoder {
     }
 
     fn tu(&mut self, v: &mut String) -> Result<()> {
-        self.strings.as_mut().unwrap_or(&mut self.data).tu(v)
+        let nul = self.ctx.t_nul;
+        self.strings.as_mut().unwrap_or(&mut self.data).tu(v, nul)
     }
 
     fn sentinel(&mut self, s: &[u8; 16], _what: &'static str) -> Result<()> {
