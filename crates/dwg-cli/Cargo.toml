@@ -1,0 +1,17 @@
+[package]
+name = "dwg-cli"
+version = "0.1.0"
+description = "Inspect .dwg files"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "dwgdump"
+path = "src/main.rs"
+
+[dependencies]
+dwg = { path = "../dwg" }
+
+[lints]
+workspace = true

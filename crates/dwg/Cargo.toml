@@ -1,0 +1,17 @@
+[package]
+name = "dwg"
+version = "0.1.0"
+description = "Read and write AutoCAD .dwg files (R13–R2018), based on the Open Design Specification"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror = "2"
+encoding_rs = "0.8"
+
+[dev-dependencies]
+proptest = "1"
+
+[lints]
+workspace = true

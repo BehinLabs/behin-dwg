@@ -1,0 +1,14 @@
+//! Bit-level codecs for the data forms of spec §2.
+
+mod io;
+mod reader;
+mod types;
+mod writer;
+
+pub use io::{BitIo, Ctx, Decoder, Encoder};
+pub use reader::BitReader;
+pub use types::{CmColor, Handle, HandleRef, Point2, Point3};
+pub use writer::BitWriter;
+
+#[cfg(test)]
+mod tests;

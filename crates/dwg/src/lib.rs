@@ -1,0 +1,13 @@
+//! Read and write AutoCAD `.dwg` files, versions R13 through R2018 (AC1012–AC1032),
+//! following the *Open Design Specification for .dwg files*.
+//!
+//! Section numbers in comments (e.g. "§2.13") refer to that specification.
+
+pub mod bits;
+pub mod checksum;
+pub mod error;
+pub mod text;
+pub mod version;
+
+pub use error::{Error, Result};
+pub use version::Version;

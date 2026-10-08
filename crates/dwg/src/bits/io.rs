@@ -1,0 +1,334 @@
+//! [`BitIo`]: one trait for both reading and writing, so each section and object
+//! is described once (see the plan's "describe each object once" decision).
+//!
+//! Every method takes `&mut T`. A [`Decoder`] overwrites the value with what it
+//! reads; an [`Encoder`] writes the current value. Composite encodings (thickness,
+//! extrusion, colours, points) are default methods built on the primitives, using
+//! [`BitIo::is_reading`] where the encoded form depends on the value.
+
+use super::reader::BitReader;
+use super::types::{CmColor, HandleRef, Point2, Point3};
+use super::writer::BitWriter;
+use crate::error::Result;
+use crate::text::Codepage;
+use crate::version::Version;
+
+/// What a stream needs to know to interpret version-dependent codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ctx {
+    pub version: Version,
+    pub codepage: Codepage,
+}
+
+impl Ctx {
+    pub fn new(version: Version) -> Self {
+        Ctx {
+            version,
+            codepage: Codepage::default(),
+        }
+    }
+}
+
+pub trait BitIo {
+    fn ctx(&self) -> Ctx;
+    fn is_reading(&self) -> bool;
+
+    fn version(&self) -> Version {
+        self.ctx().version
+    }
+
+    fn b(&mut self, v: &mut bool) -> Result<()>;
+    fn bb(&mut self, v: &mut u8) -> Result<()>;
+    fn b3(&mut self, v: &mut u8) -> Result<()>;
+    fn bs(&mut self, v: &mut i16) -> Result<()>;
+    fn bl(&mut self, v: &mut i32) -> Result<()>;
+    fn bll(&mut self, v: &mut u64) -> Result<()>;
+    fn bd(&mut self, v: &mut f64) -> Result<()>;
+    fn dd(&mut self, v: &mut f64, default: f64) -> Result<()>;
+    fn rc(&mut self, v: &mut u8) -> Result<()>;
+    fn rs(&mut self, v: &mut i16) -> Result<()>;
+    fn rl(&mut self, v: &mut i32) -> Result<()>;
+    fn rll(&mut self, v: &mut u64) -> Result<()>;
+    fn rd(&mut self, v: &mut f64) -> Result<()>;
+    fn mc(&mut self, v: &mut i64) -> Result<()>;
+    fn umc(&mut self, v: &mut u64) -> Result<()>;
+    fn ms(&mut self, v: &mut u32) -> Result<()>;
+    fn ot(&mut self, v: &mut u16) -> Result<()>;
+    /// Raw bytes; when reading, `v` is replaced by `n` bytes from the stream.
+    fn bytes(&mut self, v: &mut Vec<u8>, n: usize) -> Result<()>;
+    /// Handle reference, routed to the handle stream when there is one.
+    fn handle(&mut self, v: &mut HandleRef) -> Result<()>;
+    /// `T`: codepage text in the data stream.
+    fn t(&mut self, v: &mut String) -> Result<()>;
+    /// `TU`: UTF-16 text, routed to the string stream when there is one.
+    fn tu(&mut self, v: &mut String) -> Result<()>;
+    fn sentinel(&mut self, s: &[u8; 16], what: &'static str) -> Result<()>;
+
+    /// `TV`: `T` before R2007, `TU` from R2007.
+    fn tv(&mut self, v: &mut String) -> Result<()> {
+        if self.version().has_string_stream() {
+            self.tu(v)
+        } else {
+            self.t(v)
+        }
+    }
+
+    fn bd2(&mut self, p: &mut Point2) -> Result<()> {
+        self.bd(&mut p.x)?;
+        self.bd(&mut p.y)
+    }
+
+    fn bd3(&mut self, p: &mut Point3) -> Result<()> {
+        self.bd(&mut p.x)?;
+        self.bd(&mut p.y)?;
+        self.bd(&mut p.z)
+    }
+
+    fn rd2(&mut self, p: &mut Point2) -> Result<()> {
+        self.rd(&mut p.x)?;
+        self.rd(&mut p.y)
+    }
+
+    fn rd3(&mut self, p: &mut Point3) -> Result<()> {
+        self.rd(&mut p.x)?;
+        self.rd(&mut p.y)?;
+        self.rd(&mut p.z)
+    }
+
+    /// `2DD`: each coordinate defaults to the matching coordinate of `default`.
+    fn dd2(&mut self, p: &mut Point2, default: Point2) -> Result<()> {
+        self.dd(&mut p.x, default.x)?;
+        self.dd(&mut p.y, default.y)
+    }
+
+    /// `3DD`.
+    fn dd3(&mut self, p: &mut Point3, default: Point3) -> Result<()> {
+        self.dd(&mut p.x, default.x)?;
+        self.dd(&mut p.y, default.y)?;
+        self.dd(&mut p.z, default.z)
+    }
+
+    /// `BT` (§2.10).
+    fn bt(&mut self, v: &mut f64) -> Result<()> {
+        if self.version() >= Version::R2000 {
+            let mut zero = !self.is_reading() && v.to_bits() == 0.0f64.to_bits();
+            self.b(&mut zero)?;
+            if zero {
+                *v = 0.0;
+                return Ok(());
+            }
+        }
+        self.bd(v)
+    }
+
+    /// `BE` (§2.8).
+    fn be(&mut self, p: &mut Point3) -> Result<()> {
+        if self.version() >= Version::R2000 {
+            let mut z = !self.is_reading() && p.bits_eq(&Point3::Z_AXIS);
+            self.b(&mut z)?;
+            if z {
+                *p = Point3::Z_AXIS;
+                return Ok(());
+            }
+        }
+        self.bd3(p)
+    }
+
+    /// `CMC` (§2.11).
+    fn cmc(&mut self, c: &mut CmColor) -> Result<()> {
+        self.bs(&mut c.index)?;
+        if self.version() < Version::R2004 {
+            return Ok(());
+        }
+        let mut rgb = c.rgb as i32;
+        self.bl(&mut rgb)?;
+        c.rgb = rgb as u32;
+        self.rc(&mut c.flags)?;
+        if c.flags & 1 != 0 {
+            self.tv(&mut c.name)?;
+        }
+        if c.flags & 2 != 0 {
+            self.tv(&mut c.book)?;
+        }
+        Ok(())
+    }
+}
+
+// ---- Decoder ---------------------------------------------------------------
+
+/// Reads values from up to three streams: main data, strings (R2007+) and handles.
+/// A missing string or handle stream means those values are inline in `data`.
+pub struct Decoder<'a> {
+    pub data: BitReader<'a>,
+    pub strings: Option<BitReader<'a>>,
+    pub handles: Option<BitReader<'a>>,
+    pub ctx: Ctx,
+}
+
+impl<'a> Decoder<'a> {
+    /// A single-stream decoder (everything inline).
+    pub fn new(data: BitReader<'a>, ctx: Ctx) -> Self {
+        Decoder {
+            data,
+            strings: None,
+            handles: None,
+            ctx,
+        }
+    }
+}
+
+macro_rules! decode_prims {
+    ($($name:ident: $t:ty),* $(,)?) => {
+        $(fn $name(&mut self, v: &mut $t) -> Result<()> {
+            *v = self.data.$name()?;
+            Ok(())
+        })*
+    };
+}
+
+impl BitIo for Decoder<'_> {
+    fn ctx(&self) -> Ctx {
+        self.ctx
+    }
+
+    fn is_reading(&self) -> bool {
+        true
+    }
+
+    decode_prims!(b: bool, bb: u8, b3: u8, bs: i16, bl: i32, bll: u64, bd: f64, rc: u8, rs: i16,
+        rl: i32, rll: u64, rd: f64, mc: i64, umc: u64, ms: u32);
+
+    fn dd(&mut self, v: &mut f64, default: f64) -> Result<()> {
+        *v = self.data.dd(default)?;
+        Ok(())
+    }
+
+    fn ot(&mut self, v: &mut u16) -> Result<()> {
+        *v = self.data.ot(self.ctx.version)?;
+        Ok(())
+    }
+
+    fn bytes(&mut self, v: &mut Vec<u8>, n: usize) -> Result<()> {
+        *v = self.data.bytes(n)?;
+        Ok(())
+    }
+
+    fn handle(&mut self, v: &mut HandleRef) -> Result<()> {
+        *v = self.handles.as_mut().unwrap_or(&mut self.data).handle()?;
+        Ok(())
+    }
+
+    fn t(&mut self, v: &mut String) -> Result<()> {
+        *v = self.ctx.codepage.decode(&self.data.t_bytes()?);
+        Ok(())
+    }
+
+    fn tu(&mut self, v: &mut String) -> Result<()> {
+        *v = self.strings.as_mut().unwrap_or(&mut self.data).tu()?;
+        Ok(())
+    }
+
+    fn sentinel(&mut self, s: &[u8; 16], what: &'static str) -> Result<()> {
+        self.data.sentinel(s, what)
+    }
+}
+
+// ---- Encoder ---------------------------------------------------------------
+
+/// Writes values to up to three streams, mirroring [`Decoder`].
+pub struct Encoder {
+    pub data: BitWriter,
+    pub strings: Option<BitWriter>,
+    pub handles: Option<BitWriter>,
+    pub ctx: Ctx,
+}
+
+impl Encoder {
+    /// A single-stream encoder (everything inline).
+    pub fn new(ctx: Ctx) -> Self {
+        Encoder {
+            data: BitWriter::new(),
+            strings: None,
+            handles: None,
+            ctx,
+        }
+    }
+
+    /// An encoder with separate string (R2007+ only) and handle streams.
+    pub fn split(ctx: Ctx) -> Self {
+        Encoder {
+            data: BitWriter::new(),
+            strings: ctx.version.has_string_stream().then(BitWriter::new),
+            handles: Some(BitWriter::new()),
+            ctx,
+        }
+    }
+}
+
+macro_rules! encode_prims {
+    ($($name:ident: $t:ty),* $(,)?) => {
+        $(fn $name(&mut self, v: &mut $t) -> Result<()> {
+            self.data.$name(*v);
+            Ok(())
+        })*
+    };
+}
+
+impl BitIo for Encoder {
+    fn ctx(&self) -> Ctx {
+        self.ctx
+    }
+
+    fn is_reading(&self) -> bool {
+        false
+    }
+
+    encode_prims!(b: bool, bb: u8, bs: i16, bl: i32, bd: f64, rc: u8, rs: i16, rl: i32, rll: u64,
+        rd: f64, mc: i64, umc: u64, ms: u32);
+
+    fn b3(&mut self, v: &mut u8) -> Result<()> {
+        self.data.b3(*v)
+    }
+
+    fn bll(&mut self, v: &mut u64) -> Result<()> {
+        self.data.bll(*v)
+    }
+
+    fn dd(&mut self, v: &mut f64, default: f64) -> Result<()> {
+        self.data.dd(*v, default);
+        Ok(())
+    }
+
+    fn ot(&mut self, v: &mut u16) -> Result<()> {
+        self.data.ot(*v, self.ctx.version);
+        Ok(())
+    }
+
+    fn bytes(&mut self, v: &mut Vec<u8>, n: usize) -> Result<()> {
+        debug_assert_eq!(
+            v.len(),
+            n,
+            "byte field length disagrees with its declared size"
+        );
+        self.data.bytes(v);
+        Ok(())
+    }
+
+    fn handle(&mut self, v: &mut HandleRef) -> Result<()> {
+        self.handles.as_mut().unwrap_or(&mut self.data).handle(*v);
+        Ok(())
+    }
+
+    fn t(&mut self, v: &mut String) -> Result<()> {
+        self.data.t_bytes(&self.ctx.codepage.encode(v))
+    }
+
+    fn tu(&mut self, v: &mut String) -> Result<()> {
+        self.strings.as_mut().unwrap_or(&mut self.data).tu(v)
+    }
+
+    fn sentinel(&mut self, s: &[u8; 16], _what: &'static str) -> Result<()> {
+        self.data.bytes(s);
+        Ok(())
+    }
+}
