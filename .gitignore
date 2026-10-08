@@ -1,3 +1,4 @@
 /target
 /corpus
 /crates/dwg/tests/zz_*.rs
+/docs/*.pdf
