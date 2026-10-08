@@ -89,7 +89,7 @@ macro_rules! bodies {
         /// and are carried through unchanged in [`Object::rest`].
         #[derive(Debug, Clone, PartialEq)]
         pub enum ObjectData {
-            $($variant($ty),)*
+            $($variant(Box<$ty>),)*
             Unknown,
         }
 
@@ -98,7 +98,7 @@ macro_rules! bodies {
             /// Constructors given with `=>` are called with the name.
             pub fn for_name(name: &str) -> ObjectData {
                 match name {
-                    $($($name)|+ => ObjectData::$variant(bodies!(@new name, $ty $(, $ctor)?)),)*
+                    $($($name)|+ => ObjectData::$variant(Box::new(bodies!(@new name, $ty $(, $ctor)?))),)*
                     _ => ObjectData::Unknown,
                 }
             }
