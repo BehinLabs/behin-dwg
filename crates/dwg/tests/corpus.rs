@@ -168,7 +168,7 @@ fn objects_roundtrip() {
     let undecoded: usize = unknown.values().sum();
     eprintln!("decoded {typed_total} objects; {undecoded} not decoded yet, by type:");
     let mut by_count: Vec<_> = unknown.into_iter().collect();
-    by_count.sort_by(|a, b| b.1.cmp(&a.1));
+    by_count.sort_by_key(|a| std::cmp::Reverse(a.1));
     eprintln!(
         "    {}",
         by_count
