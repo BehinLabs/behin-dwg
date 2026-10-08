@@ -5,10 +5,12 @@ mod dictionary;
 mod dimstyle;
 mod layout;
 mod misc;
+mod support;
 mod tables;
 
 pub use dictionary::*;
 pub use dimstyle::*;
 pub use layout::*;
 pub use misc::*;
+pub use support::*;
 pub use tables::*;

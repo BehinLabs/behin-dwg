@@ -96,6 +96,8 @@ pub trait BitIo {
     fn rest(&mut self, r: &mut Rest) -> Result<()>;
     /// Reading: bits left in the handle stream. Writing: 0.
     fn handles_remaining(&self) -> u64;
+    /// Reading: take the rest of the data stream as opaque bits. Writing: emit them.
+    fn opaque_data(&mut self, v: &mut BitWriter) -> Result<()>;
 
     /// `TV`: `T` before R2007, `TU` from R2007.
     fn tv(&mut self, v: &mut String) -> Result<()> {
@@ -304,6 +306,11 @@ impl BitIo for Decoder<'_> {
         self.handles.as_ref().unwrap_or(&self.data).remaining_bits()
     }
 
+    fn opaque_data(&mut self, v: &mut BitWriter) -> Result<()> {
+        *v = self.data.take_bits(self.data.remaining_bits())?;
+        Ok(())
+    }
+
     fn rest(&mut self, r: &mut Rest) -> Result<()> {
         let take = |rd: &mut BitReader| rd.take_bits(rd.remaining_bits());
         r.data = take(&mut self.data)?;
@@ -430,6 +437,11 @@ impl BitIo for Encoder {
 
     fn handles_remaining(&self) -> u64 {
         0
+    }
+
+    fn opaque_data(&mut self, v: &mut BitWriter) -> Result<()> {
+        self.data.append(v);
+        Ok(())
     }
 
     fn rest(&mut self, r: &mut Rest) -> Result<()> {

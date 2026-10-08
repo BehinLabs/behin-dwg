@@ -173,6 +173,21 @@ bodies! {
     Layout(Layout) = "LAYOUT";
     Xrecord(Xrecord) = "XRECORD";
     Scale(Scale) = "SCALE";
+    Field(Field) = "FIELD";
+    FieldList(FieldList) = "FIELDLIST";
+    GeoData(GeoData) = "GEODATA";
+    IdBuffer(IdBuffer) = "IDBUFFER";
+    Image(Image) = "IMAGE" | "WIPEOUT";
+    ImageDef(ImageDef) = "IMAGEDEF";
+    ImageDefReactor(ImageDefReactor) = "IMAGEDEF_REACTOR" | "IMAGEDEFREACTOR";
+    LayerIndex(LayerIndex) = "LAYER_INDEX";
+    Ole2Frame(Ole2Frame) = "OLE2FRAME";
+    Proxy(Proxy) = "ACAD_PROXY_ENTITY" | "ACAD_PROXY_OBJECT";
+    RasterVariables(RasterVariables) = "RASTERVARIABLES";
+    SortEntsTable(SortEntsTable) = "SORTENTSTABLE";
+    SpatialFilter(SpatialFilter) = "SPATIAL_FILTER";
+    SpatialIndex(SpatialIndex) = "SPATIAL_INDEX";
+    Placeholder(Placeholder) = "ACDBPLACEHOLDER";
 }
 
 #[derive(Debug, Clone, PartialEq)]
