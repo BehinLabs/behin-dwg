@@ -58,17 +58,15 @@ impl Code {
         let mut exp = [0u8; 512];
         let mut log = [0u8; 256];
         let mut x: u16 = 1;
-        for i in 0..255 {
-            exp[i] = x as u8;
+        for (i, e) in exp.iter_mut().enumerate().take(255) {
+            *e = x as u8;
             log[x as usize] = i as u8;
             x <<= 1;
             if x & 0x100 != 0 {
                 x ^= poly;
             }
         }
-        for i in 255..512 {
-            exp[i] = exp[i - 255];
-        }
+        exp.copy_within(..257, 255);
         let mut code = Code {
             k,
             exp,
