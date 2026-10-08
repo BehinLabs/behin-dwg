@@ -5,6 +5,7 @@
 pub mod r13;
 pub mod r2004;
 pub mod r2007;
+pub mod second_header;
 
 use crate::error::Result;
 use crate::version::{Container, Version};
