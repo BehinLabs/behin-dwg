@@ -64,6 +64,11 @@ pub trait BitIo {
         self.ctx().version
     }
 
+    /// (data stream, handle stream) positions in bits, for diagnostics.
+    fn positions(&self) -> (u64, u64) {
+        (0, 0)
+    }
+
     fn b(&mut self, v: &mut bool) -> Result<()>;
     fn bb(&mut self, v: &mut u8) -> Result<()>;
     fn b3(&mut self, v: &mut u8) -> Result<()>;
@@ -243,6 +248,13 @@ macro_rules! decode_prims {
 impl BitIo for Decoder<'_> {
     fn ctx(&self) -> Ctx {
         self.ctx
+    }
+
+    fn positions(&self) -> (u64, u64) {
+        (
+            self.data.position(),
+            self.handles.as_ref().map_or(0, |h| h.position()),
+        )
     }
 
     fn is_reading(&self) -> bool {

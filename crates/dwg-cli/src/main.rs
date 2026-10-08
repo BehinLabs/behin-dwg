@@ -6,8 +6,11 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "info" => info(path),
         [cmd, path] if cmd == "header" => header(path),
         [cmd, path] if cmd == "objects" => objects(path),
+        [cmd, path, handle] if cmd == "trace" => trace(path, handle),
         _ => {
-            eprintln!("usage: dwgdump <info|header|objects> <file.dwg>");
+            eprintln!(
+                "usage: dwgdump <info|header|objects> <file.dwg> | trace <file.dwg> <handle-hex>"
+            );
             return ExitCode::from(2);
         }
     };
@@ -59,5 +62,40 @@ fn objects(path: &str) -> dwg::Result<()> {
         println!("{:X}\tERROR\t{e}", h.0);
     }
     eprintln!("{} objects, {} errors", d.objects.len(), d.errors.len());
+    Ok(())
+}
+
+/// Decode one object and print every field read, with stream positions.
+fn trace(path: &str, handle: &str) -> dwg::Result<()> {
+    use dwg::bits::{Ctx, Handle};
+    let d = dwg::Drawing::open(path)?;
+    let want = u64::from_str_radix(handle.trim_start_matches("0x"), 16)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    let loc = d
+        .object_map
+        .entries
+        .iter()
+        .find(|(h, _)| *h == Handle(want))
+        .map(|&(_, l)| l as usize)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no such handle"))?;
+    let ctx = Ctx::new(d.version)
+        .with_codepage(dwg::text::Codepage(d.info.codepage))
+        .with_t_nul(d.header.t_nul);
+    let (result, log) =
+        dwg::objects::Object::decode_traced(&d.sections.objects[loc..], ctx, &d.classes);
+    println!("  data handle kind value");
+    for line in log {
+        println!("{line}");
+    }
+    match result {
+        Ok(o) => println!(
+            "=> {} decoded; rest: data {} bits, strings {} bits, handles {} bits",
+            o.type_name,
+            o.rest.data.bit_len(),
+            o.rest.strings.bit_len(),
+            o.rest.handles.bit_len()
+        ),
+        Err(e) => println!("=> error: {e}"),
+    }
     Ok(())
 }

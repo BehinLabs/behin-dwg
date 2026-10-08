@@ -24,8 +24,8 @@ pub mod nonentities;
 pub mod types;
 
 use crate::bits::{
-    BitIo, BitReader, BitWriter, Ctx, Decoder, Encoder, HandleRef, Rest, append_string_stream,
-    find_string_stream,
+    BitIo, BitReader, BitWriter, Ctx, Decoder, Encoder, HandleRef, Rest, Traced,
+    append_string_stream, find_string_stream,
 };
 use crate::checksum::crc8;
 use crate::error::{Error, Result};
@@ -77,6 +77,10 @@ impl Common {
 /// Type-specific data. Implemented once per object type, for both directions.
 pub trait Body: Default {
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()>;
+
+    /// Called before `io` (in both directions) with the object's extended data,
+    /// for the few layouts that depend on it.
+    fn prepare(&mut self, _eed: &[Eed]) {}
 }
 
 macro_rules! bodies {
@@ -103,6 +107,13 @@ macro_rules! bodies {
                 match self {
                     $(ObjectData::$variant(b) => b.io(s),)*
                     ObjectData::Unknown => Ok(()),
+                }
+            }
+
+            fn prepare(&mut self, eed: &[Eed]) {
+                match self {
+                    $(ObjectData::$variant(b) => b.prepare(eed),)*
+                    ObjectData::Unknown => {}
                 }
             }
         }
@@ -188,6 +199,8 @@ bodies! {
     SpatialFilter(SpatialFilter) = "SPATIAL_FILTER";
     SpatialIndex(SpatialIndex) = "SPATIAL_INDEX";
     Placeholder(Placeholder) = "ACDBPLACEHOLDER";
+    MLeader(MLeader) = "MULTILEADER";
+    MLeaderStyle(MLeaderStyle) = "MLEADERSTYLE";
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -218,6 +231,28 @@ fn resolve_type(code: u16, classes: &Classes) -> Option<(String, bool)> {
 impl Object {
     /// Decode the object whose MS size starts at `bytes[0]`.
     pub fn decode(bytes: &[u8], ctx: Ctx, classes: &Classes) -> Result<Object> {
+        Self::decode_impl(bytes, ctx, classes, None)
+    }
+
+    /// Like [`Object::decode`], but also returns a log of every field read after
+    /// the frame prefix (data and handle positions, kind, value). The log is
+    /// returned even when decoding fails.
+    pub fn decode_traced(
+        bytes: &[u8],
+        ctx: Ctx,
+        classes: &Classes,
+    ) -> (Result<Object>, Vec<String>) {
+        let mut log = Vec::new();
+        let r = Self::decode_impl(bytes, ctx, classes, Some(&mut log));
+        (r, log)
+    }
+
+    fn decode_impl(
+        bytes: &[u8],
+        ctx: Ctx,
+        classes: &Classes,
+        trace: Option<&mut Vec<String>>,
+    ) -> Result<Object> {
         let v = ctx.version;
         let mut r = BitReader::new(bytes);
         let size = r.ms()? as u64;
@@ -310,7 +345,7 @@ impl Object {
         };
         let mut handles = BitReader::with_end(bytes, end);
         handles.set_position(endbit)?;
-        let mut dec = Decoder::split(data, strings, Some(handles), ctx);
+        let dec = Decoder::split(data, strings, Some(handles), ctx);
 
         let (type_name, mut common, mut body) = match resolved {
             Some((name, true)) => {
@@ -327,10 +362,20 @@ impl Object {
                 ObjectData::Unknown,
             ),
         };
-        common.io(&mut dec)?;
-        body.io(&mut dec)?;
+        body.prepare(&eed);
         let mut rest = Rest::default();
-        dec.rest(&mut rest)?;
+        if let Some(log) = trace {
+            let mut t = Traced::new(dec);
+            let r = common.io(&mut t).and_then(|_| body.io(&mut t));
+            *log = std::mem::take(&mut t.log);
+            r?;
+            t.rest(&mut rest)?;
+        } else {
+            let mut dec = dec;
+            common.io(&mut dec)?;
+            body.io(&mut dec)?;
+            dec.rest(&mut rest)?;
+        }
         Ok(Object {
             type_code,
             type_name,
@@ -378,6 +423,7 @@ impl Object {
             enc.data.rl(0);
         }
         let mut this = self.clone();
+        this.data.prepare(&self.eed);
         this.common.io(&mut enc)?;
         this.data.io(&mut enc)?;
         enc.rest(&mut this.rest)?;
