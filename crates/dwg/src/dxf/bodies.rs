@@ -22,6 +22,11 @@ pub struct BodyCtx<'a> {
     /// stored in: the source drawing's when writing DXF, the target's when
     /// reading (which may differ from the DXF version being written/read).
     pub data_version: Version,
+    /// REGION/3DSOLID/BODY: the SAB data, when it is kept outside the object
+    /// (R2013+ DataStorage; DXF R2013+ ACDSDATA) or in binary form.
+    pub acis_sab: Option<&'a [u8]>,
+    /// The object's handle.
+    pub handle: Option<u64>,
 }
 
 pub trait DxfBody {
@@ -2608,5 +2613,102 @@ impl DxfBody for MLeaderObjectContext {
         s.subclass("AcDbAnnotScaleObjectContextData")?;
         s.handle(340, &mut self.prefix.scale)?;
         mleader_context(s, &mut self.context)
+    }
+}
+
+/// SAT text lines of version-1 ACIS data (still in the DWG/DXF character
+/// encoding, see §20.4.41).
+pub fn sat_lines(a: &Acis) -> Option<Vec<Vec<u8>>> {
+    let d = a.data.as_ref()?;
+    if d.version != 1 {
+        return None;
+    }
+    let text: Vec<u8> = d.blocks.concat();
+    let mut lines: Vec<Vec<u8>> = text
+        .split(|&b| b == b'\n')
+        .map(|l| l.strip_suffix(b"\r").unwrap_or(l).to_vec())
+        .collect();
+    while lines.last().is_some_and(|l| l.iter().all(|&b| b == b' ')) {
+        lines.pop();
+    }
+    Some(lines)
+}
+
+/// A stable GUID-shaped id for an object's ACDSDATA record.
+fn acds_guid(handle_text: &str) -> String {
+    let h = u64::from_str_radix(handle_text, 16).unwrap_or(0);
+    format!("{{{:08x}-0000-0000-0000-{:012x}}}", 0x41434953u32, h)
+}
+
+impl DxfBody for Acis {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()> {
+        let v = s.version();
+        s.subclass("AcDbModelerGeometry")?;
+        if s.is_reading() {
+            let mut version = 1i16;
+            s.num(70, &mut version)?;
+            let mut text: Vec<u8> = Vec::new();
+            let mut lines: Vec<String> = Vec::new();
+            s.repeated(1, &mut lines, |s, l| {
+                s.str(1, l)?;
+                let mut more = Vec::new();
+                s.repeated(3, &mut more, |s, m: &mut String| s.str(3, m))?;
+                l.push_str(&more.concat());
+                Ok(())
+            })?;
+            for l in &lines {
+                text.extend(l.chars().map(|c| c as u32 as u8));
+                text.push(b'\n');
+            }
+            if !lines.is_empty() {
+                self.data = Some(AcisData {
+                    unknown: false,
+                    version: 1,
+                    blocks: vec![text],
+                });
+            } else if let Some(sab) = cx.acis_sab {
+                self.data = Some(AcisData {
+                    unknown: false,
+                    version: 2,
+                    blocks: vec![sab.to_vec()],
+                });
+            }
+        } else if v >= Version::R2013 && cx.acis_sab.is_some() {
+            let mut one = true;
+            s.num(290, &mut one)?;
+            let mut guid = acds_guid(&format!("{:X}", 0));
+            if let Some(h) = cx.handle {
+                guid = acds_guid(&format!("{h:X}"));
+            }
+            s.str(2, &mut guid)?;
+        } else if let Some(lines) = sat_lines(self) {
+            let mut one = 1i16;
+            s.num(70, &mut one)?;
+            for l in lines {
+                // Characters are bytes of the encoded text; long lines continue in 3s.
+                let chars: Vec<char> = l.iter().map(|&b| b as char).collect();
+                let mut chunks = chars.chunks(255);
+                let mut first: String = chunks
+                    .next()
+                    .map(|c| c.iter().collect())
+                    .unwrap_or_default();
+                s.str(1, &mut first)?;
+                for c in chunks {
+                    let mut t: String = c.iter().collect();
+                    s.str(3, &mut t)?;
+                }
+            }
+        }
+        if !self.is_region() && cx.type_name == "3DSOLID" {
+            s.subclass("AcDb3dSolid")?;
+            if v >= Version::R2007 {
+                let mut h = self.history.or_else(|| self.r2013_handles.first().copied());
+                s.handle_option(350, &mut h)?;
+                if s.is_reading() || self.history.is_some() {
+                    self.history = h;
+                }
+            }
+        }
+        Ok(())
     }
 }

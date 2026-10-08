@@ -219,6 +219,12 @@ fn io_opt_acis<S: BitIo>(s: &mut S, d: &mut Option<AcisData>) -> Result<()> {
     }
 }
 
+impl Acis {
+    pub fn is_region(&self) -> bool {
+        self.is_region
+    }
+}
+
 impl Body for Acis {
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         if s.version() >= Version::R2013 {

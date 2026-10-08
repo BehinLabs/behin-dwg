@@ -98,12 +98,11 @@ pub fn body_dxf<S: DxfIo>(data: &mut ObjectData, s: &mut S, cx: &BodyCtx) -> Opt
         D::MLeaderStyle(b) => b.dxf(s, cx),
         D::MLeader(b) => b.dxf(s, cx),
         D::MLeaderObjectContext(b) => b.dxf(s, cx),
+        D::Region(b) | D::Acis(b) => b.dxf(s, cx),
         D::Field(_)
         | D::GeoData(_)
         | D::Proxy(_)
         | D::SpatialIndex(_)
-        | D::Region(_)
-        | D::Acis(_)
         | D::Table(_)
         | D::TableContent(_)
         | D::TableStyle(_)
@@ -299,6 +298,10 @@ struct Ctx<'a> {
     skipped: HashMap<String, usize>,
     model_space: u64,
     paper_space: u64,
+    /// R2013+ source: the DataStorage section (ACIS data by handle).
+    ds: Option<crate::sections::datastorage::DataStorage>,
+    /// ACIS records for the ACDSDATA section: (handle, SAB).
+    acds: Vec<(u64, Vec<u8>)>,
 }
 
 impl<'a> Ctx<'a> {
@@ -352,6 +355,8 @@ pub fn write_tags_as(d: &Drawing, version: Version) -> Result<(Vec<Tag>, WriteRe
         skipped: HashMap::new(),
         model_space: 0,
         paper_space: 0,
+        ds: d.data_storage().and_then(|r| r.ok()),
+        acds: Vec::new(),
     };
     cx.model_space = cx.hvar("BLOCK_RECORD_MODEL_SPACE");
     cx.paper_space = cx.hvar("BLOCK_RECORD_PAPER_SPACE");
@@ -452,11 +457,105 @@ pub fn write_tags_as(d: &Drawing, version: Version) -> Result<(Vec<Tag>, WriteRe
         }
     }
     section(&mut out, "OBJECTS", objs);
+    if !cx.acds.is_empty() {
+        section(&mut out, "ACDSDATA", acdsdata(&cx.acds));
+    }
     out.push(Tag::str(0, "EOF"));
 
     let mut skipped: Vec<_> = cx.skipped.into_iter().collect();
     skipped.sort();
     Ok((out, WriteReport { skipped }))
+}
+
+/// The R2013+ ACDSDATA section for ACIS data: the schemas AutoCAD and the ODA
+/// write, then one record per solid.
+fn acdsdata(records: &[(u64, Vec<u8>)]) -> Vec<Tag> {
+    let mut t = vec![Tag::new(70, Value::Short(2)), Tag::new(71, Value::Short(2))];
+    let s = |t: &mut Vec<Tag>, c: i16, v: &str| t.push(Tag::str(c, v));
+    let n = |t: &mut Vec<Tag>, c: i16, v: Value| t.push(Tag::new(c, v));
+    for (i, (name, data)) in [
+        ("AcDb_Thumbnail_Schema", "Thumbnail_Data"),
+        ("AcDb3DSolid_ASM_Data", "ASM_Data"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        s(&mut t, 0, "ACDSSCHEMA");
+        n(&mut t, 90, Value::Long(i as i32));
+        s(&mut t, 1, name);
+        s(&mut t, 2, "AcDbDs::ID");
+        n(&mut t, 280, Value::Short(10));
+        n(&mut t, 91, Value::Long(8));
+        s(&mut t, 2, data);
+        n(&mut t, 280, Value::Short(15));
+        n(&mut t, 91, Value::Long(0));
+        for (j, prop) in ["AcDbDs::TreatedAsObjectData", "AcDbDs::Legacy"]
+            .iter()
+            .enumerate()
+        {
+            s(&mut t, 101, "ACDSRECORD");
+            n(&mut t, 95, Value::Long(i as i32));
+            n(&mut t, 90, Value::Long(2 + j as i32));
+            s(&mut t, 2, prop);
+            n(&mut t, 280, Value::Short(1));
+            n(&mut t, 291, Value::Bool(true));
+        }
+        s(&mut t, 101, "ACDSRECORD");
+        s(&mut t, 1, "AcDbDs::ID");
+        n(&mut t, 90, Value::Long(4));
+        s(&mut t, 2, "AcDs:Indexable");
+        n(&mut t, 280, Value::Short(1));
+        n(&mut t, 291, Value::Bool(true));
+        s(&mut t, 101, "ACDSRECORD");
+        s(&mut t, 1, "AcDbDs::ID");
+        n(&mut t, 90, Value::Long(5));
+        s(&mut t, 2, "AcDbDs::HandleAttribute");
+        n(&mut t, 280, Value::Short(7));
+        n(&mut t, 282, Value::Short(1));
+    }
+    for (i, (name, prop, kind, count)) in [
+        (
+            "AcDbDs::TreatedAsObjectDataSchema",
+            "AcDbDs::TreatedAsObjectData",
+            1,
+            0,
+        ),
+        ("AcDbDs::LegacySchema", "AcDbDs::Legacy", 1, 0),
+        ("AcDbDs::IndexedPropertySchema", "AcDs:Indexable", 1, 0),
+        (
+            "AcDbDs::HandleAttributeSchema",
+            "AcDbDs::HandleAttribute",
+            7,
+            1,
+        ),
+    ]
+    .iter()
+    .enumerate()
+    {
+        s(&mut t, 0, "ACDSSCHEMA");
+        n(&mut t, 90, Value::Long(2 + i as i32));
+        s(&mut t, 1, name);
+        s(&mut t, 2, prop);
+        n(&mut t, 280, Value::Short(*kind));
+        n(&mut t, 91, Value::Long(*count));
+        if *count == 1 {
+            n(&mut t, 284, Value::Short(1));
+        }
+    }
+    for (h, data) in records {
+        s(&mut t, 0, "ACDSRECORD");
+        n(&mut t, 90, Value::Long(1));
+        s(&mut t, 2, "AcDbDs::ID");
+        n(&mut t, 280, Value::Short(10));
+        n(&mut t, 320, Value::Handle(*h));
+        s(&mut t, 2, "ASM_Data");
+        n(&mut t, 280, Value::Short(15));
+        n(&mut t, 94, Value::Long(data.len() as i32));
+        for c in data.chunks(127) {
+            n(&mut t, 310, Value::Binary(c.to_vec()));
+        }
+    }
+    t
 }
 
 fn section(out: &mut Vec<Tag>, name: &str, body: Vec<Tag>) {
@@ -713,6 +812,84 @@ fn eed(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
     }
 }
 
+/// The DXF group code for a handle reference of this DWG code.
+fn handle_group(code: u8) -> i16 {
+    match code {
+        2 => 350,
+        3 => 360,
+        5 => 340,
+        _ => 330,
+    }
+}
+
+/// The handles in an object's unparsed handle stream (until only padding is
+/// left).
+pub fn rest_handles(o: &Object) -> Vec<HandleRef> {
+    let h = &o.rest.handles;
+    let mut r = crate::bits::BitReader::new(h.as_bytes());
+    r.set_end(h.bit_len());
+    let mut out = Vec::new();
+    while r.remaining_bits() >= 8 {
+        match r.handle() {
+            Ok(x) => out.push(x),
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+/// ACAD_PROXY_OBJECT / ACAD_PROXY_ENTITY tags for an object without a decoder.
+fn proxy(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
+    let v = cx.v;
+    let entity = o.common.is_entity();
+    let info = &cx.d.info;
+    let code = match v {
+        Version::R13 => 19,
+        Version::R14 => 21,
+        Version::R2000 => 23,
+        Version::R2004 => 25,
+        Version::R2007 => 27,
+        Version::R2010 => 29,
+        Version::R2013 => 31,
+        Version::R2018 => 33,
+    };
+    w.push_str(
+        100,
+        if entity {
+            "AcDbProxyEntity"
+        } else {
+            "AcDbProxyObject"
+        },
+    );
+    w.push(90, Value::Long(if entity { 498 } else { 499 }));
+    w.push(91, Value::Long(o.type_code as i32));
+    if v >= Version::R2018 {
+        w.push(71, Value::Short(code));
+        w.push(97, Value::Long(info.maint_version as i32));
+    } else if v >= Version::R2000 {
+        w.push(
+            95,
+            Value::Long(code as i32 | (info.maint_version as i32) << 16),
+        );
+    }
+    if v >= Version::R2000 {
+        w.push(70, Value::Short(0));
+    }
+    let bits = o.rest.data.bit_len();
+    if v >= Version::R2010 {
+        w.push(161, Value::LongLong(bits as i64));
+    } else {
+        w.push(93, Value::Long(bits as i32));
+    }
+    let mut data = o.rest.data.as_bytes().to_vec();
+    w.binary(310, &mut data).ok();
+    for h in rest_handles(o) {
+        let value = w.resolve(&h);
+        w.push(handle_group(h.code), Value::Handle(value));
+    }
+    w.push(94, Value::Long(0));
+}
+
 /// Write one object or entity (without its children). Returns false if its
 /// type has no mapping.
 fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
@@ -727,13 +904,55 @@ fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
     if let Common::Entity(e) = &o.common {
         entity_common(cx, &mut w, o, e);
     }
+    // ACIS data: SAT text inline (DXF before R2013) or SAB in ACDSDATA.
+    let mut sab: Option<Vec<u8>> = None;
+    if let ObjectData::Region(a) | ObjectData::Acis(a) = &o.data {
+        sab = match &a.data {
+            Some(x) if x.version == 2 => x.blocks.first().cloned(),
+            _ => cx
+                .ds
+                .as_ref()
+                .and_then(|ds| ds.record(o.handle.value))
+                .map(<[u8]>::to_vec),
+        };
+        let representable = if cx.v >= Version::R2013 {
+            sab.is_some()
+        } else {
+            super::bodies::sat_lines(a).is_some()
+        };
+        if !representable {
+            *cx.skipped.entry(o.type_name.clone()).or_default() += 1;
+            return Ok(false);
+        }
+        if cx.v >= Version::R2013
+            && let Some(b) = &sab
+        {
+            cx.acds.push((o.handle.value, b.clone()));
+        }
+    }
     let bcx = BodyCtx {
         type_name: &o.type_name,
         codepage: crate::text::Codepage(cx.d.info.codepage),
         data_version: cx.d.version,
+        acis_sab: sab.as_deref(),
+        handle: Some(o.handle.value),
     };
     match body_dxf(&mut data, &mut w, &bcx) {
         Some(r) => r?,
+        // A type without a decoder is written as a proxy carrying its DWG data
+        // (as AutoCAD and the ODA do for classes they do not know).
+        None if matches!(o.data, ObjectData::Unknown) && cx.v >= Version::R14 => {
+            proxy(cx, &mut w, o);
+            if o.common.is_entity() {
+                // A proxy entity's tags replace the AcDbEntity tags written above
+                // only in its type name.
+                if let Some(t) = w.tags.first_mut() {
+                    *t = Tag::str(0, "ACAD_PROXY_ENTITY");
+                }
+            } else if let Some(t) = w.tags.first_mut() {
+                *t = Tag::str(0, "ACAD_PROXY_OBJECT");
+            }
+        }
         None => {
             *cx.skipped.entry(o.type_name.clone()).or_default() += 1;
             return Ok(false);

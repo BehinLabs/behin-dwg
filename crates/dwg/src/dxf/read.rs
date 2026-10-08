@@ -334,6 +334,28 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
         });
     }
 
+    // ACIS data from the R2013+ ACDSDATA section: handle → SAB.
+    let mut acds: HashMap<u64, Vec<u8>> = HashMap::new();
+    for (kind, t) in groups(sections.get("ACDSDATA").unwrap_or(&empty)) {
+        if kind != "ACDSRECORD" || !t.iter().any(|x| x.is(2, "ASM_Data")) {
+            continue;
+        }
+        let Some(h) = t
+            .iter()
+            .find(|x| x.code == 320)
+            .and_then(|x| x.value.as_handle())
+        else {
+            continue;
+        };
+        let mut data = Vec::new();
+        for x in t.iter().filter(|x| x.code == 310) {
+            if let Value::Binary(b) = &x.value {
+                data.extend_from_slice(b);
+            }
+        }
+        acds.insert(h, data);
+    }
+
     // Objects.
     let mut raws: Vec<Raw> = Vec::new();
     for (name, sec) in [
@@ -562,7 +584,18 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
             .get(&r.handle)
             .and_then(|p| parent_type.get(p))
             .map(String::as_str);
-        let type_name = dwg_type(r, parent);
+        // Proxies written for objects without a DXF form carry the original
+        // class and its DWG data: rebuild the original object.
+        let proxied = (r.dxf == "ACAD_PROXY_OBJECT" || r.dxf == "ACAD_PROXY_ENTITY")
+            .then(|| read_proxy(r, &classes))
+            .flatten()
+            // Only for classes this crate has no decoder for (proxies of other
+            // classes hold that class's data in an older layout).
+            .filter(|p| matches!(ObjectData::for_name(&p.type_name), ObjectData::Unknown));
+        let type_name = match &proxied {
+            Some(p) => p.type_name.clone(),
+            None => dwg_type(r, parent),
+        };
         let code = match types::fixed_code(&type_name) {
             Some(c) => Some(c),
             None => class_for(&mut classes, &type_name, &mut report),
@@ -596,8 +629,12 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
         let (body_tags, eed_tags) = r.tags.split_at(eed_at);
         let eed = read_eed(eed_tags, version, codepage, &names);
 
-        let mut data = ObjectData::for_name(&type_name);
-        if matches!(data, ObjectData::Unknown) {
+        let mut data = if proxied.is_some() {
+            ObjectData::Unknown
+        } else {
+            ObjectData::for_name(&type_name)
+        };
+        if matches!(data, ObjectData::Unknown) && proxied.is_none() {
             *skipped.entry(r.dxf.clone()).or_default() += 1;
             continue;
         }
@@ -620,16 +657,40 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
                 xdictionary: xdic.map(|h| HandleRef::new(HandleRef::HARD_OWNER, h)),
             })
         };
-        let graphics = if is_entity {
-            read_graphics(body_tags)
-        } else {
-            None
+        let graphics = match &proxied {
+            Some(p) => p.graphics.clone().or_else(|| read_graphics(body_tags)),
+            None if is_entity => read_graphics(body_tags),
+            None => None,
         };
+        if let Some(p) = proxied {
+            objects.push(Object {
+                type_code,
+                type_name,
+                handle: HandleRef::new(0, r.handle),
+                eed,
+                graphics,
+                common,
+                data: ObjectData::Unknown,
+                rest: p.rest,
+                t_nul: None,
+                t_styles: Vec::new(),
+            });
+            continue;
+        }
         data_prepare(&mut data, &eed);
+        // ACIS data for a DWG before R2013 (R2013+ keeps it in a DataStorage
+        // section, which is not written yet).
+        if matches!(data, ObjectData::Region(_) | ObjectData::Acis(_)) && version >= Version::R2013
+        {
+            *skipped.entry(r.dxf.clone()).or_default() += 1;
+            continue;
+        }
         let bcx = BodyCtx {
             type_name: &type_name,
             codepage,
             data_version: version,
+            acis_sab: acds.get(&r.handle).map(Vec::as_slice),
+            handle: Some(r.handle),
         };
         match body_dxf(&mut data, &mut rd, &bcx) {
             Some(Ok(())) => {}
@@ -1091,6 +1152,75 @@ fn data_prepare(d: &mut ObjectData, eed: &[Eed]) {
         use crate::objects::Body;
         b.prepare(eed);
     }
+}
+
+/// A proxy's original class, DWG data and handles.
+struct Proxied {
+    type_name: String,
+    rest: crate::bits::Rest,
+    graphics: Option<Vec<u8>>,
+}
+
+fn read_proxy(r: &Raw, classes: &[Class]) -> Option<Proxied> {
+    let start = r.tags.iter().position(|t| {
+        t.is(100, "AcDbProxyObject")
+            || t.is(100, "AcDbProxyEntity")
+            || t.is(100, "AcDbZombieObject")
+    })?;
+    let tags = &r.tags[start + 1..];
+    let class = tags.iter().find(|t| t.code == 91)?.value.as_i64()? as i16;
+    let type_name = classes.iter().find(|c| c.number == class)?.dxf_name.clone();
+    let (mut graphics, mut data, mut bits) = (None::<Vec<u8>>, Vec::new(), 0u64);
+    let mut handles = crate::bits::BitWriter::new();
+    let mut target = 0; // 1: graphics, 2: data
+    for t in tags {
+        match t.code {
+            92 | 160 => {
+                target = 1;
+                graphics = Some(Vec::new());
+            }
+            93 | 161 => {
+                target = 2;
+                bits = t.value.as_i64().unwrap_or(0).max(0) as u64;
+            }
+            310 => {
+                if let Value::Binary(b) = &t.value {
+                    match target {
+                        1 => graphics.get_or_insert_with(Vec::new).extend_from_slice(b),
+                        2 => data.extend_from_slice(b),
+                        _ => {}
+                    }
+                }
+            }
+            330..=369 => {
+                target = 0;
+                handles.handle(HandleRef::new(
+                    ref_code(t.code),
+                    t.value.as_handle().unwrap_or(0),
+                ));
+            }
+            94 => break,
+            _ => {}
+        }
+    }
+    let mut w = crate::bits::BitWriter::new();
+    let bits = bits.min(data.len() as u64 * 8);
+    for &b in &data[..(bits / 8) as usize] {
+        w.rc(b);
+    }
+    let rem = (bits % 8) as u32;
+    if rem > 0 {
+        w.bits((data[(bits / 8) as usize] >> (8 - rem)) as u64, rem);
+    }
+    Some(Proxied {
+        type_name,
+        rest: crate::bits::Rest {
+            data: w,
+            strings: crate::bits::BitWriter::new(),
+            handles,
+        },
+        graphics,
+    })
 }
 
 fn read_graphics(tags: &[Tag]) -> Option<Vec<u8>> {
