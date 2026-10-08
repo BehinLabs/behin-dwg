@@ -111,6 +111,13 @@ impl Drawing {
         }
     }
 
+    /// The R2013+ DataStorage section (§24): SAB streams of REGION/3DSOLID/BODY
+    /// and layout thumbnails, keyed by handle.
+    pub fn data_storage(&self) -> Option<Result<crate::sections::datastorage::DataStorage>> {
+        self.section("AcDb:AcDsPrototype_1b")
+            .map(crate::sections::datastorage::DataStorage::read)
+    }
+
     /// All entities, in object-map order.
     pub fn entities(&self) -> impl Iterator<Item = &Object> {
         self.objects.iter().filter(|o| o.common.is_entity())

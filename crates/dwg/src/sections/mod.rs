@@ -1,6 +1,7 @@
 //! Parsers for the logical sections (identical across containers).
 
 pub mod classes;
+pub mod datastorage;
 pub mod framed;
 pub mod handles;
 pub mod header;

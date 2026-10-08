@@ -378,3 +378,36 @@ fn info_sections_roundtrip() {
     }
     eprintln!("checked {seen:?}");
 }
+
+/// DataStorage records resolve to objects; ACIS ones hold complete SAB streams.
+#[test]
+fn data_storage_records() {
+    let mut acis = 0;
+    for name in SAMPLES {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/libredwg")
+            .join(name);
+        let Ok(file) = std::fs::read(path) else {
+            continue;
+        };
+        let d = dwg::Drawing::from_bytes(&file).unwrap();
+        let Some(ds) = d.data_storage() else { continue };
+        let ds = ds.unwrap_or_else(|e| panic!("{name}: {e}"));
+        for (h, bytes) in &ds.records {
+            let o = d.objects.iter().find(|o| o.handle.value == *h);
+            let ty = o
+                .map(|o| o.type_name.as_str())
+                .unwrap_or_else(|| panic!("{name}: record for missing handle {h:X}"));
+            if matches!(ty, "REGION" | "3DSOLID" | "BODY") {
+                // SAB streams; the "End-of-ASM-data" trailer is token-encoded.
+                assert!(
+                    (bytes.starts_with(b"ACIS BinaryFile") || bytes.starts_with(b"ASM BinaryFile"))
+                        && bytes.ends_with(b"data"),
+                    "{name} {h:X}"
+                );
+                acis += 1;
+            }
+        }
+    }
+    eprintln!("{acis} ACIS records");
+}
