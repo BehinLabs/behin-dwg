@@ -725,9 +725,6 @@ impl DxfBody for Text {
 
 fn attrib_tail<S: DxfIo>(s: &mut S, a: &mut Attrib, prompt: Option<&mut String>) -> Result<()> {
     let v = s.version();
-    if v >= Version::R2010 {
-        s.num(280, &mut a.version)?;
-    }
     if let Some(p) = prompt {
         s.str(3, p)?;
     }
@@ -735,8 +732,19 @@ fn attrib_tail<S: DxfIo>(s: &mut S, a: &mut Attrib, prompt: Option<&mut String>)
     s.num(70, &mut a.flags)?;
     s.num_or(73, &mut a.field_length, 0)?;
     s.num_or(74, &mut a.text.vertical_alignment, 0)?;
-    if v >= Version::R2010 {
+    if v >= Version::R2007 {
         s.num(280, &mut a.lock_position)?;
+    }
+    if v >= Version::R2018 {
+        // 1 single line, 2 multiline, 4 multiline attribute definition.
+        let mut t = a.attribute_type.max(1);
+        s.num(71, &mut t)?;
+        a.attribute_type = t;
+        let mut zero = 0i16;
+        s.num(72, &mut zero)?;
+        let mut z = a.text.elevation;
+        let mut p = a.text.alignment;
+        s.point_elev(11, &mut p, &mut z)?;
     }
     Ok(())
 }
@@ -756,9 +764,6 @@ impl DxfBody for Attdef {
         let mut prompt = std::mem::take(&mut self.prompt);
         attrib_tail(s, &mut self.attrib, Some(&mut prompt))?;
         self.prompt = prompt;
-        if s.is_reading() {
-            self.version = self.attrib.version;
-        }
         Ok(())
     }
 }
@@ -1071,6 +1076,31 @@ impl DxfBody for Ray {
 impl DxfBody for Spline {
     fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
         s.subclass("AcDbSpline")?;
+        // A fit-point spline gets the control points DXF readers expect.
+        let mut fitted = false;
+        if !s.is_reading()
+            && self.control_points.is_empty()
+            && !self.fit_points.is_empty()
+            && let Some((knots, ctrl)) = super::spline_fit::interpolate(
+                &self.fit_points,
+                self.start_tangent,
+                self.end_tangent,
+                self.knot_parameter,
+            )
+        {
+            self.knots = knots;
+            self.control_points = ctrl
+                .into_iter()
+                .map(|point| ControlPoint { point, weight: 1.0 })
+                .collect();
+            if self.knot_tolerance == 0.0 {
+                self.knot_tolerance = 1e-10;
+            }
+            if self.control_tolerance == 0.0 {
+                self.control_tolerance = 1e-10;
+            }
+            fitted = true;
+        }
         let planar = self
             .control_points
             .iter()
@@ -1080,7 +1110,9 @@ impl DxfBody for Spline {
         let mut flags = self.closed as i16
             | (self.periodic as i16) << 1
             | (self.rational as i16) << 2
-            | (planar as i16) << 3;
+            | (planar as i16) << 3
+            // As AutoCAD and the ODA write fit-point splines.
+            | if fitted { 1024 | 32 } else { 0 };
         s.num(70, &mut flags)?;
         s.num(71, &mut self.degree)?;
         let mut nk = self.knots.len() as i32;
@@ -1438,7 +1470,7 @@ impl DxfBody for Dimension {
             DimKind::Radius { .. } => (4, 0),
             DimKind::Angular3Pt { .. } => (5, 0),
             DimKind::Ordinate { flags2, .. } => (6, *flags2),
-            DimKind::Arc { .. } => (5, 0),
+            DimKind::Arc { .. } => (8, 0),
             DimKind::LargeRadial { .. } => (9, 0),
         };
         let mut flags = kind_code
@@ -2328,5 +2360,253 @@ impl DxfBody for Xrecord {
             self.data = xrecord_data(&tags, cx.data_version, cx.codepage);
         }
         Ok(())
+    }
+}
+
+impl DxfBody for MLeaderStyle {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        let v = s.version();
+        s.subclass("AcDbMLeaderStyle")?;
+        if v >= Version::R2010 {
+            s.num(179, &mut self.version)?;
+        }
+        s.num(170, &mut self.content_type)?;
+        s.num(171, &mut self.draw_mleader_order)?;
+        s.num(172, &mut self.draw_leader_order)?;
+        s.num(90, &mut self.max_leader_points)?;
+        s.num(40, &mut self.first_segment_angle)?;
+        s.num(41, &mut self.second_segment_angle)?;
+        s.num(173, &mut self.leader_type)?;
+        s.color_word(91, &mut self.leader_color)?;
+        s.handle(340, &mut self.leader_ltype)?;
+        s.num(92, &mut self.leader_lineweight)?;
+        s.num(290, &mut self.landing_enabled)?;
+        s.num(42, &mut self.landing_gap)?;
+        s.num(291, &mut self.dogleg_enabled)?;
+        s.num(43, &mut self.landing_distance)?;
+        s.str(3, &mut self.description)?;
+        s.handle(341, &mut self.arrow_head)?;
+        s.num(44, &mut self.arrow_size)?;
+        s.str(300, &mut self.default_text)?;
+        s.handle(342, &mut self.text_style)?;
+        s.num(174, &mut self.left_attachment)?;
+        s.num(178, &mut self.right_attachment)?;
+        s.num(175, &mut self.text_angle_type)?;
+        s.num(176, &mut self.text_alignment)?;
+        s.color_word(93, &mut self.text_color)?;
+        s.num(45, &mut self.text_height)?;
+        s.num(292, &mut self.text_frame)?;
+        s.num(297, &mut self.always_align_left)?;
+        s.num(46, &mut self.align_space)?;
+        s.handle(343, &mut self.block)?;
+        s.color_word(94, &mut self.block_color)?;
+        s.num(47, &mut self.block_scale.x)?;
+        s.num(49, &mut self.block_scale.y)?;
+        s.num(140, &mut self.block_scale.z)?;
+        s.num(293, &mut self.block_scale_enabled)?;
+        s.num(141, &mut self.block_rotation)?;
+        s.num(294, &mut self.block_rotation_enabled)?;
+        s.num(177, &mut self.block_connection)?;
+        s.num(142, &mut self.scale_factor)?;
+        s.num(295, &mut self.property_changed)?;
+        s.num(296, &mut self.annotative)?;
+        s.num(143, &mut self.break_size)?;
+        if v >= Version::R2010 {
+            s.num(271, &mut self.attachment_direction)?;
+            s.num(272, &mut self.bottom_attachment)?;
+            s.num(273, &mut self.top_attachment)?;
+        }
+        if v >= Version::R2013 {
+            s.num(298, &mut self.text_extended)?;
+        }
+        Ok(())
+    }
+}
+
+/// A brace marker (`300 CONTEXT_DATA{`, `302 LEADER{`, …): written as is,
+/// consumed when reading.
+fn marker<S: DxfIo>(s: &mut S, code: i16, text: &str) -> Result<()> {
+    let mut t = text.to_string();
+    if s.is_reading() && !s.has(code, false) {
+        return Ok(());
+    }
+    s.str(code, &mut t)
+}
+
+fn mleader_line<S: DxfIo>(s: &mut S, l: &mut LeaderLine) -> Result<()> {
+    marker(s, 304, "LEADER_LINE{")?;
+    s.repeated(10, &mut l.points, |s, p| s.point(10, p))?;
+    s.repeated(90, &mut l.breaks, |s, b| {
+        s.num(90, &mut b.segment_index)?;
+        s.repeated(11, &mut b.pairs, |s, (a, z)| {
+            s.point(11, a)?;
+            s.point(12, z)
+        })
+    })?;
+    s.num(91, &mut l.index)?;
+    if s.version() >= Version::R2010 {
+        s.color_word(92, &mut l.color)?;
+    }
+    marker(s, 305, "}")
+}
+
+fn mleader_root<S: DxfIo>(s: &mut S, r: &mut LeaderRoot) -> Result<()> {
+    marker(s, 302, "LEADER{")?;
+    s.num(290, &mut r.content_valid)?;
+    s.num(291, &mut r.unknown)?;
+    s.point(10, &mut r.connection)?;
+    s.point(11, &mut r.direction)?;
+    s.repeated(12, &mut r.breaks, |s, (a, z)| {
+        s.point(12, a)?;
+        s.point(13, z)
+    })?;
+    s.num(90, &mut r.index)?;
+    s.num(40, &mut r.landing_distance)?;
+    s.repeated(304, &mut r.lines, mleader_line)?;
+    if s.version() >= Version::R2010 {
+        s.num(271, &mut r.attachment_direction)?;
+    }
+    marker(s, 303, "}")
+}
+
+/// The CONTEXT_DATA block of MULTILEADER (and of the MLEADER context object).
+pub fn mleader_context<S: DxfIo>(s: &mut S, c: &mut MLeaderContext) -> Result<()> {
+    let v = s.version();
+    marker(s, 300, "CONTEXT_DATA{")?;
+    s.num(40, &mut c.overall_scale)?;
+    s.point(10, &mut c.content_base)?;
+    s.num(41, &mut c.text_height)?;
+    s.num(140, &mut c.arrow_size)?;
+    s.num(145, &mut c.landing_gap)?;
+    s.num(174, &mut c.left_attachment)?;
+    s.num(175, &mut c.right_attachment)?;
+    s.num(176, &mut c.text_align)?;
+    s.num(177, &mut c.attachment_type)?;
+    let mut has_text = c.text.is_some();
+    s.num(290, &mut has_text)?;
+    if has_text {
+        let t = c.text.get_or_insert_with(Default::default);
+        s.str(304, &mut t.label)?;
+        s.point(11, &mut t.normal)?;
+        s.handle(340, &mut t.style)?;
+        s.point(12, &mut t.location)?;
+        s.point(13, &mut t.direction)?;
+        s.num(42, &mut t.rotation)?;
+        s.num(43, &mut t.boundary_width)?;
+        s.num(44, &mut t.boundary_height)?;
+        s.num(45, &mut t.line_spacing_factor)?;
+        s.num(170, &mut t.line_spacing_style)?;
+        s.color_word(90, &mut t.color)?;
+        s.num(171, &mut t.alignment)?;
+        s.num(172, &mut t.flow_direction)?;
+        s.color_word(91, &mut t.background_color)?;
+        s.num(141, &mut t.background_scale)?;
+        s.num(92, &mut t.background_transparency)?;
+        s.num(291, &mut t.background_fill)?;
+        s.num(292, &mut t.background_mask_fill)?;
+        s.num(173, &mut t.column_type)?;
+        s.num(293, &mut t.auto_height)?;
+        s.num(142, &mut t.column_width)?;
+        s.num(143, &mut t.column_gutter)?;
+        s.num(294, &mut t.column_flow_reversed)?;
+        s.repeated(144, &mut t.column_sizes, |s, x| s.num(144, x))?;
+        s.num(295, &mut t.word_break)?;
+    } else if s.is_reading() {
+        c.text = None;
+    }
+    let mut has_block = c.block.is_some();
+    s.num(296, &mut has_block)?;
+    if has_block {
+        let b = c.block.get_or_insert_with(Default::default);
+        s.handle(341, &mut b.block)?;
+        s.point(14, &mut b.normal)?;
+        s.point(15, &mut b.location)?;
+        s.point(16, &mut b.scale)?;
+        s.num(46, &mut b.rotation)?;
+        s.color_word(93, &mut b.color)?;
+        for x in &mut b.transform {
+            s.num(47, x)?;
+        }
+    } else if s.is_reading() {
+        c.block = None;
+    }
+    s.point(110, &mut c.base_point)?;
+    s.point(111, &mut c.base_direction)?;
+    s.point(112, &mut c.base_vertical)?;
+    s.num(297, &mut c.normal_reversed)?;
+    s.repeated(302, &mut c.roots, mleader_root)?;
+    if v >= Version::R2010 {
+        s.num(272, &mut c.bottom_attachment)?;
+        s.num(273, &mut c.top_attachment)?;
+    }
+    marker(s, 301, "}")
+}
+
+impl DxfBody for MLeader {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        let v = s.version();
+        s.subclass("AcDbMLeader")?;
+        if v >= Version::R2010 {
+            s.num(270, &mut self.version)?;
+        }
+        mleader_context(s, &mut self.context)?;
+        s.handle(340, &mut self.style)?;
+        s.num(90, &mut self.override_flags)?;
+        s.num(170, &mut self.leader_type)?;
+        s.color_word(91, &mut self.leader_color)?;
+        s.handle(341, &mut self.leader_ltype)?;
+        s.num(171, &mut self.leader_lineweight)?;
+        s.num(290, &mut self.landing_enabled)?;
+        s.num(291, &mut self.dogleg_enabled)?;
+        s.num(41, &mut self.landing_distance)?;
+        s.num(42, &mut self.arrow_size)?;
+        s.num(172, &mut self.content_type)?;
+        s.handle(343, &mut self.text_style)?;
+        s.num(173, &mut self.left_attachment)?;
+        s.num(95, &mut self.right_attachment)?;
+        s.num(174, &mut self.text_angle_type)?;
+        s.num(175, &mut self.unknown)?;
+        s.color_word(92, &mut self.text_color)?;
+        s.num(292, &mut self.text_frame)?;
+        s.handle_opt(344, &mut self.block_style)?;
+        s.color_word(93, &mut self.block_color)?;
+        s.point(10, &mut self.block_scale)?;
+        s.num(43, &mut self.block_rotation)?;
+        s.num(176, &mut self.block_attachment_type)?;
+        s.num(293, &mut self.annotative)?;
+        s.repeated(94, &mut self.arrow_heads, |s, (default, h)| {
+            s.num(94, default)?;
+            s.handle(345, h)
+        })?;
+        s.repeated(330, &mut self.block_labels, |s, l| {
+            s.handle(330, &mut l.attdef)?;
+            s.str(302, &mut l.text)?;
+            s.num(177, &mut l.ui_index)?;
+            s.num(44, &mut l.width)
+        })?;
+        s.num(294, &mut self.text_direction_negative)?;
+        s.num(178, &mut self.ipe_align)?;
+        s.num(179, &mut self.justification)?;
+        s.num(45, &mut self.scale_factor)?;
+        if v >= Version::R2010 {
+            s.num(271, &mut self.attachment_direction)?;
+            s.num(272, &mut self.bottom_attachment)?;
+            s.num(273, &mut self.top_attachment)?;
+        }
+        if v >= Version::R2013 {
+            s.num(295, &mut self.leader_extended_to_text)?;
+        }
+        Ok(())
+    }
+}
+
+impl DxfBody for MLeaderObjectContext {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbObjectContextData")?;
+        s.num(70, &mut self.prefix.version)?;
+        s.num(290, &mut self.prefix.default_flag)?;
+        s.subclass("AcDbAnnotScaleObjectContextData")?;
+        s.handle(340, &mut self.prefix.scale)?;
+        mleader_context(s, &mut self.context)
     }
 }

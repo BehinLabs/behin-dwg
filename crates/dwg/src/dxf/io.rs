@@ -241,6 +241,34 @@ pub trait DxfIo {
         Ok(())
     }
 
+    /// A colour as its raw 32-bit word (method byte and value), as MLEADER,
+    /// MLEADERSTYLE and table objects store it in DXF.
+    /// Before R2004 the colour is an index only; the word is made from it.
+    fn color_word(&mut self, code: i16, v: &mut crate::bits::CmColor) -> Result<()> {
+        use crate::dxf::header::{cmc_from_index, cmc_index};
+        let mut w = if v.rgb >> 24 >= 0xC0 {
+            v.rgb
+        } else {
+            cmc_from_index(v.index, None, Version::R2004).rgb
+        } as i32;
+        self.num(code, &mut w)?;
+        if self.is_reading() {
+            let word = crate::bits::CmColor {
+                rgb: w as u32,
+                ..Default::default()
+            };
+            if self.version() >= Version::R2004 {
+                *v = word;
+            } else {
+                *v = crate::bits::CmColor {
+                    index: cmc_index(&word),
+                    ..Default::default()
+                };
+            }
+        }
+        Ok(())
+    }
+
     /// An extrusion (`210`), omitted when it is the Z axis (or, as some DWG
     /// fields store the default, zero).
     fn extrusion(&mut self, v: &mut Point3) -> Result<()> {

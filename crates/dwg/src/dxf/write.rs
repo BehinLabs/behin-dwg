@@ -95,12 +95,13 @@ pub fn body_dxf<S: DxfIo>(data: &mut ObjectData, s: &mut S, cx: &BodyCtx) -> Opt
         D::SortEntsTable(b) => b.dxf(s, cx),
         D::SpatialFilter(b) => b.dxf(s, cx),
         D::Xrecord(b) => b.dxf(s, cx),
+        D::MLeaderStyle(b) => b.dxf(s, cx),
+        D::MLeader(b) => b.dxf(s, cx),
+        D::MLeaderObjectContext(b) => b.dxf(s, cx),
         D::Field(_)
         | D::GeoData(_)
         | D::Proxy(_)
         | D::SpatialIndex(_)
-        | D::MLeader(_)
-        | D::MLeaderStyle(_)
         | D::Region(_)
         | D::Acis(_)
         | D::Table(_)
@@ -108,7 +109,6 @@ pub fn body_dxf<S: DxfIo>(data: &mut ObjectData, s: &mut S, cx: &BodyCtx) -> Opt
         | D::TableStyle(_)
         | D::CellStyleMap(_)
         | D::TableGeometry(_)
-        | D::MLeaderObjectContext(_)
         | D::Unknown => return None,
     })
 }
@@ -623,7 +623,12 @@ fn entity_common(cx: &Ctx, w: &mut DxfWriter, o: &Object, e: &EntityCommon) {
     {
         w.push(347, Value::Handle(cx.abs(o, &m)));
     }
-    let index = e.color.index();
+    let mut index = e.color.index();
+    let true_color =
+        v >= Version::R2004 && e.color.raw as u16 & crate::objects::EntityColor::HAS_RGB != 0;
+    if true_color && (index == 0 || index == 256) {
+        index = super::aci::nearest(e.color.rgb & 0xFF_FFFF);
+    }
     if index != 256 {
         w.push(62, Value::Short(index));
     }
@@ -663,6 +668,7 @@ fn entity_common(cx: &Ctx, w: &mut DxfWriter, o: &Object, e: &EntityCommon) {
     if v >= Version::R2000
         && e.plotstyle_flags == 3
         && let Some(p) = e.plotstyle
+        && !p.is_null()
     {
         w.push(390, Value::Handle(cx.abs(o, &p)));
     }

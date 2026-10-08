@@ -71,6 +71,8 @@ pub fn cmc_index(c: &CmColor) -> i16 {
         0xC1 => 0,
         0xC3 => (c.rgb & 0xFF) as i16,
         0xC8 => 0,
+        // A true colour: the nearest ACI colour (unless one was stored).
+        0xC2 if c.index == 0 => super::aci::nearest(c.rgb & 0xFF_FFFF),
         _ => c.index,
     }
 }
