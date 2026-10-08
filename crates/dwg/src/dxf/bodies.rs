@@ -18,6 +18,10 @@ pub struct BodyCtx<'a> {
     pub type_name: &'a str,
     /// The drawing codepage (pre-R2007 strings in binary data).
     pub codepage: crate::text::Codepage,
+    /// The version the body's raw data (XRECORD data, LTYPE text area) is
+    /// stored in: the source drawing's when writing DXF, the target's when
+    /// reading (which may differ from the DXF version being written/read).
+    pub data_version: Version,
 }
 
 pub trait DxfBody {
@@ -141,7 +145,7 @@ impl DxfBody for Style {
 }
 
 impl DxfBody for Ltype {
-    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()> {
         let v = s.version();
         record(s, "AcDbLinetypeTableRecord", &mut self.entry)?;
         let mut flags = 0;
@@ -154,7 +158,7 @@ impl DxfBody for Ltype {
         if s.is_reading() {
             self.dashes = vec![Dash::default(); n.clamp(0, 1024) as usize];
         }
-        let wide = v >= Version::R2007;
+        let wide = cx.data_version >= Version::R2007;
         for d in &mut self.dashes {
             s.num(49, &mut d.length)?;
             s.num(74, &mut d.shape_flag)?;
@@ -495,7 +499,10 @@ impl DxfBody for DimStyle {
             if code == 1 {
                 continue; // R2010 mzf/mzs: no DXF code in AutoCAD's output.
             }
-            let mut val = self.vars.get(var.name).cloned().unwrap_or(Value::Short(0));
+            let mut val = match self.vars.get(var.name) {
+                Some(v) if !s.is_reading() => v.clone(),
+                _ => Value::default_for(var.ty),
+            };
             match &mut val {
                 Value::Text(t) => s.str(code, t)?,
                 Value::Double(x) => s.num(code, x)?,
@@ -1123,7 +1130,17 @@ impl DxfBody for Spline {
             self.closed = flags & 1 != 0;
             self.periodic = flags & 2 != 0;
             self.rational = flags & 4 != 0;
-            let fit_only = self.control_points.is_empty() && !self.fit_points.is_empty();
+            // DWG keeps either the fit data or the control data. A fit-point
+            // spline (the control points are derived) keeps its fit data.
+            let fit = !self.fit_points.is_empty();
+            if fit {
+                self.control_points.clear();
+                self.knots.clear();
+                self.weighted = false;
+                self.knot_tolerance = 0.0;
+                self.control_tolerance = 0.0;
+            }
+            let fit_only = fit;
             self.scenario = if fit_only { 2 } else { 1 };
             if s.version() >= Version::R2013 {
                 // Method: 1 fit points, 2 control points; 4 closed; 8 planar.
@@ -1200,11 +1217,17 @@ impl DxfBody for Dictionary {
     fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()> {
         let v = s.version();
         s.subclass("AcDbDictionary")?;
+        // R14 stores the hard-owner flag in its "unknown" byte (see ERRATA.md).
+        let hard = if v >= Version::R2000 {
+            self.hard_owner
+        } else {
+            self.r14_unknown
+        };
         if v >= Version::R2000 {
             s.num_or(280, &mut self.hard_owner, 0)?;
             s.num(281, &mut self.cloning_flag)?;
         }
-        let code = if self.hard_owner != 0 { 360 } else { 350 };
+        let code = if hard != 0 { 360 } else { 350 };
         if s.is_reading() {
             self.entries.clear();
             while s.exists(3, false) {
@@ -1215,6 +1238,9 @@ impl DxfBody for Dictionary {
                 s.handle(c, &mut h)?;
                 if c == 360 {
                     self.hard_owner = 1;
+                    if v == Version::R14 {
+                        self.r14_unknown = 1;
+                    }
                 }
                 self.entries.push((name, h));
             }
@@ -2296,10 +2322,10 @@ impl DxfBody for Xrecord {
         if v >= Version::R2000 {
             s.num(280, &mut self.cloning_flag)?;
         }
-        let mut tags = xrecord_tags(&self.data, v, cx.codepage);
+        let mut tags = xrecord_tags(&self.data, cx.data_version, cx.codepage);
         s.raw_tags(&mut tags)?;
         if s.is_reading() {
-            self.data = xrecord_data(&tags, v, cx.codepage);
+            self.data = xrecord_data(&tags, cx.data_version, cx.codepage);
         }
         Ok(())
     }

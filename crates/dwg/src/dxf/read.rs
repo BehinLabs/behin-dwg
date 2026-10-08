@@ -1,0 +1,1318 @@
+//! DXF → Drawing.
+//!
+//! Objects are built from their tags with the same [`DxfBody`] descriptions
+//! the writer uses. The structure DXF leaves implicit is then derived: table
+//! control objects and their entry lists, block headers' entity lists, the
+//! owners of attributes and vertices, R13–R2000 entity links, entity modes,
+//! and the header's object handles. The result is written with new containers
+//! (see [`crate::container::new`]).
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use super::bodies::{BodyCtx, dimension_type_name};
+use super::header::{HeaderTags, lineweight_to_index};
+use super::io::{DxfIo, DxfReader, NameTable, Names, ref_code};
+use super::tags::{Tag, Value};
+use super::write::{DrawingNames, body_dxf};
+use crate::bits::{CmColor, Handle, HandleRef, Point3};
+use crate::container::new::{self, NewFile};
+use crate::drawing::Drawing;
+use crate::error::{Error, Result};
+use crate::objects::nonentities::Control;
+use crate::objects::{
+    Common, Eed, EntityColor, EntityCommon, Object, ObjectCommon, ObjectData, types,
+};
+use crate::sections::header::Header;
+use crate::sections::header_vars::{Ty, VARS};
+use crate::sections::{Class, Classes, Value as HValue};
+use crate::text::Codepage;
+use crate::version::Version;
+
+/// Options for [`read`].
+#[derive(Debug, Clone, Default)]
+pub struct ReadOptions {
+    /// The DWG version to produce; by default the DXF's `$ACADVER`.
+    pub version: Option<Version>,
+}
+
+/// What [`read`] could not convert.
+#[derive(Debug, Clone, Default)]
+pub struct ReadReport {
+    /// Objects dropped because their type has no DWG mapping, by DXF type.
+    pub skipped: Vec<(String, usize)>,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sec {
+    Tables,
+    Blocks,
+    Entities,
+    Objects,
+}
+
+/// One object's tags as found in the file.
+#[derive(Debug, Clone)]
+struct Raw {
+    dxf: String,
+    tags: Vec<Tag>,
+    sec: Sec,
+    handle: u64,
+    /// TABLE heads: the table name.
+    table: Option<String>,
+}
+
+impl Raw {
+    fn first(&self, code: i16) -> Option<&Value> {
+        self.tags.iter().find(|t| t.code == code).map(|t| &t.value)
+    }
+    fn str(&self, code: i16) -> &str {
+        self.first(code).and_then(Value::as_str).unwrap_or("")
+    }
+    fn has_subclass(&self, name: &str) -> bool {
+        self.tags.iter().any(|t| t.is(100, name))
+    }
+    /// The owner (the first top-level 330, outside 102 groups).
+    fn owner(&self) -> u64 {
+        let mut depth = 0;
+        for t in &self.tags {
+            if t.code == 102 {
+                let v = t.value.as_str().unwrap_or("");
+                depth = if v.starts_with('{') {
+                    depth + 1
+                } else {
+                    (depth - 1).max(0)
+                };
+            } else if t.code == 330 && depth == 0 {
+                return t.value.as_handle().unwrap_or(0);
+            } else if t.code == 100 {
+                break;
+            }
+        }
+        0
+    }
+    /// Reactors and extension dictionary from the 102 groups.
+    fn app_data(&self) -> (Vec<u64>, Option<u64>) {
+        let (mut reactors, mut xdic, mut group) = (Vec::new(), None, String::new());
+        for t in &self.tags {
+            if t.code == 100 {
+                break;
+            }
+            match t.code {
+                102 => {
+                    let v = t.value.as_str().unwrap_or("");
+                    group = if v.starts_with('{') {
+                        v.to_string()
+                    } else {
+                        String::new()
+                    };
+                }
+                330 if group == "{ACAD_REACTORS" => reactors.push(t.value.as_handle().unwrap_or(0)),
+                360 if group == "{ACAD_XDICTIONARY" => xdic = t.value.as_handle(),
+                _ => {}
+            }
+        }
+        (reactors, xdic)
+    }
+}
+
+/// Split a section into objects at each `0` tag.
+fn groups(tags: &[Tag]) -> Vec<(String, Vec<Tag>)> {
+    let mut out: Vec<(String, Vec<Tag>)> = Vec::new();
+    for t in tags {
+        if t.code == 0 {
+            out.push((t.value.as_str().unwrap_or("").to_string(), Vec::new()));
+        } else if let Some(g) = out.last_mut() {
+            g.1.push(t.clone());
+        }
+    }
+    out
+}
+
+/// The object's own handle: the first 5/105 before any subclass marker.
+fn own_handle(tags: &[Tag]) -> Option<u64> {
+    tags.iter()
+        .take_while(|t| t.code != 100)
+        .find(|t| t.code == 5 || t.code == 105)
+        .and_then(|t| t.value.as_handle())
+}
+
+fn table_type(table: &str) -> Option<(&'static str, NameTable)> {
+    Some(match table {
+        "VPORT" => ("VPORT_CONTROL", NameTable::Vport),
+        "LTYPE" => ("LTYPE_CONTROL", NameTable::Ltype),
+        "LAYER" => ("LAYER_CONTROL", NameTable::Layer),
+        "STYLE" => ("STYLE_CONTROL", NameTable::Style),
+        "VIEW" => ("VIEW_CONTROL", NameTable::View),
+        "UCS" => ("UCS_CONTROL", NameTable::Ucs),
+        "APPID" => ("APPID_CONTROL", NameTable::AppId),
+        "DIMSTYLE" => ("DIMSTYLE_CONTROL", NameTable::DimStyle),
+        "BLOCK_RECORD" => ("BLOCK_CONTROL", NameTable::Block),
+        _ => return None,
+    })
+}
+
+/// The header variable naming each table's control object.
+fn control_var(table: &str) -> &'static str {
+    match table {
+        "VPORT" => "VPORT_CONTROL_OBJECT",
+        "LTYPE" => "LTYPE_CONTROL_OBJECT",
+        "LAYER" => "LAYER_CONTROL_OBJECT",
+        "STYLE" => "STYLE_CONTROL_OBJECT",
+        "VIEW" => "VIEW_CONTROL_OBJECT",
+        "UCS" => "UCS_CONTROL_OBJECT",
+        "APPID" => "APPID_CONTROL_OBJECT",
+        "DIMSTYLE" => "DIMSTYLE_CONTROL_OBJECT",
+        _ => "BLOCK_CONTROL_OBJECT",
+    }
+}
+
+/// The C++ class and whether it is an entity, for class-based types a DXF
+/// file may use without listing them in CLASSES.
+fn standard_class(dxf: &str) -> Option<(&'static str, bool)> {
+    Some(match dxf {
+        "ACDBDICTIONARYWDFLT" => ("AcDbDictionaryWithDefault", false),
+        "ACDBPLACEHOLDER" => ("AcDbPlaceHolder", false),
+        "LAYOUT" => ("AcDbLayout", false),
+        "DICTIONARYVAR" => ("AcDbDictionaryVar", false),
+        "XRECORD" => ("AcDbXrecord", false),
+        "LWPOLYLINE" => ("AcDbPolyline", true),
+        "HATCH" => ("AcDbHatch", true),
+        "IMAGE" => ("AcDbRasterImage", true),
+        "WIPEOUT" => ("AcDbWipeout", true),
+        "IMAGEDEF" => ("AcDbRasterImageDef", false),
+        "IMAGEDEF_REACTOR" => ("AcDbRasterImageDefReactor", false),
+        "RASTERVARIABLES" => ("AcDbRasterVariables", false),
+        "SORTENTSTABLE" => ("AcDbSortentsTable", false),
+        "SPATIAL_FILTER" => ("AcDbSpatialFilter", false),
+        "LAYER_INDEX" => ("AcDbLayerIndex", false),
+        "SPATIAL_INDEX" => ("AcDbSpatialIndex", false),
+        "IDBUFFER" => ("AcDbIdBuffer", false),
+        "SCALE" => ("AcDbScale", false),
+        "FIELD" => ("AcDbField", false),
+        "FIELDLIST" => ("AcDbFieldList", false),
+        "OLE2FRAME" => ("AcDbOle2Frame", true),
+        "MULTILEADER" => ("AcDbMLeader", true),
+        "MLEADERSTYLE" => ("AcDbMLeaderStyle", false),
+        "ARC_DIMENSION" => ("AcDbArcDimension", true),
+        "ACAD_TABLE" => ("AcDbTable", true),
+        "TABLESTYLE" => ("AcDbTableStyle", false),
+        _ => return None,
+    })
+}
+
+/// The DWG type name of an object.
+fn dwg_type(r: &Raw, parent: Option<&str>) -> String {
+    if let Some(t) = &r.table {
+        return table_type(t).map_or("UNKNOWN_CONTROL", |x| x.0).to_string();
+    }
+    match r.dxf.as_str() {
+        "BLOCK_RECORD" => "BLOCK_HEADER".into(),
+        "POLYLINE" => if r.has_subclass("AcDb3dPolyline") {
+            "POLYLINE_3D"
+        } else if r.has_subclass("AcDbPolyFaceMesh") {
+            "POLYLINE_PFACE"
+        } else if r.has_subclass("AcDbPolygonMesh") {
+            "POLYLINE_MESH"
+        } else {
+            let f = r.first(70).and_then(Value::as_i64).unwrap_or(0);
+            if f & 8 != 0 {
+                "POLYLINE_3D"
+            } else if f & 64 != 0 {
+                "POLYLINE_PFACE"
+            } else if f & 16 != 0 {
+                "POLYLINE_MESH"
+            } else {
+                "POLYLINE_2D"
+            }
+        }
+        .into(),
+        "VERTEX" => if r.has_subclass("AcDbFaceRecord") {
+            "VERTEX_PFACE_FACE"
+        } else if r.has_subclass("AcDbPolyFaceMeshVertex") {
+            "VERTEX_PFACE"
+        } else if r.has_subclass("AcDbPolygonMeshVertex") {
+            "VERTEX_MESH"
+        } else if r.has_subclass("AcDb3dPolylineVertex") {
+            "VERTEX_3D"
+        } else if r.has_subclass("AcDb2dVertex") {
+            "VERTEX_2D"
+        } else {
+            let f = r.first(70).and_then(Value::as_i64).unwrap_or(0);
+            match parent {
+                Some("POLYLINE_3D") => "VERTEX_3D",
+                Some("POLYLINE_MESH") => "VERTEX_MESH",
+                Some("POLYLINE_PFACE") if f & 64 == 0 => "VERTEX_PFACE_FACE",
+                Some("POLYLINE_PFACE") => "VERTEX_PFACE",
+                _ => "VERTEX_2D",
+            }
+        }
+        .into(),
+        "DIMENSION" => dimension_type_name(
+            "DIMENSION",
+            r.first(70).and_then(Value::as_i64).unwrap_or(0) as i16,
+        )
+        .into(),
+        "DICTIONARYWDFLT" => "ACDBDICTIONARYWDFLT".into(),
+        "PLACEHOLDER" => "ACDBPLACEHOLDER".into(),
+        "IMAGEDEFREACTOR" => "IMAGEDEF_REACTOR".into(),
+        other => other.into(),
+    }
+}
+
+/// Convert DXF file bytes to a drawing.
+pub fn read(data: &[u8], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
+    let (tags, _) = super::tags::read(data)?;
+    read_tags(&tags, opts)
+}
+
+pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
+    let mut report = ReadReport::default();
+    // Sections.
+    let mut sections: HashMap<String, Vec<Tag>> = HashMap::new();
+    let mut i = 0;
+    while i < tags.len() {
+        if tags[i].is(0, "SECTION") {
+            let name = tags
+                .get(i + 1)
+                .and_then(|t| t.value.as_str())
+                .unwrap_or("")
+                .to_string();
+            let start = i + 2;
+            let end = (start..tags.len())
+                .find(|&j| tags[j].is(0, "ENDSEC"))
+                .unwrap_or(tags.len());
+            sections.insert(name, tags[start.min(end)..end].to_vec());
+            i = end + 1;
+        } else {
+            i += 1;
+        }
+    }
+    let empty = Vec::new();
+    let hdr = HeaderTags::parse(sections.get("HEADER").unwrap_or(&empty));
+    let acadver = hdr
+        .groups
+        .get("ACADVER")
+        .and_then(|t| t.first())
+        .and_then(|t| t.value.as_str())
+        .unwrap_or("");
+    let dxf_version = hdr.version().ok_or_else(|| {
+        Error::invalid(
+            "DXF",
+            if acadver.is_empty() {
+                "no $ACADVER: DXF before R13 (or without a header) is not supported".to_string()
+            } else {
+                format!("$ACADVER {acadver}: only R13 (AC1012) and later are supported")
+            },
+        )
+    })?;
+    let version = opts.version.unwrap_or(dxf_version);
+    let extras = hdr.extras();
+    let codepage = Codepage(extras.codepage);
+
+    // Classes.
+    let mut classes: Vec<Class> = Vec::new();
+    for (kind, t) in groups(sections.get("CLASSES").unwrap_or(&empty)) {
+        if kind != "CLASS" {
+            continue;
+        }
+        let get = |c: i16| t.iter().find(|x| x.code == c).map(|x| &x.value);
+        let s = |c: i16| get(c).and_then(Value::as_str).unwrap_or("").to_string();
+        let n = |c: i16| get(c).and_then(Value::as_i64).unwrap_or(0);
+        classes.push(Class {
+            number: 500 + classes.len() as i16,
+            proxy_flags: n(90) as i16,
+            app_name: s(3),
+            cpp_class_name: s(2),
+            dxf_name: s(1),
+            was_zombie: n(280) != 0,
+            item_class_id: if n(281) != 0 { Class::ENTITY } else { 0x1F3 },
+            instance_count: n(91) as i32,
+            dwg_version: 0,
+            maint_version: 0,
+            unknown: [0, 0],
+        });
+    }
+
+    // Objects.
+    let mut raws: Vec<Raw> = Vec::new();
+    for (name, sec) in [
+        ("TABLES", Sec::Tables),
+        ("BLOCKS", Sec::Blocks),
+        ("ENTITIES", Sec::Entities),
+        ("OBJECTS", Sec::Objects),
+    ] {
+        let mut table: Option<String> = None;
+        for (kind, t) in groups(sections.get(name).unwrap_or(&empty)) {
+            match kind.as_str() {
+                "ENDTAB" => {
+                    table = None;
+                    continue;
+                }
+                "TABLE" => {
+                    let tn = t
+                        .iter()
+                        .find(|x| x.code == 2)
+                        .and_then(|x| x.value.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    table = Some(tn.clone());
+                    let handle = own_handle(&t).unwrap_or(0);
+                    raws.push(Raw {
+                        dxf: "TABLE".into(),
+                        tags: t,
+                        sec,
+                        handle,
+                        table: Some(tn),
+                    });
+                    continue;
+                }
+                _ => {}
+            }
+            let _ = &table;
+            let handle = own_handle(&t).unwrap_or(0);
+            raws.push(Raw {
+                dxf: kind,
+                tags: t,
+                sec,
+                handle,
+                table: None,
+            });
+        }
+    }
+    // Handles for objects without one.
+    let mut next = raws.iter().map(|r| r.handle).max().unwrap_or(0) + 1;
+    let mut seen = HashSet::new();
+    for r in &mut raws {
+        if r.handle == 0 || !seen.insert(r.handle) {
+            if r.handle != 0 {
+                report
+                    .warnings
+                    .push(format!("duplicate handle {:X}; given a new one", r.handle));
+            }
+            r.handle = next;
+            seen.insert(next);
+            next += 1;
+        }
+    }
+
+    // Names.
+    let mut names = DrawingNames::new();
+    let mut table_records: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    {
+        let mut current: Option<String> = None;
+        for r in &raws {
+            if let Some(t) = &r.table {
+                current = Some(t.clone());
+                continue;
+            }
+            if r.sec != Sec::Tables {
+                continue;
+            }
+            if let Some(t) = &current
+                && let Some((_, nt)) = table_type(t)
+            {
+                names.add(nt, r.str(2), r.handle);
+                table_records.entry(t.clone()).or_default().push(r.handle);
+            }
+        }
+    }
+    for r in raws.iter().filter(|r| r.dxf == "MLINESTYLE") {
+        names.add(NameTable::MlineStyle, r.str(2), r.handle);
+    }
+    // The named objects dictionary is the first DICTIONARY owned by nothing.
+    let by_handle: HashMap<u64, usize> = raws
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.handle, i))
+        .collect();
+    let dict_entries = |r: &Raw| -> Vec<(String, u64)> {
+        let mut out = Vec::new();
+        let mut key: Option<String> = None;
+        for t in &r.tags {
+            match t.code {
+                3 => key = t.value.as_str().map(str::to_string),
+                350 | 360 => {
+                    if let Some(k) = key.take() {
+                        out.push((k, t.value.as_handle().unwrap_or(0)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    };
+    let nod = raws
+        .iter()
+        .find(|r| r.sec == Sec::Objects && r.dxf == "DICTIONARY" && r.owner() == 0)
+        .map(|r| r.handle);
+    let nod_entries: Vec<(String, u64)> = nod
+        .and_then(|h| by_handle.get(&h))
+        .map(|&i| dict_entries(&raws[i]))
+        .unwrap_or_default();
+    let nod_entry = |key: &str| {
+        nod_entries
+            .iter()
+            .find(|e| e.0.eq_ignore_ascii_case(key))
+            .map_or(0, |e| e.1)
+    };
+    if let Some(&i) = by_handle.get(&nod_entry("ACAD_MLINESTYLE")) {
+        for (k, h) in dict_entries(&raws[i]) {
+            names.add(NameTable::MlineStyle, &k, h);
+        }
+    }
+    let ltype_order: Vec<u64> = table_records
+        .get("LTYPE")
+        .map(|v| {
+            v.iter()
+                .copied()
+                .filter(|h| {
+                    names.name_of(*h).is_none_or(|n| {
+                        !n.eq_ignore_ascii_case("ByLayer") && !n.eq_ignore_ascii_case("ByBlock")
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    names.order.insert(NameTable::Ltype, ltype_order);
+    let ms = names
+        .handle_of(NameTable::Block, "*Model_Space")
+        .unwrap_or(0);
+    let ps = names
+        .handle_of(NameTable::Block, "*Paper_Space")
+        .unwrap_or(0);
+
+    // Ownership: block contents, sub-entities, top-level entity order.
+    let mut block_list: HashMap<u64, Vec<u64>> = HashMap::new(); // block record → top-level entities
+    let mut block_begin: HashMap<u64, u64> = HashMap::new();
+    let mut block_end: HashMap<u64, u64> = HashMap::new();
+    let mut children: HashMap<u64, (Vec<u64>, Option<u64>)> = HashMap::new();
+    let mut parent_of: HashMap<u64, u64> = HashMap::new();
+    let mut parent_type: HashMap<u64, String> = HashMap::new();
+    {
+        let mut current_block: Option<u64> = None;
+        let mut open_parent: Option<u64> = None;
+        for r in raws
+            .iter()
+            .filter(|r| matches!(r.sec, Sec::Blocks | Sec::Entities))
+        {
+            match r.dxf.as_str() {
+                "BLOCK" => {
+                    let rec = r.owner();
+                    let rec = if rec != 0 {
+                        rec
+                    } else {
+                        names.handle_of(NameTable::Block, r.str(2)).unwrap_or(0)
+                    };
+                    current_block = Some(rec);
+                    block_begin.insert(rec, r.handle);
+                    open_parent = None;
+                    continue;
+                }
+                "ENDBLK" => {
+                    if let Some(b) = current_block.take() {
+                        block_end.insert(b, r.handle);
+                    }
+                    open_parent = None;
+                    continue;
+                }
+                "VERTEX" | "ATTRIB" if open_parent.is_some() => {
+                    let p = open_parent.unwrap();
+                    children.entry(p).or_default().0.push(r.handle);
+                    parent_of.insert(r.handle, p);
+                    continue;
+                }
+                "SEQEND" if open_parent.is_some() => {
+                    let p = open_parent.take().unwrap();
+                    children.entry(p).or_default().1 = Some(r.handle);
+                    parent_of.insert(r.handle, p);
+                    continue;
+                }
+                _ => {}
+            }
+            open_parent = None;
+            let block = if r.sec == Sec::Blocks {
+                current_block.unwrap_or(0)
+            } else {
+                let o = r.owner();
+                if o != 0 {
+                    o
+                } else if r.first(67).and_then(Value::as_i64) == Some(1) {
+                    ps
+                } else {
+                    ms
+                }
+            };
+            block_list.entry(block).or_default().push(r.handle);
+            let follows = r.dxf == "POLYLINE"
+                || (r.dxf == "INSERT" && r.first(66).and_then(Value::as_i64) == Some(1));
+            if follows {
+                open_parent = Some(r.handle);
+                parent_type.insert(r.handle, dwg_type(r, None));
+            }
+        }
+    }
+
+    // Build objects.
+    let mut objects: Vec<Object> = Vec::new();
+    let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
+    let mut controls: Vec<(String, u64, Vec<u64>)> = Vec::new(); // (table, control, 340 handles)
+    for r in &raws {
+        let parent = parent_of
+            .get(&r.handle)
+            .and_then(|p| parent_type.get(p))
+            .map(String::as_str);
+        let type_name = dwg_type(r, parent);
+        let code = match types::fixed_code(&type_name) {
+            Some(c) => Some(c),
+            None => class_for(&mut classes, &type_name, &mut report),
+        };
+        let Some(type_code) = code else {
+            *skipped.entry(r.dxf.clone()).or_default() += 1;
+            continue;
+        };
+        let is_entity = match types::fixed_is_entity(type_code) {
+            Some(e) => e,
+            None => classes
+                .iter()
+                .find(|c| c.number as u16 == type_code)
+                .is_some_and(Class::is_entity),
+        };
+        if let Some(t) = &r.table {
+            let more = r
+                .tags
+                .iter()
+                .filter(|x| x.code == 340)
+                .filter_map(|x| x.value.as_handle())
+                .collect();
+            controls.push((t.clone(), r.handle, more));
+        }
+        // EED: everything from the first 1001.
+        let eed_at = r
+            .tags
+            .iter()
+            .position(|t| t.code == 1001)
+            .unwrap_or(r.tags.len());
+        let (body_tags, eed_tags) = r.tags.split_at(eed_at);
+        let eed = read_eed(eed_tags, version, codepage, &names);
+
+        let mut data = ObjectData::for_name(&type_name);
+        if matches!(data, ObjectData::Unknown) {
+            *skipped.entry(r.dxf.clone()).or_default() += 1;
+            continue;
+        }
+        let mut rd = DxfReader::new(body_tags, version, &names);
+        let common = if is_entity {
+            Common::Entity(Box::new(entity_common(
+                &mut rd, r, version, &names, ms, ps,
+            )?))
+        } else {
+            let (reactors, xdic) = r.app_data();
+            Common::Object(ObjectCommon {
+                num_reactors: reactors.len() as i32,
+                xdic_missing: xdic.is_none(),
+                has_ds_data: false,
+                owner: HandleRef::new(HandleRef::SOFT_POINTER, r.owner()),
+                reactors: reactors
+                    .into_iter()
+                    .map(|h| HandleRef::new(HandleRef::SOFT_POINTER, h))
+                    .collect(),
+                xdictionary: xdic.map(|h| HandleRef::new(HandleRef::HARD_OWNER, h)),
+            })
+        };
+        let graphics = if is_entity {
+            read_graphics(body_tags)
+        } else {
+            None
+        };
+        data_prepare(&mut data, &eed);
+        let bcx = BodyCtx {
+            type_name: &type_name,
+            codepage,
+            data_version: version,
+        };
+        match body_dxf(&mut data, &mut rd, &bcx) {
+            Some(Ok(())) => {}
+            Some(Err(e)) => {
+                report
+                    .warnings
+                    .push(format!("{} {:X}: {e}", r.dxf, r.handle));
+                continue;
+            }
+            None => {
+                *skipped.entry(r.dxf.clone()).or_default() += 1;
+                continue;
+            }
+        }
+        for (t, n) in rd.unresolved.drain(..) {
+            report
+                .warnings
+                .push(format!("{} {:X}: unknown {t:?} {n:?}", r.dxf, r.handle));
+        }
+        objects.push(Object {
+            type_code,
+            type_name,
+            handle: HandleRef::new(0, r.handle),
+            eed,
+            graphics,
+            common,
+            data,
+            rest: Default::default(),
+            t_nul: None,
+            t_styles: Vec::new(),
+        });
+    }
+    report.skipped = skipped.into_iter().collect();
+
+    let mut index: HashMap<u64, usize> = objects
+        .iter()
+        .enumerate()
+        .map(|(i, o)| (o.handle.value, i))
+        .collect();
+    let mut next_handle = objects.iter().map(|o| o.handle.value).max().unwrap_or(0) + 1;
+    let hard = |h: u64| HandleRef::new(HandleRef::HARD_POINTER, h);
+
+    // Table controls.
+    let mut control_handles: HashMap<String, u64> = HashMap::new();
+    for (table, ctl, more) in &controls {
+        control_handles.insert(table.clone(), *ctl);
+        let records = table_records.get(table).cloned().unwrap_or_default();
+        let Some(&ci) = index.get(ctl) else { continue };
+        let (special, entries): (Vec<u64>, Vec<u64>) = match table.as_str() {
+            "BLOCK_RECORD" => {
+                let special = vec![ms, ps];
+                (
+                    special.clone(),
+                    records
+                        .iter()
+                        .copied()
+                        .filter(|h| !special.contains(h))
+                        .collect(),
+                )
+            }
+            "LTYPE" => {
+                let bl = names.handle_of(NameTable::Ltype, "ByLayer").unwrap_or(0);
+                let bb = names.handle_of(NameTable::Ltype, "ByBlock").unwrap_or(0);
+                (
+                    vec![bb, bl],
+                    records
+                        .iter()
+                        .copied()
+                        .filter(|h| *h != bl && *h != bb)
+                        .collect(),
+                )
+            }
+            _ => (Vec::new(), records.clone()),
+        };
+        if let Some(c) = control_mut(&mut objects[ci].data) {
+            c.entries = entries
+                .into_iter()
+                .map(|h| HandleRef::new(HandleRef::SOFT_OWNER, h))
+                .collect();
+            if !special.is_empty() {
+                c.special = special
+                    .into_iter()
+                    .map(|h| HandleRef::new(HandleRef::HARD_OWNER, h))
+                    .collect();
+            }
+            if table == "DIMSTYLE" && version >= Version::R2000 {
+                c.more = more
+                    .iter()
+                    .map(|&h| HandleRef::new(HandleRef::HARD_OWNER, h))
+                    .collect();
+            }
+        }
+        // Records are owned by their control.
+        for h in records {
+            if let Some(&i) = index.get(&h)
+                && let Common::Object(c) = &mut objects[i].common
+            {
+                c.owner = HandleRef::new(HandleRef::SOFT_POINTER, *ctl);
+            }
+        }
+    }
+    // R13–R2000 have a VX control (DXF has no VX table).
+    if version <= Version::R2000 && !control_handles.contains_key("VX") {
+        let h = next_handle;
+        next_handle += 1;
+        objects.push(Object {
+            type_code: types::fixed_code("VX_CONTROL").unwrap_or(0x46),
+            type_name: "VX_CONTROL".into(),
+            handle: HandleRef::new(0, h),
+            eed: Vec::new(),
+            graphics: None,
+            common: Common::Object(ObjectCommon {
+                owner: HandleRef::new(HandleRef::SOFT_POINTER, 0),
+                ..Default::default()
+            }),
+            data: ObjectData::for_name("VX_CONTROL"),
+            rest: Default::default(),
+            t_nul: None,
+            t_styles: Vec::new(),
+        });
+        index.insert(h, objects.len() - 1);
+        control_handles.insert("VX".into(), h);
+    }
+
+    // Inserts of each block (for BLOCK_HEADER).
+    let mut inserts: HashMap<u64, Vec<u64>> = HashMap::new();
+    for o in &objects {
+        if let ObjectData::Insert(i) | ObjectData::Minsert(i) = &o.data {
+            inserts
+                .entry(i.block_header.value)
+                .or_default()
+                .push(o.handle.value);
+        }
+    }
+    let links = version <= Version::R2000;
+
+    // Block headers.
+    let block_info: HashMap<u64, &Raw> = raws
+        .iter()
+        .filter(|r| r.dxf == "BLOCK")
+        .filter_map(|r| {
+            block_begin
+                .iter()
+                .find(|(_, b)| **b == r.handle)
+                .map(|(rec, _)| (*rec, r))
+        })
+        .collect();
+    for (&rec, &bi) in &index {
+        let ObjectData::BlockHeader(b) = &mut objects[bi].data else {
+            continue;
+        };
+        b.block_entity = hard(block_begin.get(&rec).copied().unwrap_or(0));
+        b.endblk_entity = hard(block_end.get(&rec).copied().unwrap_or(0));
+        let list = block_list.get(&rec).cloned().unwrap_or_default();
+        if links {
+            if !b.is_xref && !b.is_overlaid {
+                b.first_entity = Some(hard(list.first().copied().unwrap_or(0)));
+                b.last_entity = Some(hard(list.last().copied().unwrap_or(0)));
+            }
+        } else {
+            b.entities = list.iter().map(|&h| hard(h)).collect();
+        }
+        // The DXF's BLKREFS list if it has one, else the INSERTs found.
+        if version >= Version::R2000 && b.inserts.is_empty() {
+            b.inserts = inserts
+                .get(&rec)
+                .map(|v| {
+                    v.iter()
+                        .map(|&h| HandleRef::new(HandleRef::SOFT_POINTER, h))
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        if let Some(r) = block_info.get(&rec) {
+            let flags = r.first(70).and_then(Value::as_i64).unwrap_or(0);
+            b.anonymous = flags & 1 != 0;
+            b.has_attdefs = flags & 2 != 0;
+            b.is_xref = flags & 4 != 0;
+            b.is_overlaid = flags & 8 != 0;
+            b.loaded = true;
+            let mut rd = DxfReader::new(&r.tags, version, &names);
+            rd.subclass("AcDbBlockBegin")?;
+            rd.point(10, &mut b.base_point)?;
+            rd.str(1, &mut b.xref_path)?;
+            rd.str(4, &mut b.description)?;
+        }
+    }
+    // BLOCK entities carry the block name.
+    for o in objects.iter_mut() {
+        if let ObjectData::Block(b) = &mut o.data
+            && let Some((rec, _)) = block_begin.iter().find(|(_, h)| **h == o.handle.value)
+        {
+            b.name = names.name_of(*rec).unwrap_or_default();
+        }
+    }
+    // Inserts and polylines own their attributes / vertices.
+    for (&p, (kids, seqend)) in &children {
+        let Some(&pi) = index.get(&p) else { continue };
+        let first = kids.first().map(|&h| hard(h));
+        let last = kids.last().map(|&h| hard(h));
+        let seq = seqend.map(hard);
+        match &mut objects[pi].data {
+            ObjectData::Insert(i) | ObjectData::Minsert(i) => {
+                i.has_attribs = true;
+                if links {
+                    i.first_attrib = first;
+                    i.last_attrib = last;
+                } else {
+                    i.attribs = kids.iter().map(|&h| hard(h)).collect();
+                }
+                i.seqend = seq;
+            }
+            ObjectData::Polyline2d(pl) => owned(&mut pl.vertices, kids, seqend, links),
+            ObjectData::Polyline3d(pl) => owned(&mut pl.vertices, kids, seqend, links),
+            ObjectData::PolylinePface(pl) => owned(&mut pl.vertices, kids, seqend, links),
+            ObjectData::PolylineMesh(pl) => owned(&mut pl.vertices, kids, seqend, links),
+            _ => {}
+        }
+    }
+    // Entity modes, owners and (R13–R2000) links.
+    let mut chains: Vec<Vec<u64>> = block_list.values().cloned().collect();
+    chains.extend(children.values().map(|(k, _)| k.clone()));
+    for (&rec, list) in &block_list {
+        let mode = if rec == ms {
+            2
+        } else if rec == ps {
+            1
+        } else {
+            0
+        };
+        let mut all = list.clone();
+        all.extend(block_begin.get(&rec));
+        all.extend(block_end.get(&rec));
+        for h in all {
+            if let Some(&i) = index.get(&h)
+                && let Common::Entity(e) = &mut objects[i].common
+            {
+                e.entmode = mode;
+                e.owner = (mode == 0).then_some(HandleRef::new(HandleRef::SOFT_POINTER, rec));
+            }
+        }
+    }
+    for (&rec, h) in block_begin.iter().chain(block_end.iter()) {
+        if block_list.contains_key(&rec) {
+            continue;
+        }
+        let mode = if rec == ms {
+            2
+        } else if rec == ps {
+            1
+        } else {
+            0
+        };
+        if let Some(&i) = index.get(h)
+            && let Common::Entity(e) = &mut objects[i].common
+        {
+            e.entmode = mode;
+            e.owner = (mode == 0).then_some(HandleRef::new(HandleRef::SOFT_POINTER, rec));
+        }
+    }
+    for (&p, (kids, seqend)) in &children {
+        for &h in kids.iter().chain(seqend.iter()) {
+            if let Some(&i) = index.get(&h)
+                && let Common::Entity(e) = &mut objects[i].common
+            {
+                e.entmode = 0;
+                e.owner = Some(HandleRef::new(HandleRef::SOFT_POINTER, p));
+            }
+        }
+    }
+    for chain in &chains {
+        for (k, &h) in chain.iter().enumerate() {
+            let Some(&i) = index.get(&h) else { continue };
+            let Common::Entity(e) = &mut objects[i].common else {
+                continue;
+            };
+            if links {
+                e.no_links = false;
+                let prev = if k > 0 { chain[k - 1] } else { 0 };
+                let next = chain.get(k + 1).copied().unwrap_or(0);
+                e.prev_entity = Some(HandleRef::new(HandleRef::SOFT_POINTER, prev));
+                e.next_entity = Some(HandleRef::new(HandleRef::SOFT_POINTER, next));
+            } else {
+                e.no_links = true;
+            }
+        }
+    }
+    for o in objects.iter_mut() {
+        if let Common::Entity(e) = &mut o.common
+            && links
+            && e.prev_entity.is_none()
+        {
+            e.no_links = false;
+            e.prev_entity = Some(HandleRef::new(HandleRef::SOFT_POINTER, 0));
+            e.next_entity = Some(HandleRef::new(HandleRef::SOFT_POINTER, 0));
+        }
+    }
+
+    // Header variables.
+    let mut vars = hdr.to_vars(version, &names);
+    let set = |vars: &mut BTreeMap<&'static str, HValue>, name: &'static str, h: u64, code: u8| {
+        if VARS
+            .iter()
+            .any(|v| v.name == name && v.present_in(version) && matches!(v.ty, Ty::H | Ty::HData))
+        {
+            vars.insert(name, HValue::Handle(HandleRef::new(code, h)));
+        }
+    };
+    for (table, h) in &control_handles {
+        let var = if table == "VX" {
+            "VX_CONTROL_OBJECT"
+        } else {
+            control_var(table)
+        };
+        set(&mut vars, var, *h, HandleRef::HARD_OWNER);
+    }
+    set(
+        &mut vars,
+        "DICTIONARY_NAMED_OBJECTS",
+        nod.unwrap_or(0),
+        HandleRef::HARD_OWNER,
+    );
+    for (var, key) in [
+        ("DICTIONARY_ACAD_GROUP", "ACAD_GROUP"),
+        ("DICTIONARY_ACAD_MLINESTYLE", "ACAD_MLINESTYLE"),
+        ("DICTIONARY_LAYOUTS", "ACAD_LAYOUT"),
+        ("DICTIONARY_PLOTSETTINGS", "ACAD_PLOTSETTINGS"),
+        ("DICTIONARY_PLOTSTYLES", "ACAD_PLOTSTYLENAME"),
+        ("DICTIONARY_MATERIALS", "ACAD_MATERIAL"),
+        ("DICTIONARY_COLORS", "ACAD_COLOR"),
+        ("DICTIONARY_VISUALSTYLE", "ACAD_VISUALSTYLE"),
+    ] {
+        let h = nod_entry(key);
+        if h != 0 {
+            set(&mut vars, var, h, HandleRef::SOFT_POINTER);
+        }
+    }
+    set(
+        &mut vars,
+        "BLOCK_RECORD_PAPER_SPACE",
+        ps,
+        HandleRef::SOFT_POINTER,
+    );
+    set(
+        &mut vars,
+        "BLOCK_RECORD_MODEL_SPACE",
+        ms,
+        HandleRef::SOFT_POINTER,
+    );
+    for (var, name) in [
+        ("LTYPE_BYLAYER", "ByLayer"),
+        ("LTYPE_BYBLOCK", "ByBlock"),
+        ("LTYPE_CONTINUOUS", "Continuous"),
+    ] {
+        set(
+            &mut vars,
+            var,
+            names.handle_of(NameTable::Ltype, name).unwrap_or(0),
+            HandleRef::SOFT_POINTER,
+        );
+    }
+    let max = objects.iter().map(|o| o.handle.value).max().unwrap_or(0);
+    let seed = match vars.get("HANDSEED") {
+        Some(HValue::Handle(h)) if h.value > max => h.value,
+        _ => max + 1,
+    };
+    let _ = next_handle;
+    vars.insert("HANDSEED", HValue::Handle(HandleRef::new(0, seed)));
+
+    // Classes: instance counts (R2004+), unless the DXF gave them.
+    if version >= Version::R2004 {
+        for c in classes.iter_mut().filter(|c| c.instance_count == 0) {
+            c.instance_count = objects
+                .iter()
+                .filter(|o| o.type_code == c.number as u16)
+                .count() as i32;
+        }
+    }
+    let class_section = Classes {
+        max_class_number: classes.iter().map(|c| c.number).max().unwrap_or(499),
+        classes,
+        ..Default::default()
+    };
+
+    let mut info = new::file_info(version, extras.codepage);
+    if version == dxf_version && (0..=255).contains(&extras.maint_version) {
+        info.maint_version = extras.maint_version as u8;
+    }
+    let header = Header {
+        vars,
+        frame: Default::default(),
+        rest: Default::default(),
+        t_nul: false,
+    };
+    let sections = new::sections(
+        version,
+        info.clone(),
+        &NewFile {
+            vars: Some(&header.vars),
+            num_objects: objects.len(),
+            measurement: extras.measurement.unwrap_or(0),
+            last_saved_by: extras.last_saved_by.clone().unwrap_or_default(),
+        },
+    );
+    let d = Drawing::from_parts(version, info, header, class_section, objects, sections);
+    Ok((d, report))
+}
+
+/// The class number of a class-based type, adding a class for standard
+/// types the CLASSES section does not list.
+fn class_for(classes: &mut Vec<Class>, dxf: &str, report: &mut ReadReport) -> Option<u16> {
+    if let Some(c) = classes
+        .iter()
+        .find(|c| c.dxf_name.eq_ignore_ascii_case(dxf))
+    {
+        return Some(c.number as u16);
+    }
+    let (cpp, entity) = standard_class(dxf)?;
+    let number = 500 + classes.len() as i16;
+    report.warnings.push(format!("added class {dxf} ({cpp})"));
+    classes.push(Class {
+        number,
+        proxy_flags: 0,
+        app_name: "ObjectDBX Classes".into(),
+        cpp_class_name: cpp.into(),
+        dxf_name: dxf.into(),
+        was_zombie: false,
+        item_class_id: if entity { Class::ENTITY } else { 0x1F3 },
+        instance_count: 0,
+        dwg_version: 0,
+        maint_version: 0,
+        unknown: [0, 0],
+    });
+    Some(number as u16)
+}
+
+fn owned(o: &mut crate::objects::entities::Owned, kids: &[u64], seqend: &Option<u64>, links: bool) {
+    let hard = |h: u64| HandleRef::new(HandleRef::HARD_OWNER, h);
+    if links {
+        o.first = Some(hard(kids.first().copied().unwrap_or(0)));
+        o.last = Some(hard(kids.last().copied().unwrap_or(0)));
+    } else {
+        o.items = kids.iter().map(|&h| hard(h)).collect();
+    }
+    o.seqend = hard(seqend.unwrap_or(0));
+}
+
+fn control_mut(d: &mut ObjectData) -> Option<&mut Control> {
+    use ObjectData as D;
+    match d {
+        D::BlockControl(c) | D::LtypeControl(c) | D::Control(c) | D::DimStyleControl(c) => Some(c),
+        _ => None,
+    }
+}
+
+fn data_prepare(d: &mut ObjectData, eed: &[Eed]) {
+    // Bodies whose layout depends on their EED (MLEADERSTYLE) look at it here.
+    if let ObjectData::MLeaderStyle(b) = d {
+        use crate::objects::Body;
+        b.prepare(eed);
+    }
+}
+
+fn read_graphics(tags: &[Tag]) -> Option<Vec<u8>> {
+    // Only the AcDbEntity subclass holds proxy graphics.
+    let start = tags.iter().position(|t| t.is(100, "AcDbEntity"))?;
+    let end = tags[start + 1..]
+        .iter()
+        .position(|t| t.code == 100)
+        .map_or(tags.len(), |e| start + 1 + e);
+    let sub = &tags[start..end];
+    if !sub.iter().any(|t| t.code == 92 || t.code == 160) {
+        return None;
+    }
+    let mut out = Vec::new();
+    for t in sub.iter().filter(|t| t.code == 310) {
+        if let Value::Binary(b) = &t.value {
+            out.extend_from_slice(b);
+        }
+    }
+    Some(out)
+}
+
+fn read_eed(tags: &[Tag], version: Version, cp: Codepage, names: &DrawingNames) -> Vec<Eed> {
+    use crate::eed::EedItem;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tags.len() {
+        if tags[i].code != 1001 {
+            i += 1;
+            continue;
+        }
+        let app = names
+            .handle_of(NameTable::AppId, tags[i].value.as_str().unwrap_or(""))
+            .unwrap_or(0);
+        i += 1;
+        let mut items = Vec::new();
+        while i < tags.len() && tags[i].code != 1001 {
+            let t = &tags[i];
+            let real = |k: usize| {
+                tags.get(i + k)
+                    .and_then(|x| x.value.as_f64())
+                    .unwrap_or(0.0)
+            };
+            match t.code {
+                1000 => items.push(EedItem::String {
+                    codepage: cp.0 as i16,
+                    value: t.value.as_str().unwrap_or("").to_string(),
+                }),
+                1002 => items.push(EedItem::Brace(t.value.as_str() == Some("}"))),
+                1003 => items.push(EedItem::Layer(
+                    names
+                        .handle_of(NameTable::Layer, t.value.as_str().unwrap_or(""))
+                        .unwrap_or(0),
+                )),
+                1004 => {
+                    if let Value::Binary(b) = &t.value {
+                        items.push(EedItem::Binary(b.clone()));
+                    }
+                }
+                1005 => items.push(EedItem::Handle(t.value.as_handle().unwrap_or(0))),
+                1010..=1013 => {
+                    let p = Point3::new(
+                        real(0),
+                        if tags.get(i + 1).is_some_and(|x| x.code == t.code + 10) {
+                            real(1)
+                        } else {
+                            0.0
+                        },
+                        if tags.get(i + 2).is_some_and(|x| x.code == t.code + 20) {
+                            real(2)
+                        } else {
+                            0.0
+                        },
+                    );
+                    items.push(EedItem::Point((t.code - 1000) as u8, p));
+                    while tags
+                        .get(i + 1)
+                        .is_some_and(|x| x.code == t.code + 10 || x.code == t.code + 20)
+                    {
+                        i += 1;
+                    }
+                }
+                1040..=1042 => items.push(EedItem::Real(
+                    (t.code - 1000) as u8,
+                    t.value.as_f64().unwrap_or(0.0),
+                )),
+                1070 => items.push(EedItem::Short(t.value.as_i64().unwrap_or(0) as i16)),
+                1071 => items.push(EedItem::Long(t.value.as_i64().unwrap_or(0) as i32)),
+                _ => {}
+            }
+            i += 1;
+        }
+        if let Ok(data) = crate::eed::encode(&items, version, cp)
+            && app != 0
+        {
+            out.push(Eed {
+                app: HandleRef::new(HandleRef::HARD_POINTER, app),
+                data,
+            });
+        }
+    }
+    out
+}
+
+/// The common entity data (AcDbEntity subclass and application data).
+fn entity_common(
+    rd: &mut DxfReader,
+    r: &Raw,
+    v: Version,
+    names: &DrawingNames,
+    ms: u64,
+    ps: u64,
+) -> Result<EntityCommon> {
+    let (reactors, xdic) = r.app_data();
+    let mut e = EntityCommon {
+        num_reactors: reactors.len() as i32,
+        xdic_missing: xdic.is_none(),
+        reactors: reactors
+            .into_iter()
+            .map(|h| HandleRef::new(HandleRef::SOFT_POINTER, h))
+            .collect(),
+        xdictionary: xdic.map(|h| HandleRef::new(HandleRef::HARD_OWNER, h)),
+        ltype_scale: 1.0,
+        no_links: v >= Version::R2004,
+        ..Default::default()
+    };
+    let owner = r.owner();
+    e.entmode = if owner == ms && ms != 0 {
+        2
+    } else if owner == ps && ps != 0 {
+        1
+    } else {
+        0
+    };
+    e.owner = (e.entmode == 0).then_some(HandleRef::new(HandleRef::SOFT_POINTER, owner));
+    rd.subclass("AcDbEntity")?;
+    let mut paper = 0i16;
+    rd.num(67, &mut paper)?;
+    if paper == 1 && e.entmode == 2 {
+        e.entmode = 1;
+    }
+    let mut layer = String::from("0");
+    rd.str(8, &mut layer)?;
+    e.layer = HandleRef::new(
+        HandleRef::HARD_POINTER,
+        names
+            .handle_of(NameTable::Layer, &layer)
+            .or_else(|| names.handle_of(NameTable::Layer, "0"))
+            .unwrap_or(0),
+    );
+    let mut ltype = String::new();
+    rd.str(6, &mut ltype)?;
+    let lt_handle = names.handle_of(NameTable::Ltype, &ltype);
+    let (flags, h) = match ltype.to_uppercase().as_str() {
+        "" | "BYLAYER" => (0, None),
+        "BYBLOCK" => (1, lt_handle),
+        "CONTINUOUS" if v >= Version::R2000 => (2, None),
+        _ => (3, lt_handle),
+    };
+    if v >= Version::R2000 {
+        e.ltype_flags = flags;
+        e.ltype = (flags == 3).then(|| HandleRef::new(HandleRef::HARD_POINTER, h.unwrap_or(0)));
+    } else {
+        e.is_bylayer_ltype = flags == 0;
+        e.ltype =
+            (flags != 0).then(|| HandleRef::new(HandleRef::HARD_POINTER, lt_handle.unwrap_or(0)));
+    }
+    let mut material = HandleRef::default();
+    if rd.exists(347, false) {
+        rd.handle(347, &mut material)?;
+        e.material_flags = 3;
+        e.material = Some(material);
+    }
+    let mut index = 256i16;
+    rd.num(62, &mut index)?;
+    let mut raw = (index as u16 & 0x1FF) as i16;
+    if v >= Version::R2004 {
+        if rd.exists(420, false) {
+            let mut rgb = 0i32;
+            rd.num(420, &mut rgb)?;
+            e.color.rgb = 0xC200_0000 | (rgb as u32 & 0xFF_FFFF);
+            raw |= EntityColor::HAS_RGB as i16;
+        }
+        if rd.exists(440, false) {
+            let mut t = 0i32;
+            rd.num(440, &mut t)?;
+            e.color.transparency = t as u32;
+            raw |= EntityColor::HAS_TRANSPARENCY as i16;
+        }
+    }
+    e.color.raw = raw;
+    let mut lw = -1i16;
+    rd.num(370, &mut lw)?;
+    e.lineweight = lineweight_to_index(lw);
+    rd.num(48, &mut e.ltype_scale)?;
+    rd.num(60, &mut e.invisible)?;
+    if rd.exists(390, false) {
+        let mut ps = HandleRef::default();
+        rd.handle(390, &mut ps)?;
+        e.plotstyle_flags = 3;
+        e.plotstyle = Some(ps);
+    }
+    rd.num(284, &mut e.shadow_flags)?;
+    let _ = ref_code;
+    let _: CmColor = CmColor::default();
+    Ok(e)
+}
+
+impl Drawing {
+    /// Read a DXF file (R13 or later) as a drawing of its own version.
+    pub fn from_dxf(data: &[u8]) -> Result<Drawing> {
+        Ok(read(data, &ReadOptions::default())?.0)
+    }
+
+    /// Write the drawing as ASCII DXF.
+    pub fn to_dxf(&self) -> Result<Vec<u8>> {
+        Ok(super::write::write(self, &Default::default())?.0)
+    }
+
+    /// The handle of the object with this handle value, if any (for tests and
+    /// tools that hold raw handle values).
+    pub fn has(&self, h: u64) -> bool {
+        self.object(Handle(h)).is_some()
+    }
+}

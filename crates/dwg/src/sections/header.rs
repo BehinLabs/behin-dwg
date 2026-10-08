@@ -38,7 +38,7 @@ pub enum Value {
 }
 
 impl Value {
-    fn default_for(ty: Ty) -> Value {
+    pub(crate) fn default_for(ty: Ty) -> Value {
         match ty {
             Ty::B => Value::Bool(false),
             Ty::BS => Value::Short(0),

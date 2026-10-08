@@ -58,6 +58,27 @@ impl Version {
     }
 
     /// Detect the version from the start of a file.
+    /// Parse a version name: `R2000`, `2000`, `AC1015`, `r14`, `R2018`, …
+    pub fn parse(name: &str) -> Option<Version> {
+        let n = name.trim().to_ascii_uppercase();
+        if n.starts_with("AC") {
+            return Version::from_magic(n.as_bytes()).ok();
+        }
+        Some(match n.trim_start_matches('R') {
+            "13" => Version::R13,
+            "14" => Version::R14,
+            "2000" | "2002" | "15" => Version::R2000,
+            "2004" | "2005" | "2006" | "18" => Version::R2004,
+            "2007" | "2008" | "2009" | "21" => Version::R2007,
+            "2010" | "2011" | "2012" | "24" => Version::R2010,
+            "2013" | "2014" | "2015" | "2016" | "2017" | "27" => Version::R2013,
+            "2018" | "2019" | "2020" | "2021" | "2022" | "2023" | "2024" | "2025" | "32" => {
+                Version::R2018
+            }
+            _ => return None,
+        })
+    }
+
     pub fn detect(file: &[u8]) -> Result<Version> {
         Version::from_magic(file.get(..6).unwrap_or(file))
     }

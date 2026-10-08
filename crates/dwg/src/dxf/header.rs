@@ -341,7 +341,8 @@ impl HeaderTags {
         }
         // Dates.
         for (dxf, day, ms) in DATES {
-            if dxf.starts_with("TDU") {
+            // The UTC variants are not stored in DWG.
+            if dxf == "TDUCREATE" || dxf == "TDUUPDATE" {
                 continue;
             }
             if let Some(x) = num(dxf)

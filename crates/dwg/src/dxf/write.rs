@@ -18,6 +18,8 @@ use crate::version::Version;
 pub struct WriteOptions {
     /// Binary DXF instead of ASCII.
     pub binary: bool,
+    /// The DXF version to write; by default the drawing's.
+    pub version: Option<Version>,
 }
 
 /// What [`write`] could not convert.
@@ -318,8 +320,9 @@ impl<'a> Ctx<'a> {
 
 /// Convert a drawing to DXF file bytes.
 pub fn write(d: &Drawing, opts: &WriteOptions) -> Result<(Vec<u8>, WriteReport)> {
-    let (tags, report) = write_tags(d)?;
-    let enc = if d.version >= Version::R2007 {
+    let v = opts.version.unwrap_or(d.version);
+    let (tags, report) = write_tags_as(d, v)?;
+    let enc = if v >= Version::R2007 {
         TextEncoding::Utf8
     } else {
         TextEncoding::Codepage(crate::text::Codepage(d.info.codepage))
@@ -334,11 +337,17 @@ pub fn write(d: &Drawing, opts: &WriteOptions) -> Result<(Vec<u8>, WriteReport)>
 
 /// Convert a drawing to DXF tags.
 pub fn write_tags(d: &Drawing) -> Result<(Vec<Tag>, WriteReport)> {
+    write_tags_as(d, d.version)
+}
+
+/// Convert a drawing to DXF tags of another version (fields the version does
+/// not have are left out).
+pub fn write_tags_as(d: &Drawing, version: Version) -> Result<(Vec<Tag>, WriteReport)> {
     let names = DrawingNames::from_drawing(d);
     let mut cx = Ctx {
         d,
         names: &names,
-        v: d.version,
+        v: version,
         written: HashSet::new(),
         skipped: HashMap::new(),
         model_space: 0,
@@ -371,7 +380,7 @@ pub fn write_tags(d: &Drawing) -> Result<(Vec<Tag>, WriteReport)> {
     section(
         &mut out,
         "HEADER",
-        header::write(&d.header.vars, d.version, &extras, &names),
+        header::write(&d.header.vars, version, &extras, &names),
     );
 
     // CLASSES.
@@ -382,7 +391,7 @@ pub fn write_tags(d: &Drawing) -> Result<(Vec<Tag>, WriteReport)> {
         classes.push(Tag::str(2, c.cpp_class_name.clone()));
         classes.push(Tag::str(3, c.app_name.clone()));
         classes.push(Tag::new(90, Value::Long(c.proxy_flags as i32)));
-        if d.version >= Version::R2004 {
+        if version >= Version::R2004 {
             classes.push(Tag::new(91, Value::Long(c.instance_count)));
         }
         classes.push(Tag::new(280, Value::Short(c.was_zombie as i16)));
@@ -492,13 +501,9 @@ fn write_table(cx: &mut Ctx, out: &mut Vec<Tag>, table: &str, handle: u64) -> Re
     };
     let Some(c) = control(ctl) else { return Ok(()) };
     let mut records: Vec<u64> = Vec::new();
-    // LTYPE: BYBLOCK, BYLAYER first (DWG keeps them as BYLAYER, BYBLOCK).
+    // LTYPE: BYBLOCK, BYLAYER; BLOCK_RECORD: *Model_Space, *Paper_Space.
     let special: Vec<u64> = c.special.iter().map(|h| cx.abs(ctl, h)).collect();
-    match table {
-        "LTYPE" => records.extend(special.iter().rev()),
-        "BLOCK_RECORD" => records.extend(&special),
-        _ => {}
-    }
+    records.extend(&special);
     records.extend(c.entries.iter().map(|h| cx.abs(ctl, h)));
     let records: Vec<u64> = records
         .into_iter()
@@ -719,6 +724,7 @@ fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
     let bcx = BodyCtx {
         type_name: &o.type_name,
         codepage: crate::text::Codepage(cx.d.info.codepage),
+        data_version: cx.d.version,
     };
     match body_dxf(&mut data, &mut w, &bcx) {
         Some(r) => r?,

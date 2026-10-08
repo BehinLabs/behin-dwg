@@ -102,3 +102,84 @@ fn dwg_to_dxf_structure() {
         );
     }
 }
+
+/// DWG → DXF → drawing → DXF gives exactly the same DXF.
+#[test]
+fn dwg_dxf_model_roundtrip() {
+    for (name, d) in dwg_samples() {
+        let (t1, _) = dwg::dxf::write::write_tags(&d).unwrap();
+        let (d2, report) = dwg::dxf::read::read_tags(&t1, &Default::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(report.warnings.is_empty(), "{name}: {:?}", report.warnings);
+        let (mut t2, _) = dwg::dxf::write::write_tags(&d2).unwrap();
+        // R13–R2000 need a VX control object, which DXF does not hold; the
+        // reader adds one, so the handle seed grows by one.
+        if d.version <= dwg::Version::R2000 {
+            let seed =
+                |t: &[tags::Tag]| t.windows(2).position(|w| w[0].is(9, "$HANDSEED")).unwrap() + 1;
+            let (i, j) = (seed(&t1), seed(&t2));
+            t2[j] = t1[i].clone();
+        }
+        if t1 != t2 {
+            let at = t1
+                .iter()
+                .zip(&t2)
+                .position(|(a, b)| a != b)
+                .unwrap_or(t1.len().min(t2.len()));
+            panic!(
+                "{name}: DXF differs at tag {at}: {:?} vs {:?}",
+                &t1[at.saturating_sub(3)..(at + 3).min(t1.len())],
+                &t2[at.saturating_sub(3)..(at + 3).min(t2.len())]
+            );
+        }
+    }
+}
+
+/// AutoCAD's DXF files convert to DWG files that read back with every object,
+/// and the DWG encodes the same model (DXF of the re-read DWG is unchanged).
+#[test]
+fn dxf_to_dwg() {
+    for (name, data) in samples() {
+        let (d, _) = dwg::dxf::read::read(&data, &Default::default())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let bytes = d
+            .to_bytes()
+            .unwrap_or_else(|e| panic!("{name}: write: {e}"));
+        let d2 =
+            dwg::Drawing::from_bytes(&bytes).unwrap_or_else(|e| panic!("{name}: re-read: {e}"));
+        assert!(d2.errors.is_empty(), "{name}: {:?}", d2.errors.first());
+        assert_eq!(d2.objects.len(), d.objects.len(), "{name}");
+        let (a, _) = dwg::dxf::write::write_tags(&d).unwrap();
+        let (b, _) = dwg::dxf::write::write_tags(&d2).unwrap();
+        assert!(a == b, "{name}: the DWG does not hold the same drawing");
+    }
+}
+
+/// Every sample converts to every version (through the DXF model) and the
+/// result reads back without errors.
+#[test]
+fn version_conversion() {
+    for (name, d) in dwg_samples()
+        .into_iter()
+        .filter(|(n, _)| n.starts_with("example_20") || n.starts_with("sample"))
+    {
+        for v in dwg::Version::ALL {
+            let (tags, _) = dwg::dxf::write::write_tags_as(&d, v).unwrap();
+            let opts = dwg::dxf::read::ReadOptions { version: Some(v) };
+            let (d2, _) = dwg::dxf::read::read_tags(&tags, &opts)
+                .unwrap_or_else(|e| panic!("{name} → {v:?}: {e}"));
+            let bytes = d2
+                .to_bytes()
+                .unwrap_or_else(|e| panic!("{name} → {v:?}: {e}"));
+            let d3 = dwg::Drawing::from_bytes(&bytes)
+                .unwrap_or_else(|e| panic!("{name} → {v:?}: re-read: {e}"));
+            assert_eq!(d3.version, v);
+            assert!(
+                d3.errors.is_empty(),
+                "{name} → {v:?}: {:?}",
+                d3.errors.first()
+            );
+            assert_eq!(d3.objects.len(), d2.objects.len(), "{name} → {v:?}");
+        }
+    }
+}

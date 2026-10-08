@@ -149,17 +149,29 @@ pub trait DxfIo {
 
     // Helpers.
 
-    /// A number that is written only when it differs from `default`.
+    /// A number that is written only when it differs from `default` (and is
+    /// `default` when absent on reading).
     fn num_or<T: Num>(&mut self, code: i16, v: &mut T, default: T) -> Result<()> {
-        if self.is_reading() || *v != default {
+        if self.is_reading() {
+            if self.exists(code, false) {
+                return self.num(code, v);
+            }
+            *v = default;
+        } else if *v != default {
             self.num(code, v)?;
         }
         Ok(())
     }
 
-    /// A point that is written only when it differs from `default`.
+    /// A point that is written only when it differs from `default` (and is
+    /// `default` when absent on reading).
     fn point_or(&mut self, code: i16, v: &mut Point3, default: Point3) -> Result<()> {
-        if self.is_reading() || *v != default {
+        if self.is_reading() {
+            if self.exists(code, false) {
+                return self.point(code, v);
+            }
+            *v = default;
+        } else if *v != default {
             self.point(code, v)?;
         }
         Ok(())

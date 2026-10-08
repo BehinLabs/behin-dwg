@@ -5,5 +5,6 @@ pub mod bodies;
 pub mod header;
 pub mod header_codes;
 pub mod io;
+pub mod read;
 pub mod tags;
 pub mod write;

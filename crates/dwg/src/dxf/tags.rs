@@ -248,14 +248,14 @@ fn read_ascii(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
                     _ => Value::Bool(v != 0),
                 }
             }
+            // R13/R14 DIMSTYLE stores block names under group 5, so a value
+            // that is not a hex handle stays a string.
             Kind::Handle => {
                 let t = trimmed();
-                Value::Handle(if t.is_empty() {
-                    0
-                } else {
-                    u64::from_str_radix(&t, 16)
-                        .map_err(|_| parse_err(n, format!("bad handle {t:?}")))?
-                })
+                match u64::from_str_radix(&t, 16) {
+                    Ok(h) if !t.is_empty() => Value::Handle(h),
+                    _ => Value::Str(enc.decode(raw)),
+                }
             }
             Kind::Binary => {
                 let t = trimmed();
@@ -304,14 +304,10 @@ fn read_binary(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
                 let s = &s[..len];
                 if kind(code) == Kind::Handle {
                     let t = String::from_utf8_lossy(s);
-                    let t = t.trim();
-                    Value::Handle(if t.is_empty() {
-                        0
-                    } else {
-                        u64::from_str_radix(t, 16).map_err(|_| {
-                            Error::invalid("binary DXF", format!("bad handle {t:?}"))
-                        })?
-                    })
+                    match u64::from_str_radix(t.trim(), 16) {
+                        Ok(h) if !t.trim().is_empty() => Value::Handle(h),
+                        _ => Value::Str(enc.decode(s)),
+                    }
                 } else {
                     Value::Str(enc.decode(s))
                 }

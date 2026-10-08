@@ -13,7 +13,7 @@ use crate::version::Version;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Control {
     pub entries: Vec<HandleRef>,
-    /// BLOCK_CONTROL: *MODEL_SPACE, *PAPER_SPACE. LTYPE_CONTROL: BYLAYER, BYBLOCK.
+    /// BLOCK_CONTROL: *MODEL_SPACE, *PAPER_SPACE. LTYPE_CONTROL: BYBLOCK, BYLAYER.
     pub special: Vec<HandleRef>,
     /// DIMSTYLE_CONTROL, R2000+: an `RC` count and that many extra handles (not in
     /// the spec; see ERRATA.md).

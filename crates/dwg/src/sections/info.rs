@@ -518,7 +518,7 @@ pub struct AuxHeader {
     pub zeros2: [i32; 3],
     pub num_saves2: i32,
     pub zeros3: [i32; 4],
-    /// R2018+: three zero shorts.
+    /// R2018+: the zero shorts after each (version, maintenance) pair.
     pub r2018: Option<[i16; 3]>,
     pub tail: Vec<u8>,
 }
@@ -530,15 +530,28 @@ impl AuxHeader {
             magic: r.array()?,
             dwg_version: r.rs()?,
             maint_version: r.rs()?,
+            ..Default::default()
+        };
+        // R2018: each (version, maintenance) pair is followed by an RS zero
+        // (the spec puts the three shorts at the end; see ERRATA.md).
+        let wide = v >= Version::R2018;
+        let mut extra = [0i16; 3];
+        if wide {
+            extra[0] = r.rs()?;
+        }
+        a = AuxHeader {
             num_saves: r.rl()?,
             minus_one: r.rl()?,
             num_saves_part1: r.rs()?,
             num_saves_part2: r.rs()?,
             zero0: r.rl()?,
-            ..Default::default()
+            ..a
         };
-        for x in &mut a.dwg_versions {
+        for (i, x) in a.dwg_versions.iter_mut().enumerate() {
             *x = r.rs()?;
+            if wide && i % 2 == 1 {
+                extra[1 + i / 2] = r.rs()?;
+            }
         }
         for x in &mut a.constants {
             *x = r.rs()?;
@@ -559,8 +572,8 @@ impl AuxHeader {
         for x in &mut a.zeros3 {
             *x = r.rl()?;
         }
-        if v >= Version::R2018 {
-            a.r2018 = Some([r.rs()?, r.rs()?, r.rs()?]);
+        if wide {
+            a.r2018 = Some(extra);
         }
         a.tail = tail(&mut r)?;
         Ok(a)
@@ -571,13 +584,21 @@ impl AuxHeader {
         w.bytes(&self.magic);
         w.rs(self.dwg_version);
         w.rs(self.maint_version);
+        if let Some(x) = self.r2018 {
+            w.rs(x[0]);
+        }
         w.rl(self.num_saves);
         w.rl(self.minus_one);
         w.rs(self.num_saves_part1);
         w.rs(self.num_saves_part2);
         w.rl(self.zero0);
-        for &x in &self.dwg_versions {
+        for (i, &x) in self.dwg_versions.iter().enumerate() {
             w.rs(x);
+            if let Some(e) = self.r2018
+                && i % 2 == 1
+            {
+                w.rs(e[1 + i / 2]);
+            }
         }
         for &x in &self.constants {
             w.rs(x);
@@ -597,11 +618,6 @@ impl AuxHeader {
         w.rl(self.num_saves2);
         for &x in &self.zeros3 {
             w.rl(x);
-        }
-        if let Some(s) = self.r2018 {
-            for x in s {
-                w.rs(x);
-            }
         }
         w.bytes(&self.tail);
         w.into_bytes()

@@ -1,7 +1,24 @@
 use std::process::ExitCode;
 
+const USAGE: &str = "usage:
+  dwgdump convert <input.dwg|dxf> <output.dwg|dxf> [--version V] [--binary]
+      DWG ⇄ DXF (and DWG/DXF version changes). V: R13, R14, R2000, R2004,
+      R2007, R2010, R2013, R2018 (or AC10xx); default: the input's version.
+      --binary writes binary DXF.
+  dwgdump <info|header|objects|errors> <file.dwg>
+  dwgdump trace <file.dwg> <handle-hex>";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "convert") {
+        return match convert(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("convert: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let result = match args.as_slice() {
         [cmd, path] if cmd == "info" => info(path),
         [cmd, path] if cmd == "header" => header(path),
@@ -9,9 +26,7 @@ fn main() -> ExitCode {
         [cmd, path, handle] if cmd == "trace" => trace(path, handle),
         [cmd, path] if cmd == "errors" => errors(path),
         _ => {
-            eprintln!(
-                "usage: dwgdump <info|header|objects|errors> <file.dwg> | trace <file.dwg> <handle-hex>"
-            );
+            eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -21,6 +36,123 @@ fn main() -> ExitCode {
             eprintln!("{}: {e}", args[1]);
             ExitCode::FAILURE
         }
+    }
+}
+
+/// `convert <in> <out> [--version V] [--binary]`.
+fn convert(args: &[String]) -> Result<(), String> {
+    let mut paths = Vec::new();
+    let mut version = None;
+    let mut binary = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--binary" => binary = true,
+            "--version" => {
+                let v = it.next().ok_or("--version needs a value")?;
+                version =
+                    Some(dwg::Version::parse(v).ok_or_else(|| format!("unknown version {v:?}"))?);
+            }
+            s if s.starts_with("--") => return Err(format!("unknown option {s}\n{USAGE}")),
+            p => paths.push(p.to_string()),
+        }
+    }
+    let [input, output] = paths.as_slice() else {
+        return Err(USAGE.into());
+    };
+    let data = std::fs::read(input).map_err(|e| format!("{input}: {e}"))?;
+    let in_dwg = data.starts_with(b"AC10");
+    let out_dxf = std::path::Path::new(output)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
+    let fail = |e: dwg::Error| format!("{input}: {e}");
+
+    // Load: a DWG directly, a DXF through the DXF reader (at the target
+    // version when the output is DWG).
+    let source = if in_dwg {
+        dwg::Version::detect(&data).ok()
+    } else {
+        None
+    };
+    let drawing = if in_dwg {
+        dwg::Drawing::from_bytes(&data).map_err(fail)?
+    } else {
+        let opts = dwg::dxf::read::ReadOptions {
+            version: if out_dxf { None } else { version },
+        };
+        let (d, report) = dwg::dxf::read::read(&data, &opts).map_err(fail)?;
+        report_read(&report);
+        d
+    };
+    // A DWG written at another version goes through the DXF model.
+    let drawing = if in_dwg && !out_dxf && version.is_some_and(|v| v != drawing.version) {
+        let v = version.unwrap();
+        let (tags, report) = dwg::dxf::write::write_tags_as(&drawing, v).map_err(fail)?;
+        report_write(&report);
+        let (d, report) =
+            dwg::dxf::read::read_tags(&tags, &dwg::dxf::read::ReadOptions { version: Some(v) })
+                .map_err(fail)?;
+        report_read(&report);
+        d
+    } else {
+        drawing
+    };
+    let bytes = if out_dxf {
+        let opts = dwg::dxf::write::WriteOptions { binary, version };
+        let (bytes, report) = dwg::dxf::write::write(&drawing, &opts).map_err(fail)?;
+        report_write(&report);
+        bytes
+    } else {
+        drawing.to_bytes().map_err(fail)?
+    };
+    std::fs::write(output, &bytes).map_err(|e| format!("{output}: {e}"))?;
+    eprintln!(
+        "{input} ({}) -> {output} ({}, {} bytes, {} objects)",
+        match source {
+            Some(v) => format!("DWG {v:?}"),
+            None => "DXF".into(),
+        },
+        if out_dxf {
+            format!("DXF {:?}", version.unwrap_or(drawing.version))
+        } else {
+            format!("DWG {:?}", drawing.version)
+        },
+        bytes.len(),
+        drawing.objects.len()
+    );
+    Ok(())
+}
+
+fn report_write(r: &dwg::dxf::write::WriteReport) {
+    if !r.skipped.is_empty() {
+        let n: usize = r.skipped.iter().map(|s| s.1).sum();
+        let list: Vec<String> = r
+            .skipped
+            .iter()
+            .map(|(t, n)| format!("{t} ({n})"))
+            .collect();
+        eprintln!(
+            "warning: {n} objects have no DXF form yet and were left out: {}",
+            list.join(", ")
+        );
+    }
+}
+
+fn report_read(r: &dwg::dxf::read::ReadReport) {
+    if !r.skipped.is_empty() {
+        let n: usize = r.skipped.iter().map(|s| s.1).sum();
+        let list: Vec<String> = r
+            .skipped
+            .iter()
+            .map(|(t, n)| format!("{t} ({n})"))
+            .collect();
+        eprintln!(
+            "warning: {n} objects have no DWG form yet and were left out: {}",
+            list.join(", ")
+        );
+    }
+    for w in &r.warnings {
+        eprintln!("warning: {w}");
     }
 }
 

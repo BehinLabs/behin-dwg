@@ -13,6 +13,10 @@ macro_rules! type_codes {
         pub fn fixed_is_entity(code: u16) -> Option<bool> {
             match code { $($code => Some($entity),)* _ => None }
         }
+        /// The fixed type code of a type name.
+        pub fn fixed_code(name: &str) -> Option<u16> {
+            match name { $($dxf => Some($code),)* _ => None }
+        }
     };
 }
 

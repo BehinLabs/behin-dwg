@@ -2,6 +2,7 @@
 //! bytes of each logical section, which the parsers in `crate::sections` and
 //! `crate::objects` then interpret the same way for every version.
 
+pub mod new;
 pub mod r13;
 pub mod r2004;
 pub mod r2007;

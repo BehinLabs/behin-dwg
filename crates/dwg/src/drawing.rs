@@ -88,6 +88,52 @@ impl Drawing {
         })
     }
 
+    /// A drawing built from parts (for example converted from DXF) with new
+    /// containers. `objects` may be in any order; the object map is sorted by
+    /// handle.
+    pub fn from_parts(
+        version: Version,
+        info: FileInfo,
+        header: Header,
+        classes: Classes,
+        mut objects: Vec<Object>,
+        sections: Sections,
+    ) -> Drawing {
+        objects.sort_by_key(|o| o.handle.value);
+        // R2004+ object sections start with RL 0x0DCA, which locations count
+        // from; R13–R15 locations are file offsets assigned when writing.
+        let prefix = if version >= Version::R2004 { 4 } else { 0 };
+        let mut sections = sections;
+        if version >= Version::R2004 {
+            sections.objects = 0x0DCAu32.to_le_bytes().to_vec();
+        }
+        let object_map = ObjectMap {
+            entries: objects
+                .iter()
+                .map(|o| (Handle(o.handle.value), prefix))
+                .collect(),
+            chunk_lens: Vec::new(),
+            tail: Vec::new(),
+        };
+        let index = objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (o.handle.value, i))
+            .collect();
+        Drawing {
+            version,
+            info,
+            header,
+            classes,
+            objects,
+            errors: Vec::new(),
+            raw_errors: HashMap::new(),
+            object_map,
+            sections,
+            index,
+        }
+    }
+
     pub fn object(&self, handle: Handle) -> Option<&Object> {
         self.index.get(&handle.0).map(|&i| &self.objects[i])
     }
