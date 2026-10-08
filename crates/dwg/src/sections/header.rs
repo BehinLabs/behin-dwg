@@ -2,24 +2,25 @@
 
 use std::collections::BTreeMap;
 
+use super::framed::{self, Frame, Sentinels};
 use super::header_vars::{Cond, Ty, VARS};
-use crate::bits::{
-    BitIo, BitReader, BitWriter, CmColor, Ctx, Decoder, Encoder, HandleRef, Point2, Point3,
-    append_string_stream, find_string_stream,
-};
-use crate::checksum::crc8;
+use crate::bits::{BitIo, BitWriter, CmColor, Ctx, HandleRef, Point2, Point3};
 use crate::container::FileInfo;
 use crate::error::{Error, Result};
 use crate::text::Codepage;
 use crate::version::Version;
 
-pub const START_SENTINEL: [u8; 16] = [
-    0xCF, 0x7B, 0x1F, 0x23, 0xFD, 0xDE, 0x38, 0xA9, 0x5F, 0x7C, 0x68, 0xB8, 0x4E, 0x6D, 0x33, 0x5F,
-];
-pub const END_SENTINEL: [u8; 16] = [
-    0x30, 0x84, 0xE0, 0xDC, 0x02, 0x21, 0xC7, 0x56, 0xA0, 0x83, 0x97, 0x47, 0xB1, 0x92, 0xCC, 0xA0,
-];
-const CRC_SEED: u16 = 0xC0C1;
+const SENTINELS: Sentinels = Sentinels {
+    start: [
+        0xCF, 0x7B, 0x1F, 0x23, 0xFD, 0xDE, 0x38, 0xA9, 0x5F, 0x7C, 0x68, 0xB8, 0x4E, 0x6D, 0x33,
+        0x5F,
+    ],
+    end: [
+        0x30, 0x84, 0xE0, 0xDC, 0x02, 0x21, 0xC7, 0x56, 0xA0, 0x83, 0x97, 0x47, 0xB1, 0x92, 0xCC,
+        0xA0,
+    ],
+    what: "header section",
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -101,14 +102,15 @@ fn io_value<S: BitIo>(s: &mut S, ty: Ty, v: &mut Value) -> Result<()> {
 }
 
 /// Header variables, keyed by name (see [`super::header_vars::VARS`]).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Header {
     pub vars: BTreeMap<&'static str, Value>,
-    /// R2010+ with maintenance version > 3, and R2018+: the RL after the section size.
-    pub size_hi: Option<i32>,
+    pub frame: Frame,
     /// Bits after the last known variable (before the string stream in R2007+),
     /// kept verbatim so the section can be written back unchanged.
     pub trailing: BitWriter,
+    /// Whether `T` strings were NUL-terminated (see [`Ctx::t_nul`]).
+    pub t_nul: bool,
 }
 
 impl Header {
@@ -167,121 +169,44 @@ impl Header {
         Ok(())
     }
 
-    fn has_size_hi(version: Version, info: &FileInfo) -> bool {
-        version >= Version::R2018 || (version >= Version::R2010 && info.maint_version > 3)
-    }
-
     /// Parse the header section, starting at its sentinel.
     pub fn read(section: &[u8], version: Version, info: &FileInfo) -> Result<Header> {
-        let ctx = Ctx {
-            version,
-            codepage: Codepage(info.codepage),
-        };
-        let mut r = BitReader::new(section);
-        r.sentinel(&START_SENTINEL, "header section")?;
-        let size = r.rl()? as u32 as u64;
-        let size_hi = if Self::has_size_hi(version, info) {
-            Some(r.rl()?)
-        } else {
-            None
-        };
-        let data_start = r.position();
-        let data_end = data_start + size * 8;
-        let crc_at = (data_end / 8) as usize;
-        if crc_at + 2 + 16 > section.len() {
-            return Err(Error::invalid(
-                "header section",
-                format!("size {size} exceeds section"),
-            ));
-        }
-        let stored = u16::from_le_bytes([section[crc_at], section[crc_at + 1]]);
-        let computed = crc8(CRC_SEED, &section[16..crc_at]);
-        if stored != computed {
-            return Err(Error::Checksum {
-                what: "header section",
-                expected: stored as u64,
-                computed: computed as u64,
-            });
-        }
-        BitReader::new(&section[crc_at + 2..]).sentinel(&END_SENTINEL, "header section end")?;
-
-        let mut data = BitReader::with_end(section, data_end);
-        data.set_position(data_start)?;
-        let mut dec = if version.has_string_stream() {
-            // The bit size counts from the start of the data, and the handle stream
-            // follows immediately; strings sit just before it.
-            let bit_size = data.rl()? as u32 as u64;
-            let endbit = data_start + bit_size;
-            if endbit > data_end {
-                return Err(Error::invalid(
-                    "header section",
-                    "bit size past end of data",
-                ));
-            }
-            let strings = find_string_stream(section, endbit)?.map(|(s, e)| {
-                let mut sr = BitReader::with_end(section, e);
-                sr.set_position(s)
-                    .expect("string stream start within bounds");
-                sr
-            });
-            let mut handles = BitReader::with_end(section, data_end);
-            handles.set_position(endbit)?;
-            data.set_end(endbit);
-            Decoder {
-                data,
-                strings,
-                handles: Some(handles),
-                ctx,
-            }
-        } else {
-            Decoder::new(data, ctx)
-        };
+        let ctx = Ctx::new(version).with_codepage(Codepage(info.codepage));
+        let (mut dec, frame) = framed::open(section, &SENTINELS, ctx, info)?;
         let mut header = Header {
-            vars: BTreeMap::new(),
-            size_hi,
-            trailing: BitWriter::new(),
+            frame,
+            ..Header::default()
         };
         header.io(&mut dec)?;
         header.trailing = dec.data.take_bits(dec.data.remaining_bits())?;
+        header.t_nul = dec.t_nul_seen.unwrap_or(true);
         Ok(header)
     }
 
     /// Serialise the header section, including sentinels and CRC.
     pub fn write(&self, version: Version, info: &FileInfo) -> Result<Vec<u8>> {
-        let ctx = Ctx {
-            version,
-            codepage: Codepage(info.codepage),
-        };
-        let mut enc = if version.has_string_stream() {
-            Encoder::split(ctx)
-        } else {
-            Encoder::new(ctx)
-        };
-        if version.has_string_stream() {
-            enc.data.rl(0); // bit size, patched below
-        }
+        let ctx = Ctx::new(version)
+            .with_codepage(Codepage(info.codepage))
+            .with_t_nul(self.t_nul);
+        let mut enc = framed::encoder(ctx);
         self.clone().io(&mut enc)?;
-        enc.data.append(&self.trailing);
-        let mut data = enc.data;
-        if version.has_string_stream() {
-            append_string_stream(&mut data, enc.strings.as_ref());
-            let bit_size = data.bit_len();
-            data.patch_bits(0, (bit_size as u32).swap_bytes() as u64, 32);
-            data.append(enc.handles.as_ref().expect("split encoder has handles"));
-        }
-        data.align_to_byte();
-        let data = data.into_bytes();
+        Ok(framed::finish(
+            enc,
+            &self.trailing,
+            &SENTINELS,
+            info,
+            &self.frame,
+        ))
+    }
+}
 
-        let mut out = BitWriter::new();
-        out.bytes(&START_SENTINEL);
-        out.rl(data.len() as i32);
-        if Self::has_size_hi(version, info) {
-            out.rl(self.size_hi.unwrap_or(0));
+impl Default for Header {
+    fn default() -> Self {
+        Header {
+            vars: BTreeMap::new(),
+            frame: Frame::default(),
+            trailing: BitWriter::new(),
+            t_nul: true,
         }
-        out.bytes(&data);
-        let crc = crc8(CRC_SEED, &out.as_bytes()[16..]);
-        out.rs(crc as i16);
-        out.bytes(&END_SENTINEL);
-        Ok(out.into_bytes())
     }
 }

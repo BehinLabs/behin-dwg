@@ -18,6 +18,10 @@ use crate::version::Version;
 pub struct Ctx {
     pub version: Version,
     pub codepage: Codepage,
+    /// Whether `T` strings carry a NUL terminator (counted in their length). This
+    /// depends on the application that wrote the file: AutoCAD R14+ writes one, while
+    /// some R13 files don't. Readers detect it (see [`Decoder::t_nul_seen`]).
+    pub t_nul: bool,
 }
 
 impl Ctx {
@@ -25,7 +29,16 @@ impl Ctx {
         Ctx {
             version,
             codepage: Codepage::default(),
+            t_nul: true,
         }
+    }
+
+    pub fn with_codepage(self, codepage: Codepage) -> Self {
+        Ctx { codepage, ..self }
+    }
+
+    pub fn with_t_nul(self, t_nul: bool) -> Self {
+        Ctx { t_nul, ..self }
     }
 }
 
@@ -165,9 +178,27 @@ pub struct Decoder<'a> {
     pub strings: Option<BitReader<'a>>,
     pub handles: Option<BitReader<'a>>,
     pub ctx: Ctx,
+    /// Whether the first non-empty `T` string read was NUL-terminated.
+    pub t_nul_seen: Option<bool>,
 }
 
 impl<'a> Decoder<'a> {
+    /// A decoder over separate data, string and handle streams.
+    pub fn split(
+        data: BitReader<'a>,
+        strings: Option<BitReader<'a>>,
+        handles: Option<BitReader<'a>>,
+        ctx: Ctx,
+    ) -> Self {
+        Decoder {
+            data,
+            strings,
+            handles,
+            ctx,
+            t_nul_seen: None,
+        }
+    }
+
     /// A single-stream decoder (everything inline).
     pub fn new(data: BitReader<'a>, ctx: Ctx) -> Self {
         Decoder {
@@ -175,6 +206,7 @@ impl<'a> Decoder<'a> {
             strings: None,
             handles: None,
             ctx,
+            t_nul_seen: None,
         }
     }
 }
@@ -226,7 +258,11 @@ impl BitIo for Decoder<'_> {
     }
 
     fn t(&mut self, v: &mut String) -> Result<()> {
-        *v = self.ctx.codepage.decode(&self.data.t_bytes()?);
+        let bytes = self.data.t_bytes()?;
+        if let Some(&last) = bytes.last() {
+            self.t_nul_seen.get_or_insert(last == 0);
+        }
+        *v = self.ctx.codepage.decode(&bytes);
         Ok(())
     }
 
@@ -332,7 +368,11 @@ impl BitIo for Encoder {
     }
 
     fn t(&mut self, v: &mut String) -> Result<()> {
-        self.data.t_bytes(&self.ctx.codepage.encode(v))
+        let mut bytes = self.ctx.codepage.encode(v);
+        if self.ctx.t_nul && !bytes.is_empty() {
+            bytes.push(0);
+        }
+        self.data.t_bytes(&bytes)
     }
 
     fn tu(&mut self, v: &mut String) -> Result<()> {

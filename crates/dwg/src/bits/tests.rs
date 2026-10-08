@@ -208,12 +208,12 @@ fn bitio_routes_strings_and_handles() {
         e.handles.unwrap().into_bytes(),
     );
 
-    let mut d = Decoder {
-        data: BitReader::new(&data),
-        strings: Some(BitReader::new(&strings)),
-        handles: Some(BitReader::new(&handles)),
+    let mut d = Decoder::split(
+        BitReader::new(&data),
+        Some(BitReader::new(&strings)),
+        Some(BitReader::new(&handles)),
         ctx,
-    };
+    );
     let (mut s2, mut h2, mut n2) = (String::new(), HandleRef::default(), 0i16);
     d.tv(&mut s2).unwrap();
     d.handle(&mut h2).unwrap();
@@ -223,10 +223,7 @@ fn bitio_routes_strings_and_handles() {
 
 #[test]
 fn bitio_cmc_r2004() {
-    let ctx = Ctx {
-        version: Version::R2004,
-        codepage: Codepage::ANSI_1252,
-    };
+    let ctx = Ctx::new(Version::R2004).with_codepage(Codepage::ANSI_1252);
     let mut c = CmColor {
         index: 0,
         rgb: 0xC2FF_8000,

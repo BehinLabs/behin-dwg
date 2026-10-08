@@ -58,3 +58,81 @@ fn r13_family_header_roundtrip() {
         }
     }
 }
+
+const R13_FAMILY: [&str; 4] = [
+    "example_r13.dwg",
+    "example_r14.dwg",
+    "example_2000.dwg",
+    "sample_2000.dwg",
+];
+
+#[test]
+fn r13_family_classes() {
+    for name in R13_FAMILY {
+        let Some(file) = corpus(name) else { continue };
+        let s = dwg::container::read(&file).unwrap();
+        let c = dwg::sections::Classes::read(&s.classes, s.version, &s.info)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        eprintln!(
+            "{name}: {} classes, trailing {} bits; first {:?}; last {:?}",
+            c.classes.len(),
+            c.trailing.bit_len(),
+            c.classes.first().map(|c| &c.dxf_name),
+            c.classes.last().map(|c| (&c.dxf_name, c.number))
+        );
+        assert_eq!(
+            c.write(s.version, &s.info).unwrap(),
+            s.classes,
+            "{name}: classes round trip"
+        );
+    }
+}
+
+#[test]
+fn r13_family_object_map() {
+    use dwg::bits::BitReader;
+    for name in R13_FAMILY {
+        let Some(file) = corpus(name) else { continue };
+        let s = dwg::container::read(&file).unwrap();
+        let map =
+            dwg::sections::ObjectMap::read(&s.handles).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let out = map.write();
+        if out != s.handles {
+            let first = out.iter().zip(&s.handles).position(|(a, b)| a != b);
+            panic!(
+                "{name}: object map differs: ours {} bytes, file {} bytes, first diff {first:?}; ours {:02x?} file {:02x?}",
+                out.len(),
+                s.handles.len(),
+                &out[first.unwrap_or(0).saturating_sub(4)..][..12],
+                &s.handles[first.unwrap_or(0).saturating_sub(4)..][..12]
+            );
+        }
+        // Each location must hold an object whose own handle is the key.
+        let mut bad = 0;
+        for &(h, loc) in &map.entries {
+            let mut r = BitReader::new(&s.objects);
+            r.set_position(loc * 8).unwrap();
+            let _size = r.ms().unwrap();
+            let start = r.position();
+            let _ty = r.bs().unwrap();
+            if s.version >= dwg::Version::R2000 {
+                let _bits = r.rl().unwrap();
+            }
+            let own = r.handle().unwrap();
+            if own.value != h.0 {
+                bad += 1;
+                if bad < 5 {
+                    eprintln!(
+                        "{name}: map says {h:?} at {loc}, object has {own:?} (start bit {start})"
+                    );
+                }
+            }
+        }
+        eprintln!(
+            "{name}: {} objects in map, {bad} mismatched, tail {} bytes",
+            map.entries.len(),
+            map.tail.len()
+        );
+        assert_eq!(bad, 0);
+    }
+}
