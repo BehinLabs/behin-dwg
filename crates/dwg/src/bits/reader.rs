@@ -65,7 +65,7 @@ impl<'a> BitReader<'a> {
     }
 
     pub fn is_byte_aligned(&self) -> bool {
-        self.pos % 8 == 0
+        self.pos.is_multiple_of(8)
     }
 
     pub fn align_to_byte(&mut self) {
@@ -137,7 +137,7 @@ impl<'a> BitReader<'a> {
 
     /// `RC`: raw byte.
     pub fn rc(&mut self) -> Result<u8> {
-        if self.pos % 8 == 0 {
+        if self.pos.is_multiple_of(8) {
             self.need(8)?;
             let v = self.data[(self.pos / 8) as usize];
             self.pos += 8;
@@ -151,7 +151,7 @@ impl<'a> BitReader<'a> {
     pub fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
         self.need(N as u64 * 8)?;
         let mut out = [0u8; N];
-        if self.pos % 8 == 0 {
+        if self.pos.is_multiple_of(8) {
             let start = (self.pos / 8) as usize;
             out.copy_from_slice(&self.data[start..start + N]);
             self.pos += N as u64 * 8;
@@ -179,7 +179,7 @@ impl<'a> BitReader<'a> {
     /// Read `n` raw bytes.
     pub fn bytes(&mut self, n: usize) -> Result<Vec<u8>> {
         self.check_bytes(n as u64)?;
-        if self.pos % 8 == 0 {
+        if self.pos.is_multiple_of(8) {
             let start = (self.pos / 8) as usize;
             self.pos += n as u64 * 8;
             Ok(self.data[start..start + n].to_vec())

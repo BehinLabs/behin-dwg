@@ -3,6 +3,8 @@
 //!
 //! Section numbers in comments (e.g. "§2.13") refer to that specification.
 
+#![allow(clippy::chunks_exact_to_as_chunks)] // `chunks_exact` reads as well and predates `as_chunks`
+
 pub mod bits;
 pub mod checksum;
 pub mod compress;

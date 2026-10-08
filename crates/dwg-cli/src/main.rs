@@ -115,13 +115,14 @@ fn errors(path: &str) -> dwg::Result<()> {
             .map_or(0, |x| x.1) as usize;
         let mut r = BitReader::new(&d.sections.objects[loc..]);
         let mut name = String::from("?");
-        if r.ms().is_ok() && (d.version < dwg::Version::R2010 || r.umc().is_ok()) {
-            if let Ok(t) = r.ot(d.version) {
-                name = dwg::objects::types::fixed_name(t)
-                    .map(String::from)
-                    .or_else(|| d.classes.by_type(t).map(|c| c.dxf_name.clone()))
-                    .unwrap_or_else(|| format!("type {t}"));
-            }
+        if r.ms().is_ok()
+            && (d.version < dwg::Version::R2010 || r.umc().is_ok())
+            && let Ok(t) = r.ot(d.version)
+        {
+            name = dwg::objects::types::fixed_name(t)
+                .map(String::from)
+                .or_else(|| d.classes.by_type(t).map(|c| c.dxf_name.clone()))
+                .unwrap_or_else(|| format!("type {t}"));
         }
         println!("{:X}\t{name}\terror: {e}", h.0);
     }

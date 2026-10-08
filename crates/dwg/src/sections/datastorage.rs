@@ -99,7 +99,7 @@ impl DataStorage {
         };
 
         // Segment index (§24.2.2.1): after its own segment header.
-        let at = h.segment_index_offset as u64 + SEGMENT_HEADER_LEN as u64;
+        let at = (h.segment_index_offset as u32 as u64).saturating_add(SEGMENT_HEADER_LEN as u64);
         let mut r = reader_at(data, at)?;
         for _ in 0..h.segment_index_count.max(0) {
             ds.segments.push((r.rll()?, u32le(&mut r)?));
@@ -132,7 +132,7 @@ impl DataStorage {
 
         // Data index (§24.2.2.2).
         let (di_off, _) = segment(h.data_index_segment)?;
-        let mut r = reader_at(data, di_off + SEGMENT_HEADER_LEN as u64)?;
+        let mut r = reader_at(data, di_off.saturating_add(SEGMENT_HEADER_LEN as u64))?;
         let count = r.rl()?.max(0);
         let _unknown = r.rl()?;
         let mut entries = Vec::new();
@@ -154,22 +154,25 @@ impl DataStorage {
             let locals: Vec<u32> = entries.iter().filter(|e| e.0 == seg).map(|e| e.1).collect();
             // Local offsets count from the end of the segment header, and the
             // records start at the object data alignment (see ERRATA.md).
-            let body = seg_off + SEGMENT_HEADER_LEN as u64;
+            let body = seg_off.saturating_add(SEGMENT_HEADER_LEN as u64);
             let mut headers = Vec::new();
             for &local in &locals {
-                let mut r = reader_at(data, body + local as u64)?;
+                let mut r = reader_at(data, body.saturating_add(local as u64))?;
                 let _entry_size = u32le(&mut r)?;
                 let _unknown = u32le(&mut r)?;
                 let handle = r.rll()?;
                 let offset = u32le(&mut r)?;
                 headers.push((handle, offset));
             }
-            let data_start = seg_off + ((sh.object_data_alignment.max(0) as u64) << 4);
-            let seg_end = seg_off + sh.size.max(0) as u64;
-            let mut starts: Vec<u64> = headers.iter().map(|h| data_start + h.1 as u64).collect();
+            let data_start = seg_off.saturating_add((sh.object_data_alignment.max(0) as u64) << 4);
+            let seg_end = seg_off.saturating_add(sh.size.max(0) as u64);
+            let mut starts: Vec<u64> = headers
+                .iter()
+                .map(|h| data_start.saturating_add(h.1 as u64))
+                .collect();
             starts.sort();
             for &(handle, offset) in &headers {
-                let start = data_start + offset as u64;
+                let start = data_start.saturating_add(offset as u64);
                 let next = starts
                     .iter()
                     .copied()
@@ -216,7 +219,7 @@ impl DataStorage {
             let seg = u32le(r)?;
             let _size = u32le(r)?;
             let (off, _) = segment(seg as i32)?;
-            let mut b = reader_at(data, off + SEGMENT_HEADER_LEN as u64)?;
+            let mut b = reader_at(data, off.saturating_add(SEGMENT_HEADER_LEN as u64))?;
             let _total = b.rll()?;
             let _start = b.rll()?;
             let _index = b.rl()?;

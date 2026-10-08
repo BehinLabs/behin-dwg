@@ -1,0 +1,39 @@
+[package]
+name = "dwg-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+dwg = { path = "../crates/dwg" }
+
+# Not part of the main workspace (it needs nightly and libFuzzer).
+[workspace]
+
+[[bin]]
+name = "drawing"
+path = "fuzz_targets/drawing.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "lz_r18"
+path = "fuzz_targets/lz_r18.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "lz_r21"
+path = "fuzz_targets/lz_r21.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "sections"
+path = "fuzz_targets/sections.rs"
+test = false
+doc = false

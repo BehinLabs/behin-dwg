@@ -25,7 +25,7 @@ impl BitWriter {
     }
 
     pub fn is_byte_aligned(&self) -> bool {
-        self.len % 8 == 0
+        self.len.is_multiple_of(8)
     }
 
     /// Bytes written so far; a partial final byte is zero-padded.
@@ -85,7 +85,7 @@ impl BitWriter {
     // ---- primitives ----------------------------------------------------------
 
     pub fn b(&mut self, v: bool) {
-        if self.len % 8 == 0 {
+        if self.len.is_multiple_of(8) {
             self.buf.push(0);
         }
         if v {
@@ -124,7 +124,7 @@ impl BitWriter {
     }
 
     pub fn rc(&mut self, v: u8) {
-        if self.len % 8 == 0 {
+        if self.len.is_multiple_of(8) {
             self.buf.push(v);
             self.len += 8;
         } else {
@@ -133,7 +133,7 @@ impl BitWriter {
     }
 
     pub fn bytes(&mut self, data: &[u8]) {
-        if self.len % 8 == 0 {
+        if self.len.is_multiple_of(8) {
             self.buf.extend_from_slice(data);
             self.len += data.len() as u64 * 8;
         } else {

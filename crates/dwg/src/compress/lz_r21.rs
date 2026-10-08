@@ -172,7 +172,10 @@ impl Input<'_> {
 
 /// Decompress `src` into exactly `out_len` bytes.
 pub fn decompress(src: &[u8], out_len: usize) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(out_len);
+    if src.is_empty() && out_len == 0 {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::with_capacity(out_len.min(src.len().saturating_mul(64)));
     let mut inp = Input { data: src, pos: 0 };
     let mut op = inp.byte()?;
     let mut length = 0;
@@ -202,7 +205,8 @@ pub fn decompress(src: &[u8], out_len: usize) -> Result<Vec<u8>> {
             let start = out
                 .len()
                 .checked_sub(offset)
-                .ok_or_else(|| err("back-reference before start"))?;
+                .filter(|_| offset > 0)
+                .ok_or_else(|| err("back-reference outside the output"))?;
             if out.len() + count > out_len {
                 return Err(err("output larger than declared"));
             }
