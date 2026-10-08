@@ -3,6 +3,7 @@
 //! Common entity data and handles are handled by [`super::EntityCommon`]; these
 //! contain only the type-specific fields.
 
+mod acis;
 mod annotation;
 mod basic;
 mod block;
@@ -17,6 +18,7 @@ mod polyline;
 mod text;
 mod viewport;
 
+pub use acis::*;
 pub use annotation::*;
 pub use basic::*;
 pub use block::*;

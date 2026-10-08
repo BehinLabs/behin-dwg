@@ -10,6 +10,8 @@ shows each deviation once one is confirmed.
 |---|---|---|---|
 | `DWGCODEPAGE` numbering (§3.2.5) | Only says it's a raw short | Index table in `text.rs` (30 = ANSI_1252) | Numbering follows AutoCAD/LibreDWG convention. DOS codepages (437, 850, …) and Johab fall back to windows-1252 because encoding_rs lacks them. |
 
+| ACIS entities, R2013+ (§20.4.41) | Not described (the modeller data moved to AcDsPrototype_1b) | The in-stream layout differs from R2007/R2010 (it ends with what looks like an 8-byte GUID tail and a `BL` end marker), but LibreDWG is misaligned here too. Kept as opaque bits. | REGION 0x176 / 0x37D in `example_2013.dwg` |
+
 ## Confirmed deviations
 
 | Topic | Spec says | Reality | Evidence |
@@ -31,6 +33,8 @@ shows each deviation once one is confirmed.
 | LAYOUT viewport count, R2004+ (§20.4.84) | `RL` | `BL` | All LAYOUTs in the R2004+ samples |
 | MLEADER tail, R2010+ (§20.4.48) | Arrow-head list, block-label list, text-direction/IPE/justification/scale, then R2010+ attachments | The arrow-head list exists only up to R2007; from R2010 the block-label list follows the annotative bit directly. LibreDWG misreads this too (top attachment 32, bottom 4786). | MULTILEADER 0x640 in the R2010–R2018 samples (attachments come out as 9/9, exactly consumed) |
 | MLEADERSTYLE in pre-R2010 files (§20.4.87) | New format if R2010+ or `ACAD_MLEADERVER` EED | Confirmed: R2000–R2007 files written by newer AutoCAD carry that EED (one 1070 value 2) and use the new layout. R2013+ adds a trailing `B` (text extended). | MLEADERSTYLE 0x2AF in all samples |
+| ACIS silhouettes (§20.4.41) | Listed after the wires | The silhouette count is present whenever wireframe data is, even with no isolines | R13 REGIONs (`isolines present` = 0, then a `BL` 0) |
+| ACIS history handle, R2007+ (§20.4.41) | All three types | 3DSOLID only (BODY assumed the same); REGION has none | REGIONs in the R2007/R2010 samples |
 | Object size, R2010+ (§20.1) | `MS` size, then `MC` handle-stream size | The `MS` size does not count the `MC`. The body (and the object CRC range) ends `size` bytes after the `MC`. | All R2010–R2018 samples |
 | Header bit size (§9) | `RL` "Size in bits", R2007 only | Present in all R2007+ headers (and classes, §5.8). It gives the start of the handle stream, as for objects. | All R2007–R2018 samples |
 | Magic sequence table (§4.1) | "the 0x6c bytes … XOR … with the following magic number sequence" | The printed table has only 0x5C bytes. The generator code given right after it produces the full sequence. | Decrypted file headers pass their CRC-32 |

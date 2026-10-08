@@ -201,6 +201,8 @@ bodies! {
     Placeholder(Placeholder) = "ACDBPLACEHOLDER";
     MLeader(MLeader) = "MULTILEADER";
     MLeaderStyle(MLeaderStyle) = "MLEADERSTYLE";
+    Region(Acis) = "REGION" => |_| Acis::region();
+    Acis(Acis) = "3DSOLID" | "BODY";
 }
 
 #[derive(Debug, Clone, PartialEq)]
