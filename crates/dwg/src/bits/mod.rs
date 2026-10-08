@@ -7,7 +7,7 @@ mod trace;
 mod types;
 mod writer;
 
-pub use io::{BitIo, Ctx, Decoder, Encoder, Rest};
+pub use io::{BitIo, Ctx, Decoder, Encoder, Rest, StrStyle};
 pub use reader::BitReader;
 pub use streams::{append_string_stream, find_string_stream};
 pub use trace::Traced;

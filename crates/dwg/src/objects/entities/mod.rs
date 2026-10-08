@@ -15,6 +15,7 @@ mod insert;
 mod lwpolyline;
 mod mleader;
 mod polyline;
+mod table;
 mod text;
 mod viewport;
 
@@ -30,5 +31,6 @@ pub use insert::*;
 pub use lwpolyline::*;
 pub use mleader::*;
 pub use polyline::*;
+pub use table::*;
 pub use text::*;
 pub use viewport::*;

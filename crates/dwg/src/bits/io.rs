@@ -176,10 +176,15 @@ pub trait BitIo {
 
     /// `CMC` (§2.11).
     fn cmc(&mut self, c: &mut CmColor) -> Result<()> {
-        self.bs(&mut c.index)?;
         if self.version() < Version::R2004 {
-            return Ok(());
+            return self.bs(&mut c.index);
         }
+        self.tc(c)
+    }
+
+    /// `TC` (§2): a true colour, always in the R2004+ `CMC` form.
+    fn tc(&mut self, c: &mut CmColor) -> Result<()> {
+        self.bs(&mut c.index)?;
         let mut rgb = c.rgb as i32;
         self.bl(&mut rgb)?;
         c.rgb = rgb as u32;
@@ -205,6 +210,8 @@ pub struct Decoder<'a> {
     pub ctx: Ctx,
     /// Whether the first non-empty `T` string read was NUL-terminated.
     pub t_nul_seen: Option<bool>,
+    /// The stored form of every `T`/`TU` string read, in order (see [`StrStyle`]).
+    pub t_styles: Vec<StrStyle>,
 }
 
 impl<'a> Decoder<'a> {
@@ -221,6 +228,7 @@ impl<'a> Decoder<'a> {
             handles,
             ctx,
             t_nul_seen: None,
+            t_styles: Vec::new(),
         }
     }
 
@@ -232,6 +240,7 @@ impl<'a> Decoder<'a> {
             handles: None,
             ctx,
             t_nul_seen: None,
+            t_styles: Vec::new(),
         }
     }
 }
@@ -294,6 +303,8 @@ impl BitIo for Decoder<'_> {
         if let Some(&last) = bytes.last() {
             self.t_nul_seen.get_or_insert(last == 0);
         }
+        self.t_styles
+            .push(StrStyle::of(bytes.last().map(|&b| b == 0)));
         *v = self.ctx.codepage.decode(&bytes);
         Ok(())
     }
@@ -303,6 +314,8 @@ impl BitIo for Decoder<'_> {
         if let Some(&last) = units.last() {
             self.t_nul_seen.get_or_insert(last == 0);
         }
+        self.t_styles
+            .push(StrStyle::of(units.last().map(|&u| u == 0)));
         while units.last() == Some(&0) {
             units.pop();
         }
@@ -346,6 +359,43 @@ pub struct Encoder {
     pub strings: Option<BitWriter>,
     pub handles: Option<BitWriter>,
     pub ctx: Ctx,
+    /// Per-string stored forms to reproduce, in order (from [`Decoder::t_styles`]).
+    /// Strings beyond the plan use `ctx.t_nul`.
+    pub t_plan: Vec<StrStyle>,
+    t_next: usize,
+}
+
+impl Encoder {
+    /// Whether the next string gets a NUL terminator.
+    fn next_nul(&mut self, empty: bool) -> bool {
+        let planned = self.t_plan.get(self.t_next).copied();
+        self.t_next += 1;
+        match planned {
+            Some(StrStyle::Nul) => true,
+            Some(StrStyle::Bare) if !empty => false,
+            Some(StrStyle::Empty) if empty => false,
+            _ => self.ctx.t_nul && !empty,
+        }
+    }
+}
+
+/// How a string was stored: empty (length 0), without a terminator, or with a
+/// NUL counted in the length (possibly a lone NUL for an empty string).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StrStyle {
+    Empty,
+    Bare,
+    Nul,
+}
+
+impl StrStyle {
+    fn of(last_is_nul: Option<bool>) -> StrStyle {
+        match last_is_nul {
+            None => StrStyle::Empty,
+            Some(false) => StrStyle::Bare,
+            Some(true) => StrStyle::Nul,
+        }
+    }
 }
 
 impl Encoder {
@@ -356,6 +406,8 @@ impl Encoder {
             strings: None,
             handles: None,
             ctx,
+            t_plan: Vec::new(),
+            t_next: 0,
         }
     }
 
@@ -366,6 +418,8 @@ impl Encoder {
             strings: ctx.version.has_string_stream().then(BitWriter::new),
             handles: Some(BitWriter::new()),
             ctx,
+            t_plan: Vec::new(),
+            t_next: 0,
         }
     }
 }
@@ -431,14 +485,14 @@ impl BitIo for Encoder {
 
     fn t(&mut self, v: &mut String) -> Result<()> {
         let mut bytes = self.ctx.codepage.encode(v);
-        if self.ctx.t_nul && !bytes.is_empty() {
+        if self.next_nul(bytes.is_empty()) {
             bytes.push(0);
         }
         self.data.t_bytes(&bytes)
     }
 
     fn tu(&mut self, v: &mut String) -> Result<()> {
-        let nul = self.ctx.t_nul;
+        let nul = self.next_nul(v.is_empty());
         self.strings.as_mut().unwrap_or(&mut self.data).tu(v, nul)
     }
 

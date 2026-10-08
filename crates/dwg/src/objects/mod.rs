@@ -24,7 +24,7 @@ pub mod nonentities;
 pub mod types;
 
 use crate::bits::{
-    BitIo, BitReader, BitWriter, Ctx, Decoder, Encoder, HandleRef, Rest, Traced,
+    BitIo, BitReader, BitWriter, Ctx, Decoder, Encoder, HandleRef, Rest, StrStyle, Traced,
     append_string_stream, find_string_stream,
 };
 use crate::checksum::crc8;
@@ -203,6 +203,11 @@ bodies! {
     MLeaderStyle(MLeaderStyle) = "MLEADERSTYLE";
     Region(Acis) = "REGION" => |_| Acis::region();
     Acis(Acis) = "3DSOLID" | "BODY";
+    Table(Table) = "ACAD_TABLE";
+    TableContent(TableContent) = "TABLECONTENT";
+    TableStyle(TableStyle) = "TABLESTYLE";
+    CellStyleMap(CellStyleMap) = "CELLSTYLEMAP";
+    TableGeometry(TableGeometry) = "TABLEGEOMETRY";
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,6 +224,12 @@ pub struct Object {
     pub data: ObjectData,
     /// Unparsed bits left in each stream (handle-stream padding, unknown types, …).
     pub rest: Rest,
+    /// Whether this object's strings were NUL-terminated, if it had any. Objects
+    /// written by different applications can differ within one file; the
+    /// encoder follows this rather than the drawing-wide default.
+    pub t_nul: Option<bool>,
+    /// Per-string stored forms, kept only when they are mixed within the object.
+    pub t_styles: Vec<StrStyle>,
 }
 
 /// Resolve a type code to (name, is_entity).
@@ -366,19 +377,37 @@ impl Object {
         };
         body.prepare(&eed);
         let mut rest = Rest::default();
-        if let Some(log) = trace {
+        let t_nul = if let Some(log) = trace {
             let mut t = Traced::new(dec);
             let r = common.io(&mut t).and_then(|_| body.io(&mut t));
             *log = std::mem::take(&mut t.log);
             r?;
             t.rest(&mut rest)?;
+            (t.inner.t_nul_seen, std::mem::take(&mut t.inner.t_styles))
         } else {
             let mut dec = dec;
             common.io(&mut dec)?;
             body.io(&mut dec)?;
             dec.rest(&mut rest)?;
-        }
+            (dec.t_nul_seen, std::mem::take(&mut dec.t_styles))
+        };
+        let (t_nul, styles) = t_nul;
+        // Keep the per-string log only when one flag cannot describe it.
+        let uniform = |nul: bool| {
+            styles.iter().all(|&st| match st {
+                StrStyle::Empty => true,
+                StrStyle::Bare => !nul,
+                StrStyle::Nul => nul,
+            })
+        };
+        let t_styles = if uniform(t_nul.unwrap_or(ctx.t_nul)) {
+            Vec::new()
+        } else {
+            styles
+        };
         Ok(Object {
+            t_nul,
+            t_styles,
             type_code,
             type_name,
             handle,
@@ -392,8 +421,10 @@ impl Object {
 
     /// Encode the object, from its MS size through its CRC.
     pub fn encode(&self, ctx: Ctx) -> Result<Vec<u8>> {
+        let ctx = self.t_nul.map_or(ctx, |n| ctx.with_t_nul(n));
         let v = ctx.version;
         let mut enc = Encoder::split(ctx);
+        enc.t_plan = self.t_styles.clone();
         enc.data.ot(self.type_code, v);
         let mut endbit_at = Vec::new();
         if (Version::R2000..=Version::R2007).contains(&v) {

@@ -334,10 +334,10 @@ impl BitWriter {
         Ok(())
     }
 
-    /// `TU`; with `nul`, non-empty strings get a terminating NUL counted in the length.
+    /// `TU`; with `nul`, a terminating NUL is added and counted in the length.
     pub fn tu(&mut self, s: &str, nul: bool) -> Result<()> {
         let mut units: Vec<u16> = s.encode_utf16().collect();
-        if nul && !units.is_empty() {
+        if nul {
             units.push(0);
         }
         let len = u16::try_from(units.len()).map_err(|_| {

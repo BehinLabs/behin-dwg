@@ -26,6 +26,8 @@ pub enum ValueData {
     Long(i32),
     Double(f64),
     Text(String),
+    /// R2007+ strings: stored as a byte count and raw UTF-16LE (see ERRATA.md).
+    Text16(Vec<u8>),
     /// Date (Int64), General: a byte array.
     Bytes(Vec<u8>),
     Point2(Point2),
@@ -33,6 +35,24 @@ pub enum ValueData {
     Handle(HandleRef),
     /// Buffer / result buffer: not described; decoding stops here.
     Unsupported,
+}
+
+impl ValueData {
+    /// The value as text, for string values.
+    pub fn as_text(&self) -> Option<String> {
+        match self {
+            ValueData::Text(t) => Some(t.clone()),
+            ValueData::Text16(b) => {
+                let units: Vec<u16> = b
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .take_while(|&u| u != 0)
+                    .collect();
+                Some(String::from_utf16_lossy(&units))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Value {
@@ -61,6 +81,16 @@ impl Value {
                     };
                     s.bd(&mut x)?;
                     *d = ValueData::Double(x);
+                }
+                4 if v >= Version::R2007 => {
+                    let mut b = if let ValueData::Text16(b) = d {
+                        std::mem::take(b)
+                    } else {
+                        Vec::new()
+                    };
+                    let n = fields::count_bl(s, b.len())?;
+                    s.bytes(&mut b, n)?;
+                    *d = ValueData::Text16(b);
                 }
                 4 => {
                     let mut t = if let ValueData::Text(t) = d {

@@ -7,9 +7,10 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "header" => header(path),
         [cmd, path] if cmd == "objects" => objects(path),
         [cmd, path, handle] if cmd == "trace" => trace(path, handle),
+        [cmd, path] if cmd == "errors" => errors(path),
         _ => {
             eprintln!(
-                "usage: dwgdump <info|header|objects> <file.dwg> | trace <file.dwg> <handle-hex>"
+                "usage: dwgdump <info|header|objects|errors> <file.dwg> | trace <file.dwg> <handle-hex>"
             );
             return ExitCode::from(2);
         }
@@ -96,6 +97,68 @@ fn trace(path: &str, handle: &str) -> dwg::Result<()> {
             o.rest.handles.bit_len()
         ),
         Err(e) => println!("=> error: {e}"),
+    }
+    Ok(())
+}
+
+/// List objects that failed to decode or left unparsed bits, with their types.
+fn errors(path: &str) -> dwg::Result<()> {
+    use dwg::bits::BitReader;
+    use dwg::objects::ObjectData;
+    let d = dwg::Drawing::open(path)?;
+    for (h, e) in &d.errors {
+        let loc = d
+            .object_map
+            .entries
+            .iter()
+            .find(|x| x.0 == *h)
+            .map_or(0, |x| x.1) as usize;
+        let mut r = BitReader::new(&d.sections.objects[loc..]);
+        let mut name = String::from("?");
+        if r.ms().is_ok() && (d.version < dwg::Version::R2010 || r.umc().is_ok()) {
+            if let Ok(t) = r.ot(d.version) {
+                name = dwg::objects::types::fixed_name(t)
+                    .map(String::from)
+                    .or_else(|| d.classes.by_type(t).map(|c| c.dxf_name.clone()))
+                    .unwrap_or_else(|| format!("type {t}"));
+            }
+        }
+        println!("{:X}\t{name}\terror: {e}", h.0);
+    }
+    let ctx = dwg::bits::Ctx::new(d.version)
+        .with_codepage(dwg::text::Codepage(d.info.codepage))
+        .with_t_nul(d.header.t_nul);
+    for &(h, loc) in &d.object_map.entries {
+        let Some(o) = d.object(h) else { continue };
+        let file = &d.sections.objects[loc as usize..];
+        let out = o.encode(ctx)?;
+        if !file.starts_with(&out) {
+            let first = out
+                .iter()
+                .zip(file)
+                .position(|(a, b)| a != b)
+                .unwrap_or(out.len());
+            let bit =
+                first * 8 + (out[first.min(out.len() - 1)] ^ file[first]).leading_zeros() as usize;
+            println!(
+                "{:X}\t{}\tround trip differs at bit {bit} (byte {first})",
+                h.0, o.type_name
+            );
+        }
+    }
+    for o in &d.objects {
+        let r = &o.rest;
+        let leftover = r.data.bit_len() > 0 || r.strings.bit_len() > 0 || r.handles.bit_len() >= 8;
+        if !matches!(o.data, ObjectData::Unknown) && leftover {
+            println!(
+                "{:X}\t{}\tleftover: data {} strings {} handles {}",
+                o.handle.value,
+                o.type_name,
+                r.data.bit_len(),
+                r.strings.bit_len(),
+                r.handles.bit_len()
+            );
+        }
     }
     Ok(())
 }
