@@ -457,7 +457,8 @@ impl ObjFreeSpace {
     }
 }
 
-/// §22 AcDb:Template.
+/// §22 AcDb:Template. From R2007 the description is UTF-16 and its length
+/// counts characters (including a NUL); before, it counts codepage bytes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Template {
     pub description: Vec<u8>,
@@ -467,10 +468,10 @@ pub struct Template {
 }
 
 impl Template {
-    pub fn read(data: &[u8]) -> Result<Self> {
+    pub fn read(data: &[u8], v: Version) -> Result<Self> {
         let mut r = BitReader::new(data);
         let n = r.rs()? as u16 as usize;
-        let description = r.bytes(n)?;
+        let description = r.bytes(if v.has_string_stream() { n * 2 } else { n })?;
         let measurement = r.rs()? as u16;
         Ok(Template {
             description,
@@ -479,9 +480,14 @@ impl Template {
         })
     }
 
-    pub fn write(&self) -> Vec<u8> {
+    pub fn write(&self, v: Version) -> Vec<u8> {
         let mut w = BitWriter::new();
-        w.rs(self.description.len() as i16);
+        let n = if v.has_string_stream() {
+            self.description.len() / 2
+        } else {
+            self.description.len()
+        };
+        w.rs(n as i16);
         w.bytes(&self.description);
         w.rs(self.measurement as i16);
         w.bytes(&self.tail);

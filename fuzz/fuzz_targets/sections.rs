@@ -24,7 +24,7 @@ fuzz_target!(|input: &[u8]| {
         3 => drop(info::Security::read(data, cp).map(|s| s.write(cp))),
         4 => drop(info::ObjFreeSpace::read(data, v).map(|s| s.write(v))),
         5 => drop(info::AuxHeader::read(data, v).map(|s| s.write())),
-        6 => drop(info::Template::read(data).map(|s| s.write())),
+        6 => drop(info::Template::read(data, v).map(|s| s.write(v))),
         7 => drop(datastorage::DataStorage::read(data)),
         8 => drop(preview::base_of(data).map(|b| preview::read(data, b))),
         9 => {

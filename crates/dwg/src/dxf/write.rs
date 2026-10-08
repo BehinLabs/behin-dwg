@@ -1,0 +1,902 @@
+//! Drawing → DXF.
+
+use std::collections::{HashMap, HashSet};
+
+use super::bodies::{BodyCtx, DxfBody};
+use super::header::{self, HeaderExtras};
+use super::io::{DxfIo, DxfWriter, NameTable, Names};
+use super::tags::{Tag, TextEncoding, Value};
+use crate::bits::{Handle, HandleRef};
+use crate::drawing::Drawing;
+use crate::error::Result;
+use crate::objects::{Common, EntityCommon, Object, ObjectData};
+use crate::sections::Value as HeaderValue;
+use crate::version::Version;
+
+/// Options for [`write`].
+#[derive(Debug, Clone, Default)]
+pub struct WriteOptions {
+    /// Binary DXF instead of ASCII.
+    pub binary: bool,
+}
+
+/// What [`write`] could not convert.
+#[derive(Debug, Clone, Default)]
+pub struct WriteReport {
+    /// Objects skipped because their type has no DXF mapping, by type name.
+    pub skipped: Vec<(String, usize)>,
+}
+
+/// Dispatch to the type's [`DxfBody`]; `None` if the type has no mapping yet.
+pub fn body_dxf<S: DxfIo>(data: &mut ObjectData, s: &mut S, cx: &BodyCtx) -> Option<Result<()>> {
+    use ObjectData as D;
+    Some(match data {
+        D::Text(b) => b.dxf(s, cx),
+        D::Attrib(b) => b.dxf(s, cx),
+        D::Attdef(b) => b.dxf(s, cx),
+        D::Block(b) => b.dxf(s, cx),
+        D::Endblk(b) | D::Seqend(b) => b.dxf(s, cx),
+        D::Insert(b) | D::Minsert(b) => b.dxf(s, cx),
+        D::Vertex2d(b) => b.dxf(s, cx),
+        D::Vertex3d(b) => b.dxf(s, cx),
+        D::VertexPfaceFace(b) => b.dxf(s, cx),
+        D::Polyline2d(b) => b.dxf(s, cx),
+        D::Polyline3d(b) => b.dxf(s, cx),
+        D::PolylinePface(b) => b.dxf(s, cx),
+        D::PolylineMesh(b) => b.dxf(s, cx),
+        D::Arc(b) => b.dxf(s, cx),
+        D::Circle(b) => b.dxf(s, cx),
+        D::Line(b) => b.dxf(s, cx),
+        D::Point(b) => b.dxf(s, cx),
+        D::Face3d(b) => b.dxf(s, cx),
+        D::Solid(b) => b.dxf(s, cx),
+        D::Shape(b) => b.dxf(s, cx),
+        D::Ellipse(b) => b.dxf(s, cx),
+        D::Spline(b) => b.dxf(s, cx),
+        D::Ray(b) => b.dxf(s, cx),
+        D::Mtext(b) => b.dxf(s, cx),
+        D::LwPolyline(b) => b.dxf(s, cx),
+        D::Dictionary(b) | D::DictionaryWithDefault(b) => b.dxf(s, cx),
+        D::BlockControl(b) | D::LtypeControl(b) | D::Control(b) | D::DimStyleControl(b) => {
+            b.dxf(s, cx)
+        }
+        D::BlockHeader(b) => b.dxf(s, cx),
+        D::Layer(b) => b.dxf(s, cx),
+        D::Style(b) => b.dxf(s, cx),
+        D::Ltype(b) => b.dxf(s, cx),
+        D::View(b) => b.dxf(s, cx),
+        D::Ucs(b) => b.dxf(s, cx),
+        D::Vport(b) => b.dxf(s, cx),
+        D::Appid(b) => b.dxf(s, cx),
+        D::DimStyle(b) => b.dxf(s, cx),
+        D::VxTableRecord(b) => b.dxf(s, cx),
+        D::Group(b) => b.dxf(s, cx),
+        D::MlineStyle(b) => b.dxf(s, cx),
+        D::DictionaryVar(b) => b.dxf(s, cx),
+        D::Layout(b) => b.dxf(s, cx),
+        D::Scale(b) => b.dxf(s, cx),
+        D::Placeholder(b) => b.dxf(s, cx),
+        D::Dimension(_)
+        | D::Viewport(_)
+        | D::Leader(_)
+        | D::Tolerance(_)
+        | D::Mline(_)
+        | D::Hatch(_)
+        | D::Xrecord(_)
+        | D::Field(_)
+        | D::FieldList(_)
+        | D::GeoData(_)
+        | D::IdBuffer(_)
+        | D::Image(_)
+        | D::ImageDef(_)
+        | D::ImageDefReactor(_)
+        | D::LayerIndex(_)
+        | D::Ole2Frame(_)
+        | D::Proxy(_)
+        | D::RasterVariables(_)
+        | D::SortEntsTable(_)
+        | D::SpatialFilter(_)
+        | D::SpatialIndex(_)
+        | D::MLeader(_)
+        | D::MLeaderStyle(_)
+        | D::Region(_)
+        | D::Acis(_)
+        | D::Table(_)
+        | D::TableContent(_)
+        | D::TableStyle(_)
+        | D::CellStyleMap(_)
+        | D::TableGeometry(_)
+        | D::MLeaderObjectContext(_)
+        | D::Unknown => return None,
+    })
+}
+
+/// The DXF type name (group 0) of a DWG type name.
+pub fn dxf_type(name: &str) -> &str {
+    match name {
+        "VERTEX_2D" | "VERTEX_3D" | "VERTEX_MESH" | "VERTEX_PFACE" | "VERTEX_PFACE_FACE" => {
+            "VERTEX"
+        }
+        "POLYLINE_2D" | "POLYLINE_3D" | "POLYLINE_PFACE" | "POLYLINE_MESH" => "POLYLINE",
+        n if n.starts_with("DIMENSION_") => "DIMENSION",
+        "BLOCK_HEADER" => "BLOCK_RECORD",
+        "DICTIONARYWDFLT" => "ACDBDICTIONARYWDFLT",
+        "PLACEHOLDER" => "ACDBPLACEHOLDER",
+        "IMAGEDEFREACTOR" => "IMAGEDEF_REACTOR",
+        n => n,
+    }
+}
+
+/// Names of table records, blocks and multiline styles, by handle and by name.
+pub struct DrawingNames {
+    by_handle: HashMap<u64, String>,
+    by_name: HashMap<(NameTable, String), u64>,
+}
+
+impl DrawingNames {
+    pub fn new() -> Self {
+        DrawingNames {
+            by_handle: HashMap::new(),
+            by_name: HashMap::new(),
+        }
+    }
+
+    pub fn add(&mut self, table: NameTable, name: &str, handle: u64) {
+        self.by_handle.insert(handle, name.to_string());
+        self.by_name
+            .entry((table, name.to_uppercase()))
+            .or_insert(handle);
+    }
+
+    /// The table and name of an object, if it is a named record.
+    pub fn of_object(o: &Object) -> Option<(NameTable, &str)> {
+        use ObjectData as D;
+        Some(match &o.data {
+            D::Layer(b) => (NameTable::Layer, &b.entry.name),
+            D::Ltype(b) => (NameTable::Ltype, &b.entry.name),
+            D::Style(b) => (NameTable::Style, &b.entry.name),
+            D::DimStyle(b) => (NameTable::DimStyle, &b.entry.name),
+            D::Ucs(b) => (NameTable::Ucs, &b.entry.name),
+            D::View(b) => (NameTable::View, &b.entry.name),
+            D::Vport(b) => (NameTable::Vport, &b.entry.name),
+            D::Appid(b) => (NameTable::AppId, &b.entry.name),
+            D::BlockHeader(b) => (NameTable::Block, &b.entry.name),
+            D::MlineStyle(b) => (NameTable::MlineStyle, &b.name),
+            _ => return None,
+        })
+    }
+
+    pub fn from_drawing(d: &Drawing) -> Self {
+        let mut n = DrawingNames::new();
+        // Multiline styles are known by their ACAD_MLINESTYLE dictionary key.
+        if let Some(HeaderValue::Handle(h)) = d.header.get("DICTIONARY_ACAD_MLINESTYLE")
+            && let Some(dict) = d.object(Handle(h.value))
+            && let ObjectData::Dictionary(dc) = &dict.data
+        {
+            for (key, eh) in &dc.entries {
+                let target = eh
+                    .resolve(Handle(dict.handle.value))
+                    .map_or(eh.value, |x| x.0);
+                n.add(NameTable::MlineStyle, key, target);
+            }
+        }
+        // Block records in table order, so that generated names are stable.
+        let mut blocks: Vec<u64> = Vec::new();
+        if let Some(HeaderValue::Handle(h)) = d.header.get("BLOCK_CONTROL_OBJECT")
+            && let Some(ctl) = d.object(Handle(h.value))
+            && let Some(c) = control(ctl)
+        {
+            for r in c.special.iter().chain(&c.entries) {
+                blocks.push(r.resolve(Handle(ctl.handle.value)).map_or(r.value, |x| x.0));
+            }
+        }
+        let active_ps = match d.header.get("BLOCK_RECORD_PAPER_SPACE") {
+            Some(HeaderValue::Handle(h)) => h.value,
+            _ => 0,
+        };
+        let (mut ps_counter, mut seen) = (0, HashSet::new());
+        for (i, &h) in blocks.iter().enumerate() {
+            let Some(o) = d.object(Handle(h)) else {
+                continue;
+            };
+            let ObjectData::BlockHeader(b) = &o.data else {
+                continue;
+            };
+            n.add(
+                NameTable::Block,
+                &unique_block_name(&b.entry.name, h == active_ps, i, &mut ps_counter, &mut seen),
+                h,
+            );
+        }
+        for o in &d.objects {
+            if let Some((t, name)) = Self::of_object(o)
+                && !n.by_handle.contains_key(&o.handle.value)
+            {
+                n.add(t, name, o.handle.value);
+            }
+        }
+        n
+    }
+}
+
+/// R2004+ files store anonymous block names without their number (`*D`, `*U`,
+/// and `*Paper_Space` for every layout); DXF needs unique names, which AutoCAD
+/// makes by appending a number.
+fn unique_block_name(
+    name: &str,
+    active_ps: bool,
+    index: usize,
+    ps_counter: &mut usize,
+    seen: &mut HashSet<String>,
+) -> String {
+    let upper = name.to_uppercase();
+    let out = if upper == "*PAPER_SPACE" && !active_ps {
+        let n = format!("{name}{ps_counter}");
+        *ps_counter += 1;
+        n
+    } else if name.starts_with('*')
+        && name.len() > 1
+        && name[1..].chars().all(|c| c.is_ascii_alphabetic())
+        && upper != "*MODEL_SPACE"
+        && upper != "*PAPER_SPACE"
+    {
+        format!("{name}{}", index.saturating_sub(1))
+    } else {
+        name.to_string()
+    };
+    // Still a duplicate (e.g. two identical stored names): number it.
+    let mut unique = out.clone();
+    let mut k = 1;
+    while !seen.insert(unique.to_uppercase()) {
+        unique = format!("{out}_{k}");
+        k += 1;
+    }
+    unique
+}
+
+impl Default for DrawingNames {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Names for DrawingNames {
+    fn name_of(&self, handle: u64) -> Option<String> {
+        self.by_handle.get(&handle).cloned()
+    }
+    fn handle_of(&self, table: NameTable, name: &str) -> Option<u64> {
+        self.by_name.get(&(table, name.to_uppercase())).copied()
+    }
+}
+
+struct Ctx<'a> {
+    d: &'a Drawing,
+    names: &'a DrawingNames,
+    v: Version,
+    written: HashSet<u64>,
+    skipped: HashMap<String, usize>,
+    model_space: u64,
+    paper_space: u64,
+}
+
+impl<'a> Ctx<'a> {
+    fn obj(&self, h: u64) -> Option<&'a Object> {
+        self.d.object(Handle(h))
+    }
+
+    fn hvar(&self, name: &str) -> u64 {
+        match self.d.header.get(name) {
+            Some(HeaderValue::Handle(h)) => h.value,
+            _ => 0,
+        }
+    }
+
+    fn abs(&self, o: &Object, h: &HandleRef) -> u64 {
+        h.resolve(Handle(o.handle.value)).map_or(h.value, |x| x.0)
+    }
+}
+
+/// Convert a drawing to DXF file bytes.
+pub fn write(d: &Drawing, opts: &WriteOptions) -> Result<(Vec<u8>, WriteReport)> {
+    let (tags, report) = write_tags(d)?;
+    let enc = if d.version >= Version::R2007 {
+        TextEncoding::Utf8
+    } else {
+        TextEncoding::Codepage(crate::text::Codepage(d.info.codepage))
+    };
+    let bytes = if opts.binary {
+        super::tags::write_binary(&tags, enc)
+    } else {
+        super::tags::write_ascii(&tags, enc)
+    };
+    Ok((bytes, report))
+}
+
+/// Convert a drawing to DXF tags.
+pub fn write_tags(d: &Drawing) -> Result<(Vec<Tag>, WriteReport)> {
+    let names = DrawingNames::from_drawing(d);
+    let mut cx = Ctx {
+        d,
+        names: &names,
+        v: d.version,
+        written: HashSet::new(),
+        skipped: HashMap::new(),
+        model_space: 0,
+        paper_space: 0,
+    };
+    cx.model_space = cx.hvar("BLOCK_RECORD_MODEL_SPACE");
+    cx.paper_space = cx.hvar("BLOCK_RECORD_PAPER_SPACE");
+    let mut out = Vec::new();
+
+    // HEADER.
+    let extras = HeaderExtras {
+        maint_version: d.info.maint_version as i32,
+        codepage: d.info.codepage,
+        last_saved_by: d
+            .section("AcDb:SummaryInfo")
+            .and_then(|s| {
+                crate::sections::info::SummaryInfo::read(
+                    s,
+                    d.version,
+                    crate::text::Codepage(d.info.codepage),
+                )
+                .ok()
+            })
+            .map(|s| s.last_saved_by),
+        measurement: d
+            .section("AcDb:Template")
+            .and_then(|s| crate::sections::info::Template::read(s, d.version).ok())
+            .map(|t| t.measurement),
+    };
+    section(
+        &mut out,
+        "HEADER",
+        header::write(&d.header.vars, d.version, &extras, &names),
+    );
+
+    // CLASSES.
+    let mut classes = Vec::new();
+    for c in &d.classes.classes {
+        classes.push(Tag::str(0, "CLASS"));
+        classes.push(Tag::str(1, c.dxf_name.clone()));
+        classes.push(Tag::str(2, c.cpp_class_name.clone()));
+        classes.push(Tag::str(3, c.app_name.clone()));
+        classes.push(Tag::new(90, Value::Long(c.proxy_flags as i32)));
+        if d.version >= Version::R2004 {
+            classes.push(Tag::new(91, Value::Long(c.instance_count)));
+        }
+        classes.push(Tag::new(280, Value::Short(c.was_zombie as i16)));
+        classes.push(Tag::new(281, Value::Short(c.is_entity() as i16)));
+    }
+    section(&mut out, "CLASSES", classes);
+
+    // TABLES.
+    let mut tables = Vec::new();
+    for (table, var) in [
+        ("VPORT", "VPORT_CONTROL_OBJECT"),
+        ("LTYPE", "LTYPE_CONTROL_OBJECT"),
+        ("LAYER", "LAYER_CONTROL_OBJECT"),
+        ("STYLE", "STYLE_CONTROL_OBJECT"),
+        ("VIEW", "VIEW_CONTROL_OBJECT"),
+        ("UCS", "UCS_CONTROL_OBJECT"),
+        ("APPID", "APPID_CONTROL_OBJECT"),
+        ("DIMSTYLE", "DIMSTYLE_CONTROL_OBJECT"),
+        ("BLOCK_RECORD", "BLOCK_CONTROL_OBJECT"),
+    ] {
+        let h = cx.hvar(var);
+        write_table(&mut cx, &mut tables, table, h)?;
+    }
+    section(&mut out, "TABLES", tables);
+
+    // BLOCKS: every block record, entities in it except for the two layout
+    // blocks whose entities are in ENTITIES.
+    let mut blocks = Vec::new();
+    for h in block_records(&cx) {
+        write_block(&mut cx, &mut blocks, h)?;
+    }
+    section(&mut out, "BLOCKS", blocks);
+
+    // ENTITIES.
+    let mut ents = Vec::new();
+    for space in [cx.model_space, cx.paper_space] {
+        if let Some(bh) = cx.obj(space) {
+            for e in block_entities(&cx, bh) {
+                write_entity_tree(&mut cx, &mut ents, e)?;
+            }
+        }
+    }
+    // Entities not reachable from any block (rare); they still belong in the file.
+    section(&mut out, "ENTITIES", ents);
+
+    // OBJECTS: the named object dictionary first, then everything else.
+    let mut objs = Vec::new();
+    let nod = cx.hvar("DICTIONARY_NAMED_OBJECTS");
+    if nod != 0 {
+        write_object(&mut cx, &mut objs, nod)?;
+    }
+    for o in &d.objects {
+        if !o.common.is_entity()
+            && !cx.written.contains(&o.handle.value)
+            && !is_table_object(&o.data)
+        {
+            write_object(&mut cx, &mut objs, o.handle.value)?;
+        }
+    }
+    section(&mut out, "OBJECTS", objs);
+    out.push(Tag::str(0, "EOF"));
+
+    let mut skipped: Vec<_> = cx.skipped.into_iter().collect();
+    skipped.sort();
+    Ok((out, WriteReport { skipped }))
+}
+
+fn section(out: &mut Vec<Tag>, name: &str, body: Vec<Tag>) {
+    out.push(Tag::str(0, "SECTION"));
+    out.push(Tag::str(2, name));
+    out.extend(body);
+    out.push(Tag::str(0, "ENDSEC"));
+}
+
+fn is_table_object(d: &ObjectData) -> bool {
+    use ObjectData as D;
+    matches!(
+        d,
+        D::BlockControl(_)
+            | D::LtypeControl(_)
+            | D::Control(_)
+            | D::DimStyleControl(_)
+            | D::BlockHeader(_)
+            | D::Layer(_)
+            | D::Style(_)
+            | D::Ltype(_)
+            | D::View(_)
+            | D::Ucs(_)
+            | D::Vport(_)
+            | D::Appid(_)
+            | D::DimStyle(_)
+            | D::VxTableRecord(_)
+    )
+}
+
+fn control(o: &Object) -> Option<&crate::objects::nonentities::Control> {
+    use ObjectData as D;
+    match &o.data {
+        D::BlockControl(c) | D::LtypeControl(c) | D::Control(c) | D::DimStyleControl(c) => Some(c),
+        _ => None,
+    }
+}
+
+fn write_table(cx: &mut Ctx, out: &mut Vec<Tag>, table: &str, handle: u64) -> Result<()> {
+    let Some(ctl) = cx.obj(handle) else {
+        return Ok(());
+    };
+    let Some(c) = control(ctl) else { return Ok(()) };
+    let mut records: Vec<u64> = Vec::new();
+    // LTYPE: BYBLOCK, BYLAYER first (DWG keeps them as BYLAYER, BYBLOCK).
+    let special: Vec<u64> = c.special.iter().map(|h| cx.abs(ctl, h)).collect();
+    match table {
+        "LTYPE" => records.extend(special.iter().rev()),
+        "BLOCK_RECORD" => records.extend(&special),
+        _ => {}
+    }
+    records.extend(c.entries.iter().map(|h| cx.abs(ctl, h)));
+    let records: Vec<u64> = records
+        .into_iter()
+        .filter(|&h| h != 0 && cx.obj(h).is_some())
+        .collect();
+
+    let mut w = DxfWriter::new(cx.v, cx.names);
+    w.set_own(Handle(handle));
+    w.push_str(0, "TABLE");
+    w.push_str(2, table);
+    w.push(5, Value::Handle(handle));
+    app_data(cx, &mut w, ctl);
+    w.push(330, Value::Handle(0));
+    w.push_str(100, "AcDbSymbolTable");
+    w.push(70, Value::Short(records.len() as i16));
+    if table == "DIMSTYLE" && cx.v >= Version::R2000 {
+        w.push_str(100, "AcDbDimStyleTable");
+        w.push(71, Value::Short(c.more.len() as i16));
+        for h in &c.more {
+            let h = w.resolve(h);
+            w.push(340, Value::Handle(h));
+        }
+    }
+    out.extend(w.tags);
+    cx.written.insert(handle);
+    for h in records {
+        write_object(cx, out, h)?;
+    }
+    out.push(Tag::str(0, "ENDTAB"));
+    Ok(())
+}
+
+/// Reactors and the extension dictionary (`102` groups).
+fn app_data(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
+    let (reactors, xdic) = match &o.common {
+        Common::Entity(e) => (&e.reactors, e.xdictionary),
+        Common::Object(c) => (&c.reactors, c.xdictionary),
+        Common::Unresolved => return,
+    };
+    if !reactors.is_empty() {
+        w.push_str(102, "{ACAD_REACTORS");
+        for r in reactors {
+            w.push(330, Value::Handle(cx.abs(o, r)));
+        }
+        w.push_str(102, "}");
+    }
+    if let Some(x) = xdic
+        && !x.is_null()
+    {
+        w.push_str(102, "{ACAD_XDICTIONARY");
+        w.push(360, Value::Handle(cx.abs(o, &x)));
+        w.push_str(102, "}");
+    }
+}
+
+fn owner_of(cx: &Ctx, o: &Object) -> u64 {
+    match &o.common {
+        Common::Entity(e) => match (e.entmode, e.owner) {
+            (1, _) => cx.paper_space,
+            (2, _) => cx.model_space,
+            (_, Some(h)) => cx.abs(o, &h),
+            _ => 0,
+        },
+        Common::Object(c) => cx.abs(o, &c.owner),
+        Common::Unresolved => 0,
+    }
+}
+
+/// The start of an object: type, handle, application data, owner.
+fn object_start(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
+    w.set_own(Handle(o.handle.value));
+    w.push_str(0, dxf_type(&o.type_name));
+    let code = if o.type_name == "DIMSTYLE" { 105 } else { 5 };
+    w.push(code, Value::Handle(o.handle.value));
+    app_data(cx, w, o);
+    w.push(330, Value::Handle(owner_of(cx, o)));
+}
+
+fn entity_common(cx: &Ctx, w: &mut DxfWriter, o: &Object, e: &EntityCommon) {
+    use super::header::lineweight_from_index;
+    let v = cx.v;
+    w.push_str(100, "AcDbEntity");
+    // BLOCK/ENDBLK of layout blocks are marked as paper space, like AutoCAD.
+    let layout_block = matches!(o.data, ObjectData::Block(_) | ObjectData::Endblk(_))
+        && owner_of(cx, o) != cx.model_space
+        && cx
+            .names
+            .name_of(owner_of(cx, o))
+            .is_some_and(|n| n.to_uppercase().starts_with("*PAPER_SPACE"));
+    if e.entmode == 1 || layout_block {
+        w.push(67, Value::Short(1));
+    }
+    let layer = cx.abs(o, &e.layer);
+    w.push_str(8, &cx.names.name_of(layer).unwrap_or_else(|| "0".into()));
+    let ltype = if v >= Version::R2000 {
+        match e.ltype_flags {
+            1 => Some("ByBlock".to_string()),
+            2 => Some("Continuous".to_string()),
+            3 => e
+                .ltype
+                .map(|h| cx.names.name_of(cx.abs(o, &h)).unwrap_or_default()),
+            _ => None,
+        }
+    } else if e.is_bylayer_ltype {
+        None
+    } else {
+        e.ltype
+            .map(|h| cx.names.name_of(cx.abs(o, &h)).unwrap_or_default())
+    };
+    if let Some(lt) = ltype
+        && !lt.eq_ignore_ascii_case("ByLayer")
+    {
+        w.push_str(6, &lt);
+    }
+    if v >= Version::R2007
+        && e.material_flags == 3
+        && let Some(m) = e.material
+    {
+        w.push(347, Value::Handle(cx.abs(o, &m)));
+    }
+    let index = e.color.index();
+    if index != 256 {
+        w.push(62, Value::Short(index));
+    }
+    if v >= Version::R2004 {
+        let flags = e.color.raw as u16;
+        if flags & crate::objects::EntityColor::HAS_RGB != 0 {
+            w.push(420, Value::Long((e.color.rgb & 0xFF_FFFF) as i32));
+        }
+        if flags & crate::objects::EntityColor::HAS_TRANSPARENCY != 0 {
+            w.push(440, Value::Long(e.color.transparency as i32));
+        }
+    }
+    if v >= Version::R2000 {
+        let lw = lineweight_from_index(e.lineweight);
+        if lw != -1 {
+            w.push(370, Value::Short(lw));
+        }
+    }
+    if e.ltype_scale != 1.0 {
+        w.push(48, Value::Real(e.ltype_scale));
+    }
+    if e.invisible != 0 {
+        w.push(60, Value::Short(e.invisible));
+    }
+    if v >= Version::R2000
+        && let Some(g) = &o.graphics
+    {
+        w.push(
+            if v >= Version::R2010 { 160 } else { 92 },
+            if v >= Version::R2010 {
+                Value::LongLong(g.len() as i64)
+            } else {
+                Value::Long(g.len() as i32)
+            },
+        );
+        let mut g = g.clone();
+        w.binary(310, &mut g).ok();
+    }
+    if v >= Version::R2000
+        && e.plotstyle_flags == 3
+        && let Some(p) = e.plotstyle
+    {
+        w.push(390, Value::Handle(cx.abs(o, &p)));
+    }
+    if v >= Version::R2007 && e.shadow_flags != 0 {
+        w.push(284, Value::Short(e.shadow_flags as i16));
+    }
+}
+
+/// Extended data as `1001`… groups.
+fn eed(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
+    use crate::eed::EedItem;
+    let cp = crate::text::Codepage(cx.d.info.codepage);
+    for e in &o.eed {
+        let app = cx.abs(o, &e.app);
+        let Some(name) = cx.names.name_of(app) else {
+            continue;
+        };
+        let Ok(items) = crate::eed::decode(&e.data, cx.v, cp) else {
+            continue;
+        };
+        w.push_str(1001, &name);
+        for it in items {
+            match it {
+                EedItem::String { value, .. } => w.push_str(1000, &value),
+                EedItem::Brace(close) => w.push_str(1002, if close { "}" } else { "{" }),
+                EedItem::Layer(h) => {
+                    w.push_str(1003, &cx.names.name_of(h).unwrap_or_else(|| "0".into()))
+                }
+                EedItem::Binary(b) => w.push(1004, Value::Binary(b)),
+                EedItem::Handle(h) => w.push(1005, Value::Handle(h)),
+                EedItem::Point(c, p) => {
+                    let c = 1000 + c as i16;
+                    w.push(c, Value::Real(p.x));
+                    w.push(c + 10, Value::Real(p.y));
+                    w.push(c + 20, Value::Real(p.z));
+                }
+                EedItem::Real(c, x) => w.push(1000 + c as i16, Value::Real(x)),
+                EedItem::Short(x) => w.push(1070, Value::Short(x)),
+                EedItem::Long(x) => w.push(1071, Value::Long(x)),
+            }
+        }
+    }
+}
+
+/// Write one object or entity (without its children). Returns false if its
+/// type has no mapping.
+fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
+    let mut data = o.data.clone();
+    if let ObjectData::BlockHeader(b) = &mut data
+        && let Some(n) = cx.names.name_of(o.handle.value)
+    {
+        b.entry.name = n;
+    }
+    let mut w = DxfWriter::new(cx.v, cx.names);
+    object_start(cx, &mut w, o);
+    if let Common::Entity(e) = &o.common {
+        entity_common(cx, &mut w, o, e);
+    }
+    let bcx = BodyCtx {
+        type_name: &o.type_name,
+    };
+    match body_dxf(&mut data, &mut w, &bcx) {
+        Some(r) => r?,
+        None => {
+            *cx.skipped.entry(o.type_name.clone()).or_default() += 1;
+            return Ok(false);
+        }
+    }
+    eed(cx, &mut w, o);
+    out.extend(w.tags);
+    cx.written.insert(o.handle.value);
+    Ok(true)
+}
+
+fn write_object(cx: &mut Ctx, out: &mut Vec<Tag>, h: u64) -> Result<()> {
+    if cx.written.contains(&h) {
+        return Ok(());
+    }
+    let Some(o) = cx.obj(h) else { return Ok(()) };
+    write_one(cx, out, o)?;
+    Ok(())
+}
+
+/// Every block record: the special ones first, then the table entries.
+fn block_records(cx: &Ctx) -> Vec<u64> {
+    let Some(ctl) = cx.obj(cx.hvar("BLOCK_CONTROL_OBJECT")) else {
+        return Vec::new();
+    };
+    let Some(c) = control(ctl) else {
+        return Vec::new();
+    };
+    c.special
+        .iter()
+        .chain(&c.entries)
+        .map(|h| cx.abs(ctl, h))
+        .filter(|&h| cx.obj(h).is_some())
+        .collect()
+}
+
+/// Walk an R13–R2000 entity chain from `first` to `last` via next links.
+fn chain(cx: &Ctx, first: Option<u64>, last: Option<u64>) -> Vec<u64> {
+    let (Some(mut h), Some(last)) = (first, last) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    while h != 0 && seen.insert(h) {
+        out.push(h);
+        if h == last {
+            break;
+        }
+        let Some(o) = cx.obj(h) else { break };
+        let Common::Entity(e) = &o.common else { break };
+        h = if e.no_links {
+            h + 1
+        } else {
+            match e.next_entity {
+                Some(n) => cx.abs(o, &n),
+                None => 0,
+            }
+        };
+        // With implicit links, skip handles that are not entities of this chain.
+        while e.no_links && h != 0 && h <= last && cx.obj(h).is_none_or(|x| !x.common.is_entity()) {
+            h += 1;
+        }
+    }
+    out
+}
+
+fn block_entities(cx: &Ctx, bh: &Object) -> Vec<u64> {
+    let ObjectData::BlockHeader(b) = &bh.data else {
+        return Vec::new();
+    };
+    if !b.entities.is_empty() {
+        return b.entities.iter().map(|h| cx.abs(bh, h)).collect();
+    }
+    let f = b.first_entity.map(|h| cx.abs(bh, &h));
+    let l = b.last_entity.map(|h| cx.abs(bh, &h));
+    let listed = chain(cx, f, l);
+    if !listed.is_empty() || cx.v >= Version::R2004 {
+        return listed;
+    }
+    // R13–R2000 model/paper space: entities with that entity mode, in file order.
+    let mode = if bh.handle.value == cx.model_space {
+        2
+    } else if bh.handle.value == cx.paper_space {
+        1
+    } else {
+        return Vec::new();
+    };
+    cx.d.objects
+        .iter()
+        .filter(|o| matches!(&o.common, Common::Entity(e) if e.entmode == mode))
+        .filter(|o| !matches!(o.data, ObjectData::Block(_) | ObjectData::Endblk(_)))
+        .map(|o| o.handle.value)
+        .collect()
+}
+
+/// The entities an entity owns (ATTRIBs, VERTEXes) and its SEQEND.
+fn children(cx: &Ctx, o: &Object) -> (Vec<u64>, Option<u64>) {
+    use ObjectData as D;
+    let owned = |f: Option<HandleRef>, l: Option<HandleRef>, items: &[HandleRef]| {
+        if !items.is_empty() {
+            items.iter().map(|h| cx.abs(o, h)).collect()
+        } else {
+            chain(cx, f.map(|h| cx.abs(o, &h)), l.map(|h| cx.abs(o, &h)))
+        }
+    };
+    match &o.data {
+        D::Insert(i) | D::Minsert(i) if i.has_attribs => (
+            owned(i.first_attrib, i.last_attrib, &i.attribs),
+            i.seqend.map(|h| cx.abs(o, &h)),
+        ),
+        D::Polyline2d(p) => (
+            owned(p.vertices.first, p.vertices.last, &p.vertices.items),
+            Some(cx.abs(o, &p.vertices.seqend)),
+        ),
+        D::Polyline3d(p) => (
+            owned(p.vertices.first, p.vertices.last, &p.vertices.items),
+            Some(cx.abs(o, &p.vertices.seqend)),
+        ),
+        D::PolylinePface(p) => (
+            owned(p.vertices.first, p.vertices.last, &p.vertices.items),
+            Some(cx.abs(o, &p.vertices.seqend)),
+        ),
+        D::PolylineMesh(p) => (
+            owned(p.vertices.first, p.vertices.last, &p.vertices.items),
+            Some(cx.abs(o, &p.vertices.seqend)),
+        ),
+        _ => (Vec::new(), None),
+    }
+}
+
+fn write_entity_tree(cx: &mut Ctx, out: &mut Vec<Tag>, h: u64) -> Result<()> {
+    if cx.written.contains(&h) {
+        return Ok(());
+    }
+    let Some(o) = cx.obj(h) else { return Ok(()) };
+    if !o.common.is_entity() {
+        return Ok(());
+    }
+    if !write_one(cx, out, o)? {
+        return Ok(());
+    }
+    let (kids, seqend) = children(cx, o);
+    for k in kids {
+        write_entity_tree(cx, out, k)?;
+    }
+    if let Some(s) = seqend
+        && s != 0
+    {
+        write_entity_tree(cx, out, s)?;
+    }
+    Ok(())
+}
+
+fn write_block(cx: &mut Ctx, out: &mut Vec<Tag>, h: u64) -> Result<()> {
+    let Some(bh) = cx.obj(h) else { return Ok(()) };
+    let ObjectData::BlockHeader(b) = &bh.data else {
+        return Ok(());
+    };
+    let begin = cx.abs(bh, &b.block_entity);
+    let end = cx.abs(bh, &b.endblk_entity);
+    if let Some(bo) = cx.obj(begin) {
+        let mut w = DxfWriter::new(cx.v, cx.names);
+        object_start(cx, &mut w, bo);
+        if let Common::Entity(e) = &bo.common {
+            entity_common(cx, &mut w, bo, e);
+        }
+        w.push_str(100, "AcDbBlockBegin");
+        let name = cx.names.name_of(h).unwrap_or_else(|| b.entry.name.clone());
+        w.push_str(2, &name);
+        let flags = b.anonymous as i16
+            | (b.has_attdefs as i16) << 1
+            | (b.is_xref as i16) << 2
+            | (b.is_overlaid as i16) << 3
+            | if b.entry.xref_dependent { 16 } else { 0 };
+        w.push(70, Value::Short(flags));
+        let mut p = b.base_point;
+        w.point(10, &mut p)?;
+        w.push_str(3, &name);
+        w.push_str(1, &b.xref_path);
+        if cx.v >= Version::R2000 && !b.description.is_empty() {
+            w.push_str(4, &b.description);
+        }
+        eed(cx, &mut w, bo);
+        out.extend(w.tags);
+        cx.written.insert(begin);
+    }
+    if h != cx.model_space && h != cx.paper_space {
+        for e in block_entities(cx, bh) {
+            write_entity_tree(cx, out, e)?;
+        }
+    }
+    if cx.obj(end).is_some() {
+        write_object(cx, out, end)?;
+    }
+    Ok(())
+}

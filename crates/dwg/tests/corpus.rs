@@ -362,7 +362,7 @@ fn info_sections_roundtrip() {
                 "AcDb:ObjFreeSpace" => {
                     check(sec, ok(ObjFreeSpace::read(data, v), &w).write(v), data)
                 }
-                "AcDb:Template" => check(sec, ok(Template::read(data), &w).write(), data),
+                "AcDb:Template" => check(sec, ok(Template::read(data, v), &w).write(v), data),
                 "AcDb:AuxHeader" => {
                     let a = ok(AuxHeader::read(data, v), &w);
                     assert!(
