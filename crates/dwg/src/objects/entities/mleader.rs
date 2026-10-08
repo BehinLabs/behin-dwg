@@ -472,3 +472,40 @@ impl Body for MLeaderStyle {
         Ok(())
     }
 }
+
+/// §20.4.89 AcDbObjectContextData and §20.4.71 AcDbAnnotScaleObjectContextData:
+/// the prefix of every annotation-scale context object.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AnnotScaleContext {
+    /// R2010+ (default 3).
+    pub version: i16,
+    pub has_file_to_extension_dictionary: bool,
+    pub default_flag: bool,
+    /// The AcDbScale object.
+    pub scale: HandleRef,
+}
+
+impl AnnotScaleContext {
+    pub fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        if s.version() >= Version::R2010 {
+            s.bs(&mut self.version)?;
+            s.b(&mut self.has_file_to_extension_dictionary)?;
+            s.b(&mut self.default_flag)?;
+        }
+        s.handle(&mut self.scale)
+    }
+}
+
+/// §20.4.86 as a standalone object (ACDB_MLEADEROBJECTCONTEXTDATA_CLASS).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MLeaderObjectContext {
+    pub prefix: AnnotScaleContext,
+    pub context: MLeaderContext,
+}
+
+impl Body for MLeaderObjectContext {
+    fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        self.prefix.io(s)?;
+        self.context.io(s)
+    }
+}

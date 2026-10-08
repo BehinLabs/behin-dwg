@@ -208,6 +208,7 @@ bodies! {
     TableStyle(TableStyle) = "TABLESTYLE";
     CellStyleMap(CellStyleMap) = "CELLSTYLEMAP";
     TableGeometry(TableGeometry) = "TABLEGEOMETRY";
+    MLeaderObjectContext(MLeaderObjectContext) = "ACDB_MLEADEROBJECTCONTEXTDATA_CLASS";
 }
 
 #[derive(Debug, Clone, PartialEq)]
