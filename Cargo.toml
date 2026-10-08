@@ -9,3 +9,8 @@ rust-version = "1.88"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# The corpus tests decode and re-encode every sample in every version; an
+# optimised test build runs them in seconds instead of minutes.
+[profile.test]
+opt-level = 2
