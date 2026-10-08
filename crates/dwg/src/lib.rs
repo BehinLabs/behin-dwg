@@ -8,6 +8,7 @@ pub mod checksum;
 pub mod compress;
 pub mod container;
 pub mod drawing;
+pub mod eed;
 pub mod error;
 pub mod objects;
 pub mod rs;

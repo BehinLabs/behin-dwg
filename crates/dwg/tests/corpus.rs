@@ -276,3 +276,105 @@ fn edit_roundtrip() {
         );
     }
 }
+
+/// Every EED block decodes into items that encode back to the same bytes.
+#[test]
+fn eed_roundtrip() {
+    let mut total = 0;
+    let mut failures = Vec::new();
+    for name in SAMPLES {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/libredwg")
+            .join(name);
+        let Ok(file) = std::fs::read(path) else {
+            continue;
+        };
+        let d = dwg::Drawing::from_bytes(&file).unwrap();
+        let cp = Codepage(d.info.codepage);
+        for o in &d.objects {
+            for e in &o.eed {
+                total += 1;
+                match dwg::eed::decode(&e.data, d.version, cp) {
+                    Ok(items) => {
+                        if dwg::eed::encode(&items, d.version, cp).unwrap() != e.data {
+                            failures.push(format!(
+                                "{name} {:X}: re-encode differs {items:?}",
+                                o.handle.value
+                            ));
+                        }
+                    }
+                    Err(err) => failures.push(format!("{name} {:X}: {err}", o.handle.value)),
+                }
+            }
+        }
+    }
+    eprintln!("{total} EED blocks");
+    assert!(
+        failures.is_empty(),
+        "{:#?}",
+        &failures[..failures.len().min(10)]
+    );
+}
+
+/// The informational sections parse and write back unchanged.
+#[test]
+fn info_sections_roundtrip() {
+    use dwg::sections::info::*;
+    let mut seen = BTreeMap::<&str, usize>::new();
+    for name in SAMPLES {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/libredwg")
+            .join(name);
+        let Ok(file) = std::fs::read(path) else {
+            continue;
+        };
+        let d = dwg::Drawing::from_bytes(&file).unwrap();
+        let (v, cp) = (d.version, Codepage(d.info.codepage));
+        let check = |sec: &str, out: Vec<u8>, orig: &[u8]| assert_same(name, sec, &out, orig);
+        for sec in [
+            "AcDb:SummaryInfo",
+            "AcDb:AppInfo",
+            "AcDb:FileDepList",
+            "AcDb:RevHistory",
+            "AcDb:Security",
+            "AcDb:ObjFreeSpace",
+            "AcDb:Template",
+            "AcDb:AuxHeader",
+        ] {
+            let Some(data) = d.section(sec) else { continue };
+            *seen.entry(sec).or_default() += 1;
+            fn ok<T>(r: dwg::Result<T>, what: &str) -> T {
+                r.unwrap_or_else(|err| panic!("{what}: {err}"))
+            }
+            let w = format!("{name} {sec}");
+            match sec {
+                "AcDb:SummaryInfo" => check(
+                    sec,
+                    ok(SummaryInfo::read(data, v, cp), &w).write(v, cp),
+                    data,
+                ),
+                "AcDb:AppInfo" => check(sec, ok(AppInfo::read(data, v, cp), &w).write(v, cp), data),
+                "AcDb:FileDepList" => {
+                    check(sec, ok(FileDepList::read(data, cp), &w).write(cp), data)
+                }
+                "AcDb:RevHistory" => check(sec, ok(RevHistory::read(data), &w).write(), data),
+                "AcDb:Security" => check(sec, ok(Security::read(data, cp), &w).write(cp), data),
+                "AcDb:ObjFreeSpace" => {
+                    check(sec, ok(ObjFreeSpace::read(data, v), &w).write(v), data)
+                }
+                "AcDb:Template" => check(sec, ok(Template::read(data), &w).write(), data),
+                "AcDb:AuxHeader" => {
+                    let a = ok(AuxHeader::read(data, v), &w);
+                    assert!(
+                        a.tail.is_empty(),
+                        "{name}: AuxHeader has {} unparsed bytes",
+                        a.tail.len()
+                    );
+                    check(sec, a.write(), data)
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    eprintln!("checked {seen:?}");
+}

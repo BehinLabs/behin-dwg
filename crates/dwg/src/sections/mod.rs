@@ -5,6 +5,7 @@ pub mod framed;
 pub mod handles;
 pub mod header;
 pub mod header_vars;
+pub mod info;
 
 pub use classes::{Class, Classes};
 pub use handles::ObjectMap;

@@ -92,6 +92,25 @@ impl Drawing {
         self.index.get(&handle.0).map(|&i| &self.objects[i])
     }
 
+    /// The raw bytes of a named section (`"AcDb:SummaryInfo"`, …). For R13–R15,
+    /// `AcDb:AuxHeader` and `AcDb:Template` are the locator-5 and locator-4 data.
+    pub fn section(&self, name: &str) -> Option<&[u8]> {
+        match &self.sections.layout {
+            container::Layout::R13(l) => {
+                let n = match name {
+                    "AcDb:Template" => 4,
+                    "AcDb:AuxHeader" => 5,
+                    _ => return None,
+                };
+                l.raw_locators.iter().find(|r| r.0 == n).map(|r| &r.1[..])
+            }
+            container::Layout::R2004(c) => {
+                c.sections.iter().find(|s| s.0 == name).map(|s| &s.1[..])
+            }
+            container::Layout::R2007(c) => c.data.iter().find(|s| s.0 == name).map(|s| &s.1[..]),
+        }
+    }
+
     /// All entities, in object-map order.
     pub fn entities(&self) -> impl Iterator<Item = &Object> {
         self.objects.iter().filter(|o| o.common.is_entity())
