@@ -16,6 +16,8 @@ use crate::version::Version;
 pub struct BodyCtx<'a> {
     /// The DWG type name (e.g. `VERTEX_2D`, `DIMENSION_LINEAR`).
     pub type_name: &'a str,
+    /// The drawing codepage (pre-R2007 strings in binary data).
+    pub codepage: crate::text::Codepage,
 }
 
 pub trait DxfBody {
@@ -26,12 +28,14 @@ pub trait DxfBody {
 // Table records.
 
 /// Group 70 of a table record: type-specific `flags` plus the xref bits.
+/// The DWG "64-flag" is set on almost every record, but AutoCAD does not
+/// write it to DXF; reading sets it again (it is only stored before R2007).
 fn entry_flags<S: DxfIo>(s: &mut S, e: &mut TableEntry, flags: &mut i16) -> Result<()> {
-    let mut f = *flags | if e.xref_dependent { 16 } else { 0 } | if e.flag64 { 64 } else { 0 };
+    let mut f = *flags | if e.xref_dependent { 16 } else { 0 };
     s.num(70, &mut f)?;
     if s.is_reading() {
         e.xref_dependent = f & 16 != 0;
-        e.flag64 = f & 64 != 0;
+        e.flag64 = true;
         *flags = f & !(16 | 64);
     }
     Ok(())
@@ -54,8 +58,9 @@ impl DxfBody for Layer {
             let f = self.values;
             (f & 1 != 0, f & 2 == 0, f & 4 != 0, f & 8 != 0)
         } else {
+            // The second flag is "off" (the spec calls it "on").
             let f = self.r13_flags;
-            (f[0], f[1], f[2], f[3])
+            (f[0], !f[1], f[2], f[3])
         };
         let mut flags = frozen as i16 | (frozen_new as i16) << 1 | (locked as i16) << 2;
         entry_flags(s, &mut self.entry, &mut flags)?;
@@ -108,7 +113,7 @@ impl DxfBody for Layer {
                     | (plotting as i16) << 4
                     | lwi << 5;
             } else {
-                self.r13_flags = [flags & 1 != 0, on, flags & 2 != 0, flags & 4 != 0];
+                self.r13_flags = [flags & 1 != 0, !on, flags & 2 != 0, flags & 4 != 0];
             }
         }
         Ok(())
@@ -246,6 +251,21 @@ impl DxfBody for Appid {
     }
 }
 
+/// DXF 71 (perspective 1, front clip 2, back clip 4, front clip not at eye
+/// 16) ⇄ the four DWG view-mode bits (stored first-read in bit 3; the last is
+/// "front clip at eye").
+fn view_mode<S: DxfIo>(s: &mut S, vm: &mut u8) -> Result<()> {
+    let m = *vm as i16;
+    let mut dxf =
+        (m >> 3 & 1) | (m >> 2 & 1) << 1 | (m >> 1 & 1) << 2 | if m & 1 == 0 { 16 } else { 0 };
+    s.num(71, &mut dxf)?;
+    if s.is_reading() {
+        *vm = ((dxf & 1) << 3 | (dxf >> 1 & 1) << 2 | (dxf >> 2 & 1) << 1 | (dxf & 16 == 0) as i16)
+            as u8;
+    }
+    Ok(())
+}
+
 fn ucs_data<S: DxfIo>(s: &mut S, u: &mut UcsData) -> Result<()> {
     s.point(110, &mut u.origin)?;
     s.point(111, &mut u.x_axis)?;
@@ -288,7 +308,7 @@ impl DxfBody for Vport {
         s.num(44, &mut self.back_clip)?;
         s.angle(50, &mut self.snap_rotation)?;
         s.angle(51, &mut self.twist_angle)?;
-        s.num(71, &mut self.view_mode)?;
+        view_mode(s, &mut self.view_mode)?;
         s.num(72, &mut self.circle_zoom)?;
         s.num(73, &mut self.fast_zoom)?;
         s.num(74, &mut self.ucs_icon)?;
@@ -333,7 +353,7 @@ impl DxfBody for View {
         s.num(43, &mut self.front_clip)?;
         s.num(44, &mut self.back_clip)?;
         s.angle(50, &mut self.twist_angle)?;
-        s.num(71, &mut self.view_mode)?;
+        view_mode(s, &mut self.view_mode)?;
         if v >= Version::R2000 {
             s.num(281, &mut self.render_mode)?;
             s.num(72, &mut self.associated_ucs)?;
@@ -1182,8 +1202,8 @@ impl DxfBody for Dictionary {
         s.subclass("AcDbDictionary")?;
         if v >= Version::R2000 {
             s.num_or(280, &mut self.hard_owner, 0)?;
+            s.num(281, &mut self.cloning_flag)?;
         }
-        s.num(281, &mut self.cloning_flag)?;
         let code = if self.hard_owner != 0 { 360 } else { 350 };
         if s.is_reading() {
             self.entries.clear();
@@ -1242,7 +1262,32 @@ impl DxfBody for MlineStyle {
         s.list(71, &mut self.elements, |s, e| {
             s.num(49, &mut e.offset)?;
             s.cm_color(62, 420, &mut e.color)?;
-            s.name_ref(6, &mut e.ltype, NameTable::Ltype)
+            if s.version() >= Version::R2018 {
+                return s.name_ref(6, &mut e.ltype, NameTable::Ltype);
+            }
+            // Before R2018 the linetype is an index (32767 BYLAYER, 32766 BYBLOCK).
+            let mut name = match e.ltype_index {
+                32767 | -1 => "BYLAYER".to_string(),
+                32766 | -2 => "BYBLOCK".to_string(),
+                i => s
+                    .names()
+                    .nth(NameTable::Ltype, i.max(0) as usize)
+                    .and_then(|h| s.names().name_of(h))
+                    .unwrap_or_else(|| "BYLAYER".into()),
+            };
+            s.str(6, &mut name)?;
+            if s.is_reading() {
+                e.ltype_index = match name.to_uppercase().as_str() {
+                    "BYLAYER" | "" => 32767,
+                    "BYBLOCK" => 32766,
+                    _ => s
+                        .names()
+                        .handle_of(NameTable::Ltype, &name)
+                        .and_then(|h| s.names().index_of(NameTable::Ltype, h))
+                        .map_or(32767, |i| i as i16),
+                };
+            }
+            Ok(())
         })
     }
 }
@@ -1328,6 +1373,933 @@ impl DxfBody for Layout {
         }
         if v >= Version::R2007 {
             s.handle_opt(348, &mut self.visual_style)?;
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Batch 2: dimensions, viewports, hatches, xrecords and the rest.
+
+impl DxfBody for Dimension {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        let v = s.version();
+        let c = &mut self.common;
+        s.subclass("AcDbDimension")?;
+        if v >= Version::R2010 {
+            s.num(280, &mut c.version)?;
+        }
+        s.name_ref(2, &mut self.block, NameTable::Block)?;
+        // The definition point (10) is stored with each kind in DWG.
+        let mut def_point = match &self.kind {
+            DimKind::Ordinate { pt10, .. }
+            | DimKind::Linear { pt10, .. }
+            | DimKind::Aligned { pt10, .. }
+            | DimKind::Angular3Pt { pt10, .. }
+            | DimKind::Angular2Line { pt10, .. }
+            | DimKind::Radius { pt10, .. }
+            | DimKind::Diameter { pt10, .. }
+            | DimKind::Arc { pt10, .. }
+            | DimKind::LargeRadial { pt10, .. } => *pt10,
+        };
+        s.point(10, &mut def_point)?;
+        s.point_elev(11, &mut c.text_midpoint, &mut c.elevation)?;
+        let (kind_code, flags2) = match &self.kind {
+            DimKind::Linear { .. } => (0, 0),
+            DimKind::Aligned { .. } => (1, 0),
+            DimKind::Angular2Line { .. } => (2, 0),
+            DimKind::Diameter { .. } => (3, 0),
+            DimKind::Radius { .. } => (4, 0),
+            DimKind::Angular3Pt { .. } => (5, 0),
+            DimKind::Ordinate { flags2, .. } => (6, *flags2),
+            DimKind::Arc { .. } => (5, 0),
+            DimKind::LargeRadial { .. } => (9, 0),
+        };
+        let mut flags = kind_code
+            | if c.flags1 & 2 != 0 { 32 } else { 0 }
+            | if c.flags1 & 1 == 0 { 128 } else { 0 }
+            | if flags2 & 1 != 0 { 64 } else { 0 };
+        s.num(70, &mut flags)?;
+        if v >= Version::R2000 {
+            s.num(71, &mut c.attachment_point)?;
+            s.num_or(72, &mut c.linespacing_style, 1)?;
+            s.num_or(41, &mut c.linespacing_factor, 1.0)?;
+            s.num(42, &mut c.actual_measurement)?;
+        }
+        if v >= Version::R2007 {
+            s.num(73, &mut c.unknown)?;
+            s.num(74, &mut c.flip_arrow1)?;
+            s.num(75, &mut c.flip_arrow2)?;
+        }
+        s.str_opt(1, &mut c.user_text)?;
+        s.angle_or0(53, &mut c.text_rotation)?;
+        s.angle_or0(51, &mut c.horizontal_direction)?;
+        s.extrusion(&mut c.extrusion)?;
+        s.name_ref(3, &mut self.dimstyle, NameTable::DimStyle)?;
+        if s.is_reading() {
+            c.flags1 = (flags & 128 == 0) as u8 | if flags & 32 != 0 { 2 } else { 0 };
+            if c.linespacing_factor == 0.0 {
+                c.linespacing_factor = 1.0;
+                c.linespacing_style = 1;
+            }
+            c.insert_scale = Point3::new(1.0, 1.0, 1.0);
+        }
+        let read = s.is_reading();
+        match &mut self.kind {
+            DimKind::Linear {
+                pt13,
+                pt14,
+                ext_line_rotation,
+                dim_rotation,
+                ..
+            } => {
+                s.subclass("AcDbAlignedDimension")?;
+                let mut p12 = Point3::new(c.pt12.x, c.pt12.y, 0.0);
+                s.point_or(12, &mut p12, Point3::default())?;
+                c.pt12 = Point2 { x: p12.x, y: p12.y };
+                s.point(13, pt13)?;
+                s.point(14, pt14)?;
+                s.angle_or0(50, dim_rotation)?;
+                s.angle_or0(52, ext_line_rotation)?;
+                s.subclass("AcDbRotatedDimension")?;
+            }
+            DimKind::Aligned {
+                pt13,
+                pt14,
+                ext_line_rotation,
+                ..
+            } => {
+                s.subclass("AcDbAlignedDimension")?;
+                let mut p12 = Point3::new(c.pt12.x, c.pt12.y, 0.0);
+                s.point_or(12, &mut p12, Point3::default())?;
+                c.pt12 = Point2 { x: p12.x, y: p12.y };
+                s.point(13, pt13)?;
+                s.point(14, pt14)?;
+                s.angle_or0(52, ext_line_rotation)?;
+            }
+            DimKind::Angular3Pt {
+                pt13, pt14, pt15, ..
+            } => {
+                s.subclass("AcDb3PointAngularDimension")?;
+                s.point(13, pt13)?;
+                s.point(14, pt14)?;
+                s.point(15, pt15)?;
+            }
+            DimKind::Angular2Line {
+                pt16,
+                pt13,
+                pt14,
+                pt15,
+                ..
+            } => {
+                s.subclass("AcDb2LineAngularDimension")?;
+                s.point(13, pt13)?;
+                s.point(14, pt14)?;
+                s.point(15, pt15)?;
+                s.point2z(16, pt16)?;
+            }
+            DimKind::Radius {
+                pt15,
+                leader_length,
+                ..
+            } => {
+                s.subclass("AcDbRadialDimension")?;
+                s.point(15, pt15)?;
+                s.num(40, leader_length)?;
+            }
+            DimKind::Diameter {
+                pt15,
+                leader_length,
+                ..
+            } => {
+                s.subclass("AcDbDiametricDimension")?;
+                s.point(15, pt15)?;
+                s.num(40, leader_length)?;
+            }
+            DimKind::Ordinate {
+                pt13, pt14, flags2, ..
+            } => {
+                s.subclass("AcDbOrdinateDimension")?;
+                s.point(13, pt13)?;
+                s.point(14, pt14)?;
+                if read {
+                    *flags2 = (flags & 64 != 0) as u8;
+                }
+            }
+            DimKind::Arc {
+                pt13,
+                pt14,
+                pt15,
+                is_partial,
+                start_angle,
+                end_angle,
+                has_leader,
+                pt16,
+                pt17,
+                ..
+            } => {
+                s.subclass("AcDbArcDimension")?;
+                s.point(13, pt13)?;
+                s.point(14, pt14)?;
+                s.point(15, pt15)?;
+                s.num(70, is_partial)?;
+                s.num(40, start_angle)?;
+                s.num(41, end_angle)?;
+                s.num(71, has_leader)?;
+                s.point(16, pt16)?;
+                s.point(17, pt17)?;
+            }
+            DimKind::LargeRadial {
+                pt13,
+                unknown,
+                pt14,
+                pt15,
+                ..
+            } => {
+                s.subclass("AcDbRadialDimensionLarge")?;
+                s.point(13, pt13)?;
+                s.point(14, pt14)?;
+                s.point(15, pt15)?;
+                s.num(40, unknown)?;
+            }
+        }
+        if read {
+            match &mut self.kind {
+                DimKind::Ordinate { pt10, .. }
+                | DimKind::Linear { pt10, .. }
+                | DimKind::Aligned { pt10, .. }
+                | DimKind::Angular3Pt { pt10, .. }
+                | DimKind::Angular2Line { pt10, .. }
+                | DimKind::Radius { pt10, .. }
+                | DimKind::Diameter { pt10, .. }
+                | DimKind::Arc { pt10, .. }
+                | DimKind::LargeRadial { pt10, .. } => *pt10 = def_point,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An extrusion that AutoCAD writes even when it is the Z axis.
+fn extrusion_always<S: DxfIo>(s: &mut S, v: &mut Point3) -> Result<()> {
+    if s.is_reading() {
+        return s.extrusion(v);
+    }
+    let mut p = if *v == Point3::default() {
+        Point3::Z_AXIS
+    } else {
+        *v
+    };
+    s.point(210, &mut p)
+}
+
+/// The DIMENSION type for a DXF group 70 (reading): the DWG type name.
+pub fn dimension_type_name(dxf_type: &str, flags: i16) -> &'static str {
+    match dxf_type {
+        "ARC_DIMENSION" => "ARC_DIMENSION",
+        "LARGE_RADIAL_DIMENSION" => "LARGE_RADIAL_DIMENSION",
+        _ => match flags & 15 {
+            0 => "DIMENSION_LINEAR",
+            1 => "DIMENSION_ALIGNED",
+            2 => "DIMENSION_ANG2LN",
+            3 => "DIMENSION_DIAMETER",
+            4 => "DIMENSION_RADIUS",
+            5 => "DIMENSION_ANG3PT",
+            6 => "DIMENSION_ORDINATE",
+            _ => "DIMENSION_LINEAR",
+        },
+    }
+}
+
+impl DxfBody for Viewport {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        let v = s.version();
+        s.subclass("AcDbViewport")?;
+        s.point(10, &mut self.center)?;
+        s.num(40, &mut self.width)?;
+        s.num(41, &mut self.height)?;
+        // Status and id are assigned by AutoCAD when the drawing is opened.
+        let (mut status, mut id) = (1i16, 2i16);
+        s.num(68, &mut status)?;
+        s.num(69, &mut id)?;
+        if v >= Version::R2000 {
+            s.point2(12, &mut self.view_center)?;
+            s.point2(13, &mut self.snap_base)?;
+            s.point2(14, &mut self.snap_spacing)?;
+            s.point2(15, &mut self.grid_spacing)?;
+            s.point(16, &mut self.view_direction)?;
+            s.point(17, &mut self.view_target)?;
+            s.num(42, &mut self.lens_length)?;
+            s.num(43, &mut self.front_clip)?;
+            s.num(44, &mut self.back_clip)?;
+            s.num(45, &mut self.view_height)?;
+            s.angle(50, &mut self.snap_angle)?;
+            s.angle(51, &mut self.twist_angle)?;
+            s.num(72, &mut self.circle_zoom)?;
+            s.repeated(331, &mut self.frozen_layers, |s, h| s.handle(331, h))?;
+            s.num(90, &mut self.status_flags)?;
+            s.handle_opt(340, &mut self.clip_boundary)?;
+            s.str(1, &mut self.style_sheet)?;
+            s.num(281, &mut self.render_mode)?;
+            s.num(71, &mut self.ucs_per_viewport)?;
+            s.num(74, &mut self.ucs_at_origin)?;
+            s.point(110, &mut self.ucs_origin)?;
+            s.point(111, &mut self.ucs_x_axis)?;
+            s.point(112, &mut self.ucs_y_axis)?;
+            s.handle_opt(345, &mut self.named_ucs)?;
+            s.handle_opt(346, &mut self.base_ucs)?;
+            s.num(79, &mut self.ucs_ortho_view_type)?;
+            s.num(146, &mut self.ucs_elevation)?;
+        }
+        if v >= Version::R2004 {
+            s.num(170, &mut self.shade_plot_mode)?;
+        }
+        if v >= Version::R2007 {
+            s.num(61, &mut self.grid_major)?;
+            s.handle_opt(332, &mut self.background)?;
+            s.handle_opt(333, &mut self.shade_plot)?;
+            s.handle(348, &mut self.visual_style)?;
+            s.num(292, &mut self.use_default_lights)?;
+            s.num(282, &mut self.default_lighting_type)?;
+            s.num(141, &mut self.brightness)?;
+            s.num(142, &mut self.contrast)?;
+            s.cm_color(63, 421, &mut self.ambient_color)?;
+            s.handle_opt(361, &mut self.sun)?;
+        }
+        Ok(())
+    }
+}
+
+fn hatch_segment<S: DxfIo>(s: &mut S, seg: &mut Segment) -> Result<()> {
+    let mut kind: i16 = match seg {
+        Segment::Line { .. } => 1,
+        Segment::Arc { .. } => 2,
+        Segment::Ellipse { .. } => 3,
+        Segment::Spline { .. } => 4,
+        Segment::Unknown(k) => *k as i16,
+    };
+    s.num(72, &mut kind)?;
+    if s.is_reading() {
+        *seg = match kind {
+            1 => Segment::Line {
+                start: Point2::default(),
+                end: Point2::default(),
+            },
+            2 => Segment::Arc {
+                center: Point2::default(),
+                radius: 0.0,
+                start_angle: 0.0,
+                end_angle: 0.0,
+                ccw: true,
+            },
+            3 => Segment::Ellipse {
+                center: Point2::default(),
+                major_end: Point2::default(),
+                ratio: 0.0,
+                start_angle: 0.0,
+                end_angle: 0.0,
+                ccw: true,
+            },
+            4 => Segment::Spline {
+                degree: 3,
+                rational: false,
+                periodic: false,
+                knots: Vec::new(),
+                control_points: Vec::new(),
+                fit_points: Vec::new(),
+                start_tangent: Point2::default(),
+                end_tangent: Point2::default(),
+            },
+            k => Segment::Unknown(k as u8),
+        };
+    }
+    match seg {
+        Segment::Line { start, end } => {
+            s.point2(10, start)?;
+            s.point2(11, end)?;
+        }
+        Segment::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            ccw,
+        } => {
+            s.point2(10, center)?;
+            s.num(40, radius)?;
+            s.angle(50, start_angle)?;
+            s.angle(51, end_angle)?;
+            s.num(73, ccw)?;
+        }
+        Segment::Ellipse {
+            center,
+            major_end,
+            ratio,
+            start_angle,
+            end_angle,
+            ccw,
+        } => {
+            s.point2(10, center)?;
+            s.point2(11, major_end)?;
+            s.num(40, ratio)?;
+            s.angle(50, start_angle)?;
+            s.angle(51, end_angle)?;
+            s.num(73, ccw)?;
+        }
+        Segment::Spline {
+            degree,
+            rational,
+            periodic,
+            knots,
+            control_points,
+            fit_points,
+            start_tangent,
+            end_tangent,
+        } => {
+            s.num(94, degree)?;
+            s.num(73, rational)?;
+            s.num(74, periodic)?;
+            let mut nk = knots.len() as i32;
+            let mut nc = control_points.len() as i32;
+            s.num(95, &mut nk)?;
+            s.num(96, &mut nc)?;
+            if s.is_reading() {
+                knots.clear();
+                for _ in 0..nk.clamp(0, 1 << 20) {
+                    let mut k = 0.0;
+                    s.num(40, &mut k)?;
+                    knots.push(k);
+                }
+                control_points.clear();
+                for _ in 0..nc.clamp(0, 1 << 20) {
+                    let mut p = (Point2::default(), 1.0);
+                    s.point2(10, &mut p.0)?;
+                    if *rational {
+                        s.num(42, &mut p.1)?;
+                    }
+                    control_points.push(p);
+                }
+            } else {
+                for k in knots.iter_mut() {
+                    s.num(40, k)?;
+                }
+                for (p, w) in control_points.iter_mut() {
+                    s.point2(10, p)?;
+                    if *rational {
+                        s.num(42, w)?;
+                    }
+                }
+            }
+            if s.version() >= Version::R2010 {
+                s.list(97, fit_points, |s, p| s.point2(11, p))?;
+                if !fit_points.is_empty() || s.is_reading() {
+                    s.point2(12, start_tangent)?;
+                    s.point2(13, end_tangent)?;
+                }
+            }
+        }
+        Segment::Unknown(_) => {}
+    }
+    Ok(())
+}
+
+impl DxfBody for Hatch {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        let v = s.version();
+        s.subclass("AcDbHatch")?;
+        let mut origin = Point2::default();
+        s.point_elev(10, &mut origin, &mut self.elevation)?;
+        extrusion_always(s, &mut self.extrusion)?;
+        s.str(2, &mut self.name)?;
+        s.num(70, &mut self.solid_fill)?;
+        s.num(71, &mut self.associative)?;
+        let mut np = self.paths.len() as i32;
+        s.num(91, &mut np)?;
+        let read = s.is_reading();
+        if read {
+            self.paths = vec![BoundaryPath::default(); np.clamp(0, 1 << 16) as usize];
+            self.boundary_handles.clear();
+        }
+        let mut handle_at = 0usize;
+        for p in &mut self.paths {
+            s.num(92, &mut p.flags)?;
+            if p.flags & 2 != 0 {
+                s.num(72, &mut p.has_bulges)?;
+                s.num(73, &mut p.closed)?;
+                let mut n = p.polyline.len() as i32;
+                s.num(93, &mut n)?;
+                if read {
+                    p.polyline = vec![(Point2::default(), 0.0); n.clamp(0, 1 << 20) as usize];
+                }
+                for (pt, b) in &mut p.polyline {
+                    s.point2(10, pt)?;
+                    if p.has_bulges {
+                        s.num(42, b)?;
+                    }
+                }
+            } else {
+                let mut n = p.segments.len() as i32;
+                s.num(93, &mut n)?;
+                if read {
+                    p.segments = vec![Segment::Unknown(0); n.clamp(0, 1 << 20) as usize];
+                }
+                for seg in &mut p.segments {
+                    hatch_segment(s, seg)?;
+                }
+            }
+            let mut nh = p.num_boundary_handles as i32;
+            s.num(97, &mut nh)?;
+            if read {
+                p.num_boundary_handles = nh.clamp(0, 1 << 20) as usize;
+                for _ in 0..p.num_boundary_handles {
+                    let mut h = HandleRef::default();
+                    s.handle(330, &mut h)?;
+                    self.boundary_handles.push(h);
+                }
+            } else {
+                let end = (handle_at + p.num_boundary_handles).min(self.boundary_handles.len());
+                for h in &mut self.boundary_handles[handle_at..end] {
+                    s.handle(330, h)?;
+                }
+                handle_at = end;
+            }
+        }
+        s.num(75, &mut self.style)?;
+        s.num(76, &mut self.pattern_type)?;
+        if !self.solid_fill || read {
+            s.angle(52, &mut self.angle)?;
+            s.num(41, &mut self.scale_or_spacing)?;
+            s.num(77, &mut self.double_hatch)?;
+            s.list(78, &mut self.pattern_lines, |s, l| {
+                s.angle(53, &mut l.angle)?;
+                s.num(43, &mut l.base.x)?;
+                s.num(44, &mut l.base.y)?;
+                s.num(45, &mut l.offset.x)?;
+                s.num(46, &mut l.offset.y)?;
+                s.list(79, &mut l.dashes, |s, d| s.num(49, d))
+            })?;
+        }
+        if self.associative || read {
+            s.num_or(47, &mut self.pixel_size, 0.0)?;
+        }
+        s.list(98, &mut self.seed_points, |s, p| s.point2(10, p))?;
+        if v >= Version::R2004 {
+            let g = &mut self.gradient;
+            if g.is_gradient != 0 || read {
+                s.num(450, &mut g.is_gradient)?;
+                s.num(451, &mut g.reserved)?;
+                s.angle(460, &mut g.angle)?;
+                s.num(461, &mut g.shift)?;
+                s.num(452, &mut g.single_color)?;
+                s.num(462, &mut g.tint)?;
+                s.list(453, &mut g.colors, |s, c| {
+                    s.num(463, &mut c.value)?;
+                    s.num(63, &mut c.unknown)?;
+                    s.num(421, &mut c.rgb)
+                })?;
+                s.str(470, &mut g.name)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// XRECORD data (pairs of an `RS` group code and a value) ⇄ tags.
+pub fn xrecord_tags(data: &[u8], v: Version, cp: crate::text::Codepage) -> Vec<super::tags::Tag> {
+    use super::tags::{Kind, Tag, Value, kind};
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    let take = |at: &mut usize, n: usize| -> Option<&[u8]> {
+        let s = data.get(*at..*at + n)?;
+        *at += n;
+        Some(s)
+    };
+    let le = |b: &[u8]| -> u64 { b.iter().rev().fold(0u64, |a, &x| (a << 8) | x as u64) };
+    while at + 2 <= data.len() {
+        let Some(c) = take(&mut at, 2) else { break };
+        let code = i16::from_le_bytes([c[0], c[1]]);
+        let point = matches!(code, 10..=18 | 110..=112 | 210..=219 | 1010..=1013);
+        let value = match kind(code) {
+            Kind::Str => {
+                if v.has_string_stream() {
+                    let Some(n) = take(&mut at, 2) else { break };
+                    let n = u16::from_le_bytes([n[0], n[1]]) as usize;
+                    let Some(b) = take(&mut at, n * 2) else { break };
+                    let units: Vec<u16> = b
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .collect();
+                    Value::Str(String::from_utf16_lossy(&units))
+                } else {
+                    let Some(n) = take(&mut at, 2) else { break };
+                    let n = u16::from_le_bytes([n[0], n[1]]) as usize;
+                    let Some(_cp) = take(&mut at, 1) else { break };
+                    let Some(b) = take(&mut at, n) else { break };
+                    Value::Str(cp.decode(b))
+                }
+            }
+            Kind::Real if point => {
+                let Some(b) = take(&mut at, 24) else { break };
+                for k in 0..3 {
+                    let x = f64::from_le_bytes(b[k * 8..k * 8 + 8].try_into().unwrap());
+                    out.push(Tag::new(code + 10 * k as i16, Value::Real(x)));
+                }
+                continue;
+            }
+            Kind::Real => {
+                let Some(b) = take(&mut at, 8) else { break };
+                let x = f64::from_le_bytes(b.try_into().unwrap());
+                // Angles are radians in DWG, degrees in DXF.
+                Value::Real(if (50..=58).contains(&code) {
+                    x.to_degrees()
+                } else {
+                    x
+                })
+            }
+            Kind::Short if (280..=289).contains(&code) => {
+                let Some(b) = take(&mut at, 1) else { break };
+                Value::Short(b[0] as i8 as i16)
+            }
+            Kind::Short => {
+                let Some(b) = take(&mut at, 2) else { break };
+                Value::Short(i16::from_le_bytes([b[0], b[1]]))
+            }
+            Kind::Bool => {
+                let Some(b) = take(&mut at, 1) else { break };
+                Value::Bool(b[0] != 0)
+            }
+            Kind::Long => {
+                let Some(b) = take(&mut at, 4) else { break };
+                Value::Long(le(b) as u32 as i32)
+            }
+            Kind::LongLong => {
+                let Some(b) = take(&mut at, 8) else { break };
+                Value::LongLong(le(b) as i64)
+            }
+            Kind::Handle => {
+                let Some(b) = take(&mut at, 8) else { break };
+                Value::Handle(le(b))
+            }
+            Kind::Binary => {
+                let Some(n) = take(&mut at, 1) else { break };
+                let n = n[0] as usize;
+                let Some(b) = take(&mut at, n) else { break };
+                Value::Binary(b.to_vec())
+            }
+        };
+        out.push(Tag::new(code, value));
+    }
+    out
+}
+
+pub fn xrecord_data(tags: &[super::tags::Tag], v: Version, cp: crate::text::Codepage) -> Vec<u8> {
+    use super::tags::Value;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tags.len() {
+        let t = &tags[i];
+        let code = t.code;
+        let point = matches!(code, 10..=18 | 110..=112 | 210..=219 | 1010..=1013);
+        out.extend_from_slice(&code.to_le_bytes());
+        match &t.value {
+            Value::Str(s) => {
+                if v.has_string_stream() {
+                    let units: Vec<u16> = s.encode_utf16().collect();
+                    out.extend_from_slice(&(units.len() as u16).to_le_bytes());
+                    for u in units {
+                        out.extend_from_slice(&u.to_le_bytes());
+                    }
+                } else {
+                    let b = cp.encode(s);
+                    out.extend_from_slice(&(b.len() as u16).to_le_bytes());
+                    out.push(cp.0 as u8);
+                    out.extend(b);
+                }
+            }
+            Value::Real(x) if point => {
+                let y = tags
+                    .get(i + 1)
+                    .filter(|t| t.code == code + 10)
+                    .and_then(|t| t.value.as_f64());
+                let z = tags
+                    .get(i + 2)
+                    .filter(|t| t.code == code + 20)
+                    .and_then(|t| t.value.as_f64());
+                out.extend_from_slice(&x.to_le_bytes());
+                out.extend_from_slice(&y.unwrap_or(0.0).to_le_bytes());
+                out.extend_from_slice(&z.unwrap_or(0.0).to_le_bytes());
+                i += 1 + y.is_some() as usize + z.is_some() as usize;
+                continue;
+            }
+            Value::Real(x) => {
+                let x = if (50..=58).contains(&code) {
+                    x.to_radians()
+                } else {
+                    *x
+                };
+                out.extend_from_slice(&x.to_le_bytes())
+            }
+            Value::Short(x) if (280..=289).contains(&code) => out.push(*x as u8),
+            Value::Short(x) => out.extend_from_slice(&x.to_le_bytes()),
+            Value::Bool(b) => out.push(*b as u8),
+            Value::Long(x) => out.extend_from_slice(&x.to_le_bytes()),
+            Value::LongLong(x) => out.extend_from_slice(&x.to_le_bytes()),
+            Value::Handle(h) => out.extend_from_slice(&h.to_le_bytes()),
+            Value::Binary(b) => {
+                out.push(b.len().min(255) as u8);
+                out.extend_from_slice(&b[..b.len().min(255)]);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+impl DxfBody for Leader {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbLeader")?;
+        s.name_ref(3, &mut self.dimstyle, NameTable::DimStyle)?;
+        s.num(71, &mut self.arrowhead_on)?;
+        s.num(72, &mut self.path_type)?;
+        s.num(73, &mut self.annotation_type)?;
+        s.num(74, &mut self.hookline_on_x_dir)?;
+        let mut hookline = (self.annotation_type != 3) as i16;
+        s.num(75, &mut hookline)?;
+        s.num(40, &mut self.box_height)?;
+        s.num(41, &mut self.box_width)?;
+        s.list(76, &mut self.points, |s, p| s.point(10, p))?;
+        s.handle_opt(340, &mut self.annotation)?;
+        s.extrusion(&mut self.extrusion)?;
+        s.point(211, &mut self.x_direction)?;
+        s.point(212, &mut self.block_offset)?;
+        s.point(213, &mut self.end_point_projection)
+    }
+}
+
+impl DxfBody for Tolerance {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbFcf")?;
+        s.name_ref(3, &mut self.dimstyle, NameTable::DimStyle)?;
+        s.point(10, &mut self.insertion)?;
+        s.str(1, &mut self.text)?;
+        s.extrusion(&mut self.extrusion)?;
+        s.point_or(11, &mut self.x_direction, Point3::new(1.0, 0.0, 0.0))
+    }
+}
+
+impl DxfBody for Mline {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbMline")?;
+        s.name_ref(2, &mut self.style, NameTable::MlineStyle)?;
+        s.handle(340, &mut self.style)?;
+        s.num(40, &mut self.scale)?;
+        s.num(70, &mut self.justification)?;
+        s.num(71, &mut self.open_closed)?;
+        let mut n = self.vertices.len() as i16;
+        s.num(72, &mut n)?;
+        s.num(73, &mut self.lines_in_style)?;
+        s.point(10, &mut self.base_point)?;
+        extrusion_always(s, &mut self.extrusion)?;
+        if s.is_reading() {
+            self.vertices = vec![MlineVertex::default(); n.clamp(0, 1 << 14) as usize];
+        }
+        let lines = self.lines_in_style as usize;
+        for vx in &mut self.vertices {
+            s.point(11, &mut vx.point)?;
+            s.point(12, &mut vx.direction)?;
+            s.point(13, &mut vx.miter)?;
+            if s.is_reading() {
+                vx.lines = vec![(Vec::new(), Vec::new()); lines];
+            }
+            for (seg, fill) in &mut vx.lines {
+                s.list(74, seg, |s, x| s.num(41, x))?;
+                s.list(75, fill, |s, x| s.num(42, x))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DxfBody for Image {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()> {
+        let v = s.version();
+        s.subclass(if cx.type_name == "WIPEOUT" {
+            "AcDbWipeout"
+        } else {
+            "AcDbRasterImage"
+        })?;
+        s.num(90, &mut self.class_version)?;
+        s.point(10, &mut self.insertion)?;
+        s.point(11, &mut self.u_vector)?;
+        s.point(12, &mut self.v_vector)?;
+        s.point2(13, &mut self.size)?;
+        s.handle(340, &mut self.imagedef)?;
+        s.num(70, &mut self.display_props)?;
+        s.num(280, &mut self.clipping)?;
+        s.num(281, &mut self.brightness)?;
+        s.num(282, &mut self.contrast)?;
+        s.num(283, &mut self.fade)?;
+        if v >= Version::R2010 {
+            s.num(290, &mut self.clip_mode_inside)?;
+        }
+        s.handle(360, &mut self.imagedef_reactor)?;
+        s.num(71, &mut self.clip_boundary_type)?;
+        // DXF repeats the first vertex of a polygonal boundary at the end.
+        let polygon = self.clip_boundary_type == 2;
+        let mut pts = self.clip_boundary.clone();
+        if !s.is_reading() && polygon && pts.len() > 2 && pts.first() != pts.last() {
+            pts.push(pts[0]);
+        }
+        s.list(91, &mut pts, |s, p| s.point2(14, p))?;
+        if s.is_reading() {
+            if polygon && pts.len() > 3 && pts.first() == pts.last() {
+                pts.pop();
+            }
+            self.clip_boundary = pts;
+        }
+        Ok(())
+    }
+}
+
+impl DxfBody for ImageDef {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbRasterImageDef")?;
+        s.num(90, &mut self.class_version)?;
+        s.str(1, &mut self.file_path)?;
+        s.point2(10, &mut self.image_size)?;
+        s.point2(11, &mut self.pixel_size)?;
+        s.num(280, &mut self.is_loaded)?;
+        s.num(281, &mut self.resolution_units)
+    }
+}
+
+impl DxfBody for ImageDefReactor {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbRasterImageDefReactor")?;
+        s.num(90, &mut self.class_version)
+    }
+}
+
+impl DxfBody for RasterVariables {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbRasterVariables")?;
+        s.num(90, &mut self.class_version)?;
+        s.num(70, &mut self.display_frame)?;
+        s.num(71, &mut self.display_quality)?;
+        s.num(72, &mut self.units)
+    }
+}
+
+impl DxfBody for SortEntsTable {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbSortentsTable")?;
+        s.handle(330, &mut self.owner_block)?;
+        if s.is_reading() {
+            self.entries.clear();
+            while s.exists(331, false) {
+                let (mut sort, mut ent) = (HandleRef::default(), HandleRef::default());
+                s.handle(331, &mut ent)?;
+                s.handle(5, &mut sort)?;
+                self.entries.push((HandleRef::new(0, sort.value), ent));
+            }
+        } else {
+            for (sort, ent) in &mut self.entries {
+                s.handle(331, ent)?;
+                s.handle(5, sort)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DxfBody for SpatialFilter {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbFilter")?;
+        s.subclass("AcDbSpatialFilter")?;
+        s.list(70, &mut self.points, |s, p| s.point2(10, p))?;
+        s.point(210, &mut self.extrusion)?;
+        s.point(11, &mut self.origin)?;
+        s.num(71, &mut self.display_boundary)?;
+        s.num(72, &mut self.front_clip_on)?;
+        if self.front_clip_on != 0 || s.is_reading() {
+            s.num(40, &mut self.front_distance)?;
+        }
+        s.num(73, &mut self.back_clip_on)?;
+        if self.back_clip_on != 0 || s.is_reading() {
+            s.num(41, &mut self.back_distance)?;
+        }
+        for x in self
+            .inverse_block_transform
+            .iter_mut()
+            .chain(self.clip_bound_transform.iter_mut())
+        {
+            s.num(40, x)?;
+        }
+        Ok(())
+    }
+}
+
+impl DxfBody for LayerIndex {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbIndex")?;
+        let mut t = self.timestamp.0 as f64 + self.timestamp.1 as f64 / 86_400_000.0;
+        s.num(40, &mut t)?;
+        s.subclass("AcDbLayerIndex")?;
+        if s.is_reading() {
+            self.timestamp = (
+                t.floor() as i32,
+                ((t - t.floor()) * 86_400_000.0).round() as i32,
+            );
+        }
+        s.repeated(8, &mut self.entries, |s, (count, name, h)| {
+            s.str(8, name)?;
+            s.handle(360, h)?;
+            s.num(90, count)
+        })
+    }
+}
+
+impl DxfBody for IdBuffer {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbIdBuffer")?;
+        s.repeated(330, &mut self.objects, |s, h| s.handle(330, h))
+    }
+}
+
+impl DxfBody for FieldList {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbIdSet")?;
+        s.list(90, &mut self.fields, |s, h| s.handle(330, h))?;
+        s.subclass("AcDbFieldList")
+    }
+}
+
+impl DxfBody for Ole2Frame {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbOle2Frame")?;
+        let mut version = 2i16;
+        s.num(70, &mut version)?;
+        s.num(71, &mut self.flags)?;
+        s.num(72, &mut self.mode)?;
+        let mut n = self.data.len() as i32;
+        s.num(90, &mut n)?;
+        s.binary(310, &mut self.data)?;
+        let mut end = "OLE".to_string();
+        s.str(1, &mut end)
+    }
+}
+
+impl DxfBody for Xrecord {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()> {
+        let v = s.version();
+        s.subclass("AcDbXrecord")?;
+        if v >= Version::R2000 {
+            s.num(280, &mut self.cloning_flag)?;
+        }
+        let mut tags = xrecord_tags(&self.data, v, cx.codepage);
+        s.raw_tags(&mut tags)?;
+        if s.is_reading() {
+            self.data = xrecord_data(&tags, v, cx.codepage);
         }
         Ok(())
     }

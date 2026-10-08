@@ -226,7 +226,7 @@ fn read_ascii(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
         n += 1;
         let trimmed = || String::from_utf8_lossy(raw).trim().to_string();
         let value = match kind(code) {
-            Kind::Str => Value::Str(enc.decode(raw)),
+            Kind::Str => Value::Str(caret_decode(enc.decode(raw))),
             Kind::Real => {
                 let t = trimmed();
                 Value::Real(
@@ -356,6 +356,52 @@ pub fn format_real(x: f64) -> String {
     }
 }
 
+/// ASCII DXF caret encoding: control characters as `^@`…`^_`, a caret as `^ `.
+fn caret_encode(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.chars().any(|c| (c as u32) < 0x20 || c == '^') {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len() + 4);
+    for c in s.chars() {
+        match c {
+            '^' => out.push_str("^ "),
+            c if (c as u32) < 0x20 => {
+                out.push('^');
+                out.push(char::from(c as u8 + 0x40));
+            }
+            c => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn caret_decode(s: String) -> String {
+    if !s.contains('^') {
+        return s;
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '^' {
+            match it.peek().copied() {
+                Some(' ') => {
+                    it.next();
+                    out.push('^');
+                    continue;
+                }
+                Some(n) if ('@'..='_').contains(&n) => {
+                    it.next();
+                    out.push(char::from(n as u8 - 0x40));
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn hex_upper(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02X}")).collect()
 }
@@ -366,7 +412,7 @@ pub fn write_ascii(tags: &[Tag], enc: TextEncoding) -> Vec<u8> {
     for t in tags {
         out.extend(format!("{:>3}\r\n", t.code).bytes());
         match &t.value {
-            Value::Str(s) => out.extend(enc.encode(s)),
+            Value::Str(s) => out.extend(enc.encode(&caret_encode(s))),
             Value::Real(x) => out.extend(format_real(*x).bytes()),
             Value::Short(v) => out.extend(format!("{v:>6}").bytes()),
             Value::Long(v) => out.extend(format!("{v:>9}").bytes()),
@@ -444,9 +490,17 @@ mod tests {
             Tag::new(5, Value::Handle(0x1F)),
             Tag::new(310, Value::Binary(vec![0, 0xAB, 0xFF])),
             Tag::str(1, "Ø 1€ Ω"),
+            Tag::str(1, "a^b\nc\r"),
             Tag::str(0, "ENDSEC"),
             Tag::str(0, "EOF"),
         ]
+    }
+
+    #[test]
+    fn caret() {
+        assert_eq!(caret_encode("a^b\nc"), "a^ b^Jc");
+        assert_eq!(caret_decode("a^ b^Jc^Z".into()), "a^b\nc\u{1a}");
+        assert_eq!(caret_decode("x^".into()), "x^");
     }
 
     #[test]

@@ -119,6 +119,8 @@ pub fn ref_code(code: i16) -> u8 {
 
 pub trait DxfIo {
     fn version(&self) -> Version;
+    /// Name resolution for helpers that need more than one lookup.
+    fn names(&self) -> &dyn Names;
     fn is_reading(&self) -> bool;
 
     /// A subclass marker (`100`). Reading moves to that subclass if present.
@@ -141,6 +143,9 @@ pub trait DxfIo {
     /// Reading: whether an unread tag with this code is anywhere in the
     /// subclass. Writing: `present`.
     fn exists(&mut self, code: i16, present: bool) -> bool;
+    /// Raw tags: written as they are; reading takes every unread tag from the
+    /// cursor to the end of the subclass.
+    fn raw_tags(&mut self, v: &mut Vec<Tag>) -> Result<()>;
 
     // Helpers.
 
@@ -346,6 +351,15 @@ pub trait DxfIo {
 pub trait Names {
     fn name_of(&self, handle: u64) -> Option<String>;
     fn handle_of(&self, table: NameTable, name: &str) -> Option<u64>;
+    /// The handle of the `i`th entry of a table (LTYPE indices of old
+    /// MLINESTYLEs).
+    fn nth(&self, _table: NameTable, _i: usize) -> Option<u64> {
+        None
+    }
+    /// The position of a record in its table.
+    fn index_of(&self, _table: NameTable, _handle: u64) -> Option<usize> {
+        None
+    }
 }
 
 /// No name resolution (names are written empty, never found).
@@ -400,6 +414,9 @@ impl<'a> DxfWriter<'a> {
 impl DxfIo for DxfWriter<'_> {
     fn version(&self) -> Version {
         self.version
+    }
+    fn names(&self) -> &dyn Names {
+        self.names
     }
     fn is_reading(&self) -> bool {
         false
@@ -472,6 +489,10 @@ impl DxfIo for DxfWriter<'_> {
     fn exists(&mut self, _code: i16, present: bool) -> bool {
         present
     }
+    fn raw_tags(&mut self, v: &mut Vec<Tag>) -> Result<()> {
+        self.tags.extend(v.iter().cloned());
+        Ok(())
+    }
 }
 
 /// Reads one object's tags.
@@ -541,6 +562,9 @@ impl<'a> DxfReader<'a> {
 impl DxfIo for DxfReader<'_> {
     fn version(&self) -> Version {
         self.version
+    }
+    fn names(&self) -> &dyn Names {
+        self.names
     }
     fn is_reading(&self) -> bool {
         true
@@ -673,6 +697,18 @@ impl DxfIo for DxfReader<'_> {
         (self.cursor.max(start)..end)
             .find(|&i| !self.used[i])
             .is_some_and(|i| self.tags[i].code == code)
+    }
+    fn raw_tags(&mut self, v: &mut Vec<Tag>) -> Result<()> {
+        v.clear();
+        let (start, end) = self.sub;
+        for i in self.cursor.max(start)..end {
+            if !self.used[i] {
+                self.used[i] = true;
+                v.push(self.tags[i].clone());
+            }
+        }
+        self.cursor = end;
+        Ok(())
     }
     fn exists(&mut self, code: i16, _present: bool) -> bool {
         self.find(code).is_some()

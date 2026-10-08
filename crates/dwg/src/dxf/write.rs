@@ -76,26 +76,26 @@ pub fn body_dxf<S: DxfIo>(data: &mut ObjectData, s: &mut S, cx: &BodyCtx) -> Opt
         D::Layout(b) => b.dxf(s, cx),
         D::Scale(b) => b.dxf(s, cx),
         D::Placeholder(b) => b.dxf(s, cx),
-        D::Dimension(_)
-        | D::Viewport(_)
-        | D::Leader(_)
-        | D::Tolerance(_)
-        | D::Mline(_)
-        | D::Hatch(_)
-        | D::Xrecord(_)
-        | D::Field(_)
-        | D::FieldList(_)
+        D::Dimension(b) => b.dxf(s, cx),
+        D::Viewport(b) => b.dxf(s, cx),
+        D::Leader(b) => b.dxf(s, cx),
+        D::Tolerance(b) => b.dxf(s, cx),
+        D::Mline(b) => b.dxf(s, cx),
+        D::Hatch(b) => b.dxf(s, cx),
+        D::FieldList(b) => b.dxf(s, cx),
+        D::IdBuffer(b) => b.dxf(s, cx),
+        D::Image(b) => b.dxf(s, cx),
+        D::ImageDef(b) => b.dxf(s, cx),
+        D::ImageDefReactor(b) => b.dxf(s, cx),
+        D::LayerIndex(b) => b.dxf(s, cx),
+        D::Ole2Frame(b) => b.dxf(s, cx),
+        D::RasterVariables(b) => b.dxf(s, cx),
+        D::SortEntsTable(b) => b.dxf(s, cx),
+        D::SpatialFilter(b) => b.dxf(s, cx),
+        D::Xrecord(b) => b.dxf(s, cx),
+        D::Field(_)
         | D::GeoData(_)
-        | D::IdBuffer(_)
-        | D::Image(_)
-        | D::ImageDef(_)
-        | D::ImageDefReactor(_)
-        | D::LayerIndex(_)
-        | D::Ole2Frame(_)
         | D::Proxy(_)
-        | D::RasterVariables(_)
-        | D::SortEntsTable(_)
-        | D::SpatialFilter(_)
         | D::SpatialIndex(_)
         | D::MLeader(_)
         | D::MLeaderStyle(_)
@@ -131,6 +131,8 @@ pub fn dxf_type(name: &str) -> &str {
 pub struct DrawingNames {
     by_handle: HashMap<u64, String>,
     by_name: HashMap<(NameTable, String), u64>,
+    /// Table entries in table order.
+    pub order: HashMap<NameTable, Vec<u64>>,
 }
 
 impl DrawingNames {
@@ -138,6 +140,7 @@ impl DrawingNames {
         DrawingNames {
             by_handle: HashMap::new(),
             by_name: HashMap::new(),
+            order: HashMap::new(),
         }
     }
 
@@ -179,6 +182,17 @@ impl DrawingNames {
                     .map_or(eh.value, |x| x.0);
                 n.add(NameTable::MlineStyle, key, target);
             }
+        }
+        if let Some(HeaderValue::Handle(h)) = d.header.get("LTYPE_CONTROL_OBJECT")
+            && let Some(ctl) = d.object(Handle(h.value))
+            && let Some(c) = control(ctl)
+        {
+            let list = c
+                .entries
+                .iter()
+                .map(|r| r.resolve(Handle(ctl.handle.value)).map_or(r.value, |x| x.0))
+                .collect();
+            n.order.insert(NameTable::Ltype, list);
         }
         // Block records in table order, so that generated names are stable.
         let mut blocks: Vec<u64> = Vec::new();
@@ -266,6 +280,12 @@ impl Names for DrawingNames {
     }
     fn handle_of(&self, table: NameTable, name: &str) -> Option<u64> {
         self.by_name.get(&(table, name.to_uppercase())).copied()
+    }
+    fn nth(&self, table: NameTable, i: usize) -> Option<u64> {
+        self.order.get(&table)?.get(i).copied()
+    }
+    fn index_of(&self, table: NameTable, handle: u64) -> Option<usize> {
+        self.order.get(&table)?.iter().position(|&h| h == handle)
     }
 }
 
@@ -518,18 +538,18 @@ fn app_data(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
         Common::Object(c) => (&c.reactors, c.xdictionary),
         Common::Unresolved => return,
     };
-    if !reactors.is_empty() {
-        w.push_str(102, "{ACAD_REACTORS");
-        for r in reactors {
-            w.push(330, Value::Handle(cx.abs(o, r)));
-        }
-        w.push_str(102, "}");
-    }
     if let Some(x) = xdic
         && !x.is_null()
     {
         w.push_str(102, "{ACAD_XDICTIONARY");
         w.push(360, Value::Handle(cx.abs(o, &x)));
+        w.push_str(102, "}");
+    }
+    if !reactors.is_empty() {
+        w.push_str(102, "{ACAD_REACTORS");
+        for r in reactors {
+            w.push(330, Value::Handle(cx.abs(o, r)));
+        }
         w.push_str(102, "}");
     }
 }
@@ -561,9 +581,8 @@ fn entity_common(cx: &Ctx, w: &mut DxfWriter, o: &Object, e: &EntityCommon) {
     use super::header::lineweight_from_index;
     let v = cx.v;
     w.push_str(100, "AcDbEntity");
-    // BLOCK/ENDBLK of layout blocks are marked as paper space, like AutoCAD.
-    let layout_block = matches!(o.data, ObjectData::Block(_) | ObjectData::Endblk(_))
-        && owner_of(cx, o) != cx.model_space
+    // Entities of layout blocks are marked as paper space, like AutoCAD does.
+    let layout_block = owner_of(cx, o) != cx.model_space
         && cx
             .names
             .name_of(owner_of(cx, o))
@@ -624,9 +643,7 @@ fn entity_common(cx: &Ctx, w: &mut DxfWriter, o: &Object, e: &EntityCommon) {
     if e.invisible != 0 {
         w.push(60, Value::Short(e.invisible));
     }
-    if v >= Version::R2000
-        && let Some(g) = &o.graphics
-    {
+    if let Some(g) = &o.graphics {
         w.push(
             if v >= Version::R2010 { 160 } else { 92 },
             if v >= Version::R2010 {
@@ -701,6 +718,7 @@ fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
     }
     let bcx = BodyCtx {
         type_name: &o.type_name,
+        codepage: crate::text::Codepage(cx.d.info.codepage),
     };
     match body_dxf(&mut data, &mut w, &bcx) {
         Some(r) => r?,
