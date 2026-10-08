@@ -128,6 +128,8 @@ pub struct EntityCommon {
     /// R2004+ when the colour has a colour-book reference.
     pub color_book: Option<HandleRef>,
     pub material: Option<HandleRef>,
+    /// R2007+ when `shadow_flags == 3` (not in the spec; see ERRATA.md).
+    pub shadow: Option<HandleRef>,
     pub plotstyle: Option<HandleRef>,
     pub full_visual_style: Option<HandleRef>,
     pub face_visual_style: Option<HandleRef>,
@@ -201,6 +203,7 @@ impl EntityCommon {
         }
         if v >= Version::R2007 {
             io_opt_handle(s, self.material_flags == 3, &mut self.material)?;
+            io_opt_handle(s, self.shadow_flags == 3, &mut self.shadow)?;
         }
         if v >= Version::R2000 {
             io_opt_handle(s, self.plotstyle_flags == 3, &mut self.plotstyle)?;

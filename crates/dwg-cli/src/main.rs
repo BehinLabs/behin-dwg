@@ -45,8 +45,15 @@ fn header(path: &str) -> dwg::Result<()> {
 fn objects(path: &str) -> dwg::Result<()> {
     let d = dwg::Drawing::open(path)?;
     for o in &d.objects {
-        let owner = o.common.owner().map(|h| format!("{:X}", h.value)).unwrap_or_default();
-        println!("{:X}\t{}\towner={owner}\t{:?}", o.handle.value, o.type_name, o.data);
+        let owner = o
+            .common
+            .owner()
+            .map(|h| format!("{:X}", h.value))
+            .unwrap_or_default();
+        println!(
+            "{:X}\t{}\towner={owner}\t{:?}",
+            o.handle.value, o.type_name, o.data
+        );
     }
     for (h, e) in &d.errors {
         println!("{:X}\tERROR\t{e}", h.0);

@@ -19,6 +19,7 @@
 
 pub mod common;
 pub mod entities;
+pub mod fields;
 pub mod types;
 
 use crate::bits::{
@@ -78,7 +79,7 @@ pub trait Body: Default {
 }
 
 macro_rules! bodies {
-    ($( $variant:ident($ty:ty) = $($name:literal)|+ ;)*) => {
+    ($( $variant:ident($ty:ty) = $($name:literal)|+ $(=> $ctor:expr)? ;)*) => {
         /// Decoded type-specific data. Types without a decoder are [`ObjectData::Unknown`]
         /// and are carried through unchanged in [`Object::rest`].
         #[derive(Debug, Clone, PartialEq)]
@@ -91,7 +92,7 @@ macro_rules! bodies {
             /// An empty body for a type name (fixed type name or class DXF name).
             pub fn for_name(name: &str) -> ObjectData {
                 match name {
-                    $($($name)|+ => ObjectData::$variant(<$ty>::default()),)*
+                    $($($name)|+ => ObjectData::$variant(bodies!(@new $ty $(, $ctor)?)),)*
                     _ => ObjectData::Unknown,
                 }
             }
@@ -104,11 +105,21 @@ macro_rules! bodies {
             }
         }
     };
+    (@new $ty:ty) => { <$ty>::default() };
+    (@new $ty:ty, $ctor:expr) => { $ctor };
 }
 
 use entities::*;
 
 bodies! {
+    Text(Text) = "TEXT";
+    Attrib(Attrib) = "ATTRIB";
+    Attdef(Attdef) = "ATTDEF";
+    Block(Block) = "BLOCK";
+    Endblk(Marker) = "ENDBLK";
+    Seqend(Marker) = "SEQEND";
+    Insert(Insert) = "INSERT";
+    Minsert(Insert) = "MINSERT" => Insert::minsert();
     Line(Line) = "LINE";
     Circle(Circle) = "CIRCLE";
     Arc(Arc) = "ARC";

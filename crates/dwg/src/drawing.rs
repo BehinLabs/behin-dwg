@@ -51,7 +51,9 @@ impl Drawing {
             let bytes = usize::try_from(loc)
                 .ok()
                 .and_then(|l| sections.objects.get(l..))
-                .ok_or_else(|| Error::invalid("object map", format!("location {loc} outside objects")));
+                .ok_or_else(|| {
+                    Error::invalid("object map", format!("location {loc} outside objects"))
+                });
             match bytes.and_then(|b| Object::decode(b, ctx, &classes)) {
                 Ok(obj) => {
                     index.insert(handle.0, objects.len());

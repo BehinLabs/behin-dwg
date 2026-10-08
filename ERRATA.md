@@ -21,6 +21,7 @@ shows each deviation once one is confirmed.
 | `MENUNAME` (§9) | R13–R18 only | Present in every version (R2010 and R2018 files have it) | `example_2010.dwg`, `sample_2018.dwg` |
 | R14+ trailing header shorts (§9) | Four `BS` "unknown short (type 5/6 only)" for R14+ | Present in R14–R2004, absent in R2010+. With them dropped, the R2010+ data stream is consumed to the exact bit. | R2010–R2018 samples |
 | Entity `Nolinks` bit (§20.2, §20.4.1) | Present for all versions ("for R2004+ this always has value 1") | Not stored in R2004+ files. Reading it misaligns every R2004+ entity by one bit. | All R2004–R2018 samples |
+| Entity shadow handle (§20.4.2) | Not listed | R2007+: when the shadow flags are 3, a hard-pointer handle follows the material handle (LibreDWG calls it `shadow`) | SEQEND 0x41B in `example_2007.dwg` |
 | Object size, R2010+ (§20.1) | `MS` size, then `MC` handle-stream size | The `MS` size does not count the `MC`. The body (and the object CRC range) ends `size` bytes after the `MC`. | All R2010–R2018 samples |
 | Header bit size (§9) | `RL` "Size in bits", R2007 only | Present in all R2007+ headers (and classes, §5.8). It gives the start of the handle stream, as for objects. | All R2007–R2018 samples |
 | Magic sequence table (§4.1) | "the 0x6c bytes … XOR … with the following magic number sequence" | The printed table has only 0x5C bytes. The generator code given right after it produces the full sequence. | Decrypted file headers pass their CRC-32 |
