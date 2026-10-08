@@ -9,6 +9,7 @@ pub mod compress;
 pub mod container;
 pub mod error;
 pub mod objects;
+pub mod rs;
 pub mod sections;
 pub mod text;
 pub mod version;

@@ -4,6 +4,7 @@
 
 pub mod r13;
 pub mod r2004;
+pub mod r2007;
 
 use crate::error::Result;
 use crate::version::{Container, Version};
@@ -45,9 +46,6 @@ pub fn read(file: &[u8]) -> Result<Sections> {
     match version.container() {
         Container::R13 => r13::read(file, version),
         Container::R2004 => r2004::read(file, version),
-        Container::R2007 => Err(crate::Error::invalid(
-            "container",
-            format!("{version:?} files are not supported yet"),
-        )),
+        Container::R2007 => r2007::read(file, version),
     }
 }
