@@ -10,6 +10,7 @@ pub mod container;
 pub mod drawing;
 pub mod eed;
 pub mod error;
+pub mod graphics;
 pub mod objects;
 pub mod rs;
 pub mod sections;

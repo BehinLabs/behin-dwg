@@ -450,3 +450,39 @@ fn preview_images() {
         );
     }
 }
+
+/// Graphics blobs decode into primitives and encode back unchanged.
+#[test]
+fn proxy_graphics_roundtrip() {
+    use dwg::graphics::Primitive;
+    let (mut blobs, mut typed, mut raw) = (0, 0, BTreeMap::<u32, usize>::new());
+    for name in SAMPLES {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/libredwg")
+            .join(name);
+        let Ok(file) = std::fs::read(path) else {
+            continue;
+        };
+        let d = dwg::Drawing::from_bytes(&file).unwrap();
+        let cp = Codepage(d.info.codepage);
+        for o in &d.objects {
+            let Some(g) = &o.graphics else { continue };
+            blobs += 1;
+            let pg = dwg::graphics::decode(g, cp)
+                .unwrap_or_else(|e| panic!("{name} {:X}: {e}", o.handle.value));
+            assert_eq!(
+                &dwg::graphics::encode(&pg, cp),
+                g,
+                "{name} {:X}",
+                o.handle.value
+            );
+            for c in &pg.chunks {
+                match c.primitive {
+                    Primitive::Raw(_) => *raw.entry(c.kind).or_default() += 1,
+                    _ => typed += 1,
+                }
+            }
+        }
+    }
+    eprintln!("{blobs} blobs, {typed} typed chunks, raw by type {raw:?}");
+}

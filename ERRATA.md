@@ -51,6 +51,9 @@ shows each deviation once one is confirmed.
 | DataStorage data start marker (§24.2.2.3) | Just after the list of record headers | At segment start + (object data alignment << 4). The gap is padded with 0x62 bytes. | `sample_2018.dwg` (1 header, 12 padding bytes) |
 | DataStorage contents (§24) | ACIS data only | LAYOUT objects also store a PNG thumbnail record | `example_2013/2018.dwg`, `sample_2018.dwg` |
 | Preview image codes (§14.2) | 1 header, 2 BMP, 3 WMF | R2013+ stores the thumbnail as code 6, a PNG. Entry addresses are absolute file positions in every version, counted from the image seeker at 0x0D (the start sentinel), including R2004+ where the preview is a paged section. | All samples |
+| Proxy graphics framing (§29) | Chunks of `RL size, RL type, data` | The blob starts with `RL total size, RL chunk count`, and each chunk's size includes its own 8-byte size/type header | All 47 graphics blobs in the corpus |
+| Proxy graphics string padding (§29) | PS/PUS strings padded to 4 bytes | The padding is not always zero (e.g. an empty big-font name padded with `00 0a 00`), so it is kept for exact output | TEXT2 chunks in ARC_DIMENSION/ACAD_TABLE graphics |
+| Proxy graphics type 51 | Not listed | Occurs in MULTILEADER graphics with 4 zero bytes; kept raw | `example_2000.dwg` and later |
 | Object size, R2010+ (§20.1) | `MS` size, then `MC` handle-stream size | The `MS` size does not count the `MC`. The body (and the object CRC range) ends `size` bytes after the `MC`. | All R2010–R2018 samples |
 | Header bit size (§9) | `RL` "Size in bits", R2007 only | Present in all R2007+ headers (and classes, §5.8). It gives the start of the handle stream, as for objects. | All R2007–R2018 samples |
 | Magic sequence table (§4.1) | "the 0x6c bytes … XOR … with the following magic number sequence" | The printed table has only 0x5C bytes. The generator code given right after it produces the full sequence. | Decrypted file headers pass their CRC-32 |
