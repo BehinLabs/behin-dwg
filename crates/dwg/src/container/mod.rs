@@ -39,6 +39,16 @@ pub struct Sections {
     /// The buffer that object-map locations index into. For R13–R15 this is the
     /// whole file, since locations are absolute file offsets.
     pub objects: Vec<u8>,
+    /// Container-specific data needed to write the file back.
+    pub layout: Layout,
+}
+
+/// Container-specific layout, kept for writing.
+#[derive(Debug, Clone)]
+pub enum Layout {
+    R13(Box<r13::Layout>),
+    R2004(Box<r2004::Container>),
+    R2007(Box<r2007::Container>),
 }
 
 /// Split a file into its logical sections.

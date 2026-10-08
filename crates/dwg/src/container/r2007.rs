@@ -320,5 +320,6 @@ pub fn read(file: &[u8], version: Version) -> Result<Sections> {
         classes: take("AcDb:Classes")?,
         handles: take("AcDb:Handles")?,
         objects: take("AcDb:AcDbObjects")?,
+        layout: super::Layout::R2007(Box::new(c)),
     })
 }

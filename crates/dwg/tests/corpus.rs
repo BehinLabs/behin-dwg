@@ -189,3 +189,79 @@ fn object_len(bytes: &[u8], version: dwg::Version) -> usize {
     }
     r.position() as usize / 8 + size + 2
 }
+
+/// Unedited drawings must write back byte for byte.
+#[test]
+fn whole_file_roundtrip() {
+    for name in SAMPLES {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/libredwg")
+            .join(name);
+        let Ok(file) = std::fs::read(path) else {
+            continue;
+        };
+        let d = dwg::Drawing::from_bytes(&file).unwrap();
+        match d.to_bytes() {
+            Ok(out) => assert_same(name, "file", &out, &file),
+            Err(dwg::Error::Invalid { what: "writer", .. }) => {} // not implemented yet
+            Err(e) => panic!("{name}: {e}"),
+        }
+    }
+}
+
+/// Editing objects (including size changes that move everything after them)
+/// must produce a file that reads back with the edits.
+#[test]
+fn edit_roundtrip() {
+    use dwg::objects::ObjectData;
+    for name in SAMPLES {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/libredwg")
+            .join(name);
+        let Ok(file) = std::fs::read(path) else {
+            continue;
+        };
+        let mut d = dwg::Drawing::from_bytes(&file).unwrap();
+        let mut edited = None;
+        for o in &mut d.objects {
+            if let ObjectData::Line(l) = &mut o.data {
+                l.start.x = 12345.5;
+                edited = Some(o.handle);
+                break;
+            }
+        }
+        for o in &mut d.objects {
+            if let ObjectData::Layer(l) = &mut o.data
+                && l.entry.name != "0"
+            {
+                l.entry.name.push_str("_renamed");
+                break;
+            }
+        }
+        let out = match d.to_bytes() {
+            Ok(out) => out,
+            Err(dwg::Error::Invalid { what: "writer", .. }) => continue,
+            Err(e) => panic!("{name}: {e}"),
+        };
+        let d2 = dwg::Drawing::from_bytes(&out).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(d2.errors.is_empty(), "{name}: {:?}", d2.errors);
+        assert_eq!(d2.objects.len(), d.objects.len(), "{name}");
+        if let Some(h) = edited {
+            let o = d2.object(
+                dwg::bits::HandleRef::new(0, h.value)
+                    .resolve(dwg::bits::Handle(0))
+                    .unwrap(),
+            );
+            match o.map(|o| &o.data) {
+                Some(ObjectData::Line(l)) => assert_eq!(l.start.x, 12345.5, "{name}"),
+                other => panic!("{name}: edited line missing: {other:?}"),
+            }
+        }
+        assert!(
+            d2.objects.iter().any(
+                |o| matches!(&o.data, ObjectData::Layer(l) if l.entry.name.ends_with("_renamed"))
+            ),
+            "{name}: renamed layer missing"
+        );
+    }
+}

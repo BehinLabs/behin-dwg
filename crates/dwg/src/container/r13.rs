@@ -1,10 +1,14 @@
 //! R13–R15 container (§3): a flat file whose sections are found through the
 //! section-locator records at 0x15.
 
+use std::collections::HashMap;
+
+use super::second_header::{self, SecondHeader};
 use super::{FileInfo, Sections};
-use crate::bits::BitReader;
+use crate::bits::{BitReader, BitWriter, Handle};
 use crate::checksum::crc8;
 use crate::error::{Error, Result};
+use crate::sections::ObjectMap;
 use crate::version::Version;
 
 /// Follows the file-header CRC (§3.2.6).
@@ -109,8 +113,261 @@ fn slice<'a>(file: &'a [u8], loc: &Locator, what: &'static str) -> Result<&'a [u
     })
 }
 
+/// One piece of the file, in file order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Region {
+    FileHeader,
+    /// The section of this locator number.
+    Locator(u8),
+    /// The preview image (R13C3+), at the file header's image seeker.
+    Image,
+    /// All objects, back to back.
+    Objects,
+    SecondHeader,
+    /// Bytes between regions (e.g. the `RL 0x0DCA` before the objects, padding).
+    Gap(Vec<u8>),
+}
+
+/// Everything needed to write an R13–R15 file back with the same layout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    pub file_header: FileHeader,
+    pub regions: Vec<Region>,
+    /// Content of locators other than header (0), classes (1) and object map (2):
+    /// 3 = unknown section, 4 = measurement, 5 = AuxHeader.
+    pub raw_locators: Vec<(u8, Vec<u8>)>,
+    pub image: Vec<u8>,
+    pub second_header: Option<SecondHeader>,
+}
+
+fn file_header_len(locators: usize) -> usize {
+    0x19 + 9 * locators + 2 + 16
+}
+
+/// Work out the file's regions from the locators, the object map and the
+/// sentinels.
+fn read_layout(file: &[u8], version: Version, fh: &FileHeader) -> Result<Layout> {
+    let mut spans: Vec<(usize, usize, Region)> =
+        vec![(0, file_header_len(fh.locators.len()), Region::FileHeader)];
+    let mut raw_locators = Vec::new();
+    for l in fh.locators.iter().filter(|l| l.size > 0) {
+        let data = slice(file, l, "section")?;
+        spans.push((
+            l.seeker as usize,
+            (l.seeker + l.size) as usize,
+            Region::Locator(l.number),
+        ));
+        if l.number > Locator::OBJECT_MAP {
+            raw_locators.push((l.number, data.to_vec()));
+        }
+    }
+    // Objects: from the first object to the end of the last one.
+    let map_loc = fh.locators.iter().find(|l| l.number == Locator::OBJECT_MAP);
+    if let Some(l) = map_loc {
+        let map = ObjectMap::read(slice(file, l, "object map")?)?;
+        let mut start = usize::MAX;
+        let mut end = 0;
+        for &(_, loc) in &map.entries {
+            let loc = loc as usize;
+            let mut r = BitReader::new(file.get(loc..).unwrap_or(&[]));
+            let size = r.ms()? as usize;
+            start = start.min(loc);
+            end = end.max(loc + (r.position() / 8) as usize + size + 2);
+        }
+        if start < end {
+            spans.push((start, end, Region::Objects));
+        }
+    }
+    let second_header = match file
+        .windows(16)
+        .rposition(|w| w == second_header::START_SENTINEL)
+    {
+        Some(p) => {
+            let h = SecondHeader::read(&file[p..], version, fh.locators.len())?;
+            let len = h.write(version).len();
+            spans.push((p, p + len, Region::SecondHeader));
+            Some(h)
+        }
+        None => None,
+    };
+    spans.sort_by_key(|s| s.0);
+    // The image runs from its seeker to the next region.
+    let mut image = Vec::new();
+    let img = fh.image_seeker as usize;
+    if img > 0 && img < file.len() && !spans.iter().any(|s| s.0 == img) {
+        let next = spans
+            .iter()
+            .map(|s| s.0)
+            .filter(|&a| a > img)
+            .min()
+            .unwrap_or(file.len());
+        image = file[img..next].to_vec();
+        spans.push((img, next, Region::Image));
+        spans.sort_by_key(|s| s.0);
+    }
+    let mut regions = Vec::new();
+    let mut at = 0;
+    for (start, end, region) in spans {
+        if start < at {
+            return Err(Error::invalid(
+                "file layout",
+                format!("regions overlap at {start:#x}"),
+            ));
+        }
+        if start > at {
+            regions.push(Region::Gap(file[at..start].to_vec()));
+        }
+        regions.push(region);
+        at = end;
+    }
+    if at < file.len() {
+        regions.push(Region::Gap(file[at..].to_vec()));
+    }
+    Ok(Layout {
+        file_header: fh.clone(),
+        regions,
+        raw_locators,
+        image,
+        second_header,
+    })
+}
+
+/// Add `delta` to the absolute addresses in an R13C3+ preview (§14.2).
+fn relocate_image(image: &mut [u8], delta: i64) {
+    if image.len() < 21 {
+        return;
+    }
+    let count = image[20] as usize;
+    for i in 0..count {
+        let at = 21 + i * 9 + 1;
+        if let Some(b) = image.get_mut(at..at + 4) {
+            let v = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as i64 + delta;
+            b.copy_from_slice(&(v as u32).to_le_bytes());
+        }
+    }
+}
+
+fn write_file_header(out: &mut [u8], version: Version, fh: &FileHeader) {
+    let mut w = BitWriter::new();
+    w.bytes(version.magic());
+    w.bytes(&fh.reserved);
+    w.rc(fh.info.maint_version);
+    w.rc(fh.info.zero_one_or_three);
+    w.rl(fh.image_seeker as i32);
+    w.rc(fh.info.app_version);
+    w.rc(fh.info.app_maint_version);
+    w.rs(fh.info.codepage as i16);
+    w.rl(fh.locators.len() as i32);
+    for l in &fh.locators {
+        w.rc(l.number);
+        w.rl(l.seeker as i32);
+        w.rl(l.size as i32);
+    }
+    let crc = crc8(0, w.as_bytes()) ^ crc_magic(fh.locators.len()).unwrap_or(0);
+    w.rs(crc as i16);
+    w.bytes(&FILE_HEADER_END_SENTINEL);
+    out[..w.as_bytes().len()].copy_from_slice(w.as_bytes());
+}
+
+/// Write an R13–R15 file with the given layout and section contents. `objects`
+/// are encoded objects in file order; `map` supplies the object-map entry order
+/// and chunking (its locations are replaced).
+pub fn write(
+    layout: &Layout,
+    version: Version,
+    header: &[u8],
+    classes: &[u8],
+    objects: &[(Handle, Vec<u8>)],
+    map: &ObjectMap,
+) -> Result<Vec<u8>> {
+    let mut fh = layout.file_header.clone();
+    let mut addresses: HashMap<u64, u64> = HashMap::new();
+    let mut previous: Option<(Vec<Locator>, u32, Option<u32>)> = None;
+    for _ in 0..4 {
+        let mut out = Vec::new();
+        let mut locs: HashMap<u8, (u32, u32)> = HashMap::new();
+        let mut image_at = fh.image_seeker;
+        let mut second_at = None;
+        for region in &layout.regions {
+            let start = out.len() as u32;
+            match region {
+                Region::FileHeader => out.resize(out.len() + file_header_len(fh.locators.len()), 0),
+                Region::Locator(n) => {
+                    match *n {
+                        Locator::HEADER => out.extend_from_slice(header),
+                        Locator::CLASSES => out.extend_from_slice(classes),
+                        Locator::OBJECT_MAP => {
+                            let mut m = map.clone();
+                            for e in &mut m.entries {
+                                e.1 = addresses.get(&e.0.0).copied().unwrap_or(e.1);
+                            }
+                            out.extend_from_slice(&m.write());
+                        }
+                        n => {
+                            let raw = layout.raw_locators.iter().find(|r| r.0 == n);
+                            out.extend_from_slice(raw.map_or(&[][..], |r| &r.1));
+                        }
+                    }
+                    locs.insert(*n, (start, out.len() as u32 - start));
+                }
+                Region::Image => {
+                    let mut img = layout.image.clone();
+                    relocate_image(
+                        &mut img,
+                        start as i64 - layout.file_header.image_seeker as i64,
+                    );
+                    image_at = start;
+                    out.extend_from_slice(&img);
+                }
+                Region::Objects => {
+                    for (h, bytes) in objects {
+                        addresses.insert(h.0, out.len() as u64);
+                        out.extend_from_slice(bytes);
+                    }
+                }
+                Region::SecondHeader => {
+                    if let Some(sh) = &layout.second_header {
+                        let mut sh = sh.clone();
+                        sh.address = start;
+                        let old = &layout.file_header.locators;
+                        for rec in &mut sh.records {
+                            let orig = old.iter().find(|l| l.number == rec.0);
+                            // Only records that mirrored a locator follow it.
+                            if let (Some(o), Some(new)) =
+                                (orig, fh.locators.iter().find(|l| l.number == rec.0))
+                                && o.seeker == rec.1
+                                && o.size == rec.2
+                            {
+                                rec.1 = new.seeker;
+                                rec.2 = new.size;
+                            }
+                        }
+                        second_at = Some(start);
+                        out.extend_from_slice(&sh.write(version));
+                    }
+                }
+                Region::Gap(bytes) => out.extend_from_slice(bytes),
+            }
+        }
+        for l in &mut fh.locators {
+            if let Some(&(a, s)) = locs.get(&l.number) {
+                (l.seeker, l.size) = (a, s);
+            }
+        }
+        fh.image_seeker = image_at;
+        let state = (fh.locators.clone(), fh.image_seeker, second_at);
+        if previous.as_ref() == Some(&state) {
+            write_file_header(&mut out, version, &fh);
+            return Ok(out);
+        }
+        previous = Some(state);
+    }
+    Err(Error::invalid("file layout", "addresses did not settle"))
+}
+
 pub fn read(file: &[u8], version: Version) -> Result<Sections> {
     let fh = read_file_header(file)?;
+    let layout = read_layout(file, version, &fh)?;
     let find = |n: u8, what: &'static str| {
         fh.locators
             .iter()
@@ -125,5 +382,6 @@ pub fn read(file: &[u8], version: Version) -> Result<Sections> {
         handles: find(Locator::OBJECT_MAP, "object map")?.to_vec(),
         objects: file.to_vec(),
         info: fh.info,
+        layout: super::Layout::R13(Box::new(layout)),
     })
 }
