@@ -405,7 +405,7 @@ impl ObjFreeSpace {
     pub fn read(data: &[u8], v: Version) -> Result<Self> {
         let mut r = BitReader::new(data);
         let wide = v >= Version::R2007;
-        let mut word = |r: &mut BitReader| -> Result<u64> {
+        let word = |r: &mut BitReader| -> Result<u64> {
             Ok(if wide {
                 r.rll()?
             } else {
