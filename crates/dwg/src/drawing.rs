@@ -139,11 +139,49 @@ impl Drawing {
                 &objects,
                 &self.object_map,
             ),
+            container::Layout::R2004(c) => {
+                let (objects_section, map) = self.objects_section(&objects);
+                container::r2004::write(
+                    c,
+                    self.version,
+                    &[
+                        ("AcDb:Header", header),
+                        ("AcDb:Classes", classes),
+                        ("AcDb:Handles", map.write()),
+                        ("AcDb:AcDbObjects", objects_section),
+                    ],
+                )
+            }
             _ => Err(Error::invalid(
                 "writer",
                 format!("writing {:?} files is not supported yet", self.version),
             )),
         }
+    }
+
+    /// The R2004+ `AcDb:AcDbObjects` section (its original prefix, normally
+    /// `RL 0x0DCA`, then the objects) and the matching object map.
+    fn objects_section(&self, objects: &[(Handle, Vec<u8>)]) -> (Vec<u8>, ObjectMap) {
+        let first = self
+            .object_map
+            .entries
+            .iter()
+            .map(|e| e.1)
+            .min()
+            .unwrap_or(0) as usize;
+        let mut out = self.sections.objects[..first.min(self.sections.objects.len())].to_vec();
+        let mut map = self.object_map.clone();
+        let mut at = std::collections::HashMap::new();
+        for (h, bytes) in objects {
+            at.insert(h.0, out.len() as u64);
+            out.extend_from_slice(bytes);
+        }
+        for e in &mut map.entries {
+            if let Some(&a) = at.get(&e.0.0) {
+                e.1 = a;
+            }
+        }
+        (out, map)
     }
 
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {

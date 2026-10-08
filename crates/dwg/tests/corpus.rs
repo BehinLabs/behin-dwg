@@ -201,10 +201,21 @@ fn whole_file_roundtrip() {
             continue;
         };
         let d = dwg::Drawing::from_bytes(&file).unwrap();
-        match d.to_bytes() {
-            Ok(out) => assert_same(name, "file", &out, &file),
-            Err(dwg::Error::Invalid { what: "writer", .. }) => {} // not implemented yet
+        let out = match d.to_bytes() {
+            Ok(out) => out,
+            Err(dwg::Error::Invalid { what: "writer", .. }) => continue, // not implemented yet
             Err(e) => panic!("{name}: {e}"),
+        };
+        if d.version.container() == dwg::version::Container::R13 {
+            assert_same(name, "file", &out, &file);
+        } else {
+            // Paged containers are recompressed, so compare the decoded sections.
+            let s1 = dwg::container::read(&file).unwrap();
+            let s2 = dwg::container::read(&out).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_same(name, "header section", &s2.header, &s1.header);
+            assert_same(name, "classes section", &s2.classes, &s1.classes);
+            assert_same(name, "object map", &s2.handles, &s1.handles);
+            assert_same(name, "objects section", &s2.objects, &s1.objects);
         }
     }
 }

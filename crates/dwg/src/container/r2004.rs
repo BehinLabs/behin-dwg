@@ -5,6 +5,8 @@
 //! section map, say where every data page is and which section it belongs to.
 //! Data pages have a masked 32-byte header and usually LZ77-compressed data.
 
+use std::collections::HashMap;
+
 use super::{FileInfo, Sections};
 use crate::checksum::{crc32, page_checksum};
 use crate::compress::lz_r18;
@@ -435,4 +437,203 @@ mod tests {
         assert_eq!(&m[..8], &[0x29, 0x23, 0xBE, 0x84, 0xE1, 0x6C, 0xD6, 0xAE]);
         assert_eq!(&m[0x58..0x5C], &[0x6B, 0xC4, 0x30, 0xB7]);
     }
+}
+
+// ---- writing ---------------------------------------------------------------------
+
+/// Encode one data page (§4.6): masked 32-byte header, data, magic-sequence padding
+/// to a 0x20 boundary.
+fn data_page(address: u64, section_id: u32, start_offset: u64, data: &[u8]) -> Vec<u8> {
+    let page_size = (32 + data.len()).div_ceil(0x20) * 0x20;
+    let data_checksum = page_checksum(0, data);
+    let mut h = [0u8; 32];
+    let put = |h: &mut [u8; 32], at: usize, v: u32| h[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    put(&mut h, 0, DATA_PAGE_TYPE);
+    put(&mut h, 4, section_id);
+    put(&mut h, 8, data.len() as u32);
+    put(&mut h, 12, page_size as u32);
+    h[16..24].copy_from_slice(&start_offset.to_le_bytes());
+    put(&mut h, 28, data_checksum);
+    let header_checksum = page_checksum(data_checksum, &h);
+    put(&mut h, 24, header_checksum);
+    let mask = DATA_PAGE_MASK ^ address as u32;
+    let mut out = Vec::with_capacity(page_size);
+    for w in h.chunks_exact(4) {
+        let v = u32::from_le_bytes(w.try_into().expect("4 bytes")) ^ mask;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(data);
+    let pad = page_size - out.len();
+    out.extend_from_slice(&magic_sequence(pad));
+    out
+}
+
+/// Encode a system page (§4.3).
+fn system_page(page_type: u32, data: &[u8]) -> Result<Vec<u8>> {
+    let compressed = lz_r18::compress(data)?;
+    let mut h = Vec::with_capacity(0x14);
+    for v in [page_type, data.len() as u32, compressed.len() as u32, 2, 0] {
+        h.extend_from_slice(&v.to_le_bytes());
+    }
+    let checksum = page_checksum(page_checksum(0, &h), &compressed);
+    h[16..20].copy_from_slice(&checksum.to_le_bytes());
+    h.extend_from_slice(&compressed);
+    let padded = h.len().div_ceil(0x20) * 0x20;
+    let pad = padded - h.len();
+    h.extend_from_slice(&magic_sequence(pad));
+    Ok(h)
+}
+
+fn section_map_bytes(map: &SectionMap) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut prefix = map.prefix;
+    prefix[0] = map.sections.len() as u32;
+    prefix[4] = map.sections.len() as u32;
+    for v in prefix {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for d in &map.sections {
+        out.extend_from_slice(&d.size.to_le_bytes());
+        for v in [
+            d.pages.len() as u32,
+            d.max_page_size,
+            d.unknown,
+            d.compressed,
+            d.id,
+            d.encrypted,
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut name = [0u8; 64];
+        let n = d.name.len().min(63);
+        name[..n].copy_from_slice(&d.name.as_bytes()[..n]);
+        out.extend_from_slice(&name);
+        for p in &d.pages {
+            out.extend_from_slice(&p.number.to_le_bytes());
+            out.extend_from_slice(&p.data_size.to_le_bytes());
+            out.extend_from_slice(&p.start_offset.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Write an R2004-family file. `replace` gives new contents for named sections
+/// (header, classes, handles, objects); all other sections are copied.
+pub fn write(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
+    // Sections in their original stream order (by first page number); new or
+    // empty sections keep their section-map position.
+    let first_page = |d: &SectionDesc| d.pages.first().map_or(u32::MAX, |p| p.number);
+    let mut order: Vec<usize> = (0..c.map.sections.len()).collect();
+    order.sort_by_key(|&i| first_page(&c.map.sections[i]));
+
+    let mut map = c.map.clone();
+    let mut file = vec![0u8; 0x100];
+    let mut pages: Vec<(u32, u32)> = Vec::new(); // (number, size) in address order
+    let mut first_page_addr: HashMap<String, u64> = HashMap::new();
+    let mut next_page = 1u32;
+    for &i in &order {
+        let desc = &mut map.sections[i];
+        if desc.name.is_empty() {
+            continue;
+        }
+        let data: &[u8] = match replace.iter().find(|(n, _)| *n == desc.name) {
+            Some((_, d)) => d,
+            None => c
+                .sections
+                .iter()
+                .find(|(n, _)| *n == desc.name)
+                .map_or(&[][..], |(_, d)| d),
+        };
+        if desc.encrypted == 1 {
+            return Err(Error::Encrypted);
+        }
+        desc.size = data.len() as u64;
+        desc.pages.clear();
+        let page_len = desc.max_page_size.max(1) as usize;
+        for (k, chunk) in data.chunks(page_len).enumerate() {
+            let mut page = chunk.to_vec();
+            page.resize(page_len, 0); // pages are stored whole (§4.5)
+            let stored = if desc.compressed == 2 {
+                lz_r18::compress(&page)?
+            } else {
+                page
+            };
+            let address = file.len() as u64;
+            let bytes = data_page(address, desc.id, (k * page_len) as u64, &stored);
+            first_page_addr.entry(desc.name.clone()).or_insert(address);
+            desc.pages.push(PageRef {
+                number: next_page,
+                data_size: stored.len() as u32,
+                start_offset: (k * page_len) as u64,
+            });
+            pages.push((next_page, bytes.len() as u32));
+            next_page += 1;
+            file.extend_from_slice(&bytes);
+        }
+    }
+    let data_pages = next_page - 1;
+    let section_map_id = data_pages + 3;
+    let page_map_id = data_pages + 4;
+
+    let section_map_addr = file.len() as u64;
+    let smap = system_page(SECTION_MAP_TYPE, &section_map_bytes(&map))?;
+    pages.push((section_map_id, smap.len() as u32));
+    file.extend_from_slice(&smap);
+
+    // The page map lists every page, itself included; its size does not depend
+    // on its own entry's value, so compute it with a placeholder first.
+    let page_map_addr = file.len() as u64;
+    let mut entries = pages.clone();
+    entries.push((page_map_id, 0));
+    let encode_map = |entries: &[(u32, u32)]| {
+        let mut out = Vec::new();
+        for &(n, s) in entries {
+            out.extend_from_slice(&n.to_le_bytes());
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+        out
+    };
+    let probe = system_page(PAGE_MAP_TYPE, &encode_map(&entries))?;
+    entries.last_mut().expect("page map entry").1 = probe.len() as u32;
+    let pmap = system_page(PAGE_MAP_TYPE, &encode_map(&entries))?;
+    if pmap.len() != probe.len() {
+        return Err(Error::invalid("R2004 writer", "page map size changed"));
+    }
+    file.extend_from_slice(&pmap);
+
+    // Header data (§4.1), encrypted at 0x80 and repeated at the end of the file.
+    let mut raw = c.header.data.raw;
+    let put32 =
+        |raw: &mut [u8; 0x6C], at: usize, v: u32| raw[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    let put64 =
+        |raw: &mut [u8; 0x6C], at: usize, v: u64| raw[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    let second_header_addr = file.len() as u64;
+    put32(&mut raw, 0x28, page_map_id);
+    put64(&mut raw, 0x2C, page_map_addr + pmap.len() as u64 - 0x100);
+    put64(&mut raw, 0x34, second_header_addr);
+    put32(&mut raw, 0x3C, 0);
+    put32(&mut raw, 0x40, entries.len() as u32);
+    put32(&mut raw, 0x50, page_map_id);
+    put64(&mut raw, 0x54, page_map_addr - 0x100);
+    put32(&mut raw, 0x5C, section_map_id);
+    put32(&mut raw, 0x60, page_map_id);
+    put32(&mut raw, 0x64, 0);
+    put32(&mut raw, 0x68, 0);
+    let crc = crc32(0, &raw);
+    put32(&mut raw, 0x68, crc);
+    let _ = section_map_addr;
+    let magic = magic_sequence(0x100);
+    let encrypted: Vec<u8> = raw.iter().zip(&magic).map(|(b, m)| b ^ m).collect();
+    file.extend_from_slice(&encrypted);
+
+    let mut plain = c.header.plain;
+    plain[..6].copy_from_slice(version.magic());
+    let addr_of = |name: &str| first_page_addr.get(name).map_or(0, |&a| a as u32 + 0x20);
+    plain[0x0D..0x11].copy_from_slice(&addr_of("AcDb:Preview").to_le_bytes());
+    plain[0x20..0x24].copy_from_slice(&addr_of("AcDb:SummaryInfo").to_le_bytes());
+    plain[0x24..0x28].copy_from_slice(&addr_of("AcDb:VBAProject").to_le_bytes());
+    file[..0x80].copy_from_slice(&plain);
+    file[0x80..0xEC].copy_from_slice(&encrypted);
+    file[0xEC..0x100].copy_from_slice(&magic[0xEC..0x100]);
+    Ok(file)
 }
