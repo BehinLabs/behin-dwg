@@ -6,7 +6,7 @@ mod streams;
 mod types;
 mod writer;
 
-pub use io::{BitIo, Ctx, Decoder, Encoder};
+pub use io::{BitIo, Ctx, Decoder, Encoder, Rest};
 pub use reader::BitReader;
 pub use streams::{append_string_stream, find_string_stream};
 pub use types::{CmColor, Handle, HandleRef, Point2, Point3};

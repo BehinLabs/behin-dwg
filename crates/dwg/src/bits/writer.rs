@@ -58,6 +58,13 @@ impl BitWriter {
         }
     }
 
+    /// Overwrite a previously written `RL` (little-endian, any bit alignment).
+    pub fn patch_rl(&mut self, bit: u64, value: i32) {
+        for (i, b) in value.to_le_bytes().into_iter().enumerate() {
+            self.patch_bits(bit + 8 * i as u64, b as u64, 8);
+        }
+    }
+
     /// Append all bits of another writer.
     pub fn append(&mut self, other: &BitWriter) {
         if self.is_byte_aligned() {

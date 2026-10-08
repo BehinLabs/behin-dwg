@@ -1,0 +1,335 @@
+//! Objects in `AcDb:AcDbObjects` (§20).
+//!
+//! Every object is framed the same way (§20.1–20.2):
+//!
+//! ```text
+//! MS   size in bytes (excludes the MS itself and the CRC)
+//! MC   R2010+: size of the handle stream in bits
+//! OT   type
+//! RL   R2000–R2007: bits before the handle stream ("endbit"), counted from after MS
+//! H    the object's own handle
+//! EED  extended data, repeated until a zero size
+//! B    entities: graphics present; then RL (BLL for R2010+) size and the bytes
+//! RL   R13–R14: endbit (as above)
+//! ...  common data, then type-specific data
+//! ...  R2007+: string stream and its presence bit
+//! ...  handle stream: common handles, then type-specific handles, then padding
+//! RS   CRC-8 (seed 0xC0C1) over everything from the MS
+//! ```
+
+pub mod common;
+pub mod entities;
+pub mod types;
+
+use crate::bits::{
+    BitIo, BitReader, BitWriter, Ctx, Decoder, Encoder, HandleRef, Rest, append_string_stream,
+    find_string_stream,
+};
+use crate::checksum::crc8;
+use crate::error::{Error, Result};
+use crate::sections::Classes;
+use crate::version::Version;
+pub use common::{EntityColor, EntityCommon, ObjectCommon};
+
+const CRC_SEED: u16 = 0xC0C1;
+
+/// One application's extended entity data (§28), kept as raw bytes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Eed {
+    pub app: HandleRef,
+    pub data: Vec<u8>,
+}
+
+/// The common part of an object.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Common {
+    Entity(EntityCommon),
+    Object(ObjectCommon),
+    /// The type could not be resolved (no class definition), so nothing after the
+    /// frame prefix was interpreted.
+    Unresolved,
+}
+
+impl Common {
+    pub fn is_entity(&self) -> bool {
+        matches!(self, Common::Entity(_))
+    }
+
+    pub fn owner(&self) -> Option<HandleRef> {
+        match self {
+            Common::Entity(e) => e.owner,
+            Common::Object(o) => Some(o.owner),
+            Common::Unresolved => None,
+        }
+    }
+
+    fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        match self {
+            Common::Entity(e) => e.io(s),
+            Common::Object(o) => o.io(s),
+            Common::Unresolved => Ok(()),
+        }
+    }
+}
+
+/// Type-specific data. Implemented once per object type, for both directions.
+pub trait Body: Default {
+    fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()>;
+}
+
+macro_rules! bodies {
+    ($( $variant:ident($ty:ty) = $($name:literal)|+ ;)*) => {
+        /// Decoded type-specific data. Types without a decoder are [`ObjectData::Unknown`]
+        /// and are carried through unchanged in [`Object::rest`].
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum ObjectData {
+            $($variant($ty),)*
+            Unknown,
+        }
+
+        impl ObjectData {
+            /// An empty body for a type name (fixed type name or class DXF name).
+            pub fn for_name(name: &str) -> ObjectData {
+                match name {
+                    $($($name)|+ => ObjectData::$variant(<$ty>::default()),)*
+                    _ => ObjectData::Unknown,
+                }
+            }
+
+            fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+                match self {
+                    $(ObjectData::$variant(b) => b.io(s),)*
+                    ObjectData::Unknown => Ok(()),
+                }
+            }
+        }
+    };
+}
+
+use entities::*;
+
+bodies! {
+    Line(Line) = "LINE";
+    Circle(Circle) = "CIRCLE";
+    Arc(Arc) = "ARC";
+    Point(Point) = "POINT";
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Object {
+    pub type_code: u16,
+    /// The type's name: the fixed name for codes < 500, else the class DXF name.
+    pub type_name: String,
+    /// The object's own handle (normally code 0).
+    pub handle: HandleRef,
+    pub eed: Vec<Eed>,
+    /// Entities: proxy graphics, if present (§29).
+    pub graphics: Option<Vec<u8>>,
+    pub common: Common,
+    pub data: ObjectData,
+    /// Unparsed bits left in each stream (handle-stream padding, unknown types, …).
+    pub rest: Rest,
+}
+
+/// Resolve a type code to (name, is_entity).
+fn resolve_type(code: u16, classes: &Classes) -> Option<(String, bool)> {
+    if let (Some(name), Some(ent)) = (types::fixed_name(code), types::fixed_is_entity(code)) {
+        return Some((name.to_string(), ent));
+    }
+    let class = classes.by_type(code)?;
+    Some((class.dxf_name.clone(), class.is_entity()))
+}
+
+impl Object {
+    /// Decode the object whose MS size starts at `bytes[0]`.
+    pub fn decode(bytes: &[u8], ctx: Ctx, classes: &Classes) -> Result<Object> {
+        let v = ctx.version;
+        let mut r = BitReader::new(bytes);
+        let size = r.ms()? as u64;
+        let base = r.position();
+        let end = base + size * 8;
+        let crc_at = (end / 8) as usize;
+        if crc_at + 2 > bytes.len() {
+            return Err(Error::invalid(
+                "object",
+                format!("size {size} past end of data"),
+            ));
+        }
+        let stored = u16::from_le_bytes([bytes[crc_at], bytes[crc_at + 1]]);
+        let computed = crc8(CRC_SEED, &bytes[..crc_at]);
+        if stored != computed {
+            return Err(Error::Checksum {
+                what: "object",
+                expected: stored as u64,
+                computed: computed as u64,
+            });
+        }
+        r.set_end(end);
+
+        let handle_bits = if v >= Version::R2010 {
+            Some(r.umc()?)
+        } else {
+            None
+        };
+        let type_code = r.ot(v)?;
+        let mut endbit = if (Version::R2000..=Version::R2007).contains(&v) {
+            Some(base + r.rl()? as u32 as u64)
+        } else {
+            None
+        };
+        let handle = r.handle()?;
+        let mut eed = Vec::new();
+        loop {
+            let n = r.bs()? as u16 as usize;
+            if n == 0 {
+                break;
+            }
+            let app = r.handle()?;
+            eed.push(Eed {
+                app,
+                data: r.bytes(n)?,
+            });
+        }
+        let resolved = resolve_type(type_code, classes);
+        let is_entity = resolved.as_ref().is_some_and(|(_, e)| *e);
+        let graphics = if is_entity && r.b()? {
+            let n = if v >= Version::R2010 {
+                r.bll()?
+            } else {
+                r.rl()? as u32 as u64
+            };
+            r.check_bytes(n)?;
+            Some(r.bytes(n as usize)?)
+        } else {
+            None
+        };
+        if v <= Version::R14 {
+            endbit = Some(base + r.rl()? as u32 as u64);
+        }
+        let endbit = match (handle_bits, endbit) {
+            (Some(hb), _) => end.checked_sub(hb),
+            (None, Some(e)) => Some(e),
+            (None, None) => None,
+        }
+        .filter(|&e| e >= r.position() && e <= end)
+        .ok_or_else(|| Error::invalid("object", "handle stream position out of range"))?;
+
+        let mut data = BitReader::with_end(bytes, endbit);
+        data.set_position(r.position())?;
+        let strings = if v.has_string_stream() {
+            match find_string_stream(bytes, endbit)? {
+                Some((s, e)) => {
+                    let mut sr = BitReader::with_end(bytes, e);
+                    sr.set_position(s)?;
+                    data.set_end(s);
+                    Some(sr)
+                }
+                None => {
+                    data.set_end(endbit - 1);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let mut handles = BitReader::with_end(bytes, end);
+        handles.set_position(endbit)?;
+        let mut dec = Decoder::split(data, strings, Some(handles), ctx);
+
+        let (type_name, mut common, mut body) = match resolved {
+            Some((name, true)) => {
+                let body = ObjectData::for_name(&name);
+                (name, Common::Entity(EntityCommon::default()), body)
+            }
+            Some((name, false)) => {
+                let body = ObjectData::for_name(&name);
+                (name, Common::Object(ObjectCommon::default()), body)
+            }
+            None => (
+                format!("CLASS_{type_code}"),
+                Common::Unresolved,
+                ObjectData::Unknown,
+            ),
+        };
+        common.io(&mut dec)?;
+        body.io(&mut dec)?;
+        let mut rest = Rest::default();
+        dec.rest(&mut rest)?;
+        Ok(Object {
+            type_code,
+            type_name,
+            handle,
+            eed,
+            graphics,
+            common,
+            data: body,
+            rest,
+        })
+    }
+
+    /// Encode the object, from its MS size through its CRC.
+    pub fn encode(&self, ctx: Ctx) -> Result<Vec<u8>> {
+        let v = ctx.version;
+        let mut enc = Encoder::split(ctx);
+        enc.data.ot(self.type_code, v);
+        let mut endbit_at = Vec::new();
+        if (Version::R2000..=Version::R2007).contains(&v) {
+            endbit_at.push(enc.data.bit_len());
+            enc.data.rl(0);
+        }
+        enc.data.handle(self.handle);
+        for e in &self.eed {
+            let n = u16::try_from(e.data.len())
+                .map_err(|_| Error::invalid("EED", "more than 65535 bytes for one application"))?;
+            enc.data.bs(n as i16);
+            enc.data.handle(e.app);
+            enc.data.bytes(&e.data);
+        }
+        enc.data.bs(0);
+        if self.common.is_entity() {
+            enc.data.b(self.graphics.is_some());
+            if let Some(g) = &self.graphics {
+                if v >= Version::R2010 {
+                    enc.data.bll(g.len() as u64)?;
+                } else {
+                    enc.data.rl(g.len() as i32);
+                }
+                enc.data.bytes(g);
+            }
+        }
+        if v <= Version::R14 {
+            endbit_at.push(enc.data.bit_len());
+            enc.data.rl(0);
+        }
+        let mut this = self.clone();
+        this.common.io(&mut enc)?;
+        this.data.io(&mut enc)?;
+        enc.rest(&mut this.rest)?;
+
+        let mut data = enc.data;
+        if v.has_string_stream() {
+            append_string_stream(&mut data, enc.strings.as_ref());
+        }
+        let handles = enc.handles.expect("split encoder has a handle stream");
+        let pad = (8 - (data.bit_len() + handles.bit_len()) % 8) % 8;
+
+        let mut body = BitWriter::new();
+        if v >= Version::R2010 {
+            body.umc(handles.bit_len() + pad);
+        }
+        let data_offset = body.bit_len();
+        body.append(&data);
+        for at in endbit_at {
+            body.patch_rl(data_offset + at, (data_offset + data.bit_len()) as i32);
+        }
+        body.append(&handles);
+        body.align_to_byte();
+
+        let mut out = BitWriter::new();
+        out.ms(body.as_bytes().len() as u32);
+        out.bytes(body.as_bytes());
+        let crc = crc8(CRC_SEED, out.as_bytes());
+        out.rs(crc as i16);
+        Ok(out.into_bytes())
+    }
+}

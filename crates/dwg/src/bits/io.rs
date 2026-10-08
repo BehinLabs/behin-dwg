@@ -42,6 +42,20 @@ impl Ctx {
     }
 }
 
+/// The unparsed remainder of each stream of an object, kept verbatim.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Rest {
+    pub data: BitWriter,
+    pub strings: BitWriter,
+    pub handles: BitWriter,
+}
+
+impl Rest {
+    pub fn is_empty(&self) -> bool {
+        self.data.bit_len() == 0 && self.strings.bit_len() == 0 && self.handles.bit_len() == 0
+    }
+}
+
 pub trait BitIo {
     fn ctx(&self) -> Ctx;
     fn is_reading(&self) -> bool;
@@ -78,6 +92,8 @@ pub trait BitIo {
     /// `TU`: UTF-16 text, routed to the string stream when there is one.
     fn tu(&mut self, v: &mut String) -> Result<()>;
     fn sentinel(&mut self, s: &[u8; 16], what: &'static str) -> Result<()>;
+    /// Reading: take everything left in each stream. Writing: append it back.
+    fn rest(&mut self, r: &mut Rest) -> Result<()>;
 
     /// `TV`: `T` before R2007, `TU` from R2007.
     fn tv(&mut self, v: &mut String) -> Result<()> {
@@ -274,6 +290,20 @@ impl BitIo for Decoder<'_> {
     fn sentinel(&mut self, s: &[u8; 16], what: &'static str) -> Result<()> {
         self.data.sentinel(s, what)
     }
+
+    fn rest(&mut self, r: &mut Rest) -> Result<()> {
+        let take = |rd: &mut BitReader| rd.take_bits(rd.remaining_bits());
+        r.data = take(&mut self.data)?;
+        r.strings = match &mut self.strings {
+            Some(st) => take(st)?,
+            None => BitWriter::new(),
+        };
+        r.handles = match &mut self.handles {
+            Some(h) => take(h)?,
+            None => BitWriter::new(),
+        };
+        Ok(())
+    }
 }
 
 // ---- Encoder ---------------------------------------------------------------
@@ -381,6 +411,17 @@ impl BitIo for Encoder {
 
     fn sentinel(&mut self, s: &[u8; 16], _what: &'static str) -> Result<()> {
         self.data.bytes(s);
+        Ok(())
+    }
+
+    fn rest(&mut self, r: &mut Rest) -> Result<()> {
+        self.data.append(&r.data);
+        if let Some(st) = &mut self.strings {
+            st.append(&r.strings);
+        }
+        if let Some(h) = &mut self.handles {
+            h.append(&r.handles);
+        }
         Ok(())
     }
 }

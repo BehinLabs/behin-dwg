@@ -133,8 +133,8 @@ pub fn finish(
     let mut data = enc.data;
     if version.has_string_stream() {
         append_string_stream(&mut data, enc.strings.as_ref());
-        let bit_size = data.bit_len() as u32;
-        data.patch_bits(0, bit_size.swap_bytes() as u64, 32);
+        let bit_size = data.bit_len() as i32;
+        data.patch_rl(0, bit_size);
         if let Some(h) = &enc.handles {
             data.append(h);
         }

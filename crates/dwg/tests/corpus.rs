@@ -136,3 +136,70 @@ fn r13_family_object_map() {
         assert_eq!(bad, 0);
     }
 }
+
+/// Decode every object, check what was parsed, and re-encode it byte for byte.
+#[test]
+fn r13_family_objects() {
+    use dwg::bits::Ctx;
+    use dwg::objects::{Object, ObjectData};
+    use dwg::text::Codepage;
+    use std::collections::BTreeMap;
+    for name in R13_FAMILY {
+        let Some(file) = corpus(name) else { continue };
+        let s = dwg::container::read(&file).unwrap();
+        let header = dwg::sections::Header::read(&s.header, s.version, &s.info).unwrap();
+        let classes = dwg::sections::Classes::read(&s.classes, s.version, &s.info).unwrap();
+        let map = dwg::sections::ObjectMap::read(&s.handles).unwrap();
+        let ctx = Ctx::new(s.version)
+            .with_codepage(Codepage(s.info.codepage))
+            .with_t_nul(header.t_nul);
+        // name -> (count, decoded with leftover bits, roundtrip failures)
+        let mut stats: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
+        let mut errors = 0;
+        for &(h, loc) in &map.entries {
+            let bytes = &s.objects[loc as usize..];
+            let obj = match Object::decode(bytes, ctx, &classes) {
+                Ok(o) => o,
+                Err(e) => {
+                    errors += 1;
+                    if errors < 5 {
+                        eprintln!("{name}: {h:?}: {e}");
+                    }
+                    continue;
+                }
+            };
+            let st = stats.entry(obj.type_name.clone()).or_default();
+            st.0 += 1;
+            let typed = !matches!(obj.data, ObjectData::Unknown);
+            if typed
+                && (obj.rest.data.bit_len() > 0
+                    || obj.rest.handles.bit_len() >= 8
+                    || obj.rest.strings.bit_len() > 0)
+            {
+                st.1 += 1;
+            }
+            let len = 2 + bytes.len() - BitReaderLen::remaining(bytes);
+            let out = obj.encode(ctx).unwrap();
+            if out[..] != bytes[..out.len().min(bytes.len())] || out.len() != len {
+                st.2 += 1;
+            }
+        }
+        eprintln!("{name}: {} objects, {errors} errors", map.entries.len());
+        for (t, (n, leftover, rt)) in &stats {
+            if *leftover > 0 || *rt > 0 || ["LINE", "CIRCLE", "ARC", "POINT"].contains(&t.as_str())
+            {
+                eprintln!("    {t:24} {n:5}  leftover {leftover:4}  roundtrip-fail {rt:4}");
+            }
+        }
+    }
+}
+
+/// Size of the object starting at `bytes` (MS + body), via its MS.
+struct BitReaderLen;
+impl BitReaderLen {
+    fn remaining(bytes: &[u8]) -> usize {
+        let mut r = dwg::bits::BitReader::new(bytes);
+        let size = r.ms().unwrap() as usize;
+        bytes.len() - (r.position() as usize / 8 + size)
+    }
+}
