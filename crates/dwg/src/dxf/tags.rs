@@ -179,7 +179,7 @@ fn parse_err(line: usize, what: impl Into<String>) -> Error {
 
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return None;
     }
     (0..s.len())
@@ -212,8 +212,7 @@ fn read_ascii(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
         .map(|l| l.strip_suffix(b"\r").unwrap_or(l));
     let mut tags = Vec::new();
     let mut n = 0usize;
-    loop {
-        let Some(code_line) = lines.next() else { break };
+    while let Some(code_line) = lines.next() {
         n += 1;
         let code_text = String::from_utf8_lossy(code_line);
         let code_text = code_text.trim();
