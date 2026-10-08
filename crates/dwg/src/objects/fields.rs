@@ -73,6 +73,23 @@ pub fn handles<S: BitIo>(s: &mut S, count: usize, v: &mut Vec<HandleRef>) -> Res
     Ok(())
 }
 
+/// Handles until the handle stream runs out (fewer than 8 bits left is padding).
+pub fn handles_to_end<S: BitIo>(s: &mut S, v: &mut Vec<HandleRef>) -> Result<()> {
+    if s.is_reading() {
+        v.clear();
+        while s.handles_remaining() >= 8 {
+            let mut h = HandleRef::default();
+            s.handle(&mut h)?;
+            v.push(h);
+        }
+    } else {
+        for h in v.iter_mut() {
+            s.handle(h)?;
+        }
+    }
+    Ok(())
+}
+
 /// Read/write a `Vec` of `count` items with `io`.
 pub fn vec<S: BitIo, T: Default>(
     s: &mut S,

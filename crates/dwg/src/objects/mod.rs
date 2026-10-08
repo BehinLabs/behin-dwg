@@ -165,6 +165,14 @@ bodies! {
     Appid(Appid) = "APPID";
     DimStyle(DimStyle) = "DIMSTYLE";
     VxTableRecord(VxTableRecord) = "VX_TABLE_RECORD";
+    Group(Group) = "GROUP";
+    MlineStyle(MlineStyle) = "MLINESTYLE";
+    DictionaryVar(DictionaryVar) = "DICTIONARYVAR";
+    Hatch(Hatch) = "HATCH";
+    LwPolyline(LwPolyline) = "LWPOLYLINE";
+    Layout(Layout) = "LAYOUT";
+    Xrecord(Xrecord) = "XRECORD";
+    Scale(Scale) = "SCALE";
 }
 
 #[derive(Debug, Clone, PartialEq)]

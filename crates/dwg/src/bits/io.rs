@@ -94,6 +94,8 @@ pub trait BitIo {
     fn sentinel(&mut self, s: &[u8; 16], what: &'static str) -> Result<()>;
     /// Reading: take everything left in each stream. Writing: append it back.
     fn rest(&mut self, r: &mut Rest) -> Result<()>;
+    /// Reading: bits left in the handle stream. Writing: 0.
+    fn handles_remaining(&self) -> u64;
 
     /// `TV`: `T` before R2007, `TU` from R2007.
     fn tv(&mut self, v: &mut String) -> Result<()> {
@@ -298,6 +300,10 @@ impl BitIo for Decoder<'_> {
         self.data.sentinel(s, what)
     }
 
+    fn handles_remaining(&self) -> u64 {
+        self.handles.as_ref().unwrap_or(&self.data).remaining_bits()
+    }
+
     fn rest(&mut self, r: &mut Rest) -> Result<()> {
         let take = |rd: &mut BitReader| rd.take_bits(rd.remaining_bits());
         r.data = take(&mut self.data)?;
@@ -420,6 +426,10 @@ impl BitIo for Encoder {
     fn sentinel(&mut self, s: &[u8; 16], _what: &'static str) -> Result<()> {
         self.data.bytes(s);
         Ok(())
+    }
+
+    fn handles_remaining(&self) -> u64 {
+        0
     }
 
     fn rest(&mut self, r: &mut Rest) -> Result<()> {

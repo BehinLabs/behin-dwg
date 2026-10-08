@@ -28,6 +28,7 @@ shows each deviation once one is confirmed.
 | Table record flags, R2007+ (§20.4.52–70) | Name, 64-flag `B`, xref index `BS`, xref-dependent `B` | R2007+ store only the name and the xref index `BS` | LAYER 0x10 and others in all R2007+ samples |
 | DIMSTYLE_CONTROL, R2000+ (§20.4.67) | Entry count and entry handles | Also an `RC` count after the entry count, and that many extra handles after the entries (they point at the DIMSTYLEs, as LibreDWG's `morehandles`) | All R2000+ samples |
 | DIMSTYLE colours, R2004+ (§20.4.68) | DIMCLRD/E/T as `BS` | Full `CMC` colours, which are a plain `BS` before R2004 | DIMSTYLE 0x27 in R2004+ samples |
+| LAYOUT viewport count, R2004+ (§20.4.84) | `RL` | `BL` | All LAYOUTs in the R2004+ samples |
 | Object size, R2010+ (§20.1) | `MS` size, then `MC` handle-stream size | The `MS` size does not count the `MC`. The body (and the object CRC range) ends `size` bytes after the `MC`. | All R2010–R2018 samples |
 | Header bit size (§9) | `RL` "Size in bits", R2007 only | Present in all R2007+ headers (and classes, §5.8). It gives the start of the handle stream, as for objects. | All R2007–R2018 samples |
 | Magic sequence table (§4.1) | "the 0x6c bytes … XOR … with the following magic number sequence" | The printed table has only 0x5C bytes. The generator code given right after it produces the full sequence. | Decrypted file headers pass their CRC-32 |
