@@ -10,6 +10,8 @@
 
 mod adler;
 mod crc;
+mod random;
 
 pub use adler::{page_checksum, page_checksum_r21};
 pub use crc::{crc8, crc32, crc64_mirrored, crc64_normal, update_seed1, update_seed2};
+pub use random::RandomEncoder;

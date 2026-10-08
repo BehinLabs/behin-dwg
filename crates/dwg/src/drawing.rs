@@ -152,10 +152,19 @@ impl Drawing {
                     ],
                 )
             }
-            _ => Err(Error::invalid(
-                "writer",
-                format!("writing {:?} files is not supported yet", self.version),
-            )),
+            container::Layout::R2007(c) => {
+                let (objects_section, map) = self.objects_section(&objects);
+                container::r2007::write(
+                    c,
+                    self.version,
+                    &[
+                        ("AcDb:Header", header),
+                        ("AcDb:Classes", classes),
+                        ("AcDb:Handles", map.write()),
+                        ("AcDb:AcDbObjects", objects_section),
+                    ],
+                )
+            }
         }
     }
 

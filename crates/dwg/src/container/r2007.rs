@@ -6,6 +6,8 @@
 //! section map lists each section's pages. All pages are Reed-Solomon encoded
 //! and optionally compressed with the R21 LZ77 variant.
 
+use std::collections::HashMap;
+
 use super::{FileInfo, Sections};
 use crate::compress::lz_r21;
 use crate::error::{Error, Result};
@@ -225,7 +227,9 @@ fn read_section(file: &[u8], pages: &[Page], desc: &SectionDesc) -> Result<Vec<u
         let blocks = comp.div_ceil(8) * 8;
         let blocks = blocks.div_ceil(K_DATA as u64);
         let encoded = get(file, page.offset, blocks * rs::CODEWORD as u64, WHAT)?;
-        let data = if desc.encoding == 4 {
+        // Pages stored uncompressed are not interleaved, even in encoding-4
+        // sections (see ERRATA.md).
+        let data = if desc.encoding == 4 && comp < pr.uncompressed_size {
             rs::deinterleave(encoded, blocks as usize, K_DATA)?
         } else {
             rs::data_prefix(encoded, blocks as usize, K_DATA)?
@@ -322,4 +326,340 @@ pub fn read(file: &[u8], version: Version) -> Result<Sections> {
         objects: take("AcDb:AcDbObjects")?,
         layout: super::Layout::R2007(Box::new(c)),
     })
+}
+
+// ---- writing ---------------------------------------------------------------------
+//
+// Data that does not shrink under compression may be stored uncompressed
+// (§5.3, §5.4); the writer always stores pages uncompressed.
+
+use crate::checksum::{
+    RandomEncoder, crc64_mirrored, crc64_normal, page_checksum_r21, update_seed1, update_seed2,
+};
+use crate::rs::Code;
+
+const CRC_SEED: u64 = 0;
+
+/// §5.3.1 GetSystemPageSize.
+fn system_page_size(data_size: u64) -> u64 {
+    let aligned = data_size.div_ceil(8) * 8;
+    let size = (aligned * 2).div_ceil(K_SYSTEM as u64) * rs::CODEWORD as u64;
+    if size < 0x400 {
+        0x400
+    } else {
+        size.div_ceil(0x20) * 0x20
+    }
+}
+
+/// RS-encode `blocks` codewords of `k` data bytes each from `buf`.
+fn rs_encode(code: &Code, buf: &[u8], blocks: usize, k: usize, interleaved: bool) -> Vec<u8> {
+    let parities: Vec<Vec<u8>> = (0..blocks)
+        .map(|i| code.parity(&buf[i * k..(i + 1) * k]))
+        .collect();
+    let mut out = vec![0u8; blocks * rs::CODEWORD];
+    if interleaved {
+        for i in 0..blocks {
+            for j in 0..k {
+                out[i + j * blocks] = buf[i * k + j];
+            }
+            for (j, &p) in parities[i].iter().enumerate() {
+                out[i + (k + j) * blocks] = p;
+            }
+        }
+    } else {
+        out[..blocks * k].copy_from_slice(&buf[..blocks * k]);
+        let np = rs::CODEWORD - k;
+        for (i, p) in parities.iter().enumerate() {
+            out[blocks * k + i * np..blocks * k + (i + 1) * np].copy_from_slice(p);
+        }
+    }
+    out
+}
+
+struct SystemPage {
+    bytes: Vec<u8>,
+    crc_uncompressed: u64,
+    crc_compressed: u64,
+    repeat: u64,
+    size: u64,
+}
+
+/// §5.3: an (uncompressed) system page, its data repeated to fill the page.
+fn system_page(data: &[u8], rng: &mut RandomEncoder) -> SystemPage {
+    let code = Code::system_pages();
+    let page_size = system_page_size(data.len() as u64);
+    let crc = crc64_mirrored(update_seed1(CRC_SEED, data.len() as u32), data);
+    let mut padded = data.to_vec();
+    padded.resize(data.len().div_ceil(8) * 8, 0);
+    let max_pre = (page_size / rs::CODEWORD as u64) * K_SYSTEM as u64;
+    let repeat = (max_pre / padded.len().max(1) as u64).max(1);
+    let mut buf = Vec::new();
+    for _ in 0..repeat {
+        buf.extend_from_slice(&padded);
+    }
+    let blocks = buf.len().div_ceil(K_SYSTEM);
+    let fill = blocks * K_SYSTEM - buf.len();
+    buf.extend(rng.padding(fill));
+    let mut bytes = rs_encode(&code, &buf, blocks, K_SYSTEM, true);
+    let fill = page_size as usize - bytes.len();
+    bytes.extend(rng.padding(fill));
+    SystemPage {
+        bytes,
+        crc_uncompressed: crc,
+        crc_compressed: crc,
+        repeat,
+        size: data.len() as u64,
+    }
+}
+
+/// §5.4: an (uncompressed) data page, RS encoded, padded to 0x20 with zeros.
+fn data_page(data: &[u8], interleaved: bool, rng: &mut RandomEncoder) -> (Vec<u8>, u64, u64) {
+    let code = Code::data_pages();
+    let checksum = page_checksum_r21(CRC_SEED, data) as u64;
+    let crc = crc64_mirrored(update_seed1(CRC_SEED, data.len() as u32), data);
+    let mut buf = data.to_vec();
+    buf.resize(data.len().div_ceil(8) * 8, 0);
+    let blocks = buf.len().div_ceil(K_DATA).max(1);
+    let fill = blocks * K_DATA - buf.len();
+    buf.extend(rng.padding(fill));
+    let mut bytes = rs_encode(&code, &buf, blocks, K_DATA, interleaved);
+    bytes.resize(bytes.len().div_ceil(0x20) * 0x20, 0);
+    (bytes, checksum, crc)
+}
+
+fn section_map_bytes(sections: &[SectionDesc]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for s in sections {
+        let name: Vec<u8> = if s.name.is_empty() {
+            Vec::new()
+        } else {
+            s.name
+                .encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect()
+        };
+        for v in [
+            s.data_size,
+            s.max_size,
+            s.encryption,
+            s.hashcode,
+            name.len() as u64,
+            s.unknown,
+            s.encoding,
+            s.pages.len() as u64,
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&name);
+        for p in &s.pages {
+            for v in [
+                p.data_offset,
+                p.size,
+                p.id as u64,
+                p.uncompressed_size,
+                p.compressed_size,
+                p.checksum,
+                p.crc,
+            ] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    out
+}
+
+fn rotate(value: u64, control: u64) -> u64 {
+    match (control & 0x1F) as u32 {
+        0 => value,
+        s => value.rotate_left(s),
+    }
+}
+
+fn words(w: &[u64]) -> Vec<u8> {
+    w.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// §5.2.1: the 0x400-byte file header page.
+fn header_page(raw: &[u8], rng: &mut RandomEncoder) -> Vec<u8> {
+    let code = Code::system_pages();
+    // Check data (§5.2.1.1.5).
+    let r1 = rng.next_u64();
+    let r2 = rng.next_u64();
+    let encoded_seed = rng.encode(CRC_SEED as u32);
+    let mut b = [0u64; 8];
+    b[0] = rotate(r1, r2);
+    b[1] = rotate(b[0], b[0]);
+    b[2] = rotate(r2, b[1]);
+    b[3] = rotate(b[2], b[2]);
+    b[4] = rotate(r1, b[3]);
+    b[5] = rotate(b[4], b[4]);
+    b[6] = rotate(b[5], b[5]);
+    b[7] = rotate(b[6], b[6]);
+    let normal = crc64_normal(!r2, &words(&b));
+    let mut m = [0u64; 8];
+    m[0] = rotate(r1, r2);
+    m[1] = rotate(normal, m[0]);
+    m[2] = rotate(r2, m[1]);
+    m[3] = rotate(normal, m[2]);
+    m[4] = rotate(r1, m[3]);
+    m[5] = rotate(normal, m[4]);
+    m[6] = rotate(r2, m[5]);
+    m[7] = rotate(m[6], m[6]);
+    let mirrored = crc64_mirrored(!r1, &words(&m));
+
+    // The data is stored uncompressed (negative length, §5.2).
+    let data_crc = crc64_normal(update_seed2(0, raw.len() as u32), raw);
+    let key = rng.next_u64();
+    let seq = words(&[key, rotate(key, key)]);
+    let seq_crc = crc64_normal(update_seed1(0, 16), &seq);
+    let mut block = Vec::new();
+    block.extend_from_slice(&seq_crc.to_le_bytes());
+    block.extend_from_slice(&key.to_le_bytes());
+    block.extend_from_slice(&data_crc.to_le_bytes());
+    block.extend_from_slice(&(-(raw.len() as i32)).to_le_bytes());
+    block.extend_from_slice(&0i32.to_le_bytes());
+    block.extend_from_slice(raw);
+    let fill = block.len().div_ceil(8) * 8 - block.len();
+    block.extend(rng.padding(fill));
+    let mut buf = Vec::with_capacity(3 * K_SYSTEM);
+    while buf.len() + block.len() <= 3 * K_SYSTEM {
+        buf.extend_from_slice(&block);
+    }
+    let fill = 3 * K_SYSTEM - buf.len();
+    buf.extend(rng.padding(fill));
+    let mut page = rs_encode(&code, &buf, 3, K_SYSTEM, true);
+    let fill = 0x3D8 - page.len();
+    page.extend(rng.padding(fill));
+    page.extend_from_slice(&words(&[normal, mirrored, r1, r2, encoded_seed]));
+    page
+}
+
+/// Write an R2007 file. `replace` gives new contents for named sections.
+pub fn write(c: &Container, _version: Version, replace: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
+    let mut rng = RandomEncoder::new(c.header.random_seed());
+    let mut sections = c.sections.clone();
+    let mut pages_bytes: Vec<(i64, Vec<u8>)> = Vec::new();
+    let mut next_id = 1i64;
+    let mut first_page_of: HashMap<String, usize> = HashMap::new();
+    for s in &mut sections {
+        if s.name.is_empty() {
+            continue;
+        }
+        if s.encryption == 1 {
+            return Err(Error::Encrypted);
+        }
+        let data: &[u8] = match replace.iter().find(|(n, _)| *n == s.name) {
+            Some((_, d)) => d,
+            None => c
+                .data
+                .iter()
+                .find(|(n, _)| *n == s.name)
+                .map_or(&[][..], |(_, d)| d),
+        };
+        s.data_size = data.len() as u64;
+        s.pages.clear();
+        let max = s.max_size.max(1) as usize;
+        for (k, chunk) in data.chunks(max).enumerate() {
+            // Stored uncompressed, so not interleaved (see the reader).
+            let (bytes, checksum, crc) = data_page(chunk, false, &mut rng);
+            first_page_of
+                .entry(s.name.clone())
+                .or_insert(pages_bytes.len());
+            s.pages.push(PageRef {
+                data_offset: (k * max) as u64,
+                size: chunk.len() as u64,
+                id: next_id,
+                uncompressed_size: chunk.len() as u64,
+                compressed_size: chunk.len() as u64,
+                checksum,
+                crc,
+            });
+            pages_bytes.push((next_id, bytes));
+            next_id += 1;
+        }
+    }
+    let smap = system_page(&section_map_bytes(&sections), &mut rng);
+    let (sm_id, sm2_id) = (next_id, next_id + 1);
+    let (pm_id, pm2_id) = (next_id + 2, next_id + 3);
+
+    // File order: page map, its copy, data pages, section map, its copy.
+    let n_entries = 2 + pages_bytes.len() + 2;
+    let pm_size = system_page_size(n_entries as u64 * 16);
+    let mut entries: Vec<(u64, i64)> = vec![(pm_size, pm_id), (pm_size, pm2_id)];
+    entries.extend(pages_bytes.iter().map(|(id, b)| (b.len() as u64, *id)));
+    entries.push((smap.bytes.len() as u64, sm_id));
+    entries.push((smap.bytes.len() as u64, sm2_id));
+    let mut pm_data = Vec::new();
+    for &(size, id) in &entries {
+        pm_data.extend_from_slice(&size.to_le_bytes());
+        pm_data.extend_from_slice(&id.to_le_bytes());
+    }
+    let pmap = system_page(&pm_data, &mut rng);
+    debug_assert_eq!(pmap.bytes.len() as u64, pm_size);
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&pmap.bytes);
+    let pm2_offset = body.len() as u64;
+    body.extend_from_slice(&pmap.bytes);
+    let mut page_offsets = Vec::new();
+    for (_, b) in &pages_bytes {
+        page_offsets.push(body.len() as u64);
+        body.extend_from_slice(b);
+    }
+    body.extend_from_slice(&smap.bytes);
+    body.extend_from_slice(&smap.bytes);
+    let header2_offset = body.len() as u64;
+    let file_size = PAGES_BASE + body.len() as u64 + 0x400;
+
+    let mut raw = c.header.raw.clone();
+    let mut set = |at: usize, v: u64| raw[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    set(0x00, 0x70);
+    set(0x08, file_size);
+    set(0x10, pmap.crc_compressed);
+    set(0x18, pmap.repeat);
+    set(0x20, rng.encode(CRC_SEED as u32));
+    set(0x28, pm2_offset);
+    set(0x30, pm2_id as u64);
+    set(0x38, 0);
+    set(0x40, pm_id as u64);
+    set(0x48, header2_offset);
+    set(0x50, pmap.size);
+    set(0x58, pmap.size);
+    set(0x60, entries.len() as u64);
+    set(0x68, pm2_id as u64);
+    set(0x80, pmap.crc_uncompressed);
+    set(0xA0, sections.len() as u64);
+    set(0xA8, smap.crc_uncompressed);
+    set(0xB0, smap.size);
+    set(0xB8, sm2_id as u64);
+    set(0xC0, sm_id as u64);
+    set(0xC8, smap.size);
+    set(0xD0, smap.crc_compressed);
+    set(0xD8, smap.repeat);
+    set(0xE0, rng.encode(CRC_SEED as u32));
+    set(0xF0, CRC_SEED);
+    set(0xF8, rng.encode(CRC_SEED as u32));
+    set(0x100, c.header.random_seed());
+    set(0x108, 0);
+    let crc = crc64_normal(update_seed2(0, raw.len() as u32), &raw);
+    raw[0x108..0x110].copy_from_slice(&crc.to_le_bytes());
+    let page = header_page(&raw, &mut rng);
+
+    let mut meta = c.header.meta.clone();
+    let addr = |name: &str| -> u32 {
+        first_page_of
+            .get(name)
+            .map_or(0, |&i| (PAGES_BASE + page_offsets[i]) as u32)
+    };
+    meta[0x0D..0x11].copy_from_slice(&addr("AcDb:Preview").to_le_bytes());
+    meta[0x20..0x24].copy_from_slice(&addr("AcDb:SummaryInfo").to_le_bytes());
+    meta[0x24..0x28].copy_from_slice(&addr("AcDb:VBAProject").to_le_bytes());
+    meta[0x2C..0x30].copy_from_slice(&addr("AcDb:AppInfo").to_le_bytes());
+
+    let mut out = meta;
+    out.extend_from_slice(&page);
+    out.extend_from_slice(&body);
+    out.extend_from_slice(&page);
+    Ok(out)
 }
