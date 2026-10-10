@@ -229,18 +229,25 @@ fn read_ascii(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
             Kind::Str => Value::Str(caret_decode(enc.decode(raw))),
             Kind::Real => {
                 let t = trimmed();
-                Value::Real(
+                // Some writers leave numeric values empty.
+                Value::Real(if t.is_empty() {
+                    0.0
+                } else {
                     t.parse()
-                        .map_err(|_| parse_err(n, format!("bad real {t:?}")))?,
-                )
+                        .map_err(|_| parse_err(n, format!("bad real {t:?}")))?
+                })
             }
             Kind::Short | Kind::Long | Kind::LongLong | Kind::Bool => {
                 let t = trimmed();
-                // Some writers emit integers as reals ("1.0").
-                let v: i64 = t
-                    .parse()
-                    .or_else(|_| t.parse::<f64>().map(|f| f as i64))
-                    .map_err(|_| parse_err(n, format!("bad integer {t:?}")))?;
+                // Some writers leave numeric values empty (a colour group 62
+                // with no value has been seen): the default, BYLAYER for 62.
+                let v: i64 = if t.is_empty() {
+                    if code == 62 { 256 } else { 0 }
+                } else {
+                    t.parse()
+                        .or_else(|_| t.parse::<f64>().map(|f| f as i64))
+                        .map_err(|_| parse_err(n, format!("bad integer {t:?}")))?
+                };
                 match kind(code) {
                     Kind::Short => Value::Short(v as i16),
                     Kind::Long => Value::Long(v as i32),
