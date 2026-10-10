@@ -474,7 +474,14 @@ impl BitIo for Encoder {
     }
 
     fn handle(&mut self, v: &mut HandleRef) -> Result<()> {
-        self.handles.as_mut().unwrap_or(&mut self.data).handle(*v);
+        // A null reference without a code (as built from DXF) is written as a
+        // hard pointer; AutoCAD and the ODA readers do not accept code 0.
+        let h = if v.code == 0 && v.value == 0 {
+            HandleRef::new(HandleRef::HARD_POINTER, 0)
+        } else {
+            *v
+        };
+        self.handles.as_mut().unwrap_or(&mut self.data).handle(h);
         Ok(())
     }
 

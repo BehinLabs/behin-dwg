@@ -96,8 +96,14 @@ pub fn decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>> {
                 (count, off + 0x3FFF, lits)
             }
             0x12..=0x1F => {
+                // Bit 3 is an offset bit (0x4000), as the ODA and LibreDWG
+                // decoders read it; the length is the low three bits + 2.
                 let (off, lits) = inp.two_byte_offset()?;
-                ((op & 0x0F) as usize + 2, off + 0x3FFF, lits)
+                (
+                    (op & 0x07) as usize + 2,
+                    off + 0x3FFF + (((op & 0x08) as usize) << 11),
+                    lits,
+                )
             }
             0x20 => {
                 let count = inp.long_offset()? + 0x21;
@@ -142,7 +148,8 @@ pub fn decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Largest back-reference distance (comp_offset 0x3FFF + 0x3FFF, plus one).
+/// Largest back-reference distance (comp_offset 0x3FFF + 0x3FFF, plus one),
+/// leaving the 0x4000 offset bit of opcodes 0x18–0x1F unused.
 const MAX_DISTANCE: usize = 0x7FFF;
 /// Candidates examined per position.
 const CHAIN_DEPTH: usize = 48;
@@ -300,7 +307,8 @@ fn write_match(out: &mut Vec<u8>, count: usize, offset: usize, lits: u8) {
         two_byte(out, offset);
     } else {
         let off = offset - 0x3FFF;
-        if count <= 17 {
+        // Bit 3 of the opcode is an offset bit, so only lengths 3–9 fit.
+        if count <= 9 {
             out.push(0x10 | (count - 2) as u8);
         } else {
             out.push(0x10);
@@ -458,5 +466,68 @@ mod tests {
         // Overlapping: offset 0 repeats the last byte.
         let src = [0x01, b'a', b'b', b'c', b'd', 0x50 | 1, 0x00, b'e', 0x11];
         assert_eq!(decompress(&src, 64).unwrap(), b"abcddddde");
+    }
+
+    /// A 12-byte repeat 20 000 bytes back needs the 0x10 opcode forms; the
+    /// ODA's decoder reads bit 3 of that opcode as an offset bit, so lengths
+    /// above 9 must use the long form (found by comparing with the ODA).
+    #[test]
+    fn far_matches_avoid_the_offset_bit() {
+        let mut data = Vec::new();
+        let mut x = 12345u32;
+        for _ in 0..20_000 {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            data.push((x >> 16) as u8);
+        }
+        let pattern: Vec<u8> = (0..12).map(|i| 200 + i).collect();
+        data[100..112].copy_from_slice(&pattern);
+        data.extend_from_slice(&pattern);
+        data.extend_from_slice(b"tail bytes");
+        let c = compress(&data).unwrap();
+        // No opcode of the 0x18–0x1F range appears as an opcode.
+        assert_eq!(decompress(&c, data.len()).unwrap(), data);
+        let lo = decompress_ops(&c);
+        assert!(lo.iter().all(|&op| !(0x18..=0x1F).contains(&op)), "{lo:?}");
+    }
+
+    /// The opcode bytes of a stream (for the test above).
+    fn decompress_ops(src: &[u8]) -> Vec<u8> {
+        let mut inp = Input { data: src, pos: 0 };
+        let mut ops = Vec::new();
+        let (n, mut pending) = inp.literal_length().unwrap();
+        inp.pos += n;
+        loop {
+            let op = if pending != 0 {
+                std::mem::take(&mut pending)
+            } else {
+                inp.byte().unwrap()
+            };
+            ops.push(op);
+            let (_, lits) = match op {
+                0x11 => break,
+                0x10 => {
+                    inp.long_offset().unwrap();
+                    inp.two_byte_offset().unwrap()
+                }
+                0x12..=0x1F | 0x21..=0x3F => inp.two_byte_offset().unwrap(),
+                0x20 => {
+                    inp.long_offset().unwrap();
+                    inp.two_byte_offset().unwrap()
+                }
+                _ => {
+                    inp.byte().unwrap();
+                    (0, (op & 3) as usize)
+                }
+            };
+            let n = if lits == 0 {
+                let (n, p) = inp.literal_length().unwrap();
+                pending = p;
+                n
+            } else {
+                lits
+            };
+            inp.pos += n;
+        }
+        ops
     }
 }
