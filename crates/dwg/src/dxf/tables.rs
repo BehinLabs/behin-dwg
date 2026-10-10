@@ -1,0 +1,414 @@
+//! ACAD_TABLE and TABLESTYLE in DXF.
+//!
+//! DXF keeps the pre-R2010 layout for both (AutoCAD and the ODA write it for
+//! every version): the table as a grid of cells after its block reference,
+//! the style as three row styles (data, title, header). R2010+ drawings keep
+//! tables as TABLECONTENT data and styles as cell styles; for those the grid
+//! and row styles are derived when writing. Reading fills the pre-R2010
+//! structures, which is what DWG files before R2010 hold.
+
+use super::bodies::{BodyCtx, DxfBody};
+use super::io::{DxfIo, NameTable};
+use crate::bits::{CmColor, HandleRef, Point3};
+use crate::error::Result;
+use crate::objects::entities::{OldCell, Table};
+use crate::objects::nonentities::{
+    CellContentKind, CellStyle, RowStyle, TableContent, TableStyle, Value, ValueData,
+};
+use crate::version::Version;
+
+/// One cell of the legacy grid.
+#[derive(Debug, Clone, Default)]
+struct GridCell {
+    cell_type: i16,
+    edge_flags: u8,
+    merged: bool,
+    autofit: bool,
+    merged_width: i32,
+    merged_height: i32,
+    rotation: f64,
+    handle: HandleRef,
+    value: Value,
+    text: String,
+    block_scale: f64,
+    attributes: Vec<(i16, String, HandleRef)>,
+    override_flags: i32,
+    virtual_edges: u8,
+}
+
+impl GridCell {
+    fn from_old(c: &OldCell) -> GridCell {
+        GridCell {
+            cell_type: c.cell_type,
+            edge_flags: c.edge_flags,
+            merged: c.merged,
+            autofit: c.autofit,
+            merged_width: c.merged_width,
+            merged_height: c.merged_height,
+            rotation: c.rotation,
+            handle: c.handle,
+            value: c.value.clone(),
+            text: c.text.clone(),
+            block_scale: c.block_scale,
+            attributes: c.attributes.clone(),
+            override_flags: c.overrides.as_ref().map_or(0, |o| o.flags),
+            virtual_edges: c.overrides.as_ref().map_or(0, |o| o.virtual_edges),
+        }
+    }
+
+    fn into_old(self) -> OldCell {
+        OldCell {
+            cell_type: self.cell_type,
+            edge_flags: self.edge_flags,
+            merged: self.merged,
+            autofit: self.autofit,
+            merged_width: self.merged_width,
+            merged_height: self.merged_height,
+            rotation: self.rotation,
+            handle: self.handle,
+            text: self.text,
+            block_scale: self.block_scale,
+            has_attributes: !self.attributes.is_empty(),
+            attributes: self.attributes,
+            // The override values themselves are not in DXF; keep the flags.
+            overrides: (self.override_flags != 0 || self.virtual_edges != 0).then(|| {
+                crate::objects::entities::CellOverrides {
+                    flags: self.override_flags,
+                    virtual_edges: self.virtual_edges,
+                    ..Default::default()
+                }
+            }),
+            unknown: 0,
+            value: self.value,
+        }
+    }
+}
+
+/// The text of a value.
+fn value_text(v: &Value) -> String {
+    match &v.data {
+        ValueData::Text(t) => t.clone(),
+        ValueData::Text16(b) => {
+            let units: Vec<u16> = b
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            String::from_utf16_lossy(&units)
+                .trim_end_matches('\0')
+                .to_string()
+        }
+        _ => v.value_string.clone(),
+    }
+}
+
+/// The legacy grid of an R2010+ table (from its TABLECONTENT data).
+fn grid_from_content(c: &TableContent) -> (Vec<f64>, Vec<f64>, Vec<GridCell>) {
+    let heights: Vec<f64> = c.rows.iter().map(|r| r.height).collect();
+    let widths: Vec<f64> = c.columns.iter().map(|col| col.width).collect();
+    let ncols = widths.len();
+    let mut cells = Vec::new();
+    for (ri, row) in c.rows.iter().enumerate() {
+        for ci in 0..ncols {
+            let mut g = GridCell {
+                cell_type: 1,
+                block_scale: 1.0,
+                merged_width: 1,
+                merged_height: 1,
+                ..Default::default()
+            };
+            if let Some(cell) = row.cells.get(ci)
+                && let Some(content) = cell.contents.first()
+            {
+                {
+                    match &content.kind {
+                        CellContentKind::Value(v) => {
+                            g.text = value_text(v);
+                            g.value = v.clone();
+                        }
+                        CellContentKind::Field(h) => g.handle = *h,
+                        CellContentKind::Block(h) => {
+                            g.cell_type = 2;
+                            g.handle = *h;
+                            g.attributes = content
+                                .attributes
+                                .iter()
+                                .map(|a| (a.index as i16, a.value.clone(), a.attdef))
+                                .collect();
+                        }
+                        CellContentKind::None => {}
+                    }
+                }
+            }
+            // Merged ranges: the top-left cell spans them, the others are merged.
+            for m in &c.merged_ranges {
+                let [top, left, bottom, right] = *m;
+                let (r, col) = (ri as i32, ci as i32);
+                if (top..=bottom).contains(&r) && (left..=right).contains(&col) {
+                    g.merged = true;
+                    if r == top && col == left {
+                        g.merged = false;
+                        g.merged_width = right - left + 1;
+                        g.merged_height = bottom - top + 1;
+                    }
+                }
+            }
+            cells.push(g);
+        }
+    }
+    (heights, widths, cells)
+}
+
+/// The R2007+ value block (`301 CELL_VALUE` … `304 ACVALUE_END`).
+fn value_block<S: DxfIo>(s: &mut S, v: &mut Value, text: &mut String) -> Result<()> {
+    let mut m = "CELL_VALUE".to_string();
+    s.str(301, &mut m)?;
+    s.num(93, &mut v.flags)?;
+    s.num(90, &mut v.data_type)?;
+    if s.is_reading() {
+        if s.has(1, false) {
+            s.str(1, text)?;
+            // R2007+ DWG stores value strings as UTF-16LE with a NUL.
+            v.data = ValueData::Text16(
+                text.encode_utf16()
+                    .chain([0])
+                    .flat_map(u16::to_le_bytes)
+                    .collect(),
+            );
+        } else if s.has(91, false) {
+            let mut x = 0i32;
+            s.num(91, &mut x)?;
+            v.data = if v.data_type == 0 {
+                ValueData::None
+            } else {
+                ValueData::Long(x)
+            };
+        } else if s.has(140, false) {
+            let mut x = 0.0;
+            s.num(140, &mut x)?;
+            v.data = ValueData::Double(x);
+        }
+    } else {
+        match &v.data {
+            ValueData::Long(x) => s.num(91, &mut x.clone())?,
+            ValueData::Double(x) => s.num(140, &mut x.clone())?,
+            ValueData::Point2(p) => s.point2(11, &mut p.clone())?,
+            ValueData::Point3(p) => s.point(11, &mut p.clone())?,
+            ValueData::Handle(h) => s.handle(330, &mut h.clone())?,
+            ValueData::Text(_) | ValueData::Text16(_) => s.str(1, &mut value_text(v))?,
+            _ if v.data_type == 4 => s.str(1, &mut value_text(v))?,
+            _ => s.num(91, &mut 0i32)?,
+        }
+    }
+    s.num(94, &mut v.unit_type)?;
+    s.str(300, &mut v.format_string)?;
+    s.str(302, &mut v.value_string)?;
+    let mut end = "ACVALUE_END".to_string();
+    s.str(304, &mut end)
+}
+
+fn grid_cell<S: DxfIo>(s: &mut S, g: &mut GridCell) -> Result<()> {
+    let v = s.version();
+    s.num(171, &mut g.cell_type)?;
+    s.num(172, &mut g.edge_flags)?;
+    s.num(173, &mut g.merged)?;
+    s.num(174, &mut g.autofit)?;
+    s.num(175, &mut g.merged_width)?;
+    s.num(176, &mut g.merged_height)?;
+    if v >= Version::R2007 {
+        s.num(91, &mut g.override_flags)?;
+    } else {
+        s.num(177, &mut g.override_flags)?;
+    }
+    s.num(178, &mut g.virtual_edges)?;
+    s.num(145, &mut g.rotation)?;
+    if g.cell_type == 2 {
+        s.handle(340, &mut g.handle)?;
+        s.num(144, &mut g.block_scale)?;
+        s.list(179, &mut g.attributes, |s, (i, t, h)| {
+            s.handle(331, h)?;
+            s.str(300, t)?;
+            let _ = i;
+            Ok(())
+        })?;
+    } else if v >= Version::R2007 {
+        let mut ext = 0i32;
+        s.num(92, &mut ext)?;
+        let mut text = g.text.clone();
+        value_block(s, &mut g.value, &mut text)?;
+        g.text = text;
+        if s.is_reading() || !g.handle.is_null() {
+            s.handle_opt(344, &mut g.handle)?;
+        }
+    } else {
+        super::bodies::long_text(s, &mut g.text)?;
+        if s.is_reading() || !g.handle.is_null() {
+            s.handle_opt(344, &mut g.handle)?;
+        }
+    }
+    Ok(())
+}
+
+impl DxfBody for Table {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        let reading = s.is_reading();
+        s.subclass("AcDbBlockReference")?;
+        s.name_ref(2, &mut self.insert.block_header, NameTable::Block)?;
+        s.point(10, &mut self.insert.insertion)?;
+        if reading {
+            self.insert.scale = Point3::new(1.0, 1.0, 1.0);
+        }
+        s.num_or(41, &mut self.insert.scale.x, 1.0)?;
+        s.num_or(42, &mut self.insert.scale.y, 1.0)?;
+        s.num_or(43, &mut self.insert.scale.z, 1.0)?;
+        s.angle_or0(50, &mut self.insert.rotation)?;
+        s.extrusion(&mut self.insert.extrusion)?;
+        s.subclass("AcDbTable")?;
+        // R2010+ tables keep their style and block in the TABLECONTENT data.
+        if !reading && self.table_style.is_null() {
+            self.table_style = self.content.table_style;
+        }
+        s.handle(342, &mut self.table_style)?;
+        let mut block = self.insert.block_header;
+        s.handle(343, &mut block)?;
+        s.point(11, &mut self.horizontal_direction)?;
+        let (mut heights, mut widths, mut cells) =
+            if !reading && self.cells.is_empty() && !self.content.rows.is_empty() {
+                grid_from_content(&self.content)
+            } else {
+                (
+                    self.row_heights.clone(),
+                    self.column_widths.clone(),
+                    self.cells.iter().map(GridCell::from_old).collect(),
+                )
+            };
+        s.num(90, &mut self.flags)?;
+        let mut nrows = heights.len() as i32;
+        let mut ncols = widths.len() as i32;
+        s.num(91, &mut nrows)?;
+        s.num(92, &mut ncols)?;
+        let mut overrides = self.table_overrides.as_ref().map_or(0, |o| o.flags);
+        s.num(93, &mut overrides)?;
+        let mut b = [
+            self.border_colors.as_ref().map_or(0, |o| o.flags),
+            self.border_lineweights.as_ref().map_or(0, |o| o.flags),
+            self.border_visibility.as_ref().map_or(0, |o| o.flags),
+        ];
+        s.num(94, &mut b[0])?;
+        s.num(95, &mut b[1])?;
+        s.num(96, &mut b[2])?;
+        if reading {
+            heights = vec![0.0; nrows.clamp(0, 1 << 16) as usize];
+            widths = vec![0.0; ncols.clamp(0, 1 << 16) as usize];
+            cells = vec![GridCell::default(); heights.len() * widths.len()];
+        }
+        for h in &mut heights {
+            s.num(141, h)?;
+        }
+        for w in &mut widths {
+            s.num(142, w)?;
+        }
+        for c in &mut cells {
+            grid_cell(s, c)?;
+        }
+        if reading {
+            self.row_heights = heights;
+            self.column_widths = widths;
+            self.cells = cells.into_iter().map(GridCell::into_old).collect();
+            self.insert.scale_flags = 0;
+        }
+        Ok(())
+    }
+}
+
+/// Edge flags of the six legacy borders, in DXF order.
+const LEGACY_BORDERS: [i32; 6] = [1, 32, 4, 8, 16, 2];
+
+fn row_from_cell_style(cs: &CellStyle) -> Option<RowStyle> {
+    let d = cs.data.as_ref()?;
+    let f = &d.content_format;
+    let background_enabled = d.background_color.rgb >> 24 != 0xC8 && d.background_color.rgb != 0;
+    let mut r = RowStyle {
+        text_style: f.text_style,
+        text_height: f.text_height,
+        text_alignment: f.alignment as i16,
+        text_color: f.color.clone(),
+        fill_color: if background_enabled {
+            d.background_color.clone()
+        } else {
+            // AutoCAD writes ACI 7 with the background switched off.
+            crate::dxf::header::cmc_from_index(7, None, Version::R2000)
+        },
+        background_enabled,
+        data_type: f.value_data_type,
+        unit_type: f.value_unit_type,
+        format: f.value_format.clone(),
+        ..Default::default()
+    };
+    for (slot, flag) in r.borders.iter_mut().zip(LEGACY_BORDERS) {
+        if let Some(b) = d.borders.iter().find(|b| b.edge_flags & flag != 0) {
+            *slot = (b.lineweight as i16, b.invisible == 0, b.color.clone());
+        } else {
+            *slot = (-2, true, CmColor::default());
+        }
+    }
+    Some(r)
+}
+
+impl DxfBody for TableStyle {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        let v = s.version();
+        let reading = s.is_reading();
+        s.subclass("AcDbTableStyle")?;
+        if v >= Version::R2010 {
+            let mut version = 0i16;
+            s.num(280, &mut version)?;
+        }
+        // R2010+ styles: rows and margins from the _DATA/_TITLE/_HEADER cell styles.
+        let mut rows = self.row_styles.clone();
+        let (mut hm, mut vm) = (self.horizontal_margin, self.vertical_margin);
+        if !reading && rows.iter().all(|r| r.text_height == 0.0) && !self.cell_styles.is_empty() {
+            for (slot, name) in rows.iter_mut().zip(["_DATA", "_TITLE", "_HEADER"]) {
+                if let Some((_, ncs)) = self.cell_styles.iter().find(|(_, n)| n.name == name)
+                    && let Some(r) = row_from_cell_style(&ncs.style)
+                {
+                    *slot = r;
+                }
+            }
+            if let Some(d) = &self.table_cell_style.style.data {
+                (hm, vm) = (d.margins[0], d.margins[1]);
+            }
+        }
+        s.str(3, &mut self.description)?;
+        s.num(70, &mut self.flow_direction)?;
+        s.num(71, &mut self.flags)?;
+        s.num(40, &mut hm)?;
+        s.num(41, &mut vm)?;
+        s.num(280, &mut self.suppress_title)?;
+        s.num(281, &mut self.suppress_header)?;
+        for r in &mut rows {
+            s.name_ref(7, &mut r.text_style, NameTable::Style)?;
+            s.num(140, &mut r.text_height)?;
+            s.num(170, &mut r.text_alignment)?;
+            s.color_index(62, &mut r.text_color)?;
+            s.color_index(63, &mut r.fill_color)?;
+            s.num(283, &mut r.background_enabled)?;
+            if v >= Version::R2007 {
+                s.num(90, &mut r.data_type)?;
+                s.num(91, &mut r.unit_type)?;
+                s.str(1, &mut r.format)?;
+            }
+            for (i, (lw, visible, color)) in r.borders.iter_mut().enumerate() {
+                let i = i as i16;
+                s.num(274 + i, lw)?;
+                s.num(284 + i, visible)?;
+                s.color_index(64 + i, color)?;
+            }
+        }
+        if reading {
+            self.row_styles = rows;
+            self.horizontal_margin = hm;
+            self.vertical_margin = vm;
+        }
+        Ok(())
+    }
+}

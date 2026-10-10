@@ -680,7 +680,13 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
         data_prepare(&mut data, &eed);
         // ACIS data for a DWG before R2013 (R2013+ keeps it in a DataStorage
         // section, which is not written yet).
-        if matches!(data, ObjectData::Region(_) | ObjectData::Acis(_)) && version >= Version::R2013
+        // Tables and table styles for R2010+ (TABLECONTENT / cell styles are
+        // not built from DXF yet).
+        let r24_table = matches!(data, ObjectData::Table(_) | ObjectData::TableStyle(_))
+            && version >= Version::R2010;
+        if r24_table
+            || matches!(data, ObjectData::Region(_) | ObjectData::Acis(_))
+                && version >= Version::R2013
         {
             *skipped.entry(r.dxf.clone()).or_default() += 1;
             continue;

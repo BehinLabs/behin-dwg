@@ -111,9 +111,16 @@ fn dwg_to_dxf_structure() {
 /// ACDSDATA section: their DWG form (DataStorage) is not written yet, so they
 /// do not survive DXF → DWG.
 fn without_r2013_acis(t: &[tags::Tag], v: dwg::Version) -> Vec<tags::Tag> {
-    if v < dwg::Version::R2013 {
+    if v < dwg::Version::R2010 {
         return t.to_vec();
     }
+    // R2010+ tables are TABLECONTENT / cell styles in DWG, which DXF → DWG
+    // does not build yet.
+    let drop_names: &[&str] = if v >= dwg::Version::R2013 {
+        &["REGION", "3DSOLID", "BODY", "ACAD_TABLE", "TABLESTYLE"]
+    } else {
+        &["ACAD_TABLE", "TABLESTYLE"]
+    };
     let mut out = Vec::new();
     let (mut in_acds, mut skip) = (false, false);
     for (i, tag) in t.iter().enumerate() {
@@ -122,7 +129,7 @@ fn without_r2013_acis(t: &[tags::Tag], v: dwg::Version) -> Vec<tags::Tag> {
             if name == "SECTION" && t.get(i + 1).is_some_and(|n| n.is(2, "ACDSDATA")) {
                 in_acds = true;
             }
-            skip = in_acds || matches!(name, "REGION" | "3DSOLID" | "BODY");
+            skip = in_acds || drop_names.contains(&name);
             if in_acds && name == "ENDSEC" {
                 in_acds = false;
             }
@@ -184,7 +191,18 @@ fn dxf_to_dwg() {
         assert_eq!(d2.objects.len(), d.objects.len(), "{name}");
         let (a, _) = dwg::dxf::write::write_tags(&d).unwrap();
         let (b, _) = dwg::dxf::write::write_tags(&d2).unwrap();
-        assert!(a == b, "{name}: the DWG does not hold the same drawing");
+        if a != b {
+            let at = a
+                .iter()
+                .zip(&b)
+                .position(|(x, y)| x != y)
+                .unwrap_or(a.len().min(b.len()));
+            panic!(
+                "{name}: the DWG does not hold the same drawing, tag {at}: {:?} vs {:?}",
+                &a[at.saturating_sub(4)..(at + 3).min(a.len())],
+                &b[at.saturating_sub(4)..(at + 3).min(b.len())]
+            );
+        }
     }
 }
 

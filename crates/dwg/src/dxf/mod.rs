@@ -8,5 +8,6 @@ pub mod header_codes;
 pub mod io;
 pub mod read;
 pub mod spline_fit;
+pub mod tables;
 pub mod tags;
 pub mod write;
