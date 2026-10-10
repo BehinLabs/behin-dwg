@@ -194,6 +194,8 @@ pub struct Acis {
     pub data2: Option<AcisData>,
     /// R2007+.
     pub unknown: i32,
+    /// R2007+: `unknown` handles before the history (MATERIALs).
+    pub extra_handles: Vec<HandleRef>,
     /// R2007+, 3DSOLID and BODY only (REGION has none, despite the spec).
     pub history: Option<HandleRef>,
     is_region: bool,
@@ -241,7 +243,14 @@ impl Body for Acis {
         }
         io_opt_acis(s, &mut self.data2)?;
         if s.version() >= Version::R2007 {
+            // The BL counts handles (materials of faces, seen in AutoCAD 2010
+            // files) that come before the history handle.
             s.bl(&mut self.unknown)?;
+            crate::objects::common::io_handles(
+                s,
+                self.unknown.clamp(0, 1 << 16),
+                &mut self.extra_handles,
+            )?;
             crate::objects::common::io_opt_handle(s, !self.is_region, &mut self.history)?;
         }
         Ok(())
