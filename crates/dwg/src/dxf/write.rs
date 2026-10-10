@@ -843,7 +843,9 @@ fn proxy(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
     let v = cx.v;
     let entity = o.common.is_entity();
     let info = &cx.d.info;
-    let code = match v {
+    // The version whose layout the data is in (the source drawing's), not the
+    // DXF's.
+    let code = match cx.d.version {
         Version::R13 => 19,
         Version::R14 => 21,
         Version::R2000 => 23,

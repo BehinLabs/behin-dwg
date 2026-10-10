@@ -2389,8 +2389,20 @@ impl DxfBody for Xrecord {
 }
 
 impl DxfBody for MLeaderStyle {
-    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()> {
         let v = s.version();
+        // Written for a newer version than the data comes from: the fields
+        // that version added get AutoCAD's defaults.
+        if !s.is_reading() {
+            if v >= Version::R2010 && cx.data_version < Version::R2010 {
+                self.version = 2;
+                self.top_attachment = 9;
+                self.bottom_attachment = 9;
+            }
+            if v >= Version::R2013 && cx.data_version < Version::R2013 {
+                self.text_extended = true;
+            }
+        }
         s.subclass("AcDbMLeaderStyle")?;
         // R2010+ fields are missing from DXF of older versions (and the ODA
         // leaves out values equal to its defaults): read them as AutoCAD's

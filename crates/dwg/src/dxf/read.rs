@@ -592,7 +592,10 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
             .flatten()
             // Only for classes this crate has no decoder for (proxies of other
             // classes hold that class's data in an older layout).
-            .filter(|p| matches!(ObjectData::for_name(&p.type_name), ObjectData::Unknown));
+            .filter(|p| matches!(ObjectData::for_name(&p.type_name), ObjectData::Unknown))
+            // The raw data is in the layout of the version that wrote it; into
+            // another version it would be garbage (found with the ODA).
+            .filter(|p| p.origin.is_none_or(|o| o == version));
         let type_name = match &proxied {
             Some(p) => p.type_name.clone(),
             None => dwg_type(r, parent),
@@ -1219,6 +1222,8 @@ fn data_prepare(d: &mut ObjectData, eed: &[Eed]) {
 
 /// A proxy's original class, DWG data and handles.
 struct Proxied {
+    /// The DWG version whose layout the data is in.
+    origin: Option<Version>,
     type_name: String,
     rest: crate::bits::Rest,
     graphics: Option<Vec<u8>>,
@@ -1232,6 +1237,28 @@ fn read_proxy(r: &Raw, classes: &[Class]) -> Option<Proxied> {
     })?;
     let tags = &r.tags[start + 1..];
     let class = tags.iter().find(|t| t.code == 91)?.value.as_i64()? as i16;
+    // 95: DWG version in the low 16 bits (R2000–R2013); 71 for R2018.
+    let code = tags
+        .iter()
+        .find(|t| t.code == 95)
+        .and_then(|t| t.value.as_i64())
+        .map(|v| v & 0xFFFF)
+        .or_else(|| {
+            tags.iter()
+                .find(|t| t.code == 71)
+                .and_then(|t| t.value.as_i64())
+        });
+    let origin = match code {
+        Some(19) => Some(Version::R13),
+        Some(21) => Some(Version::R14),
+        Some(23) => Some(Version::R2000),
+        Some(25) => Some(Version::R2004),
+        Some(27) => Some(Version::R2007),
+        Some(29) => Some(Version::R2010),
+        Some(31) => Some(Version::R2013),
+        Some(33) => Some(Version::R2018),
+        _ => None,
+    };
     let type_name = classes.iter().find(|c| c.number == class)?.dxf_name.clone();
     let (mut graphics, mut data, mut bits) = (None::<Vec<u8>>, Vec::new(), 0u64);
     let mut handles = crate::bits::BitWriter::new();
@@ -1276,6 +1303,7 @@ fn read_proxy(r: &Raw, classes: &[Class]) -> Option<Proxied> {
         w.bits((data[(bits / 8) as usize] >> (8 - rem)) as u64, rem);
     }
     Some(Proxied {
+        origin,
         type_name,
         rest: crate::bits::Rest {
             data: w,
