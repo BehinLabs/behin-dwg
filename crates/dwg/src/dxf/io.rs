@@ -284,6 +284,13 @@ pub trait DxfIo {
         if *v == Point3::default() {
             return Ok(());
         }
+        // Normals within the geometric tolerance (1e-10) of the Z axis are the
+        // Z axis, as AutoCAD and the ODA treat them. Writing the noise would
+        // make readers rotate the entity out of its plane.
+        const TOL: f64 = 1e-10;
+        if v.x.abs() <= TOL && v.y.abs() <= TOL && (v.z - 1.0).abs() <= TOL {
+            return Ok(());
+        }
         self.point_or(210, v, Point3::Z_AXIS)
     }
 
