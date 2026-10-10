@@ -77,7 +77,8 @@ impl<'a> Reader<'a> {
 /// a three-digit exponent.
 fn real(v: f64) -> String {
     if v == 0.0 {
-        return "0".into();
+        // Keep the sign of -0.0, which the files do have.
+        return if v.is_sign_negative() { "-0" } else { "0" }.into();
     }
     let a = v.abs();
     if (1e-5..1e15).contains(&a) {
@@ -284,6 +285,314 @@ pub fn to_sat(data: &[u8]) -> Option<Vec<String>> {
     ];
     out.extend(lines);
     Some(out)
+}
+
+/// What a token of a record is, for turning SAT text into SAB.
+#[derive(Clone, Copy, PartialEq)]
+enum K {
+    Ptr,
+    Int,
+    Dbl,
+    Str,
+    /// Three reals (a position or a direction).
+    Pos,
+    Dir,
+    /// `reversed`/`forward`.
+    Sense,
+    /// `double`/`single`, then `in`/`out` when double.
+    Sides,
+    /// `reverse_v`/`forward_v`.
+    ReverseV,
+    /// `I`, or `F` and a real.
+    Range,
+}
+
+/// The token layouts of the record types converted from SAT (the variants as
+/// they appear in the samples; see [`words_of`] for the booleans).
+fn layouts(name: &str) -> Option<Vec<Vec<K>>> {
+    use K::*;
+    let base = [Ptr, Int, Ptr];
+    let with = |rest: &[K]| -> Vec<K> { base.iter().chain(rest).copied().collect() };
+    Some(match name {
+        "asmheader" => vec![vec![Ptr, Int, Str]],
+        "body" | "lump" => vec![with(&[Ptr, Ptr, Ptr])],
+        "shell" => vec![with(&[Ptr, Ptr, Ptr, Ptr, Ptr])],
+        "face" => vec![with(&[Ptr, Ptr, Ptr, Ptr, Ptr, Sense, Sides])],
+        "loop" => vec![with(&[Ptr, Ptr, Ptr])],
+        "plane-surface" => vec![with(&[Pos, Dir, Dir, ReverseV, Range, Range, Range, Range])],
+        "coedge" => vec![with(&[Ptr, Ptr, Ptr, Ptr, Sense, Ptr, Ptr])],
+        "edge" => vec![with(&[Ptr, Dbl, Ptr, Dbl, Ptr, Ptr, Sense, Str])],
+        "vertex" => vec![with(&[Ptr, Ptr]), with(&[Ptr, Int, Ptr])],
+        "straight-curve" => vec![with(&[Pos, Dir, Range, Range])],
+        "point" => vec![with(&[Pos])],
+        // Attributes: three pointers, then integers.
+        n if n.ends_with("-attrib") => {
+            vec![[Ptr, Int, Ptr, Ptr, Ptr].to_vec()]
+        }
+        _ => return None,
+    })
+}
+
+fn put_str(out: &mut Vec<u8>, s: &[u8]) {
+    out.push(tag::STR);
+    out.push(s.len() as u8);
+    out.extend_from_slice(s);
+}
+
+fn put_f64(out: &mut Vec<u8>, tag_byte: u8, v: f64) {
+    out.push(tag_byte);
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+/// Splits a SAT record into tokens; a string `@n text` is one token whose text
+/// is prefixed with `@`.
+fn split_tokens(line: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let mut rest = line.trim_start();
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix('@') {
+            let (n, r) = r.split_once(' ')?;
+            let n: usize = n.parse().ok()?;
+            let text = r.get(..n)?;
+            out.push(format!("@{text}"));
+            rest = r[n..].trim_start();
+        } else {
+            let (t, r) = rest.split_once(' ').unwrap_or((rest, ""));
+            out.push(t.to_string());
+            rest = r.trim_start();
+        }
+    }
+    Some(out)
+}
+
+/// Converts SAT text (plain, without line breaks) to a SAB file. `None` if a
+/// record has no known layout.
+pub fn from_sat(lines: &[String]) -> Option<Vec<u8>> {
+    let mut it = lines.iter();
+    let head: Vec<i32> = it
+        .next()?
+        .split_whitespace()
+        .map(|t| t.parse().ok())
+        .collect::<Option<_>>()?;
+    let [version, _, entities, flags] = head[..] else {
+        return None;
+    };
+    let strings = split_tokens(it.next()?)?;
+    let tolerances: Vec<f64> = it
+        .next()?
+        .split_whitespace()
+        .map(|t| t.parse().ok())
+        .collect::<Option<_>>()?;
+    if strings.len() != 3 || tolerances.len() != 3 || strings.iter().any(|s| !s.starts_with('@')) {
+        return None;
+    }
+    let mut out = b"ACIS BinaryFile".to_vec();
+    for v in [version, 0, entities, flags] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for s in &strings {
+        put_str(&mut out, &s.as_bytes()[1..]);
+    }
+    for &t in &tolerances {
+        put_f64(&mut out, tag::DOUBLE, t);
+    }
+    for line in it {
+        let Some(body) = line.trim_end().strip_suffix('#') else {
+            // The end marker: "End-of-ACIS-data".
+            let parts: Vec<&str> = line.trim().split('-').collect();
+            if parts.first() != Some(&"End") || parts.len() < 2 {
+                return None;
+            }
+            for (i, p) in parts.iter().enumerate() {
+                out.push(if i + 1 == parts.len() {
+                    tag::IDENT
+                } else {
+                    tag::SUBIDENT
+                });
+                out.push(p.len() as u8);
+                out.extend_from_slice(p.as_bytes());
+            }
+            return Some(out);
+        };
+        let toks = split_tokens(body)?;
+        let (name, args) = toks.split_first()?;
+        let variants = layouts(name)?;
+        let mut done = false;
+        for layout in &variants {
+            if let Some(bytes) = encode_record(name, layout, args) {
+                out.extend_from_slice(&bytes);
+                done = true;
+                break;
+            }
+        }
+        if !done {
+            return None;
+        }
+    }
+    // No end marker.
+    None
+}
+
+/// One record of `args` laid out as `layout`, or `None` if it does not fit.
+fn encode_record(name: &str, layout: &[K], args: &[String]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let parts: Vec<&str> = name.split('-').collect();
+    for (i, p) in parts.iter().enumerate() {
+        out.push(if i + 1 == parts.len() {
+            tag::IDENT
+        } else {
+            tag::SUBIDENT
+        });
+        out.push(p.len() as u8);
+        out.extend_from_slice(p.as_bytes());
+    }
+    let attrib = name.ends_with("-attrib");
+    let mut i = 0;
+    let next = |i: &mut usize| -> Option<&String> {
+        let t = args.get(*i)?;
+        *i += 1;
+        Some(t)
+    };
+    let real = |t: &str| t.parse::<f64>().ok();
+    let mut double_sided = false;
+    for &k in layout {
+        match k {
+            K::Ptr => {
+                let t = next(&mut i)?;
+                let v: i32 = t.strip_prefix('$')?.parse().ok()?;
+                out.push(tag::POINTER);
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            K::Int => {
+                let v: i32 = next(&mut i)?.parse().ok()?;
+                out.push(tag::INT);
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            K::Dbl => put_f64(&mut out, tag::DOUBLE, real(next(&mut i)?)?),
+            K::Str => {
+                let t = next(&mut i)?;
+                put_str(&mut out, t.strip_prefix('@')?.as_bytes());
+            }
+            K::Pos | K::Dir => {
+                out.push(if k == K::Pos {
+                    tag::POSITION
+                } else {
+                    tag::VECTOR
+                });
+                for _ in 0..3 {
+                    out.extend_from_slice(&real(next(&mut i)?)?.to_le_bytes());
+                }
+            }
+            K::Sense => match next(&mut i)?.as_str() {
+                "forward" => out.push(tag::FALSE),
+                "reversed" => out.push(tag::TRUE),
+                _ => return None,
+            },
+            K::Sides => {
+                match next(&mut i)?.as_str() {
+                    "single" => out.push(tag::FALSE),
+                    "double" => {
+                        out.push(tag::TRUE);
+                        double_sided = true;
+                    }
+                    _ => return None,
+                }
+                if double_sided {
+                    match next(&mut i)?.as_str() {
+                        "in" => out.push(tag::TRUE),
+                        "out" => out.push(tag::FALSE),
+                        _ => return None,
+                    }
+                }
+            }
+            K::ReverseV => match next(&mut i)?.as_str() {
+                "forward_v" => out.push(tag::FALSE),
+                "reverse_v" => out.push(tag::TRUE),
+                _ => return None,
+            },
+            K::Range => match next(&mut i)?.as_str() {
+                "I" => out.push(tag::FALSE),
+                "F" => {
+                    out.push(tag::TRUE);
+                    put_f64(&mut out, tag::DOUBLE, real(next(&mut i)?)?);
+                }
+                _ => return None,
+            },
+        }
+    }
+    if attrib {
+        // Integers to the end.
+        while let Some(t) = args.get(i) {
+            let v: i32 = t.parse().ok()?;
+            out.push(tag::INT);
+            out.extend_from_slice(&v.to_le_bytes());
+            i += 1;
+        }
+    }
+    if i != args.len() {
+        return None;
+    }
+    out.push(tag::END);
+    Some(out)
+}
+
+/// An empty SAB file, as AutoCAD and the ODA store after the solid's data.
+pub fn empty_sab(version: i32, strings: [&str; 3], tolerances: [f64; 3], asm: bool) -> Vec<u8> {
+    let mut out = if asm {
+        b"ASM BinaryFile4".to_vec()
+    } else {
+        b"ACIS BinaryFile".to_vec()
+    };
+    for v in [version, 0, 1, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for s in strings {
+        put_str(&mut out, s.as_bytes());
+    }
+    for t in tolerances {
+        put_f64(&mut out, tag::DOUBLE, t);
+    }
+    for (i, p) in ["End", "of", if asm { "ASM" } else { "ACIS" }, "data"]
+        .iter()
+        .enumerate()
+    {
+        out.push(if i == 3 { tag::IDENT } else { tag::SUBIDENT });
+        out.push(p.len() as u8);
+        out.extend_from_slice(p.as_bytes());
+    }
+    out
+}
+
+/// An empty SAB file with the version, strings and tolerances of `sab`.
+pub fn empty_like(sab: &[u8]) -> Option<Vec<u8>> {
+    let sig = SIGNATURES.iter().find(|s| sab.starts_with(s))?;
+    let mut r = Reader {
+        data: sab,
+        pos: sig.len(),
+    };
+    let version = r.i32()?;
+    r.take(12)?;
+    let mut strings = Vec::new();
+    for _ in 0..3 {
+        if r.u8()? != tag::STR {
+            return None;
+        }
+        let n = r.u8()? as usize;
+        strings.push(String::from_utf8(r.take(n)?.to_vec()).ok()?);
+    }
+    let mut tol = [0.0; 3];
+    for t in &mut tol {
+        if r.u8()? != tag::DOUBLE {
+            return None;
+        }
+        *t = r.f64()?;
+    }
+    Some(empty_sab(
+        version,
+        [&strings[0], &strings[1], &strings[2]],
+        tol,
+        sig.starts_with(b"ASM"),
+    ))
 }
 
 /// The DWG/DXF character encoding of an SAT text line (§20.4.41): every

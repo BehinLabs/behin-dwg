@@ -2703,11 +2703,54 @@ impl DxfBody for Acis {
                 text.push(b'\n');
             }
             if !lines.is_empty() {
-                self.data = Some(AcisData {
-                    unknown: false,
-                    version: 1,
-                    blocks: vec![text],
-                });
+                // DWG from R2004 holds binary ACIS (and R2000 text); both with
+                // an empty wireframe and a closing empty block, as AutoCAD and
+                // the ODA write them.
+                let plain: Vec<String> = lines
+                    .iter()
+                    .map(|l| {
+                        l.chars()
+                            .map(|c| {
+                                if c == ' ' {
+                                    c
+                                } else {
+                                    (159u8.wrapping_sub(c as u32 as u8)) as char
+                                }
+                            })
+                            .collect()
+                    })
+                    .collect();
+                if v >= Version::R2004 {
+                    self.data = super::sab::from_sat(&plain).map(|sab| {
+                        self.data2 = super::sab::empty_like(&sab).map(|e| AcisData {
+                            unknown: false,
+                            version: 2,
+                            blocks: vec![e],
+                        });
+                        AcisData {
+                            unknown: false,
+                            version: 2,
+                            blocks: vec![sab],
+                        }
+                    });
+                } else {
+                    self.data = Some(AcisData {
+                        unknown: true,
+                        version: 1,
+                        blocks: vec![text],
+                    });
+                    let end = "400 0 1 0 \r\n33 Open Design Alliance ACIS Builder 12 ACIS 4.00 NT 24 Sat Jan  1 00:00:00 2000 \r\n1 9.9999999999999995e-007 1e-010 \r\nEnd-of-ACIS-data \r\n";
+                    self.data2 = Some(AcisData {
+                        unknown: true,
+                        version: 1,
+                        blocks: vec![
+                            end.bytes()
+                                .map(|c| if c == b' ' || c < 0x20 { c } else { 159 - c })
+                                .collect(),
+                        ],
+                    });
+                }
+                self.wireframe = Some(Default::default());
             } else if let Some(sab) = cx.acis_sab {
                 self.data = Some(AcisData {
                     unknown: false,

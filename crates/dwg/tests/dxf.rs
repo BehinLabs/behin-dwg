@@ -270,3 +270,31 @@ fn binary_solids_become_sat() {
     }
     assert!(checked > 0);
 }
+
+/// The binary solids of the samples survive SAB → SAT → SAB byte for byte.
+#[test]
+fn sab_sat_roundtrip() {
+    let mut checked = 0;
+    for (name, d) in dwg_samples() {
+        for o in &d.objects {
+            let (dwg::objects::ObjectData::Region(a) | dwg::objects::ObjectData::Acis(a)) = &o.data
+            else {
+                continue;
+            };
+            let Some(data) = a.data.as_ref().filter(|d| d.version == 2) else {
+                continue;
+            };
+            let sab = &data.blocks[0];
+            if !dwg::dxf::sab::is_sab(sab) {
+                continue;
+            }
+            let lines = dwg::dxf::sab::to_sat(sab)
+                .unwrap_or_else(|| panic!("{name}: {:X} has no SAT form", o.handle.value));
+            let back = dwg::dxf::sab::from_sat(&lines)
+                .unwrap_or_else(|| panic!("{name}: {:X} has no SAB form", o.handle.value));
+            assert!(back == *sab, "{name}: {:X} differs", o.handle.value);
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}

@@ -712,6 +712,15 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
                 continue;
             }
         }
+        // Solids: binary ACIS (R2004+) needs a SAB form of the SAT text; a
+        // solid that has none cannot be written.
+        if let ObjectData::Region(a) | ObjectData::Acis(a) = &data
+            && version >= Version::R2004
+            && a.data.is_none()
+        {
+            *skipped.entry(r.dxf.clone()).or_default() += 1;
+            continue;
+        }
         for (t, n) in rd.unresolved.drain(..) {
             report
                 .warnings
