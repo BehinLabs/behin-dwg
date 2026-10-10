@@ -227,9 +227,7 @@ fn read_section(file: &[u8], pages: &[Page], desc: &SectionDesc) -> Result<Vec<u
         let blocks = comp.div_ceil(8) * 8;
         let blocks = blocks.div_ceil(K_DATA as u64);
         let encoded = get(file, page.offset, blocks * rs::CODEWORD as u64, WHAT)?;
-        // Pages stored uncompressed are not interleaved, even in encoding-4
-        // sections (see ERRATA.md).
-        let data = if desc.encoding == 4 && comp < pr.uncompressed_size {
+        let data = if desc.encoding == 4 {
             rs::deinterleave(encoded, blocks as usize, K_DATA)?
         } else {
             rs::data_prefix(encoded, blocks as usize, K_DATA)?
@@ -381,16 +379,27 @@ struct SystemPage {
     crc_uncompressed: u64,
     crc_compressed: u64,
     repeat: u64,
+    /// The uncompressed size.
     size: u64,
+    /// The size of the stored data (compressed, when that is shorter).
+    stored: u64,
 }
 
-/// §5.3: an (uncompressed) system page, its data repeated to fill the page.
+/// §5.3: a system page: the data, compressed when that is shorter, repeated to
+/// fill the page.
 fn system_page(data: &[u8], rng: &mut RandomEncoder) -> SystemPage {
     let code = Code::system_pages();
     let page_size = system_page_size(data.len() as u64);
     let crc = crc64_mirrored(update_seed1(CRC_SEED, data.len() as u32), data);
-    let mut padded = data.to_vec();
-    padded.resize(data.len().div_ceil(8) * 8, 0);
+    let packed = lz_r21::compress(data);
+    let stored: &[u8] = if packed.len() < data.len() {
+        &packed
+    } else {
+        data
+    };
+    let crc_stored = crc64_mirrored(update_seed1(CRC_SEED, stored.len() as u32), stored);
+    let mut padded = stored.to_vec();
+    padded.resize(stored.len().div_ceil(8) * 8, 0);
     let max_pre = (page_size / rs::CODEWORD as u64) * K_SYSTEM as u64;
     let repeat = (max_pre / padded.len().max(1) as u64).max(1);
     let mut buf = Vec::new();
@@ -406,25 +415,70 @@ fn system_page(data: &[u8], rng: &mut RandomEncoder) -> SystemPage {
     SystemPage {
         bytes,
         crc_uncompressed: crc,
-        crc_compressed: crc,
+        crc_compressed: crc_stored,
         repeat,
         size: data.len() as u64,
+        stored: stored.len() as u64,
     }
 }
 
-/// §5.4: an (uncompressed) data page, RS encoded, padded to 0x20 with zeros.
-fn data_page(data: &[u8], interleaved: bool, rng: &mut RandomEncoder) -> (Vec<u8>, u64, u64) {
+/// A written data page: its bytes, the checksum of the data, the CRC and size
+/// of what is stored.
+struct DataPage {
+    bytes: Vec<u8>,
+    checksum: u64,
+    crc: u64,
+    stored: usize,
+}
+
+/// §5.4: a data page, compressed when `compress` is set and that is shorter,
+/// RS encoded, padded to 0x20 with zeros.
+fn data_page(
+    data: &[u8],
+    compress: bool,
+    interleaved: bool,
+    shortened: bool,
+    rng: &mut RandomEncoder,
+) -> DataPage {
     let code = Code::data_pages();
+    // The checksum covers the page's data, the CRC what is stored.
     let checksum = page_checksum_r21(CRC_SEED, data) as u64;
-    let crc = crc64_mirrored(update_seed1(CRC_SEED, data.len() as u32), data);
-    let mut buf = data.to_vec();
-    buf.resize(data.len().div_ceil(8) * 8, 0);
-    let blocks = buf.len().div_ceil(K_DATA).max(1);
-    let fill = blocks * K_DATA - buf.len();
-    buf.extend(rng.padding(fill));
-    let mut bytes = rs_encode(&code, &buf, blocks, K_DATA, interleaved);
+    let packed = if compress {
+        lz_r21::compress(data)
+    } else {
+        Vec::new()
+    };
+    let stored: &[u8] = if compress && packed.len() < data.len() {
+        &packed
+    } else {
+        data
+    };
+    let crc = crc64_mirrored(update_seed1(CRC_SEED, stored.len() as u32), stored);
+    let mut buf = stored.to_vec();
+    buf.resize(stored.len().div_ceil(8) * 8, 0);
+    let mut bytes;
+    if !shortened {
+        let blocks = buf.len().div_ceil(K_DATA).max(1);
+        let fill = blocks * K_DATA - buf.len();
+        buf.extend(rng.padding(fill));
+        bytes = rs_encode(&code, &buf, blocks, K_DATA, interleaved);
+    } else {
+        // Not interleaved: the data as it is (padded to 8), then the parity of
+        // each 251-byte block, the last one covering what is left. Padding the
+        // data to whole blocks, as for interleaved pages, puts the parity where
+        // the ODA does not look for it.
+        bytes = buf.clone();
+        for chunk in buf.chunks(K_DATA) {
+            bytes.extend_from_slice(&code.parity(chunk));
+        }
+    }
     bytes.resize(bytes.len().div_ceil(0x20) * 0x20, 0);
-    (bytes, checksum, crc)
+    DataPage {
+        bytes,
+        checksum,
+        crc,
+        stored: stored.len(),
+    }
 }
 
 fn section_map_bytes(sections: &[SectionDesc]) -> Vec<u8> {
@@ -508,8 +562,11 @@ fn header_page(raw: &[u8], rng: &mut RandomEncoder) -> Vec<u8> {
     m[7] = rotate(m[6], m[6]);
     let mirrored = crc64_mirrored(!r1, &words(&m));
 
-    // The data is stored uncompressed (negative length, §5.2).
-    let data_crc = crc64_normal(update_seed2(0, raw.len() as u32), raw);
+    // The data is written as a (literal-only) compressed stream, as AutoCAD
+    // and the ODA do; the ODA's loader does not take the negative length of
+    // §5.2 (stored uncompressed).
+    let packed = lz_r21::compress(raw);
+    let data_crc = crc64_normal(update_seed2(0, packed.len() as u32), &packed);
     let key = rng.next_u64();
     let seq = words(&[key, rotate(key, key)]);
     let seq_crc = crc64_normal(update_seed1(0, 16), &seq);
@@ -517,9 +574,9 @@ fn header_page(raw: &[u8], rng: &mut RandomEncoder) -> Vec<u8> {
     block.extend_from_slice(&seq_crc.to_le_bytes());
     block.extend_from_slice(&key.to_le_bytes());
     block.extend_from_slice(&data_crc.to_le_bytes());
-    block.extend_from_slice(&(-(raw.len() as i32)).to_le_bytes());
+    block.extend_from_slice(&(packed.len() as i32).to_le_bytes());
     block.extend_from_slice(&0i32.to_le_bytes());
-    block.extend_from_slice(raw);
+    block.extend_from_slice(&packed);
     let fill = block.len().div_ceil(8) * 8 - block.len();
     block.extend(rng.padding(fill));
     let mut buf = Vec::with_capacity(3 * K_SYSTEM);
@@ -576,9 +633,38 @@ fn write_pass(c: &Container, _version: Version, replace: &[(&str, Vec<u8>)]) -> 
     let mut rng = RandomEncoder::new(c.header.random_seed());
     let mut sections = c.sections.clone();
     let mut pages_bytes: Vec<(i64, Vec<u8>)> = Vec::new();
-    let mut next_id = 1i64;
+    // Ids 1 and 2 are never used in AutoCAD's or the ODA's files.
+    let mut next_id = 3i64;
     let mut first_page_of: HashMap<String, usize> = HashMap::new();
-    for s in &mut sections {
+    // Pages go into the file in the spec's stream order (§5.1), not in the
+    // section map's order, with ids following the file order.
+    const STREAM_ORDER: [&str; 15] = [
+        "AcDb:SummaryInfo",
+        "AcDb:Preview",
+        "AcDb:VBAProject",
+        "AcDb:AppInfo",
+        "AcDb:AppInfoHistory",
+        "AcDb:FileDepList",
+        "AcDb:RevHistory",
+        "AcDb:Security",
+        "AcDb:AcDbObjects",
+        "AcDb:ObjFreeSpace",
+        "AcDb:Template",
+        "AcDb:Handles",
+        "AcDb:Classes",
+        "AcDb:AuxHeader",
+        "AcDb:Header",
+    ];
+    let rank = |name: &str| {
+        STREAM_ORDER
+            .iter()
+            .position(|n| *n == name)
+            .unwrap_or(STREAM_ORDER.len())
+    };
+    let mut order: Vec<usize> = (0..sections.len()).collect();
+    order.sort_by_key(|&i| rank(&sections[i].name));
+    for i in order {
+        let s = &mut sections[i];
         if s.name.is_empty() {
             continue;
         }
@@ -597,27 +683,36 @@ fn write_pass(c: &Container, _version: Version, replace: &[(&str, Vec<u8>)]) -> 
         s.pages.clear();
         let max = s.max_size.max(1) as usize;
         for (k, chunk) in data.chunks(max).enumerate() {
-            // Stored uncompressed, so not interleaved (see the reader).
-            let (bytes, checksum, crc) = data_page(chunk, false, &mut rng);
+            // Encoding 4: compressed, interleaved full codewords; encoding 1:
+            // the data as it is followed by its parity (§5.4).
+            let page = data_page(
+                chunk,
+                s.encoding == 4,
+                s.encoding == 4,
+                s.encoding != 4,
+                &mut rng,
+            );
             first_page_of
                 .entry(s.name.clone())
                 .or_insert(pages_bytes.len());
             s.pages.push(PageRef {
                 data_offset: (k * max) as u64,
-                size: chunk.len() as u64,
+                // The page size: the section's page size (as the ODA writes it).
+                size: (max as u64).max(chunk.len() as u64),
                 id: next_id,
                 uncompressed_size: chunk.len() as u64,
-                compressed_size: chunk.len() as u64,
-                checksum,
-                crc,
+                compressed_size: page.stored as u64,
+                checksum: page.checksum,
+                crc: page.crc,
             });
-            pages_bytes.push((next_id, bytes));
+            pages_bytes.push((next_id, page.bytes));
             next_id += 1;
         }
     }
     let smap = system_page(&section_map_bytes(&sections), &mut rng);
+    // Two ids stay unused between the section maps and the page maps.
     let (sm_id, sm2_id) = (next_id, next_id + 1);
-    let (pm_id, pm2_id) = (next_id + 2, next_id + 3);
+    let (pm_id, pm2_id) = (next_id + 4, next_id + 5);
 
     // File order: page map, its copy, data pages, section map, its copy.
     let n_entries = 2 + pages_bytes.len() + 2;
@@ -660,14 +755,14 @@ fn write_pass(c: &Container, _version: Version, replace: &[(&str, Vec<u8>)]) -> 
     set(0x38, 0);
     set(0x40, pm_id as u64);
     set(0x48, header2_offset);
-    set(0x50, pmap.size);
+    set(0x50, pmap.stored);
     set(0x58, pmap.size);
     set(0x60, entries.len() as u64);
     set(0x68, pm2_id as u64);
     set(0x80, pmap.crc_uncompressed);
     set(0xA0, sections.len() as u64);
     set(0xA8, smap.crc_uncompressed);
-    set(0xB0, smap.size);
+    set(0xB0, smap.stored);
     set(0xB8, sm2_id as u64);
     set(0xC0, sm_id as u64);
     set(0xC8, smap.size);
@@ -692,6 +787,8 @@ fn write_pass(c: &Container, _version: Version, replace: &[(&str, Vec<u8>)]) -> 
     meta[0x20..0x24].copy_from_slice(&addr("AcDb:SummaryInfo").to_le_bytes());
     meta[0x24..0x28].copy_from_slice(&addr("AcDb:VBAProject").to_le_bytes());
     meta[0x2C..0x30].copy_from_slice(&addr("AcDb:AppInfo").to_le_bytes());
+    // The address of the app info history page (not in the spec's table).
+    meta[0x30..0x34].copy_from_slice(&addr("AcDb:AppInfoHistory").to_le_bytes());
 
     let mut out = meta;
     out.extend_from_slice(&page);
