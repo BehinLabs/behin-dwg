@@ -79,3 +79,9 @@ shows each deviation once one is confirmed.
 | What | Spec | Reality | Where |
 |---|---|---|---|
 | Solids in R2007–R2010 DWG files | "ACIS data version 2: an ACIS file" | A binary ASM/ACIS file (`ACIS BinaryFile`, version 21200 in the samples) in the object itself; R2004 files too. DXF before R2013 needs text, so `dxf::sab` converts: pointers `$n`, booleans as the word of their field (`forward`/`reversed`, `single`/`double`, `in`/`out`, `forward_v`/`reverse_v`), `I`/`F value` range limits. Only records with a known word table convert; the rest of a solid is never guessed. Checked against the ODA File Converter's SAT for the sample solids (planar B-reps). `cone`/`sphere`/`torus`/`ellipse` follow the same rule but have no sample; spline surfaces and `intcurve` are not converted. | `example_2004/2007/2010.dwg` |
+
+## Second file header, unknown block (R14–R2000)
+
+| What | Spec | Reality | Where |
+|---|---|---|---|
+| The bytes after the four zero bits | "unknown bytes" | AutoCAD writes `10 84 74 78 01 06`; the files in the nextgis/dwg_samples repository (R14 and R2000) write `10 7d a4 74 01 06` (R2000) and `10 7d a4 74 01 05` (R14). The block ends with `01` and the version code; the byte before is not always `78`. | `line_2000.dwg`, `line_R14.dwg` of github.com/nextgis/dwg_samples |

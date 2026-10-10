@@ -7,8 +7,9 @@
 //! BL   address of the start sentinel
 //! RC×6 version string, RC×5 zero, RC maintenance version
 //! B×4  zero
-//! RC…  unknown bytes ending in 0x78, 0x01, version code (AutoCAD writes six:
-//!      10 84 74 78 01 06; another R2000 writer five: 14 64 78 01 06)
+//! RC…  unknown bytes ending in 0x01, version code (AutoCAD writes six:
+//!      10 84 74 78 01 06; another R2000 writer five: 14 64 78 01 06 and
+//!      the nextgis samples 10 7d a4 74 01 06)
 //! (RC record number, BL address, BL size) × number of file-header locators
 //! BS   number of handle records (14)
 //! (RC length, RC index, RC×length handle bytes) × that number
@@ -69,14 +70,14 @@ impl SecondHeader {
         loop {
             h.unknown.push(r.rc()?);
             let n = h.unknown.len();
-            if n >= 3 && h.unknown[n - 3] == 0x78 && h.unknown[n - 2] == 0x01 {
+            // The block ends with 0x01 and the version code. Before that
+            // AutoCAD writes 0x78 (…74 78 01 06) and another R2000 writer
+            // 0x74 (…a4 74 01 06), so the 0x01 is the marker.
+            if n >= 3 && h.unknown[n - 2] == 0x01 {
                 break;
             }
             if n >= 12 {
-                return Err(Error::invalid(
-                    what,
-                    "no 0x78 0x01 marker before the records",
-                ));
+                return Err(Error::invalid(what, "no 0x01 marker before the records"));
             }
         }
         for _ in 0..num_records {
@@ -150,5 +151,37 @@ impl SecondHeader {
         out.extend_from_slice(w.as_bytes());
         out.extend_from_slice(&END_SENTINEL);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The unknown block of the nextgis samples (`10 7d a4 74 01 06`) ends in
+    /// 0x74 0x01, not AutoCAD's 0x78 0x01.
+    #[test]
+    fn unknown_block_variants_roundtrip() {
+        for unknown in [
+            vec![0x10, 0x84, 0x74, 0x78, 0x01, 0x06],
+            vec![0x14, 0x64, 0x78, 0x01, 0x06],
+            vec![0x10, 0x7d, 0xa4, 0x74, 0x01, 0x06],
+        ] {
+            let h = SecondHeader {
+                address: 1234,
+                version: *b"AC1015",
+                maint_version: 15,
+                unknown: unknown.clone(),
+                records: vec![(0, 1, 2), (1, 3, 4)],
+                handles: vec![(0, vec![1, 2]), (1, vec![5])],
+                ..Default::default()
+            };
+            let bytes = h.write(Version::R2000);
+            let mut file = bytes.clone();
+            file.extend_from_slice(&END_SENTINEL);
+            let back = SecondHeader::read(&file, Version::R2000, 2).unwrap();
+            assert_eq!(back.unknown, unknown);
+            assert_eq!(back.records, h.records);
+        }
     }
 }
