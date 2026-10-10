@@ -595,7 +595,7 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
             .filter(|p| matches!(ObjectData::for_name(&p.type_name), ObjectData::Unknown))
             // The raw data is in the layout of the version that wrote it; into
             // another version it would be garbage (found with the ODA).
-            .filter(|p| p.origin.is_none_or(|o| o == version));
+            .filter(|p| p.origin.unwrap_or(dxf_version) == version);
         let type_name = match &proxied {
             Some(p) => p.type_name.clone(),
             None => dwg_type(r, parent),
