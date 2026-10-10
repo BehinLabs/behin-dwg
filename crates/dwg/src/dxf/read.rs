@@ -197,6 +197,7 @@ fn standard_class(dxf: &str) -> Option<(&'static str, bool)> {
         "ARC_DIMENSION" => ("AcDbArcDimension", true),
         "ACAD_TABLE" => ("AcDbTable", true),
         "TABLESTYLE" => ("AcDbTableStyle", false),
+        "CELLSTYLEMAP" => ("AcDbCellStyleMap", false),
         _ => return None,
     })
 }

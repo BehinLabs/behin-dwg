@@ -13,7 +13,8 @@ use crate::bits::{CmColor, HandleRef, Point3};
 use crate::error::Result;
 use crate::objects::entities::{OldCell, Table};
 use crate::objects::nonentities::{
-    CellContentKind, CellStyle, Field, RowStyle, TableContent, TableStyle, Value, ValueData,
+    Border, CellContentKind, CellStyle, CellStyleData, CellStyleMap, ContentFormat, Field,
+    NamedCellStyle, RowStyle, TableContent, TableStyle, Value, ValueData,
 };
 use crate::version::Version;
 
@@ -448,5 +449,91 @@ impl DxfBody for Field {
         value_block(s, &mut self.value, &mut text, false)?;
         s.str(301, &mut self.value_string)?;
         s.num(98, &mut self.value_string_length)
+    }
+}
+
+/// A `300 <name>` / `1 <name>_BEGIN` group opener and its `309` closer.
+fn open<S: DxfIo>(s: &mut S, kind: i16, name: &str, begin: &str) -> Result<()> {
+    let mut n = name.to_string();
+    s.str(kind, &mut n)?;
+    let mut b = begin.to_string();
+    s.str(1, &mut b)
+}
+
+fn close<S: DxfIo>(s: &mut S, end: &str) -> Result<()> {
+    let mut e = end.to_string();
+    s.str(309, &mut e)
+}
+
+fn content_format<S: DxfIo>(s: &mut S, f: &mut ContentFormat) -> Result<()> {
+    open(s, 300, "CONTENTFORMAT", "CONTENTFORMAT_BEGIN")?;
+    s.num(90, &mut f.property_override_flags)?;
+    s.num(91, &mut f.property_flags)?;
+    s.num(92, &mut f.value_data_type)?;
+    s.num(93, &mut f.value_unit_type)?;
+    s.str(300, &mut f.value_format)?;
+    s.num(40, &mut f.rotation)?;
+    s.num(140, &mut f.block_scale)?;
+    s.num(94, &mut f.alignment)?;
+    s.cm_color(62, 420, &mut f.color)?;
+    s.handle(340, &mut f.text_style)?;
+    s.num(144, &mut f.text_height)?;
+    close(s, "CONTENTFORMAT_END")
+}
+
+fn border<S: DxfIo>(s: &mut S, b: &mut Border) -> Result<()> {
+    s.num(95, &mut b.edge_flags)?;
+    open(s, 302, "GRIDFORMAT", "GRIDFORMAT_BEGIN")?;
+    s.num(90, &mut b.property_override_flags)?;
+    s.num(91, &mut b.border_type)?;
+    s.cm_color(62, 420, &mut b.color)?;
+    s.num(92, &mut b.lineweight)?;
+    s.handle(340, &mut b.linetype)?;
+    s.num(93, &mut b.invisible)?;
+    s.num(40, &mut b.double_line_spacing)?;
+    close(s, "GRIDFORMAT_END")
+}
+
+fn cell_style_data<S: DxfIo>(s: &mut S, d: &mut CellStyleData) -> Result<()> {
+    s.num(91, &mut d.property_override_flags)?;
+    s.num(92, &mut d.merge_flags)?;
+    s.cm_color(62, 420, &mut d.background_color)?;
+    s.num(93, &mut d.content_layout)?;
+    content_format(s, &mut d.content_format)?;
+    s.num(171, &mut d.margin_override_flags)?;
+    if d.margin_override_flags & 1 != 0 {
+        open(s, 301, "MARGIN", "CELLMARGIN_BEGIN")?;
+        for m in &mut d.margins {
+            s.num(40, m)?;
+        }
+        close(s, "CELLMARGIN_END")?;
+    }
+    s.list(94, &mut d.borders, border)
+}
+
+/// One cell style as a `TABLEFORMAT` group followed by its identity.
+fn named_cell_style<S: DxfIo>(s: &mut S, n: &mut NamedCellStyle) -> Result<()> {
+    open(s, 300, "CELLSTYLE", "TABLEFORMAT_BEGIN")?;
+    s.num(90, &mut n.style.style_type)?;
+    let mut has = n.style.data.is_some() as i16;
+    s.num(170, &mut has)?;
+    if has != 0 {
+        cell_style_data(s, n.style.data.get_or_insert_with(Default::default))?;
+    } else {
+        n.style.data = None;
+    }
+    close(s, "TABLEFORMAT_END")?;
+    let mut b = "CELLSTYLE_BEGIN".to_string();
+    s.str(1, &mut b)?;
+    s.num(90, &mut n.id)?;
+    s.num(91, &mut n.class)?;
+    s.str(300, &mut n.name)?;
+    close(s, "CELLSTYLE_END")
+}
+
+impl DxfBody for CellStyleMap {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbCellStyleMap")?;
+        s.list(90, &mut self.styles, named_cell_style)
     }
 }

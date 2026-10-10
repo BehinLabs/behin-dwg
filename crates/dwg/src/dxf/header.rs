@@ -70,7 +70,8 @@ pub fn cmc_index(c: &CmColor) -> i16 {
         0xC0 => 256,
         0xC1 => 0,
         0xC3 => (c.rgb & 0xFF) as i16,
-        0xC8 => 0,
+        // "None" (cell backgrounds): ACI 257.
+        0xC8 => 257,
         // A true colour: the nearest ACI colour (unless one was stored).
         0xC2 if c.index == 0 => super::aci::nearest(c.rgb & 0xFF_FFFF),
         _ => c.index,
@@ -89,6 +90,7 @@ pub fn cmc_from_index(index: i16, rgb: Option<u32>, v: Version) -> CmColor {
         (Some(rgb), _) => 0xC200_0000 | (rgb & 0xFF_FFFF),
         (None, 256) => 0xC000_0000,
         (None, 0) => 0xC100_0000,
+        (None, 257) => 0xC800_0000,
         (None, i) => 0xC300_0000 | (i as u32 & 0xFF),
     };
     CmColor {
