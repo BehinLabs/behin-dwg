@@ -188,15 +188,92 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// A numeric value that could not be parsed and was replaced.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Repair {
+    /// The line of the value (1-based).
+    pub line: usize,
+    pub code: i16,
+    /// The text as written (empty for an empty value).
+    pub text: String,
+    /// What it was read as.
+    pub used: String,
+    /// The object it is in: `TYPE` and its handle, if known.
+    pub context: String,
+}
+
+impl std::fmt::Display for Repair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "line {}: group {}", self.line, self.code)?;
+        if !self.context.is_empty() {
+            write!(f, " of {}", self.context)?;
+        }
+        write!(f, ": {:?} read as {}", self.text, self.used)
+    }
+}
+
 thread_local! {
-    /// Numeric values the last [`read`] on this thread could not parse and
-    /// replaced with a default.
-    static REPAIRED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Numeric values the last [`read`] on this thread repaired: how many,
+    /// and the first few in detail.
+    static REPAIRS: std::cell::RefCell<(usize, Vec<Repair>)> =
+        const { std::cell::RefCell::new((0, Vec::new())) };
+}
+
+/// How many details of repairs are kept.
+const REPAIRS_KEPT: usize = 50;
+
+/// The repairs of the last [`read`] on this thread: the total, and the first
+/// [`REPAIRS_KEPT`].
+pub fn repairs() -> (usize, Vec<Repair>) {
+    REPAIRS.with(|r| r.borrow().clone())
 }
 
 /// How many malformed numeric values the last [`read`] on this thread repaired.
 pub fn repaired_values() -> usize {
-    REPAIRED.with(std::cell::Cell::get)
+    REPAIRS.with(|r| r.borrow().0)
+}
+
+fn note_repair(line: usize, code: i16, text: &str, used: String, tags: &[Tag]) {
+    REPAIRS.with(|r| {
+        let mut r = r.borrow_mut();
+        r.0 += 1;
+        if r.1.len() >= REPAIRS_KEPT {
+            return;
+        }
+        // The enclosing object: its type (the last 0 group) and handle (the
+        // last 5 or 105 after it).
+        let context = tags
+            .iter()
+            .rposition(|t| t.code == 0)
+            .map(|i| {
+                let kind = tags[i].value.as_str().unwrap_or("").to_string();
+                let handle = tags[i..]
+                    .iter()
+                    .find(|t| t.code == 5 || t.code == 105)
+                    .map(|t| match &t.value {
+                        Value::Handle(h) => format!(" {h:X}"),
+                        Value::Str(s) => format!(" {s}"),
+                        _ => String::new(),
+                    })
+                    .unwrap_or_default();
+                // Table records and blocks have a name (group 2).
+                let name = tags[i..]
+                    .iter()
+                    .find(|t| t.code == 2)
+                    .and_then(|t| t.value.as_str())
+                    .map(|n| format!(" {n:?}"))
+                    .unwrap_or_default();
+                format!("{kind}{handle}{name}")
+            })
+            .unwrap_or_default();
+        r.1.push(Repair {
+            line,
+            code,
+            text: text.to_string(),
+            used,
+            context,
+        });
+    });
 }
 
 /// A real from text that real writers produce but `f64::from_str` rejects:
@@ -239,7 +316,7 @@ fn lenient_real(t: &str) -> (f64, bool) {
 /// Read every tag of an ASCII or binary DXF file.
 pub fn read(data: &[u8]) -> Result<(Vec<Tag>, TextEncoding)> {
     let parse = |enc| {
-        REPAIRED.with(|c| c.set(0));
+        REPAIRS.with(|r| *r.borrow_mut() = (0, Vec::new()));
         if data.starts_with(BINARY_SENTINEL) {
             read_binary(data, enc)
         } else {
@@ -277,9 +354,10 @@ fn read_ascii(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
         let value = match kind(code) {
             Kind::Str => Value::Str(caret_decode(enc.decode(raw))),
             Kind::Real => {
-                let (v, repaired) = lenient_real(&trimmed());
+                let t = trimmed();
+                let (v, repaired) = lenient_real(&t);
                 if repaired {
-                    REPAIRED.with(|c| c.set(c.get() + 1));
+                    note_repair(n, code, &t, v.to_string(), &tags);
                 }
                 Value::Real(v)
             }
@@ -298,10 +376,7 @@ fn read_ascii(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
                         let (f, repaired) = lenient_real(&t);
                         // "1.0" is a real written as an integer, not damage.
                         let damaged = repaired || t.parse::<f64>().is_err();
-                        if damaged && hex.is_none() {
-                            REPAIRED.with(|c| c.set(c.get() + 1));
-                        }
-                        match hex {
+                        let used = match hex {
                             Some(h) => h,
                             None if t.is_empty() || !f.is_finite() => {
                                 if code == 62 {
@@ -312,7 +387,11 @@ fn read_ascii(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
                             }
                             None if damaged && f == 0.0 && code == 62 => 256,
                             None => f as i64,
+                        };
+                        if damaged && hex.is_none() {
+                            note_repair(n, code, &t, used.to_string(), &tags);
                         }
+                        used
                     }
                 };
                 match kind(code) {

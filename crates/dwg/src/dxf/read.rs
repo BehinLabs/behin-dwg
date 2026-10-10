@@ -264,12 +264,22 @@ fn dwg_type(r: &Raw, parent: Option<&str>) -> String {
 /// Convert DXF file bytes to a drawing.
 pub fn read(data: &[u8], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
     let (tags, _) = super::tags::read(data)?;
-    let repaired = super::tags::repaired_values();
+    let (repaired, details) = super::tags::repairs();
     let (drawing, mut report) = read_tags(&tags, opts)?;
     if repaired > 0 {
+        let shown = details.len().min(10);
         report.warnings.push(format!(
-            "{repaired} numeric values were empty or malformed and were read as defaults"
+            "{repaired} numeric value{} empty or malformed and read as defaults{}",
+            if repaired == 1 { " was" } else { "s were" },
+            if repaired > shown {
+                format!(" (the first {shown}):")
+            } else {
+                ":".into()
+            }
         ));
+        report
+            .warnings
+            .extend(details.iter().take(shown).map(|r| format!("  {r}")));
     }
     Ok((drawing, report))
 }
