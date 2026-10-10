@@ -873,6 +873,64 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
         control_handles.insert("VX".into(), h);
     }
 
+    // Before R2010 an MLEADERSTYLE is in its new format only when it carries
+    // the ACAD_MLEADERVER extended data (and the APPID it names); the DXF of
+    // a newer version has neither.
+    if version < Version::R2010
+        && objects
+            .iter()
+            .any(|o| matches!(o.data, ObjectData::MLeaderStyle(_)))
+    {
+        let mut app = names.handle_of(NameTable::AppId, "ACAD_MLEADERVER");
+        if app.is_none()
+            && let Some(&ctl) = control_handles.get("APPID")
+        {
+            let h = next_handle;
+            next_handle += 1;
+            let mut rec = ObjectData::for_name("APPID");
+            if let ObjectData::Appid(a) = &mut rec {
+                a.entry.name = "ACAD_MLEADERVER".into();
+            }
+            objects.push(Object {
+                type_code: types::fixed_code("APPID").unwrap_or(0x43),
+                type_name: "APPID".into(),
+                handle: HandleRef::new(0, h),
+                eed: Vec::new(),
+                graphics: None,
+                common: Common::Object(ObjectCommon {
+                    owner: HandleRef::new(HandleRef::SOFT_POINTER, ctl),
+                    ..Default::default()
+                }),
+                data: rec,
+                rest: Default::default(),
+                t_nul: None,
+                t_styles: Vec::new(),
+            });
+            index.insert(h, objects.len() - 1);
+            if let Some(&ci) = index.get(&ctl)
+                && let Some(c) = control_mut(&mut objects[ci].data)
+            {
+                c.entries.push(HandleRef::new(HandleRef::SOFT_OWNER, h));
+            }
+            app = Some(h);
+        }
+        if let Some(app) = app {
+            for o in &mut objects {
+                if matches!(o.data, ObjectData::MLeaderStyle(_))
+                    && !o
+                        .eed
+                        .iter()
+                        .any(|e| e.data.first() == Some(&70) && e.data.len() == 3)
+                {
+                    o.eed.push(crate::objects::Eed {
+                        app: HandleRef::new(HandleRef::HARD_POINTER, app),
+                        data: vec![70, 2, 0],
+                    });
+                }
+            }
+        }
+    }
+
     // Inserts of each block (for BLOCK_HEADER).
     let mut inserts: HashMap<u64, Vec<u64>> = HashMap::new();
     for o in &objects {

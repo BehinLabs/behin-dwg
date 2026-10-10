@@ -64,11 +64,19 @@ impl Body for Text {
             s.bs(&mut self.horizontal_alignment)?;
             s.bs(&mut self.vertical_alignment)?;
         } else {
+            // Flags of 0 (every optional field present, what DXF-derived text
+            // has) are written as AutoCAD and the ODA do: a bit for each field
+            // that has its default value.
+            let stored = if self.data_flags == 0 {
+                0xFF
+            } else {
+                self.data_flags
+            };
             let mut f = if s.is_reading() {
                 0
             } else {
                 writable_flags(
-                    self.data_flags,
+                    stored,
                     &[
                         (0x01, self.elevation.same_bits(&0.0)),
                         (0x02, self.alignment.same_bits(&Point2::default())),
