@@ -84,3 +84,24 @@ The written files have also been checked with LibreDWG (`dwgread`) and
 ## License
 
 MIT OR Apache-2.0
+
+
+## Checking the writers against the ODA File Converter
+
+LibreDWG and this crate's own reader accept more than AutoCAD and the ODA do,
+so a file that reads back here may still be rejected. `tests/oda-check.sh`
+converts the corpus (or given files) to several DWG versions with
+`dwgdump convert` and has the ODA File Converter read every result. Most of the
+writer fixes in `ERRATA.md` were found that way: bisect by swapping single
+objects into a file the ODA wrote itself, then compare the decoded fields.
+
+Known gaps seen in that check:
+
+- DXF files of R13/R14 (without block records, layouts and plot-style
+  dictionary) are converted to DWG without those objects, which the ODA asks to
+  recover.
+- LIGHT, SUN, VISUALSTYLE, MATERIAL and the section/detail view styles are not
+  described in the spec and are not decoded; they are kept as raw data and only
+  rewritten for the version they came from.
+- Solids need their records to be among those with a known SAT/SAB layout
+  (planar B-reps; cone, sphere, torus, spline surfaces are not converted).
