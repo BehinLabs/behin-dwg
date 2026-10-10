@@ -13,7 +13,7 @@ use crate::bits::{CmColor, HandleRef, Point3};
 use crate::error::Result;
 use crate::objects::entities::{OldCell, Table};
 use crate::objects::nonentities::{
-    CellContentKind, CellStyle, RowStyle, TableContent, TableStyle, Value, ValueData,
+    CellContentKind, CellStyle, Field, RowStyle, TableContent, TableStyle, Value, ValueData,
 };
 use crate::version::Version;
 
@@ -159,21 +159,32 @@ fn grid_from_content(c: &TableContent) -> (Vec<f64>, Vec<f64>, Vec<GridCell>) {
 }
 
 /// The R2007+ value block (`301 CELL_VALUE` … `304 ACVALUE_END`).
-fn value_block<S: DxfIo>(s: &mut S, v: &mut Value, text: &mut String) -> Result<()> {
-    let mut m = "CELL_VALUE".to_string();
-    s.str(301, &mut m)?;
+fn value_block<S: DxfIo>(
+    s: &mut S,
+    v: &mut Value,
+    text: &mut String,
+    cell_marker: bool,
+) -> Result<()> {
+    if cell_marker {
+        let mut m = "CELL_VALUE".to_string();
+        s.str(301, &mut m)?;
+    }
     s.num(93, &mut v.flags)?;
     s.num(90, &mut v.data_type)?;
     if s.is_reading() {
         if s.has(1, false) {
             s.str(1, text)?;
             // R2007+ DWG stores value strings as UTF-16LE with a NUL.
-            v.data = ValueData::Text16(
-                text.encode_utf16()
-                    .chain([0])
-                    .flat_map(u16::to_le_bytes)
-                    .collect(),
-            );
+            v.data = if s.version() >= Version::R2007 {
+                ValueData::Text16(
+                    text.encode_utf16()
+                        .chain([0])
+                        .flat_map(u16::to_le_bytes)
+                        .collect(),
+                )
+            } else {
+                ValueData::Text(text.clone())
+            };
         } else if s.has(91, false) {
             let mut x = 0i32;
             s.num(91, &mut x)?;
@@ -234,7 +245,7 @@ fn grid_cell<S: DxfIo>(s: &mut S, g: &mut GridCell) -> Result<()> {
         let mut ext = 0i32;
         s.num(92, &mut ext)?;
         let mut text = g.text.clone();
-        value_block(s, &mut g.value, &mut text)?;
+        value_block(s, &mut g.value, &mut text, true)?;
         g.text = text;
         if s.is_reading() || !g.handle.is_null() {
             s.handle_opt(344, &mut g.handle)?;
@@ -410,5 +421,32 @@ impl DxfBody for TableStyle {
             self.vertical_margin = vm;
         }
         Ok(())
+    }
+}
+
+impl DxfBody for Field {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbField")?;
+        s.str(1, &mut self.evaluator_id)?;
+        s.str(2, &mut self.code)?;
+        s.list(90, &mut self.children, |s, h| s.handle(360, h))?;
+        s.list(97, &mut self.objects, |s, h| s.handle(331, h))?;
+        s.num(91, &mut self.evaluation_option)?;
+        s.num(92, &mut self.filing_option)?;
+        s.num(94, &mut self.state)?;
+        s.num(95, &mut self.evaluation_status)?;
+        s.num(96, &mut self.evaluation_error_code)?;
+        s.str(300, &mut self.evaluation_error)?;
+        s.list(93, &mut self.child_values, |s, (key, value)| {
+            s.str(6, key)?;
+            let mut text = String::new();
+            value_block(s, value, &mut text, false)
+        })?;
+        let mut key = "ACFD_FIELD_VALUE".to_string();
+        s.str(7, &mut key)?;
+        let mut text = String::new();
+        value_block(s, &mut self.value, &mut text, false)?;
+        s.str(301, &mut self.value_string)?;
+        s.num(98, &mut self.value_string_length)
     }
 }
