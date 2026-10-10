@@ -85,3 +85,10 @@ shows each deviation once one is confirmed.
 | What | Spec | Reality | Where |
 |---|---|---|---|
 | The bytes after the four zero bits | "unknown bytes" | AutoCAD writes `10 84 74 78 01 06`; the files in the nextgis/dwg_samples repository (R14 and R2000) write `10 7d a4 74 01 06` (R2000) and `10 7d a4 74 01 05` (R14). The block ends with `01` and the version code; the byte before is not always `78`. | `line_2000.dwg`, `line_R14.dwg` of github.com/nextgis/dwg_samples |
+
+## Table cells and splines found with the Autodesk sample drawings
+
+| What | Spec | Reality | Where |
+|---|---|---|---|
+| Cell alignment override (§20.4.96.1) | `RS` | A bitshort (`BS`): `01` + one byte. An `RS` reads garbage and desynchronises the rest of the table. | `blocks_and_tables_-_imperial.dwg` (R2007), cell "ESTIMATED COST OF DOORS" |
+| SPLINE flags (R2013+, §20.4.40) | "method fit points = 1 … use knot parameter = 8" | The ODA writes 9 (fit points + knot parameter, parameter 0 = chord) for a fit-point spline and rejects 1; control-point splines have knot parameter 15. | `visualization_-_conference_room.dwg` converted to R2018 |

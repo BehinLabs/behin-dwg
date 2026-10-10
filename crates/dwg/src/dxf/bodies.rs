@@ -1180,10 +1180,13 @@ impl DxfBody for Spline {
             let fit_only = fit;
             self.scenario = if fit_only { 2 } else { 1 };
             if s.version() >= Version::R2013 {
-                // Method: 1 fit points, 2 control points; 4 closed; 8 planar.
-                self.spline_flags = if fit_only { 1 } else { 2 }
-                    | if self.closed { 4 } else { 0 }
-                    | (flags as i32 & 8);
+                // §20.4.40: 1 method fit points, 2 show CV frame, 4 closed,
+                // 8 use knot parameter. A spline with fit data uses the knot
+                // parameter (chord by default, as the ODA writes it); one
+                // without has a custom knot vector.
+                self.spline_flags =
+                    if fit_only { 1 | 8 } else { 0 } | if self.closed { 4 } else { 0 };
+                self.knot_parameter = if fit_only { 0 } else { 15 };
                 self.scenario = 1;
             }
         }

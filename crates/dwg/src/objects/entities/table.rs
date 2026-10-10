@@ -97,7 +97,8 @@ impl OldCell {
             s.rc(&mut o.virtual_edges)?;
             let f = o.flags;
             if f & 0x01 != 0 {
-                s.rs(&mut o.alignment)?;
+                // A bitshort, not the RS of the spec (found in AutoCAD 2008 tables).
+                s.bs(&mut o.alignment)?;
             }
             if f & 0x02 != 0 {
                 s.b(&mut o.background_fill_none)?;

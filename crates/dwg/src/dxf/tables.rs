@@ -33,8 +33,8 @@ struct GridCell {
     text: String,
     block_scale: f64,
     attributes: Vec<(i16, String, HandleRef)>,
-    override_flags: i32,
-    virtual_edges: u8,
+    /// The cell's property overrides (flags, virtual edges, and the values).
+    ov: crate::objects::entities::CellOverrides,
 }
 
 impl GridCell {
@@ -52,8 +52,7 @@ impl GridCell {
             text: c.text.clone(),
             block_scale: c.block_scale,
             attributes: c.attributes.clone(),
-            override_flags: c.overrides.as_ref().map_or(0, |o| o.flags),
-            virtual_edges: c.overrides.as_ref().map_or(0, |o| o.virtual_edges),
+            ov: c.overrides.clone().unwrap_or_default(),
         }
     }
 
@@ -71,14 +70,7 @@ impl GridCell {
             block_scale: self.block_scale,
             has_attributes: !self.attributes.is_empty(),
             attributes: self.attributes,
-            // The override values themselves are not in DXF; keep the flags.
-            overrides: (self.override_flags != 0 || self.virtual_edges != 0).then(|| {
-                crate::objects::entities::CellOverrides {
-                    flags: self.override_flags,
-                    virtual_edges: self.virtual_edges,
-                    ..Default::default()
-                }
-            }),
+            overrides: (self.ov.flags != 0 || self.ov.virtual_edges != 0).then_some(self.ov),
             unknown: 0,
             value: self.value,
         }
@@ -218,6 +210,53 @@ fn value_block<S: DxfIo>(
     s.str(304, &mut end)
 }
 
+/// The values of a cell's property overrides, each present when its flag bit
+/// is set (the bits of the DWG's cell flags).
+fn cell_overrides<S: DxfIo>(
+    s: &mut S,
+    o: &mut crate::objects::entities::CellOverrides,
+) -> Result<()> {
+    let f = o.flags;
+    if f & 0x01 != 0 {
+        s.num(170, &mut o.alignment)?;
+    }
+    if f & 0x02 != 0 {
+        s.num(283, &mut o.background_fill_none)?;
+    }
+    if f & 0x04 != 0 {
+        s.cm_color(63, 421, &mut o.background_color)?;
+    }
+    if f & 0x08 != 0 {
+        s.cm_color(64, 422, &mut o.content_color)?;
+    }
+    if f & 0x10 != 0 {
+        s.handle(7, &mut o.text_style)?;
+    }
+    if f & 0x20 != 0 {
+        s.num(140, &mut o.text_height)?;
+    }
+    // Top, right, bottom, left: grid colour, lineweight, visibility.
+    const CODES: [(i16, i16, i16); 4] = [
+        (69, 279, 289),
+        (65, 275, 285),
+        (66, 276, 286),
+        (68, 278, 288),
+    ];
+    for (i, (color, lw, vis)) in o.edges.iter_mut().enumerate() {
+        let (cc, lc, vc) = CODES[i];
+        if f & (0x40 << i) != 0 {
+            s.color_index(cc, color)?;
+        }
+        if f & (0x400 << i) != 0 {
+            s.num(lc, lw)?;
+        }
+        if f & (0x4000 << i) != 0 {
+            s.num(vc, vis)?;
+        }
+    }
+    Ok(())
+}
+
 fn grid_cell<S: DxfIo>(s: &mut S, g: &mut GridCell) -> Result<()> {
     let v = s.version();
     s.num(171, &mut g.cell_type)?;
@@ -227,12 +266,13 @@ fn grid_cell<S: DxfIo>(s: &mut S, g: &mut GridCell) -> Result<()> {
     s.num(175, &mut g.merged_width)?;
     s.num(176, &mut g.merged_height)?;
     if v >= Version::R2007 {
-        s.num(91, &mut g.override_flags)?;
+        s.num(91, &mut g.ov.flags)?;
     } else {
-        s.num(177, &mut g.override_flags)?;
+        s.num(177, &mut g.ov.flags)?;
     }
-    s.num(178, &mut g.virtual_edges)?;
+    s.num(178, &mut g.ov.virtual_edges)?;
     s.num(145, &mut g.rotation)?;
+    cell_overrides(s, &mut g.ov)?;
     if g.cell_type == 2 {
         s.handle(340, &mut g.handle)?;
         s.num(144, &mut g.block_scale)?;
