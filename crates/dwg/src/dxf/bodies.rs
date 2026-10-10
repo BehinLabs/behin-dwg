@@ -2620,6 +2620,11 @@ impl DxfBody for MLeaderObjectContext {
 /// encoding, see §20.4.41).
 pub fn sat_lines(a: &Acis) -> Option<Vec<Vec<u8>>> {
     let d = a.data.as_ref()?;
+    if d.version == 2 {
+        // Binary ACIS (R2007+ DWG): converted to text for DXF before R2013.
+        let lines = super::sab::to_sat(d.blocks.first()?)?;
+        return Some(lines.iter().map(|l| super::sab::encode_line(l)).collect());
+    }
     if d.version != 1 {
         return None;
     }

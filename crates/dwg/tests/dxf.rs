@@ -234,3 +234,39 @@ fn version_conversion() {
         }
     }
 }
+
+/// Solids stored as SAB in R2004–R2010 DWG files are written to DXF of the
+/// same version as SAT text (no solid is left out).
+#[test]
+fn binary_solids_become_sat() {
+    let mut checked = 0;
+    for (name, d) in dwg_samples() {
+        if d.version < dwg::Version::R2004 || d.version >= dwg::Version::R2013 {
+            continue;
+        }
+        let solids = |d: &dwg::Drawing| {
+            d.objects
+                .iter()
+                .filter(|o| {
+                    matches!(
+                        o.data,
+                        dwg::objects::ObjectData::Region(_) | dwg::objects::ObjectData::Acis(_)
+                    )
+                })
+                .count()
+        };
+        let (t, report) = dwg::dxf::write::write_tags(&d).unwrap();
+        let written = t
+            .iter()
+            .filter(|t| {
+                t.code == 0
+                    && t.value
+                        .as_str()
+                        .is_some_and(|n| matches!(n, "REGION" | "3DSOLID" | "BODY"))
+            })
+            .count();
+        assert_eq!(written, solids(&d), "{name}: {:?}", report.skipped);
+        checked += written;
+    }
+    assert!(checked > 0);
+}

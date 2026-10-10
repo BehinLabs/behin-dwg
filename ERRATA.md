@@ -71,3 +71,9 @@ shows each deviation once one is confirmed.
 - §5.12's "mirrored" CRC-64 table is the reflected CRC-64/Jones polynomial
   (`0x95AC9329AC4BC9B5`), not reflected ECMA-182. The "normal" table is ECMA-182.
   Both are generated at compile time and checked against the printed tables.
+
+## ACIS SAB → SAT (DXF before R2013)
+
+| What | Spec | Reality | Where |
+|---|---|---|---|
+| Solids in R2007–R2010 DWG files | "ACIS data version 2: an ACIS file" | A binary ASM/ACIS file (`ACIS BinaryFile`, version 21200 in the samples) in the object itself; R2004 files too. DXF before R2013 needs text, so `dxf::sab` converts: pointers `$n`, booleans as the word of their field (`forward`/`reversed`, `single`/`double`, `in`/`out`, `forward_v`/`reverse_v`), `I`/`F value` range limits. Only records with a known word table convert; the rest of a solid is never guessed. Checked against the ODA File Converter's SAT for the sample solids (planar B-reps). `cone`/`sphere`/`torus`/`ellipse` follow the same rule but have no sample; spline surfaces and `intcurve` are not converted. | `example_2004/2007/2010.dwg` |
