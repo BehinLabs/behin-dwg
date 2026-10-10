@@ -188,9 +188,58 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+thread_local! {
+    /// Numeric values the last [`read`] on this thread could not parse and
+    /// replaced with a default.
+    static REPAIRED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many malformed numeric values the last [`read`] on this thread repaired.
+pub fn repaired_values() -> usize {
+    REPAIRED.with(std::cell::Cell::get)
+}
+
+/// A real from text that real writers produce but `f64::from_str` rejects:
+/// empty values, a comma as the decimal separator, Fortran `D` exponents,
+/// C-runtime `1.#INF` / `-1.#IND`, trailing junk. The second field says the
+/// text was not a clean number.
+fn lenient_real(t: &str) -> (f64, bool) {
+    // Empty, or C-runtime "1.#INF", "-1.#IND", "1.#QNAN": no number.
+    if t.is_empty() || t.contains('#') {
+        return (0.0, true);
+    }
+    if let Ok(v) = t.parse::<f64>()
+        && v.is_finite()
+    {
+        return (v, false);
+    }
+    let fixed: String = t
+        .chars()
+        .map(|c| match c {
+            ',' => '.',
+            'D' | 'd' => 'e',
+            c => c,
+        })
+        .collect();
+    if let Ok(v) = fixed.parse::<f64>()
+        && v.is_finite()
+    {
+        return (v, true);
+    }
+    // The longest numeric prefix ("12.5abc" → 12.5); nothing usable is 0.
+    let mut end = 0;
+    for (i, _) in fixed.char_indices().chain([(fixed.len(), ' ')]) {
+        if i > 0 && fixed[..i].parse::<f64>().is_ok_and(f64::is_finite) {
+            end = i;
+        }
+    }
+    (fixed[..end].parse().unwrap_or(0.0), true)
+}
+
 /// Read every tag of an ASCII or binary DXF file.
 pub fn read(data: &[u8]) -> Result<(Vec<Tag>, TextEncoding)> {
     let parse = |enc| {
+        REPAIRED.with(|c| c.set(0));
         if data.starts_with(BINARY_SENTINEL) {
             read_binary(data, enc)
         } else {
@@ -228,25 +277,43 @@ fn read_ascii(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
         let value = match kind(code) {
             Kind::Str => Value::Str(caret_decode(enc.decode(raw))),
             Kind::Real => {
-                let t = trimmed();
-                // Some writers leave numeric values empty.
-                Value::Real(if t.is_empty() {
-                    0.0
-                } else {
-                    t.parse()
-                        .map_err(|_| parse_err(n, format!("bad real {t:?}")))?
-                })
+                let (v, repaired) = lenient_real(&trimmed());
+                if repaired {
+                    REPAIRED.with(|c| c.set(c.get() + 1));
+                }
+                Value::Real(v)
             }
             Kind::Short | Kind::Long | Kind::LongLong | Kind::Bool => {
                 let t = trimmed();
-                // Some writers leave numeric values empty (a colour group 62
-                // with no value has been seen): the default, BYLAYER for 62.
-                let v: i64 = if t.is_empty() {
-                    if code == 62 { 256 } else { 0 }
-                } else {
-                    t.parse()
-                        .or_else(|_| t.parse::<f64>().map(|f| f as i64))
-                        .map_err(|_| parse_err(n, format!("bad integer {t:?}")))?
+                // Some writers leave integers empty or malformed (a colour
+                // group 62 with no value has been seen): the default, BYLAYER
+                // for 62.
+                let v: i64 = match t.parse::<i64>() {
+                    Ok(v) => v,
+                    Err(_) => {
+                        let hex = t
+                            .strip_prefix("0x")
+                            .or_else(|| t.strip_prefix("0X"))
+                            .and_then(|h| i64::from_str_radix(h, 16).ok());
+                        let (f, repaired) = lenient_real(&t);
+                        // "1.0" is a real written as an integer, not damage.
+                        let damaged = repaired || t.parse::<f64>().is_err();
+                        if damaged && hex.is_none() {
+                            REPAIRED.with(|c| c.set(c.get() + 1));
+                        }
+                        match hex {
+                            Some(h) => h,
+                            None if t.is_empty() || !f.is_finite() => {
+                                if code == 62 {
+                                    256
+                                } else {
+                                    0
+                                }
+                            }
+                            None if damaged && f == 0.0 && code == 62 => 256,
+                            None => f as i64,
+                        }
+                    }
                 };
                 match kind(code) {
                     Kind::Short => Value::Short(v as i16),
@@ -460,6 +527,34 @@ pub fn write_binary(tags: &[Tag], enc: TextEncoding) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn malformed_numbers_are_repaired_not_fatal() {
+        let doc = |v: &str, code: i16| format!("  0\nLINE\n{code:>3}\n{v}\n  0\nEOF\n");
+        let value = |v: &str, code: i16| read(doc(v, code).as_bytes()).unwrap().0[1].value.clone();
+        let real = |v: &str| match value(v, 40) {
+            Value::Real(r) => r,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(real("2.5"), 2.5);
+        assert_eq!(real(""), 0.0);
+        assert_eq!(real("1,5"), 1.5);
+        assert_eq!(real("1D+2"), 100.0);
+        assert_eq!(real("1.#INF"), 0.0);
+        assert_eq!(real("-1.#IND"), 0.0);
+        assert_eq!(real("12.5abc"), 12.5);
+        assert_eq!(real("abc"), 0.0);
+        assert!(matches!(value("", 62), Value::Short(256)));
+        assert!(matches!(value("7", 62), Value::Short(7)));
+        assert!(matches!(value("1.0", 70), Value::Short(1)));
+        assert!(matches!(value("0x1F", 70), Value::Short(31)));
+        assert!(matches!(value("abc", 70), Value::Short(0)));
+        // Clean values are not counted as repairs.
+        read(doc("1.0", 70).as_bytes()).unwrap();
+        assert_eq!(repaired_values(), 0);
+        read(doc("abc", 70).as_bytes()).unwrap();
+        assert_eq!(repaired_values(), 1);
+    }
+
     use super::*;
 
     #[test]

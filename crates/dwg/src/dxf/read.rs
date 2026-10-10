@@ -264,7 +264,14 @@ fn dwg_type(r: &Raw, parent: Option<&str>) -> String {
 /// Convert DXF file bytes to a drawing.
 pub fn read(data: &[u8], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
     let (tags, _) = super::tags::read(data)?;
-    read_tags(&tags, opts)
+    let repaired = super::tags::repaired_values();
+    let (drawing, mut report) = read_tags(&tags, opts)?;
+    if repaired > 0 {
+        report.warnings.push(format!(
+            "{repaired} numeric values were empty or malformed and were read as defaults"
+        ));
+    }
+    Ok((drawing, report))
 }
 
 pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
