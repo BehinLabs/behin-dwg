@@ -178,8 +178,15 @@ impl Body for Leader {
         if v <= Version::R14 {
             s.bd(&mut self.dimgap)?;
         }
-        s.bd(&mut self.box_height)?;
-        s.bd(&mut self.box_width)?;
+        // From R2010 the MTEXT box is stored only with an annotation (found
+        // in the ODA's R2018 files; the spec lists it unconditionally).
+        if v < Version::R2010 || self.annotation_type != 3 {
+            s.bd(&mut self.box_height)?;
+            s.bd(&mut self.box_width)?;
+        } else if s.is_reading() {
+            self.box_height = 0.0;
+            self.box_width = 0.0;
+        }
         s.b(&mut self.hookline_on_x_dir)?;
         s.b(&mut self.arrowhead_on)?;
         if v <= Version::R14 {

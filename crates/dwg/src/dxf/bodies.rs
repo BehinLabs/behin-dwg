@@ -2122,15 +2122,35 @@ impl DxfBody for Leader {
     fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
         s.subclass("AcDbLeader")?;
         s.name_ref(3, &mut self.dimstyle, NameTable::DimStyle)?;
-        s.num(71, &mut self.arrowhead_on)?;
-        s.num(72, &mut self.path_type)?;
-        s.num(73, &mut self.annotation_type)?;
-        s.num(74, &mut self.hookline_on_x_dir)?;
+        // The ODA leaves out groups that have their default value (arrowhead
+        // and hookline direction on, no annotation), AutoCAD writes them all.
+        if s.is_reading() {
+            s.num_or(71, &mut self.arrowhead_on, true)?;
+            s.num_or(72, &mut self.path_type, 0)?;
+            s.num_or(73, &mut self.annotation_type, 3)?;
+            s.num_or(74, &mut self.hookline_on_x_dir, true)?;
+        } else {
+            s.num(71, &mut self.arrowhead_on)?;
+            s.num(72, &mut self.path_type)?;
+            s.num(73, &mut self.annotation_type)?;
+            s.num(74, &mut self.hookline_on_x_dir)?;
+        }
         let mut hookline = (self.annotation_type != 3) as i16;
-        s.num(75, &mut hookline)?;
-        s.num(40, &mut self.box_height)?;
-        s.num(41, &mut self.box_width)?;
+        if s.is_reading() {
+            // Not kept: derived from the annotation type.
+            s.num_or(75, &mut hookline, 0)?;
+        } else {
+            s.num(75, &mut hookline)?;
+        }
+        s.num_or(40, &mut self.box_height, 0.0)?;
+        s.num_or(41, &mut self.box_width, 0.0)?;
         s.list(76, &mut self.points, |s, p| s.point(10, p))?;
+        if s.is_reading() {
+            // The DWG's origin is the first vertex.
+            if let Some(p) = self.points.first() {
+                self.origin = *p;
+            }
+        }
         s.handle_opt(340, &mut self.annotation)?;
         s.extrusion(&mut self.extrusion)?;
         s.point(211, &mut self.x_direction)?;
@@ -2372,8 +2392,15 @@ impl DxfBody for MLeaderStyle {
     fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
         let v = s.version();
         s.subclass("AcDbMLeaderStyle")?;
+        // R2010+ fields are missing from DXF of older versions (and the ODA
+        // leaves out values equal to its defaults): read them as AutoCAD's
+        // defaults, as the DWG of the target version needs them.
         if v >= Version::R2010 {
-            s.num(179, &mut self.version)?;
+            if s.is_reading() {
+                s.num_or(179, &mut self.version, 2)?;
+            } else {
+                s.num(179, &mut self.version)?;
+            }
         }
         s.num(170, &mut self.content_type)?;
         s.num(171, &mut self.draw_mleader_order)?;
@@ -2417,12 +2444,22 @@ impl DxfBody for MLeaderStyle {
         s.num(296, &mut self.annotative)?;
         s.num(143, &mut self.break_size)?;
         if v >= Version::R2010 {
-            s.num(271, &mut self.attachment_direction)?;
-            s.num(272, &mut self.bottom_attachment)?;
-            s.num(273, &mut self.top_attachment)?;
+            if s.is_reading() {
+                s.num_or(271, &mut self.attachment_direction, 0)?;
+                s.num_or(272, &mut self.bottom_attachment, 9)?;
+                s.num_or(273, &mut self.top_attachment, 9)?;
+            } else {
+                s.num(271, &mut self.attachment_direction)?;
+                s.num(272, &mut self.bottom_attachment)?;
+                s.num(273, &mut self.top_attachment)?;
+            }
         }
         if v >= Version::R2013 {
-            s.num(298, &mut self.text_extended)?;
+            if s.is_reading() {
+                s.num_or(298, &mut self.text_extended, true)?;
+            } else {
+                s.num(298, &mut self.text_extended)?;
+            }
         }
         Ok(())
     }
