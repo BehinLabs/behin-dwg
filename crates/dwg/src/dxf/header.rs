@@ -469,6 +469,9 @@ fn default_value(name: &str, ty: Ty, version: Version) -> Value {
         "LONGITUDE" => -122.394,
         "3DDWFPREC" => 2.0,
         "LIMMAX_X" => 12.0,
+        // Values the ODA writes for variables DXF does not have.
+        "UNKNOWN_UNIT1_RATIO" => 412148564080.0,
+        "UNKNOWN_54" | "UNKNOWN_55" | "UNKNOWN_56" | "UNKNOWN_57" => -1.0,
         // Integers.
         "ATTMODE" | "AUNITS" | "OSMODE" => 0.0,
         "LUNITS" | "COORDS" | "DIMTOLJ" | "DIMTZIN" | "DIMALTU" => 2.0,

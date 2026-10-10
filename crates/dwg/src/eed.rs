@@ -71,7 +71,9 @@ pub fn decode(data: &[u8], version: Version, codepage: Codepage) -> Result<Vec<E
                     }
                 } else {
                     let n = r.rc()? as usize;
-                    let cp = r.rs()?;
+                    // The codepage is stored most significant byte first (found
+                    // by reading our output in the ODA: 0x1E00 is not a codepage).
+                    let cp = r.rs()?.swap_bytes();
                     let bytes = r.bytes(n)?;
                     EedItem::String {
                         codepage: cp,
@@ -122,7 +124,7 @@ pub fn encode(items: &[EedItem], version: Version, codepage: Codepage) -> Result
                     let n = u8::try_from(bytes.len())
                         .map_err(|_| Error::invalid("EED", "string longer than 255 bytes"))?;
                     w.rc(n);
-                    w.rs(*cp);
+                    w.rs(cp.swap_bytes());
                     w.bytes(&bytes);
                 }
             }

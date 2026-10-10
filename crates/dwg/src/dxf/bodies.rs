@@ -2745,17 +2745,24 @@ impl DxfBody for Acis {
                         version: 1,
                         blocks: vec![
                             end.bytes()
-                                .map(|c| if c == b' ' || c < 0x20 { c } else { 159 - c })
+                                .map(|c| if c <= b' ' { c } else { 159 - c })
                                 .collect(),
                         ],
                     });
                 }
                 self.wireframe = Some(Default::default());
-            } else if let Some(sab) = cx.acis_sab {
+            } else if let Some(sab) = cx.acis_sab.filter(|_| v >= Version::R2010) {
+                // ASM data of R2013+ files is read by the ODA from R2010 on.
                 self.data = Some(AcisData {
                     unknown: false,
                     version: 2,
                     blocks: vec![sab.to_vec()],
+                });
+                self.wireframe = Some(Default::default());
+                self.data2 = super::sab::empty_like(sab).map(|e| AcisData {
+                    unknown: false,
+                    version: 2,
+                    blocks: vec![e],
                 });
             }
         } else if v >= Version::R2013 && cx.acis_sab.is_some() {

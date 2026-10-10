@@ -808,10 +808,45 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
             }
         }
     }
-    // R13–R2000 have a VX control (DXF has no VX table).
+    // R13–R2000 have a VX control (DXF has no VX table). AutoCAD's and the
+    // ODA's files hold two records in it, "" and "1", and the header names the
+    // second; without them the ODA asks for a recovery.
+    let mut vx_record = 0u64;
     if version <= Version::R2000 && !control_handles.contains_key("VX") {
         let h = next_handle;
         next_handle += 1;
+        let mut entries = Vec::new();
+        let mut records = Vec::new();
+        for name in ["", "1"] {
+            let rh = next_handle;
+            next_handle += 1;
+            entries.push(HandleRef::new(HandleRef::SOFT_OWNER, rh));
+            vx_record = rh;
+            let mut rec = ObjectData::for_name("VX_TABLE_RECORD");
+            if let ObjectData::VxTableRecord(r) = &mut rec {
+                r.entry.name = name.into();
+                r.entry.flag64 = true;
+            }
+            records.push(Object {
+                type_code: types::fixed_code("VX_TABLE_RECORD").unwrap_or(0x47),
+                type_name: "VX_TABLE_RECORD".into(),
+                handle: HandleRef::new(0, rh),
+                eed: Vec::new(),
+                graphics: None,
+                common: Common::Object(ObjectCommon {
+                    owner: HandleRef::new(HandleRef::SOFT_POINTER, h),
+                    ..Default::default()
+                }),
+                data: rec,
+                rest: Default::default(),
+                t_nul: None,
+                t_styles: Vec::new(),
+            });
+        }
+        let mut control = ObjectData::for_name("VX_CONTROL");
+        if let Some(c) = control_mut(&mut control) {
+            c.entries = entries;
+        }
         objects.push(Object {
             type_code: types::fixed_code("VX_CONTROL").unwrap_or(0x46),
             type_name: "VX_CONTROL".into(),
@@ -822,12 +857,16 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
                 owner: HandleRef::new(HandleRef::SOFT_POINTER, 0),
                 ..Default::default()
             }),
-            data: ObjectData::for_name("VX_CONTROL"),
+            data: control,
             rest: Default::default(),
             t_nul: None,
             t_styles: Vec::new(),
         });
         index.insert(h, objects.len() - 1);
+        for r in records {
+            index.insert(r.handle.value, objects.len());
+            objects.push(r);
+        }
         control_handles.insert("VX".into(), h);
     }
 
@@ -1041,21 +1080,29 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
     ] {
         let h = nod_entry(key);
         if h != 0 {
-            set(&mut vars, var, h, HandleRef::SOFT_POINTER);
+            set(&mut vars, var, h, HandleRef::HARD_POINTER);
         }
     }
     set(
         &mut vars,
         "BLOCK_RECORD_PAPER_SPACE",
         ps,
-        HandleRef::SOFT_POINTER,
+        HandleRef::HARD_POINTER,
     );
     set(
         &mut vars,
         "BLOCK_RECORD_MODEL_SPACE",
         ms,
-        HandleRef::SOFT_POINTER,
+        HandleRef::HARD_POINTER,
     );
+    if vx_record != 0 {
+        set(
+            &mut vars,
+            "VX_TABLE_RECORD",
+            vx_record,
+            HandleRef::HARD_POINTER,
+        );
+    }
     for (var, name) in [
         ("LTYPE_BYLAYER", "ByLayer"),
         ("LTYPE_BYBLOCK", "ByBlock"),
@@ -1065,7 +1112,7 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
             &mut vars,
             var,
             names.handle_of(NameTable::Ltype, name).unwrap_or(0),
-            HandleRef::SOFT_POINTER,
+            HandleRef::HARD_POINTER,
         );
     }
     let max = objects.iter().map(|o| o.handle.value).max().unwrap_or(0);
