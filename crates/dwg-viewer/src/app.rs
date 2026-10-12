@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 
 use crate::scene::{
-    Diagnostic, Document, FOREGROUND, FontSpec, Geometry, HatchData, LoadProgress, LoadStep,
+    BACKGROUND, Diagnostic, Document, FOREGROUND, FontSpec, Geometry, HatchData, LoadProgress, LoadStep,
     NO_LAYER, P, Severity, Shape, TextShape, pattern_segments, ring_edges,
 };
 
@@ -285,6 +285,12 @@ pub struct App {
     view_angle: (f64, f64),
     /// The View angle pane under the details.
     show_view: bool,
+    /// The view saved in the file: the point looked at, the view centre
+    /// relative to it, and the height; and the angle it was saved with.
+    saved_view: Option<([f64; 3], [f64; 2], f64)>,
+    saved_angle: (f64, f64),
+    /// Go to the saved view on the next frame (when the canvas size is known).
+    want_saved: bool,
     min_view: bool,
     /// An orbit in progress: the angle to build next, and when one was last built.
     orbit_pending: Option<(f64, f64)>,
@@ -382,6 +388,9 @@ impl App {
             show_about: false,
             view_angle: PLAN_VIEW,
             show_view: true,
+            saved_view: None,
+            saved_angle: PLAN_VIEW,
+            want_saved: false,
             min_view: false,
             orbit_pending: None,
             orbit_built: std::time::Instant::now(),
@@ -401,6 +410,9 @@ impl App {
             app.min_details = ui.contains("min-right");
             app.min_diagnostics = ui.contains("min-bottom");
             app.show_about = ui.contains("about");
+            if ui.contains("light") {
+                app.dark = false;
+            }
         }
         if let Some(p) = path {
             app.load(&_cc.egui_ctx, p);
@@ -605,6 +617,11 @@ impl App {
                 if let Some(angle) = saved {
                     self.set_view_angle(angle);
                 }
+                self.saved_view = self.doc.as_ref().and_then(|d| d.saved_view());
+                self.saved_angle = saved.unwrap_or(PLAN_VIEW);
+                // Open at the saved view (the extents if it shows nothing).
+                self.fit_all = false;
+                self.want_saved = true;
                 // Debug: DWGVIEW_ANGLE=azimuth,elevation starts at that angle.
                 if let Ok(v) = std::env::var("DWGVIEW_ANGLE") {
                     let n: Vec<f64> = v.split(',').filter_map(|t| t.parse().ok()).collect();
@@ -638,6 +655,26 @@ impl App {
             None => Geometry::default(),
         };
         self.set_geometry(geom);
+    }
+
+    /// Go back to the view the file was saved with: its angle and its extent.
+    fn restore_saved_view(&mut self) {
+        let mut changed = false;
+        if self.layout != 0 {
+            self.layout = 0;
+            changed = true;
+        }
+        if self.view_angle != self.saved_angle {
+            self.view_angle = self.saved_angle;
+            changed = true;
+        }
+        if changed {
+            self.selected = None;
+            self.rebuild();
+        }
+        self.angle_draft = None;
+        self.fit_all = false;
+        self.want_saved = true;
     }
 
     /// Look from another direction: the drawing is built again through the
@@ -1033,6 +1070,13 @@ impl App {
                         ui.close();
                     }
                     if ui
+                        .add_enabled(self.saved_view.is_some(), egui::Button::new("Saved view"))
+                        .clicked()
+                    {
+                        self.restore_saved_view();
+                        ui.close();
+                    }
+                    if ui
                         .add_enabled(
                             self.selection_bounds().is_some(),
                             egui::Button::new("Zoom to selection  Z"),
@@ -1095,6 +1139,14 @@ impl App {
                     .clicked()
                 {
                     self.fit_all = true;
+                }
+                if ui
+                    .add_enabled(self.saved_view.is_some(), egui::Button::new("Saved view"))
+                    .on_hover_text("Go back to the view the file was saved with (angle and extent)")
+                    .on_disabled_hover_text("The file has no saved view")
+                    .clicked()
+                {
+                    self.restore_saved_view();
                 }
                 if let Some(doc) = self.doc.clone()
                     && doc.layouts.len() > 1
@@ -2245,6 +2297,35 @@ impl App {
                 );
 
                 // Pending zoom requests need the canvas size.
+                if self.want_saved {
+                    self.want_saved = false;
+                    self.fit_all = false;
+                    // The view saved in the file, if it shows some of the
+                    // drawing; otherwise the extents.
+                    let (az, el) = self.view_angle;
+                    let saved = self.saved_view.and_then(|(t, c, h)| {
+                        let p = crate::scene::Affine::view(az, el).apply3(t);
+                        let c = [p[0] + c[0], p[1] + c[1]];
+                        let w = h * rect.width() as f64 / rect.height().max(1.0) as f64;
+                        self.geom
+                            .bounds
+                            .is_some_and(|b| {
+                                b[0] <= c[0] + w / 2.0
+                                    && b[2] >= c[0] - w / 2.0
+                                    && b[1] <= c[1] + h / 2.0
+                                    && b[3] >= c[1] - h / 2.0
+                            })
+                            .then_some((c, h))
+                    });
+                    if let Some((c, h)) = saved {
+                        self.go_to(View {
+                            center: c,
+                            scale: rect.height() as f64 / h,
+                        });
+                    } else if let Some(b) = self.visible_bounds().or(self.geom.bounds) {
+                        self.go_to(View::fit(rect, b));
+                    }
+                }
                 if self.fit_all {
                     self.fit_all = false;
                     if let Some(b) = self.visible_bounds().or(self.geom.bounds) {
@@ -2939,6 +3020,13 @@ fn screen_color_for(dark: bool, rgb: u32, fill: bool) -> Color32 {
     let (r, g, b) = ((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
     if rgb == FOREGROUND {
         return if dark { Color32::WHITE } else { Color32::BLACK };
+    }
+    if rgb == BACKGROUND {
+        return if dark {
+            Color32::from_rgb(20, 22, 26)
+        } else {
+            Color32::from_rgb(250, 250, 248)
+        };
     }
     if !dark && !fill {
         let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;

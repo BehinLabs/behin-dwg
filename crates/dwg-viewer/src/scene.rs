@@ -22,6 +22,8 @@ pub type P = [f64; 2];
 /// one): a flag above the 24 RGB bits, so that a true-colour white or black
 /// is left as it is.
 pub const FOREGROUND: u32 = 0x0100_0000;
+/// The colour of the canvas (what a WIPEOUT masks with).
+pub const BACKGROUND: u32 = 0x0200_0000;
 /// Marker layer index of entities whose layer reference does not resolve.
 pub const NO_LAYER: u32 = u32::MAX;
 
@@ -898,6 +900,7 @@ impl Document {
             for o in &drawing.objects {
                 let (r, from) = match &o.data {
                     ObjectData::Insert(i) | ObjectData::Minsert(i) => (i.block_header, o),
+                    ObjectData::Table(t) => (t.insert.block_header, o),
                     ObjectData::Dimension(d) => (d.block, o),
                     _ => continue,
                 };
@@ -1144,6 +1147,7 @@ impl Document {
     fn inserted_block(&self, o: &Object) -> Option<u64> {
         let (r, from) = match &o.data {
             ObjectData::Insert(i) | ObjectData::Minsert(i) => (i.block_header, o.handle.value),
+            ObjectData::Table(t) => (t.insert.block_header, o.handle.value),
             ObjectData::Dimension(d) => (d.block, o.handle.value),
             _ => return None,
         };
@@ -1897,6 +1901,27 @@ impl Document {
         Some((az, el))
     }
 
+    /// The view saved with the drawing (the active viewport): the point it
+    /// looks at, the centre of the view relative to it (in the view's own
+    /// axes), and its height in drawing units.
+    pub fn saved_view(&self) -> Option<([f64; 3], [f64; 2], f64)> {
+        let v = self.drawing.objects.iter().find_map(|o| match &o.data {
+            ObjectData::Vport(v) if v.entry.name.eq_ignore_ascii_case("*Active") => Some(v),
+            _ => None,
+        })?;
+        let ok = v.view_height.is_finite()
+            && v.view_height > 0.0
+            && v.view_center.x.is_finite()
+            && v.view_center.y.is_finite();
+        ok.then(|| {
+            (
+                [v.view_target.x, v.view_target.y, v.view_target.z],
+                [v.view_center.x, v.view_center.y],
+                v.view_height,
+            )
+        })
+    }
+
     /// The edges of a REGION, 3DSOLID or BODY as 3D polylines: from the
     /// AcDs section for R2013+, else from the object's own modeller data.
     pub fn solid_wires(&self, o: &Object) -> Vec<Vec<[f64; 3]>> {
@@ -2418,6 +2443,16 @@ impl Builder<'_> {
                 }
             }
             ObjectData::Insert(ins) | ObjectData::Minsert(ins) => self.insert(o, ins, look, ctx),
+            // A table is an insert of its anonymous block, turned along its
+            // horizontal direction.
+            ObjectData::Table(t) => {
+                let mut ins = t.insert.clone();
+                let hd = t.horizontal_direction;
+                if ins.rotation == 0.0 && (hd.x != 0.0 || hd.y != 0.0) {
+                    ins.rotation = hd.y.atan2(hd.x);
+                }
+                self.insert(o, &ins, look, ctx)
+            }
             ObjectData::Attdef(a) => {
                 let t = &a.attrib.text;
                 let shown = if t.value.is_empty() {
@@ -2448,15 +2483,45 @@ impl Builder<'_> {
                 );
             }
             ObjectData::Image(im) => {
-                let w = [im.u_vector.x * im.size.x, im.u_vector.y * im.size.x];
-                let h = [im.v_vector.x * im.size.y, im.v_vector.y * im.size.y];
-                let o = xy(im.insertion);
-                let pts = vec![
-                    o,
-                    [o[0] + w[0], o[1] + w[1]],
-                    [o[0] + w[0] + h[0], o[1] + w[1] + h[1]],
-                    [o[0] + h[0], o[1] + h[1]],
-                ];
+                // The clip boundary (pixel coordinates, the lower-left corner
+                // of the image at (-0.5, -0.5)), or the whole image.
+                let o0 = xy(im.insertion);
+                let at = |fx: f64, fy: f64| -> P {
+                    [
+                        o0[0] + im.u_vector.x * fx + im.v_vector.x * fy,
+                        o0[1] + im.u_vector.y * fx + im.v_vector.y * fy,
+                    ]
+                };
+                // The boundary is in pixels with Y running down from the top
+                // edge of the image.
+                let h = im.size.y;
+                let pts: Vec<P> = match (im.clipping, im.clip_boundary_type, &im.clip_boundary[..]) {
+                    (true, 1, [a, b, ..]) => vec![
+                        at(a.x + 0.5, h - (a.y + 0.5)),
+                        at(b.x + 0.5, h - (a.y + 0.5)),
+                        at(b.x + 0.5, h - (b.y + 0.5)),
+                        at(a.x + 0.5, h - (b.y + 0.5)),
+                    ],
+                    (true, _, poly) if poly.len() >= 3 => poly
+                        .iter()
+                        .map(|p| at(p.x + 0.5, h - (p.y + 0.5)))
+                        .collect(),
+                    _ => vec![
+                        at(0.0, 0.0),
+                        at(im.size.x, 0.0),
+                        at(im.size.x, im.size.y),
+                        at(0.0, im.size.y),
+                    ],
+                };
+                if o.type_name == "WIPEOUT" {
+                    // A wipeout hides what is under it.
+                    let mask = Look {
+                        color: BACKGROUND,
+                        ..look.clone_look()
+                    };
+                    let p: Vec<P> = pts.iter().map(|&q| look.xf.apply(q)).collect();
+                    self.push(Shape::Fill(p.clone()), &p, &mask);
+                }
                 self.poly(pts, true, look);
             }
             ObjectData::Viewport(v) => self.viewport(v, own, look),
