@@ -5,6 +5,7 @@
 
 #![allow(clippy::chunks_exact_to_as_chunks)] // `chunks_exact` reads as well and predates `as_chunks`
 
+pub mod acis;
 pub mod bits;
 pub mod checksum;
 pub mod compress;
@@ -20,6 +21,6 @@ pub mod sections;
 pub mod text;
 pub mod version;
 
-pub use drawing::Drawing;
+pub use drawing::{Drawing, LoadStage};
 pub use error::{Error, Result};
 pub use version::Version;

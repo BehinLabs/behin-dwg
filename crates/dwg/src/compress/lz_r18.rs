@@ -90,12 +90,17 @@ pub fn decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>> {
         };
         let (count, offset, mut lits) = match op {
             0x11 => break,
-            0x10 => {
+            // 0x10 and 0x18: a long length (+ 9); bit 3 is the 0x4000 offset bit.
+            0x10 | 0x18 => {
                 let count = inp.long_offset()? + 9;
                 let (off, lits) = inp.two_byte_offset()?;
-                (count, off + 0x3FFF, lits)
+                (
+                    count,
+                    off + 0x3FFF + (((op & 0x08) as usize) << 11),
+                    lits,
+                )
             }
-            0x12..=0x1F => {
+            0x12..=0x17 | 0x19..=0x1F => {
                 // Bit 3 is an offset bit (0x4000), as the ODA and LibreDWG
                 // decoders read it; the length is the low three bits + 2.
                 let (off, lits) = inp.two_byte_offset()?;
@@ -471,6 +476,23 @@ mod tests {
     /// A 12-byte repeat 20 000 bytes back needs the 0x10 opcode forms; the
     /// ODA's decoder reads bit 3 of that opcode as an offset bit, so lengths
     /// above 9 must use the long form (found by comparing with the ODA).
+    /// Opcode 0x18 is 0x10 (long length + 9) with the 0x4000 offset bit set;
+    /// found in the section map of an R2018 file from AutoCAD.
+    #[test]
+    fn opcode_0x18_is_the_long_form_with_the_offset_bit() {
+        let lits: Vec<u8> = (0..32_768u32).map(|i| (i * 7 + 3) as u8).collect();
+        // Literal run: 0x00, 128 zero bytes (+255 each), then 110: 15 + 32640 + 110 + 3.
+        let mut src = vec![0x00];
+        src.extend(std::iter::repeat(0u8).take(128));
+        src.push(110);
+        src.extend_from_slice(&lits);
+        // Copy 1 + 9 bytes from 0x8000 back; no literals follow; then terminate.
+        src.extend_from_slice(&[0x18, 0x01, 0x00, 0x00, 0x11]);
+        let mut want = lits.clone();
+        want.extend_from_slice(&lits[..10]);
+        assert_eq!(decompress(&src, want.len()).unwrap(), want);
+    }
+
     #[test]
     fn far_matches_avoid_the_offset_bit() {
         let mut data = Vec::new();

@@ -34,10 +34,12 @@ pub struct Class {
     pub item_class_id: i16,
     /// R2004+: number of objects of this class in the drawing (DXF 91).
     pub instance_count: i32,
-    /// R2004+.
-    pub dwg_version: i16,
-    /// R2004+.
-    pub maint_version: i16,
+    /// R2004+. A bit long: a value over 255 (the maintenance version of
+    /// `ACDB_MLEADERSTYLE_CLASS` in some AutoCAD files is 427) takes the
+    /// 32-bit form, which a bit short would misread.
+    pub dwg_version: i32,
+    /// R2004+, a bit long like [`Class::dwg_version`].
+    pub maint_version: i32,
     /// R2004+: two unknown longs (normally 0).
     pub unknown: [i32; 2],
 }
@@ -60,8 +62,8 @@ impl Class {
         s.bs(&mut self.item_class_id)?;
         if s.version() >= Version::R2004 {
             s.bl(&mut self.instance_count)?;
-            s.bs(&mut self.dwg_version)?;
-            s.bs(&mut self.maint_version)?;
+            s.bl(&mut self.dwg_version)?;
+            s.bl(&mut self.maint_version)?;
             s.bl(&mut self.unknown[0])?;
             s.bl(&mut self.unknown[1])?;
         }
@@ -143,5 +145,37 @@ impl Classes {
         }
         enc.rest(&mut this.rest)?;
         Ok(framed::finish(enc, &SENTINELS, info, &self.frame))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AutoCAD writes `ACDB_MLEADERSTYLE_CLASS` with a maintenance version of
+    /// 427: the 32-bit bit-long form, which must not be read as a bit short.
+    #[test]
+    fn versions_over_255_round_trip() {
+        let info = FileInfo::default();
+        for version in [Version::R2004, Version::R2010, Version::R2018] {
+            let mut c = Classes::default();
+            for (n, maint) in [(500i16, 0), (505, 427), (506, 70_000)] {
+                c.classes.push(Class {
+                    number: n,
+                    proxy_flags: 4095,
+                    app_name: "ACDB_MLEADERSTYLE_CLASS".into(),
+                    cpp_class_name: "AcDbMLeaderStyle".into(),
+                    dxf_name: "MLEADERSTYLE".into(),
+                    item_class_id: Class::OBJECT,
+                    instance_count: 1,
+                    dwg_version: 33,
+                    maint_version: maint,
+                    ..Class::default()
+                });
+            }
+            let bytes = c.write(version, &info).unwrap();
+            let back = Classes::read(&bytes, version, &info).unwrap();
+            assert_eq!(back.classes, c.classes, "{version:?}");
+        }
     }
 }
