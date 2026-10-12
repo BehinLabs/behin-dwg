@@ -202,6 +202,32 @@ impl Drawing {
             .map(crate::sections::datastorage::DataStorage::read)
     }
 
+    /// The ACIS data of a REGION, 3DSOLID, BODY or one of the surface types,
+    /// as bytes for [`crate::acis::parse`]: from the AcDs section (`ds`, R2013+)
+    /// or from the object itself. SAT text is returned decoded.
+    pub fn modeller_data(
+        &self,
+        o: &Object,
+        ds: Option<&crate::sections::datastorage::DataStorage>,
+    ) -> Option<Vec<u8>> {
+        use crate::objects::ObjectData;
+        if let Some(r) = ds.and_then(|d| d.record(o.handle.value)) {
+            return Some(r.to_vec());
+        }
+        let data = match &o.data {
+            ObjectData::Region(a) | ObjectData::Acis(a) => a.data.clone(),
+            ObjectData::Unknown if crate::acis::is_modeller_type(&o.type_name) => {
+                crate::objects::entities::AcisData::from_rest(&o.rest, self.ctx())
+            }
+            _ => None,
+        }?;
+        Some(if data.version == 1 {
+            crate::acis::decode_sat_blocks(&data.blocks)
+        } else {
+            data.blocks.concat()
+        })
+    }
+
     /// All entities, in object-map order.
     pub fn entities(&self) -> impl Iterator<Item = &Object> {
         self.objects.iter().filter(|o| o.common.is_entity())

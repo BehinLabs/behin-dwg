@@ -1899,26 +1899,15 @@ impl Document {
 
     /// The edges of a REGION, 3DSOLID or BODY as 3D polylines: from the
     /// AcDs section for R2013+, else from the object's own modeller data.
-    pub fn solid_wires(&self, o: &Object, a: &ent::Acis) -> Vec<Vec<[f64; 3]>> {
-        let ds = self.data_storage.get_or_init(|| {
-            self.drawing
-                .data_storage()
-                .and_then(|r| r.ok())
-        });
-        let bytes: Option<Vec<u8>> = ds
-            .as_ref()
-            .and_then(|d| d.record(o.handle.value))
-            .map(|r| r.to_vec())
-            .or_else(|| {
-                a.data.as_ref().map(|d| {
-                    if d.version == 1 {
-                        dwg::acis::decode_sat_blocks(&d.blocks)
-                    } else {
-                        d.blocks.concat()
-                    }
-                })
-            });
-        match bytes.and_then(|b| dwg::acis::parse(&b).ok()) {
+    pub fn solid_wires(&self, o: &Object) -> Vec<Vec<[f64; 3]>> {
+        let ds = self
+            .data_storage
+            .get_or_init(|| self.drawing.data_storage().and_then(|r| r.ok()));
+        match self
+            .drawing
+            .modeller_data(o, ds.as_ref())
+            .and_then(|b| dwg::acis::parse(&b).ok())
+        {
             Some(recs) => dwg::acis::wires(&recs),
             None => Vec::new(),
         }
@@ -2493,15 +2482,9 @@ impl Builder<'_> {
                 }
             }
             ObjectData::Ole2Frame(_) => {}
-            ObjectData::Region(a) | ObjectData::Acis(a) => {
-                // The edges of the boundary representation, seen from above.
-                let wires = self.doc.solid_wires(o, a);
-                if wires.is_empty() {
-                    *self.unsupported.entry(o.type_name.clone()).or_default() += 1;
-                }
-                for w in wires {
-                    self.poly3(w, false, look);
-                }
+            ObjectData::Region(_) | ObjectData::Acis(_) => self.solid(o, look),
+            ObjectData::Unknown if dwg::acis::is_modeller_type(&o.type_name) => {
+                self.solid(o, look)
             }
             _ => {
                 let _ = e;
@@ -2514,6 +2497,25 @@ impl Builder<'_> {
                     *self.unsupported.entry(o.type_name.clone()).or_default() += 1;
                 }
             }
+        }
+    }
+
+    /// A solid, region or surface: the edges of its boundary representation.
+    fn solid(&mut self, o: &Object, look: &Look) {
+        let wires = self.doc.solid_wires(o);
+        if wires.is_empty() {
+            // No modeller data: its proxy graphics, if any.
+            let drawn = match &o.graphics {
+                Some(g) => self.proxy_graphics(g, look),
+                None => false,
+            };
+            if !drawn {
+                *self.unsupported.entry(o.type_name.clone()).or_default() += 1;
+            }
+            return;
+        }
+        for w in wires {
+            self.poly3(w, false, look);
         }
     }
 

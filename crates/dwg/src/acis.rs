@@ -66,6 +66,23 @@ impl Rec {
     }
 }
 
+/// Object types whose geometry is a boundary representation in ACIS data.
+pub fn is_modeller_type(name: &str) -> bool {
+    matches!(
+        name,
+        "3DSOLID"
+            | "REGION"
+            | "BODY"
+            | "SURFACE"
+            | "EXTRUDEDSURFACE"
+            | "LOFTEDSURFACE"
+            | "REVOLVEDSURFACE"
+            | "SWEPTSURFACE"
+            | "PLANESURFACE"
+            | "NURBSURFACE"
+    )
+}
+
 /// Parse a SAB or SAT stream into its records (the index of a record is the
 /// position in the result).
 pub fn parse(data: &[u8]) -> Result<Vec<Rec>> {
@@ -541,6 +558,120 @@ pub fn wires(recs: &[Rec]) -> Vec<Vec<V3>> {
         }
         out.push(pts.into_iter().map(place).collect());
     }
+    if out.is_empty() {
+        // A face with no boundary (a whole torus or sphere) has no edges:
+        // show it the way AutoCAD does, by isolines.
+        out.extend(isolines(recs).into_iter().map(|l| l.into_iter().map(place).collect()));
+    }
+    out
+}
+
+fn unit(v: V3) -> V3 {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if l > 0.0 {
+        [v[0] / l, v[1] / l, v[2] / l]
+    } else {
+        v
+    }
+}
+
+/// Any unit vector perpendicular to `n`.
+fn perpendicular(n: V3) -> V3 {
+    let a = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    unit(cross(n, a))
+}
+
+/// Isolines of the whole-torus and whole-sphere faces of a body.
+fn isolines(recs: &[Rec]) -> Vec<Vec<V3>> {
+    const N: usize = 64;
+    let mut out = Vec::new();
+    for r in recs {
+        let v = r.reals();
+        match r.name.as_str() {
+            // center, normal, major radius, minor radius, [reference direction]
+            "torus-surface" if v.len() >= 8 => {
+                let c = [v[0], v[1], v[2]];
+                let n = unit([v[3], v[4], v[5]]);
+                let (big, small) = (v[6], v[7].abs());
+                let e1 = if v.len() >= 11 {
+                    unit([v[8], v[9], v[10]])
+                } else {
+                    perpendicular(n)
+                };
+                let e2 = cross(n, e1);
+                let at = |u: f64, w: f64| -> V3 {
+                    let (su, cu) = u.sin_cos();
+                    let (sw, cw) = w.sin_cos();
+                    let rad = big + small * cw;
+                    std::array::from_fn(|k| {
+                        c[k] + rad * (cu * e1[k] + su * e2[k]) + small * sw * n[k]
+                    })
+                };
+                let q = std::f64::consts::FRAC_PI_2;
+                for i in 0..4 {
+                    // Around the ring at a fixed angle of the tube, and the
+                    // tube's circle at a fixed place around the ring.
+                    out.push((0..=N).map(|k| at(std::f64::consts::TAU * k as f64 / N as f64, q * i as f64)).collect());
+                    out.push((0..=N).map(|k| at(q * i as f64, std::f64::consts::TAU * k as f64 / N as f64)).collect());
+                }
+            }
+            // center, radius, [reference direction, pole direction]
+            "sphere-surface" if v.len() >= 4 => {
+                let c = [v[0], v[1], v[2]];
+                let rad = v[3].abs();
+                let pole = if v.len() >= 10 {
+                    unit([v[7], v[8], v[9]])
+                } else {
+                    [0.0, 0.0, 1.0]
+                };
+                let e1 = if v.len() >= 7 {
+                    let u = unit([v[4], v[5], v[6]]);
+                    // Make it perpendicular to the pole.
+                    let d = u[0] * pole[0] + u[1] * pole[1] + u[2] * pole[2];
+                    unit([u[0] - d * pole[0], u[1] - d * pole[1], u[2] - d * pole[2]])
+                } else {
+                    perpendicular(pole)
+                };
+                let e1 = if e1.iter().all(|x| x.is_finite()) && e1 != [0.0; 3] {
+                    e1
+                } else {
+                    perpendicular(pole)
+                };
+                let e2 = cross(pole, e1);
+                let tau = std::f64::consts::TAU;
+                // Meridians (great circles through the poles).
+                for i in 0..2 {
+                    let a = std::f64::consts::FRAC_PI_2 * i as f64;
+                    let dir: V3 = std::array::from_fn(|k| a.cos() * e1[k] + a.sin() * e2[k]);
+                    out.push(
+                        (0..=N)
+                            .map(|k| {
+                                let t = tau * k as f64 / N as f64;
+                                std::array::from_fn(|j| {
+                                    c[j] + rad * (t.cos() * dir[j] + t.sin() * pole[j])
+                                })
+                            })
+                            .collect(),
+                    );
+                }
+                // Parallels.
+                for deg in [-60.0f64, -30.0, 0.0, 30.0, 60.0] {
+                    let (sl, cl) = deg.to_radians().sin_cos();
+                    out.push(
+                        (0..=N)
+                            .map(|k| {
+                                let t = tau * k as f64 / N as f64;
+                                std::array::from_fn(|j| {
+                                    c[j] + rad * (cl * (t.cos() * e1[j] + t.sin() * e2[j]) + sl * pole[j])
+                                })
+                            })
+                            .collect(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
     out
 }
 
@@ -626,5 +757,29 @@ mod tests {
         // "body" mirrored: 159 - c.
         let enc: Vec<u8> = b"body".iter().map(|&c| 159 - c).collect();
         assert_eq!(decode_sat_blocks(&[enc]), b"body");
+    }
+
+    #[test]
+    fn a_whole_torus_is_shown_by_isolines() {
+        let sat = "700 0 1 0\n@4 Acme @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n\
+            1 9.9999999999999995e-07 1e-10\n\
+            -0 body $-1 -1 $-1 $-1 $-1 $-1 #\n\
+            -1 torus-surface $-1 -1 $-1 0 0 0 0 0 1 10 2 1 0 0 forward_v I I I I #\n\
+            End-of-ACIS-data\n";
+        let w = wires(&parse(sat.as_bytes()).unwrap());
+        assert_eq!(w.len(), 8);
+        // Every isoline point lies on the torus: (sqrt(x²+y²) − 10)² + z² = 4.
+        for p in w.iter().flatten() {
+            let d = ((p[0] * p[0] + p[1] * p[1]).sqrt() - 10.0).powi(2) + p[2] * p[2];
+            assert!((d - 4.0).abs() < 1e-9, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn modeller_types() {
+        assert!(is_modeller_type("EXTRUDEDSURFACE"));
+        assert!(is_modeller_type("LOFTEDSURFACE"));
+        assert!(is_modeller_type("3DSOLID"));
+        assert!(!is_modeller_type("LINE"));
     }
 }

@@ -25,6 +25,20 @@ pub struct AcisData {
 }
 
 impl AcisData {
+    /// The modeller data at the start of the unparsed body of an object of a
+    /// type without a decoder (the surface types, before R2013), if present.
+    pub fn from_rest(rest: &crate::bits::Rest, ctx: crate::bits::Ctx) -> Option<AcisData> {
+        let bits = rest.data.bit_len();
+        if bits < 8 {
+            return None;
+        }
+        let r = crate::bits::BitReader::with_end(rest.data.as_bytes(), bits);
+        let mut dec = crate::bits::Decoder::new(r, ctx);
+        let mut d = None;
+        io_opt_acis(&mut dec, &mut d).ok()?;
+        d
+    }
+
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         s.b(&mut self.unknown)?;
         s.bs(&mut self.version)?;
