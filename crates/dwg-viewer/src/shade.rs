@@ -10,6 +10,100 @@
 
 use dwg::acis::{Face, Surface, V3};
 
+/// Which of `tris` (each three view-space points: x, y and depth toward the
+/// viewer) can be seen: the triangles are rasterised into a depth buffer and
+/// the ones that own no pixel are hidden. Triangles too small to own a pixel
+/// are kept when their middle is not behind what is there. The buffer has at
+/// most about `budget` pixels, so very fine detail under a pixel of it is
+/// judged by its middle only.
+pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> Vec<bool> {
+    let n = tris.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for t in tris {
+        for p in t {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    let (w, h) = ((hi[0] - lo[0]).max(1e-9), (hi[1] - lo[1]).max(1e-9));
+    // Pixels per unit.
+    let s = ((budget as f64) / (w * h)).sqrt().min(4096.0 / w.max(h));
+    let (nx, ny) = (
+        ((w * s).ceil() as usize).clamp(1, 4096) + 1,
+        ((h * s).ceil() as usize).clamp(1, 4096) + 1,
+    );
+    let mut zbuf = vec![f32::MIN; nx * ny];
+    let mut ids = vec![u32::MAX; nx * ny];
+    let to_px = |p: &[f64; 3]| [(p[0] - lo[0]) * s, (p[1] - lo[1]) * s];
+    for (id, t) in tris.iter().enumerate() {
+        let (a, b, c) = (to_px(&t[0]), to_px(&t[1]), to_px(&t[2]));
+        let min_x = a[0].min(b[0]).min(c[0]).floor().max(0.0) as usize;
+        let max_x = (a[0].max(b[0]).max(c[0]).ceil() as usize).min(nx - 1);
+        let min_y = a[1].min(b[1]).min(c[1]).floor().max(0.0) as usize;
+        let max_y = (a[1].max(b[1]).max(c[1]).ceil() as usize).min(ny - 1);
+        let den = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+        if den.abs() < 1e-12 {
+            continue;
+        }
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                let l0 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / den;
+                let l1 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / den;
+                let l2 = 1.0 - l0 - l1;
+                if l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9 {
+                    continue;
+                }
+                let z = (l0 * t[0][2] + l1 * t[1][2] + l2 * t[2][2]) as f32;
+                let i = y * nx + x;
+                if z > zbuf[i] {
+                    zbuf[i] = z;
+                    ids[i] = id as u32;
+                }
+            }
+        }
+    }
+    let mut seen = vec![false; n];
+    for &i in &ids {
+        if (i as usize) < n {
+            seen[i as usize] = true;
+        }
+    }
+    // Triangles that own no pixel: kept when their middle is in front of (or
+    // within a hair of) what the buffer holds there.
+    let eps = ((hi[2] - lo[2]) * 1e-4).max(1e-9) as f32;
+    for (id, t) in tris.iter().enumerate() {
+        if seen[id] {
+            continue;
+        }
+        let mid = [
+            (t[0][0] + t[1][0] + t[2][0]) / 3.0,
+            (t[0][1] + t[1][1] + t[2][1]) / 3.0,
+            (t[0][2] + t[1][2] + t[2][2]) / 3.0,
+        ];
+        let p = to_px(&mid);
+        let (x, y) = (
+            (p[0].floor().max(0.0) as usize).min(nx - 1),
+            (p[1].floor().max(0.0) as usize).min(ny - 1),
+        );
+        // Only the tiny ones: a large triangle with no pixel is hidden.
+        let ext = {
+            let (a, b, c) = (to_px(&t[0]), to_px(&t[1]), to_px(&t[2]));
+            (a[0].max(b[0]).max(c[0]) - a[0].min(b[0]).min(c[0]))
+                .max(a[1].max(b[1]).max(c[1]) - a[1].min(b[1]).min(c[1]))
+        };
+        if ext < 2.0 && mid[2] as f32 >= zbuf[y * nx + x] - eps {
+            seen[id] = true;
+        }
+    }
+    seen
+}
+
 /// A triangle and the unit normal of the surface at its middle.
 #[derive(Debug, Clone, Copy)]
 pub struct Tri {
@@ -523,5 +617,28 @@ mod tests {
         let mut out = Vec::new();
         polygon(&l, &mut out);
         assert!((area(&out) - 5.0).abs() < 1e-9, "{}", area(&out));
+    }
+
+    #[test]
+    fn a_hidden_triangle_is_dropped() {
+        // Two parallel squares of two triangles: the far one is covered.
+        let sq = |z: f64, s: f64| -> Vec<[[f64; 3]; 3]> {
+            vec![
+                [[0.0, 0.0, z], [s, 0.0, z], [s, s, z]],
+                [[0.0, 0.0, z], [s, s, z], [0.0, s, z]],
+            ]
+        };
+        let mut t = sq(0.0, 2.0);
+        t.extend(sq(1.0, 4.0));
+        let v = visible(&t, 100_000);
+        assert_eq!(v, vec![false, false, true, true]);
+        // Side by side: both seen.
+        let mut u = sq(0.0, 2.0);
+        u.extend(
+            sq(0.0, 2.0)
+                .into_iter()
+                .map(|t| t.map(|p| [p[0] + 3.0, p[1], p[2]])),
+        );
+        assert!(visible(&u, 100_000).iter().all(|&b| b));
     }
 }

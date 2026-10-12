@@ -2067,6 +2067,8 @@ struct Ctx {
 struct ShadedTri {
     /// Toward the viewer: larger is nearer.
     depth: f64,
+    /// The depth of each corner.
+    z: [f64; 3],
     pts: [P; 3],
     rgb: u32,
     layer: u32,
@@ -2128,6 +2130,16 @@ impl Builder<'_> {
     fn finish(mut self) -> Geometry {
         // Shaded triangles, far to near (the painter's algorithm).
         let mut tris = std::mem::take(&mut self.tris);
+        // Hidden surfaces (the insides of solids behind their skin) go.
+        let corners: Vec<[[f64; 3]; 3]> = tris
+            .iter()
+            .map(|t| {
+                std::array::from_fn(|k| [t.pts[k][0], t.pts[k][1], t.z[k]])
+            })
+            .collect();
+        let keep = crate::shade::visible(&corners, 6_000_000);
+        let mut it = keep.into_iter();
+        tris.retain(|_| it.next().unwrap_or(true));
         tris.sort_by(|a, b| a.depth.total_cmp(&b.depth));
         for t in tris {
             let look = Look {
@@ -2668,6 +2680,7 @@ impl Builder<'_> {
         let rgb = (ch(16) << 16) | (ch(8) << 8) | ch(0);
         self.tris.push(ShadedTri {
             depth: (q[0][2] + q[1][2] + q[2][2]) / 3.0,
+            z: [q[0][2], q[1][2], q[2][2]],
             pts: [[q[0][0], q[0][1]], [q[1][0], q[1][1]], [q[2][0], q[2][1]]],
             rgb,
             layer: look.layer,
