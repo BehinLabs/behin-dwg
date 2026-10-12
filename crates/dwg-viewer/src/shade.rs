@@ -16,10 +16,10 @@ use dwg::acis::{Face, Surface, V3};
 /// are kept when their middle is not behind what is there. The buffer has at
 /// most about `budget` pixels, so very fine detail under a pixel of it is
 /// judged by its middle only.
-pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> Vec<bool> {
+pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> (Vec<bool>, Depth) {
     let n = tris.len();
     if n == 0 {
-        return Vec::new();
+        return (Vec::new(), Depth::default());
     }
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
     for t in tris {
@@ -101,7 +101,57 @@ pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> Vec<bool> {
             seen[id] = true;
         }
     }
-    seen
+    let depth = Depth {
+        lo: [lo[0], lo[1]],
+        s,
+        nx,
+        ny,
+        eps: ((hi[2] - lo[2]) * 2e-3).max(1e-9) as f32,
+        zbuf,
+    };
+    (seen, depth)
+}
+
+/// The depth buffer of [`visible`]: what is in front at each pixel.
+#[derive(Default)]
+pub struct Depth {
+    lo: [f64; 2],
+    s: f64,
+    nx: usize,
+    ny: usize,
+    eps: f32,
+    zbuf: Vec<f32>,
+}
+
+impl Depth {
+    /// Pixels per view unit.
+    pub fn scale(&self) -> f64 {
+        self.s
+    }
+
+    /// Whether a point (view x, y and depth) is behind a surface. A point
+    /// next to a pixel with nothing nearer is never hidden, so edges lying
+    /// on a surface or on its outline stay.
+    pub fn hidden(&self, p: [f64; 3]) -> bool {
+        if self.zbuf.is_empty() {
+            return false;
+        }
+        let x = ((p[0] - self.lo[0]) * self.s).floor();
+        let y = ((p[1] - self.lo[1]) * self.s).floor();
+        if x < 0.0 || y < 0.0 || x >= self.nx as f64 || y >= self.ny as f64 {
+            return false;
+        }
+        let (x, y) = (x as usize, y as usize);
+        let z = p[2] as f32 + self.eps;
+        for yy in y.saturating_sub(1)..=(y + 1).min(self.ny - 1) {
+            for xx in x.saturating_sub(1)..=(x + 1).min(self.nx - 1) {
+                if self.zbuf[yy * self.nx + xx] <= z {
+                    return false;
+                }
+            }
+        }
+        true
+    }
 }
 
 /// A triangle and the unit normal of the surface at its middle.
@@ -630,7 +680,7 @@ mod tests {
         };
         let mut t = sq(0.0, 2.0);
         t.extend(sq(1.0, 4.0));
-        let v = visible(&t, 100_000);
+        let v = visible(&t, 100_000).0;
         assert_eq!(v, vec![false, false, true, true]);
         // Side by side: both seen.
         let mut u = sq(0.0, 2.0);
@@ -639,6 +689,6 @@ mod tests {
                 .into_iter()
                 .map(|t| t.map(|p| [p[0] + 3.0, p[1], p[2]])),
         );
-        assert!(visible(&u, 100_000).iter().all(|&b| b));
+        assert!(visible(&u, 100_000).0.iter().all(|&b| b));
     }
 }

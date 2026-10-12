@@ -2046,6 +2046,7 @@ impl Document {
             top_block: block,
             shaded,
             tris: Vec::new(),
+            line_z: Vec::new(),
             cur_material: None,
         };
         let top = Ctx {
@@ -2082,6 +2083,68 @@ struct Ctx {
     material: Option<u64>,
 }
 
+/// Cut the long triangles into pieces. A beam face thin and tall is partly
+/// hidden by a slab and partly not; drawn whole in depth order it would
+/// land over the slab, but its pieces are judged one by one.
+fn split_long(tris: &mut Vec<ShadedTri>) {
+    const CAP: usize = 800_000;
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for t in tris.iter() {
+        for p in &t.pts {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    let span = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    if !span.is_finite() || span <= 0.0 {
+        return;
+    }
+    let max_len2 = (span / 64.0).powi(2);
+    let d2 = |a: P, b: P| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
+    let mut out: Vec<ShadedTri> = Vec::with_capacity(tris.len());
+    let mut stack: Vec<ShadedTri> = Vec::new();
+    for t in tris.drain(..) {
+        stack.push(t);
+        while let Some(t) = stack.pop() {
+            let e = [
+                d2(t.pts[0], t.pts[1]),
+                d2(t.pts[1], t.pts[2]),
+                d2(t.pts[2], t.pts[0]),
+            ];
+            let (i, longest) = (0..3).fold((0, 0.0), |m, k| if e[k] > m.1 { (k, e[k]) } else { m });
+            if longest <= max_len2 || out.len() + stack.len() > CAP {
+                out.push(t);
+                continue;
+            }
+            // Bisect the longest edge i -> j, with k the opposite corner.
+            let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+            let mid = [
+                (t.pts[i][0] + t.pts[j][0]) / 2.0,
+                (t.pts[i][1] + t.pts[j][1]) / 2.0,
+            ];
+            let mz = (t.z[i] + t.z[j]) / 2.0;
+            for (pa, za, pb, zb) in [
+                (t.pts[i], t.z[i], mid, mz),
+                (mid, mz, t.pts[j], t.z[j]),
+            ] {
+                let z = [za, zb, t.z[k]];
+                stack.push(ShadedTri {
+                    depth: (z[0] + z[1] + z[2]) / 3.0,
+                    z,
+                    pts: [pa, pb, t.pts[k]],
+                    rgb: t.rgb,
+                    layer: t.layer,
+                    top: t.top,
+                    source: t.source,
+                });
+            }
+        }
+    }
+    *tris = out;
+}
+
 /// A shaded triangle in view coordinates, with what a primitive needs.
 struct ShadedTri {
     /// Toward the viewer: larger is nearer.
@@ -2111,6 +2174,9 @@ struct Builder<'a> {
     /// sorted far to near.
     shaded: bool,
     tris: Vec<ShadedTri>,
+    /// The depth of each point of the polylines (by primitive index) in the
+    /// shaded view, to hide what lies behind a surface.
+    line_z: Vec<(usize, Vec<f64>)>,
     /// The material of the entity being drawn (a MATERIAL handle).
     cur_material: Option<u64>,
     g: Geometry,
@@ -2148,9 +2214,97 @@ impl Look<'_> {
 }
 
 impl Builder<'_> {
+    /// Cut the parts of 3D lines that lie behind a surface.
+    fn hide_covered_lines(&mut self, depth: &crate::shade::Depth) {
+        let lines = std::mem::take(&mut self.line_z);
+        let mut gone = Vec::new();
+        let mut extra = Vec::new();
+        for (idx, zs) in lines {
+            let Shape::Poly { pts, closed } = &self.g.prims[idx].shape else {
+                continue;
+            };
+            let mut p: Vec<[f64; 3]> =
+                pts.iter().zip(&zs).map(|(q, &z)| [q[0], q[1], z]).collect();
+            if *closed && p.len() > 2 {
+                p.push(p[0]);
+            }
+            // Runs of the line that stay in sight.
+            let mut runs: Vec<Vec<P>> = Vec::new();
+            let mut cur: Vec<P> = Vec::new();
+            let mut tail: Option<P> = None;
+            let mut any_hidden = false;
+            for (si, w) in p.windows(2).enumerate() {
+                let len = ((w[1][0] - w[0][0]).powi(2) + (w[1][1] - w[0][1]).powi(2)).sqrt();
+                // About one sample per pixel of the depth buffer.
+                let n = ((len * depth.scale()).ceil() as usize).clamp(1, 512);
+                for k in 0..=n {
+                    if k == 0 && si > 0 {
+                        continue;
+                    }
+                    let t = k as f64 / n as f64;
+                    let q = [
+                        w[0][0] + (w[1][0] - w[0][0]) * t,
+                        w[0][1] + (w[1][1] - w[0][1]) * t,
+                        w[0][2] + (w[1][2] - w[0][2]) * t,
+                    ];
+                    if depth.hidden(q) {
+                        any_hidden = true;
+                        if let Some(t) = tail.take() {
+                            cur.push(t);
+                        }
+                        if cur.len() >= 2 {
+                            runs.push(std::mem::take(&mut cur));
+                        } else {
+                            cur.clear();
+                        }
+                    } else if cur.is_empty() || k == 0 || k == n {
+                        // A run starts here, or this is a vertex.
+                        tail = None;
+                        cur.push([q[0], q[1]]);
+                    } else {
+                        tail = Some([q[0], q[1]]);
+                    }
+                }
+            }
+            if !any_hidden {
+                continue;
+            }
+            if cur.len() >= 2 {
+                runs.push(cur);
+            }
+            gone.push(idx);
+            for r in runs {
+                extra.push((idx, r));
+            }
+        }
+        for (idx, r) in extra {
+            let mut prim = self.g.prims[idx].clone();
+            let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+            for q in &r {
+                for k in 0..2 {
+                    lo[k] = lo[k].min(q[k]);
+                    hi[k] = hi[k].max(q[k]);
+                }
+            }
+            prim.bbox = [lo[0], lo[1], hi[0], hi[1]];
+            prim.shape = Shape::Poly {
+                pts: r,
+                closed: false,
+            };
+            self.g.prims.push(prim);
+        }
+        let mut drop = vec![false; self.g.prims.len()];
+        for i in gone {
+            drop[i] = true;
+        }
+        let mut it = drop.into_iter();
+        self.g.prims.retain(|_| !it.next().unwrap_or(false));
+    }
+
     fn finish(mut self) -> Geometry {
         // Shaded triangles, far to near (the painter's algorithm).
         let mut tris = std::mem::take(&mut self.tris);
+        split_long(&mut tris);
         // Hidden surfaces (the insides of solids behind their skin) go.
         let corners: Vec<[[f64; 3]; 3]> = tris
             .iter()
@@ -2158,9 +2312,10 @@ impl Builder<'_> {
                 std::array::from_fn(|k| [t.pts[k][0], t.pts[k][1], t.z[k]])
             })
             .collect();
-        let keep = crate::shade::visible(&corners, 6_000_000);
+        let (keep, depth) = crate::shade::visible(&corners, 6_000_000);
         let mut it = keep.into_iter();
         tris.retain(|_| it.next().unwrap_or(true));
+        self.hide_covered_lines(&depth);
         tris.sort_by(|a, b| a.depth.total_cmp(&b.depth));
         for t in tris {
             let look = Look {
@@ -2395,13 +2550,11 @@ impl Builder<'_> {
             }
             ObjectData::Circle(c) => {
                 let pts = arc_points(xy(c.center), c.radius, 0.0, TAU, 1.0);
-                let pts = self.ocs(pts, c.extrusion, c.center.z);
-                self.poly(pts, true, look);
+                self.poly_ocs(pts, c.extrusion, c.center.z, true, look);
             }
             ObjectData::Arc(a) => {
                 let pts = arc_points(xy(a.center), a.radius, a.start_angle, a.end_angle, 1.0);
-                let pts = self.ocs(pts, a.extrusion, a.center.z);
-                self.poly(pts, false, look);
+                self.poly_ocs(pts, a.extrusion, a.center.z, false, look);
             }
             ObjectData::Ellipse(el) => {
                 let (pts, full) = ellipse_points(
@@ -2422,8 +2575,7 @@ impl Builder<'_> {
                 let pts: Vec<P> = p.points.iter().map(|q| [q.x, q.y]).collect();
                 let closed = p.flags & 512 != 0;
                 let pts = bulged(&pts, &p.bulges, closed);
-                let pts = self.ocs(pts, p.extrusion, p.elevation);
-                self.poly(pts, closed, look);
+                self.poly_ocs(pts, p.extrusion, p.elevation, closed, look);
             }
             ObjectData::Polyline2d(pl) => {
                 let mut pts = Vec::new();
@@ -2441,8 +2593,7 @@ impl Builder<'_> {
                 }
                 let closed = pl.flags & 1 != 0;
                 let pts = bulged(&pts, &bulges, closed);
-                let pts = self.ocs(pts, pl.extrusion, z);
-                self.poly(pts, closed, look);
+                self.poly_ocs(pts, pl.extrusion, z, closed, look);
             }
             ObjectData::Polyline3d(pl) => {
                 let pts: Vec<[f64; 3]> = self
@@ -3691,14 +3842,17 @@ impl Builder<'_> {
         if pts.is_empty() {
             return;
         }
+        let mut zs = Vec::with_capacity(pts.len());
         let pts: Vec<P> = pts
             .iter()
             .map(|&p| {
                 let q = look.xf.apply3(p);
                 self.note_depth(q[2]);
+                zs.push(q[2]);
                 [q[0], q[1]]
             })
             .collect();
+        let at = self.g.prims.len();
         self.push(
             Shape::Poly {
                 pts: pts.clone(),
@@ -3707,6 +3861,31 @@ impl Builder<'_> {
             &pts,
             look,
         );
+        if self.shaded && self.g.prims.len() > at && zs.iter().all(|z| z.is_finite()) {
+            self.line_z.push((at, zs));
+        }
+    }
+
+    /// A polyline of OCS points at elevation `z`, placed in 3D (so a
+    /// circle or polyline off the ground plane has its height in a tilted
+    /// view).
+    fn poly_ocs(&mut self, pts: Vec<P>, ext: Point3, z: f64, closed: bool, look: &Look) {
+        let p3: Vec<[f64; 3]> = if is_z_axis(ext) {
+            pts.iter().map(|p| [p[0], p[1], z]).collect()
+        } else {
+            let (ax, ay) = ocs_axes(ext);
+            let n = [ext.x, ext.y, ext.z];
+            pts.iter()
+                .map(|p| {
+                    [
+                        ax[0] * p[0] + ay[0] * p[1] + n[0] * z,
+                        ax[1] * p[0] + ay[1] * p[1] + n[1] * z,
+                        ax[2] * p[0] + ay[2] * p[1] + n[2] * z,
+                    ]
+                })
+                .collect()
+        };
+        self.poly3(p3, closed, look);
     }
 
     fn poly(&mut self, pts: Vec<P>, closed: bool, look: &Look) {
