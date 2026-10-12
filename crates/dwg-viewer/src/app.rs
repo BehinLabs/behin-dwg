@@ -646,6 +646,7 @@ impl App {
     }
 
     fn rebuild(&mut self) {
+        let t0 = std::time::Instant::now();
         let geom = match &self.doc {
             Some(doc) => {
                 // Paper space is flat: the angle is for model space.
@@ -658,11 +659,21 @@ impl App {
                     self.layout,
                     &crate::scene::Affine::view(az, el),
                     self.shaded,
+                    self.orbit_pending.is_some(),
                 )
             }
             None => Geometry::default(),
         };
+        let t1 = t0.elapsed();
         self.set_geometry(geom);
+        if std::env::var_os("DWGVIEW_PROFILE").is_some() {
+            eprintln!(
+                "rebuild: build {:.0} ms, set_geometry {:.0} ms ({} prims)",
+                t1.as_secs_f64() * 1e3,
+                (t0.elapsed() - t1).as_secs_f64() * 1e3,
+                self.geom.prims.len()
+            );
+        }
     }
 
     /// Draw surfaces filled and shaded, or as edges. The drawing is built
@@ -2403,15 +2414,17 @@ impl App {
                 }
                 if let Some(angle) = self.orbit_pending {
                     let released = resp.drag_stopped();
+                    if released {
+                        // The last build is the accurate one.
+                        self.orbit_pending = None;
+                    }
                     if (released
                         || self.orbit_built.elapsed() >= std::time::Duration::from_millis(60))
                         && angle != self.view_angle
                     {
                         self.orbit_to(angle);
                     }
-                    if released {
-                        self.orbit_pending = None;
-                    } else {
+                    if !released {
                         ctx.request_repaint();
                     }
                 }

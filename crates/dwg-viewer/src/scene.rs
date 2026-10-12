@@ -610,6 +610,9 @@ impl Tree {
     }
 }
 
+/// The edges of a solid: polylines of 3D points.
+type Wires = Vec<Vec<[f64; 3]>>;
+
 /// Everything about a loaded file that does not depend on the chosen layout.
 pub struct Document {
     pub drawing: Arc<Drawing>,
@@ -625,6 +628,13 @@ pub struct Document {
     /// The AcDs section (R2013+: the modeller data of solids), read on
     /// first use.
     data_storage: std::sync::OnceLock<Option<dwg::sections::datastorage::DataStorage>>,
+    /// The triangles of each solid (by handle), which no view changes.
+    tess_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<crate::shade::Tri>>>>,
+    /// The surfaces of each layout (by block handle) in drawing
+    /// coordinates, which turning the view does not change.
+    world_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<WorldTri>>>>,
+    /// The edges of each solid (by handle).
+    wire_cache: std::sync::Mutex<HashMap<u64, Arc<Wires>>>,
     layer_by_handle: HashMap<u64, usize>,
     by_owner: HashMap<u64, Vec<usize>>,
     block_by_handle: HashMap<u64, usize>,
@@ -1083,6 +1093,9 @@ impl Document {
             diagnostics,
             materials,
             data_storage: std::sync::OnceLock::new(),
+            tess_cache: Default::default(),
+            wire_cache: Default::default(),
+            world_cache: Default::default(),
             layer_by_handle,
             by_owner,
             block_by_handle,
@@ -1966,6 +1979,35 @@ impl Document {
         }
     }
 
+    /// The shaded triangles of a solid (cached: they do not depend on the
+    /// view).
+    pub fn solid_tris(&self, o: &Object) -> Arc<Vec<crate::shade::Tri>> {
+        if let Some(t) = self.tess_cache.lock().ok().and_then(|m| m.get(&o.handle.value).cloned()) {
+            return t;
+        }
+        let mut tris = Vec::new();
+        for f in &self.solid_faces(o) {
+            crate::shade::tessellate(f, &mut tris);
+        }
+        let t = Arc::new(tris);
+        if let Ok(mut m) = self.tess_cache.lock() {
+            m.insert(o.handle.value, t.clone());
+        }
+        t
+    }
+
+    /// [`Document::solid_wires`], cached.
+    pub fn solid_wires_cached(&self, o: &Object) -> Arc<Wires> {
+        if let Some(t) = self.wire_cache.lock().ok().and_then(|m| m.get(&o.handle.value).cloned()) {
+            return t;
+        }
+        let t = Arc::new(self.solid_wires(o));
+        if let Ok(mut m) = self.wire_cache.lock() {
+            m.insert(o.handle.value, t.clone());
+        }
+        t
+    }
+
     pub fn solid_wires(&self, o: &Object) -> Vec<Vec<[f64; 3]>> {
         let ds = self
             .data_storage
@@ -1982,20 +2024,23 @@ impl Document {
 
     /// Flatten one layout (block record) into primitives.
     pub fn build(&self, layout: usize) -> Geometry {
-        self.build_inner(layout, true, None, &Affine::IDENTITY, false)
+        self.build_inner(layout, true, None, &Affine::IDENTITY, false, false)
     }
 
     /// [`Document::build`] seen through `view` (see [`Affine::view`]); with
     /// `shaded`, surfaces (solids, regions, 3D faces, ...) are filled and
     /// shaded instead of drawn as their edges.
-    pub fn build_view(&self, layout: usize, view: &Affine, shaded: bool) -> Geometry {
-        self.build_inner(layout, true, None, view, shaded)
+    ///
+    /// `fast` trades some of the hidden-surface accuracy for speed (while
+    /// turning the view).
+    pub fn build_view(&self, layout: usize, view: &Affine, shaded: bool, fast: bool) -> Geometry {
+        self.build_inner(layout, true, None, view, shaded, fast)
     }
 
     /// [`Document::build`], reporting how many of the layout's entities are
     /// done to `progress`.
     pub fn build_with_progress(&self, layout: usize, progress: &LoadProgress) -> Geometry {
-        self.build_inner(layout, true, Some(progress), &Affine::IDENTITY, false)
+        self.build_inner(layout, true, Some(progress), &Affine::IDENTITY, false, false)
     }
 
     /// `viewports`: show model space through the layout's viewports (off
@@ -2007,14 +2052,68 @@ impl Document {
         progress: Option<&LoadProgress>,
         view: &Affine,
         shaded: bool,
+        fast: bool,
     ) -> Geometry {
         match self.layouts.get(layout) {
-            Some(l) => self.build_block_inner(l.block, viewports, progress, view, shaded),
+            Some(l) => self.build_block_inner(l.block, viewports, progress, view, shaded, fast),
             None => Geometry {
                 layer_counts: vec![0; self.layers.len()],
                 ..Default::default()
             },
         }
+    }
+
+    /// The surfaces of a block as triangles in drawing coordinates, built on
+    /// the first call and kept: turning the view only projects them again.
+    fn world_tris(&self, block: u64, viewports: bool) -> Arc<Vec<WorldTri>> {
+        if let Some(w) = self
+            .world_cache
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&block).cloned())
+        {
+            return w;
+        }
+        let mut b = Builder {
+            view: Affine::IDENTITY,
+            reuse: None,
+            capture: Vec::new(),
+            fast: false,
+            doc: self,
+            g: Geometry::default(),
+            unsupported: BTreeMap::new(),
+            missing_layer: 0,
+            missing_block: HashSet::new(),
+            stack: Vec::new(),
+            truncated: false,
+            degenerate: 0,
+            viewports,
+            model: None,
+            vp_warned: false,
+            dims_without_block: Vec::new(),
+            progress: None,
+            top_block: block,
+            shaded: true,
+            tris: Vec::new(),
+            line_z: Vec::new(),
+            cur_material: None,
+        };
+        let top = Ctx {
+            layer: NO_LAYER,
+            color: FOREGROUND,
+            top: 0,
+            depth: 0,
+            dashing: None,
+            material: None,
+        };
+        b.block_entities(block, &Affine::IDENTITY, &top);
+        let mut tris = std::mem::take(&mut b.capture);
+        split_long(&mut tris);
+        let w = Arc::new(tris);
+        if let Ok(mut m) = self.world_cache.lock() {
+            m.insert(block, w.clone());
+        }
+        w
     }
 
     fn build_block_inner(
@@ -2024,12 +2123,23 @@ impl Document {
         progress: Option<&LoadProgress>,
         view: &Affine,
         shaded: bool,
+        fast: bool,
     ) -> Geometry {
+        // The surfaces in drawing coordinates, made once.
+        let reuse = if shaded {
+            Some(self.world_tris(block, viewports))
+        } else {
+            None
+        };
         let g = Geometry {
             layer_counts: vec![0; self.layers.len()],
             ..Default::default()
         };
         let mut b = Builder {
+            view: *view,
+            reuse,
+            capture: Vec::new(),
+            fast,
             doc: self,
             g,
             unsupported: BTreeMap::new(),
@@ -2083,36 +2193,46 @@ struct Ctx {
     material: Option<u64>,
 }
 
+/// A triangle of a surface in drawing coordinates, before it is projected
+/// and lit.
+#[derive(Clone)]
+pub(crate) struct WorldTri {
+    p: [[f64; 3]; 3],
+    /// The surface normal (not necessarily of unit length).
+    n: [f64; 3],
+    /// The colour before shading, 0xRRGGBB.
+    base: u32,
+    layer: u32,
+    top: u64,
+    source: u64,
+}
+
 /// Cut the long triangles into pieces. A beam face thin and tall is partly
 /// hidden by a slab and partly not; drawn whole in depth order it would
 /// land over the slab, but its pieces are judged one by one.
-fn split_long(tris: &mut Vec<ShadedTri>) {
-    const CAP: usize = 800_000;
-    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+fn split_long(tris: &mut Vec<WorldTri>) {
+    const CAP: usize = 500_000;
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for t in tris.iter() {
-        for p in &t.pts {
-            for k in 0..2 {
+        for p in &t.p {
+            for k in 0..3 {
                 lo[k] = lo[k].min(p[k]);
                 hi[k] = hi[k].max(p[k]);
             }
         }
     }
-    let span = (hi[0] - lo[0]).max(hi[1] - lo[1]);
+    let span = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f64::max);
     if !span.is_finite() || span <= 0.0 {
         return;
     }
     let max_len2 = (span / 64.0).powi(2);
-    let d2 = |a: P, b: P| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2);
-    let mut out: Vec<ShadedTri> = Vec::with_capacity(tris.len());
-    let mut stack: Vec<ShadedTri> = Vec::new();
+    let d2 = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>();
+    let mut out: Vec<WorldTri> = Vec::with_capacity(tris.len());
+    let mut stack: Vec<WorldTri> = Vec::new();
     for t in tris.drain(..) {
         stack.push(t);
         while let Some(t) = stack.pop() {
-            let e = [
-                d2(t.pts[0], t.pts[1]),
-                d2(t.pts[1], t.pts[2]),
-                d2(t.pts[2], t.pts[0]),
-            ];
+            let e = [d2(t.p[0], t.p[1]), d2(t.p[1], t.p[2]), d2(t.p[2], t.p[0])];
             let (i, longest) = (0..3).fold((0, 0.0), |m, k| if e[k] > m.1 { (k, e[k]) } else { m });
             if longest <= max_len2 || out.len() + stack.len() > CAP {
                 out.push(t);
@@ -2120,24 +2240,11 @@ fn split_long(tris: &mut Vec<ShadedTri>) {
             }
             // Bisect the longest edge i -> j, with k the opposite corner.
             let (j, k) = ((i + 1) % 3, (i + 2) % 3);
-            let mid = [
-                (t.pts[i][0] + t.pts[j][0]) / 2.0,
-                (t.pts[i][1] + t.pts[j][1]) / 2.0,
-            ];
-            let mz = (t.z[i] + t.z[j]) / 2.0;
-            for (pa, za, pb, zb) in [
-                (t.pts[i], t.z[i], mid, mz),
-                (mid, mz, t.pts[j], t.z[j]),
-            ] {
-                let z = [za, zb, t.z[k]];
-                stack.push(ShadedTri {
-                    depth: (z[0] + z[1] + z[2]) / 3.0,
-                    z,
-                    pts: [pa, pb, t.pts[k]],
-                    rgb: t.rgb,
-                    layer: t.layer,
-                    top: t.top,
-                    source: t.source,
+            let mid: [f64; 3] = std::array::from_fn(|m| (t.p[i][m] + t.p[j][m]) / 2.0);
+            for (pa, pb) in [(t.p[i], mid), (mid, t.p[j])] {
+                stack.push(WorldTri {
+                    p: [pa, pb, t.p[k]],
+                    ..t.clone()
                 });
             }
         }
@@ -2160,6 +2267,15 @@ struct ShadedTri {
 
 struct Builder<'a> {
     doc: &'a Document,
+    /// The view the drawing is projected through.
+    view: Affine,
+    /// The surfaces already in drawing coordinates (the shaded build):
+    /// entities that make them are not drawn again.
+    reuse: Option<Arc<Vec<WorldTri>>>,
+    /// Collects the surfaces' triangles when making that list.
+    capture: Vec<WorldTri>,
+    /// Hidden surfaces judged coarsely, for speed.
+    fast: bool,
     /// Show model space through VIEWPORT entities.
     viewports: bool,
     /// The model's primitives, built on the first viewport.
@@ -2303,8 +2419,47 @@ impl Builder<'_> {
 
     fn finish(mut self) -> Geometry {
         // Shaded triangles, far to near (the painter's algorithm).
+        let tt = std::time::Instant::now();
         let mut tris = std::mem::take(&mut self.tris);
-        split_long(&mut tris);
+        if let Some(w) = self.reuse.take() {
+            let v = self.view;
+            tris.reserve(w.len());
+            for t in w.iter() {
+                let q: [[f64; 3]; 3] = std::array::from_fn(|k| v.apply3(t.p[k]));
+                for p in &q {
+                    self.note_depth(p[2]);
+                }
+                // The normal in view space (the linear part of the view).
+                let n = t.n;
+                let nv = [
+                    v.a * n[0] + v.c * n[1] + v.g * n[2],
+                    v.b * n[0] + v.d * n[1] + v.h * n[2],
+                    v.i * n[0] + v.j * n[1] + v.k * n[2],
+                ];
+                let l = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
+                let lambert = if l > 1e-12 {
+                    // Light from the upper left, in front.
+                    const L: [f64; 3] = [-0.37, 0.46, 0.81];
+                    ((nv[0] * L[0] + nv[1] * L[1] + nv[2] * L[2]) / l).abs()
+                } else {
+                    0.6
+                };
+                let f = 0.30 + 0.70 * lambert;
+                let ch = |sh: u32| {
+                    (((t.base >> sh) & 0xFF) as f64 * f).round().min(255.0) as u32
+                };
+                tris.push(ShadedTri {
+                    depth: (q[0][2] + q[1][2] + q[2][2]) / 3.0,
+                    z: [q[0][2], q[1][2], q[2][2]],
+                    pts: [[q[0][0], q[0][1]], [q[1][0], q[1][1]], [q[2][0], q[2][1]]],
+                    rgb: (ch(16) << 16) | (ch(8) << 8) | ch(0),
+                    layer: t.layer,
+                    top: t.top,
+                    source: t.source,
+                });
+            }
+        }
+        let t_split = tt.elapsed();
         // Hidden surfaces (the insides of solids behind their skin) go.
         let corners: Vec<[[f64; 3]; 3]> = tris
             .iter()
@@ -2312,7 +2467,11 @@ impl Builder<'_> {
                 std::array::from_fn(|k| [t.pts[k][0], t.pts[k][1], t.z[k]])
             })
             .collect();
-        let (keep, depth) = crate::shade::visible(&corners, 6_000_000);
+        let tv = std::time::Instant::now();
+        let (keep, depth) = crate::shade::visible(&corners, if self.fast { 400_000 } else { 1_500_000 });
+        if std::env::var_os("DWGVIEW_PROFILE").is_some() {
+            eprintln!("  split {:?} ({} tris), visible {:?}", t_split, corners.len(), tv.elapsed());
+        }
         let mut it = keep.into_iter();
         tris.retain(|_| it.next().unwrap_or(true));
         self.hide_covered_lines(&depth);
@@ -2832,39 +2991,27 @@ impl Builder<'_> {
     /// A triangle of a surface, shaded by its normal (in the entity's
     /// coordinates) against a fixed light, for the sorted fill pass.
     fn shade_tri(&mut self, p: [[f64; 3]; 3], n: [f64; 3], look: &Look) {
-        let xf = look.xf;
-        let q: Vec<[f64; 3]> = p.iter().map(|&v| xf.apply3(v)).collect();
-        for v in &q {
-            self.note_depth(v[2]);
+        if self.reuse.is_some() {
+            return;
         }
-        // The normal in view space (the linear part of the transform).
+        let xf = look.xf;
+        // In drawing coordinates (the view is the identity while capturing).
+        let q: [[f64; 3]; 3] = std::array::from_fn(|k| xf.apply3(p[k]));
         let nv = [
             xf.a * n[0] + xf.c * n[1] + xf.g * n[2],
             xf.b * n[0] + xf.d * n[1] + xf.h * n[2],
             xf.i * n[0] + xf.j * n[1] + xf.k * n[2],
         ];
-        let l = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
-        let lambert = if l > 1e-12 {
-            // Light from the upper left, in front.
-            const L: [f64; 3] = [-0.37, 0.46, 0.81];
-            ((nv[0] * L[0] + nv[1] * L[1] + nv[2] * L[2]) / l).abs()
-        } else {
-            0.6
-        };
-        let f = 0.30 + 0.70 * lambert;
         // The material's diffuse colour, else the entity's colour.
         let base = match self.cur_material.and_then(|h| self.doc.materials.get(&h)) {
             Some(&rgb) => rgb,
             None if look.color == FOREGROUND || look.color == BACKGROUND => 0xB4BCCC,
             None => look.color,
         };
-        let ch = |sh: u32| (((base >> sh) & 0xFF) as f64 * f).round().min(255.0) as u32;
-        let rgb = (ch(16) << 16) | (ch(8) << 8) | ch(0);
-        self.tris.push(ShadedTri {
-            depth: (q[0][2] + q[1][2] + q[2][2]) / 3.0,
-            z: [q[0][2], q[1][2], q[2][2]],
-            pts: [[q[0][0], q[0][1]], [q[1][0], q[1][1]], [q[2][0], q[2][1]]],
-            rgb,
+        self.capture.push(WorldTri {
+            p: q,
+            n: nv,
+            base,
             layer: look.layer,
             top: look.top,
             source: look.source,
@@ -2882,6 +3029,9 @@ impl Builder<'_> {
 
     /// A planar polygon, triangulated (concave ones too) and shaded.
     fn shade_polygon(&mut self, pts: &[[f64; 3]], look: &Look) {
+        if self.reuse.is_some() {
+            return;
+        }
         let mut tris = Vec::new();
         crate::shade::polygon(pts, &mut tris);
         for t in tris {
@@ -2897,6 +3047,9 @@ impl Builder<'_> {
         if self.shaded
             && let Some(m) = &mesh
         {
+            if self.reuse.is_some() {
+                return;
+            }
             let verts: Vec<[f64; 3]> = m.vertices.iter().map(|p| [p.x, p.y, p.z]).collect();
             for f in &m.faces {
                 let pts: Vec<[f64; 3]> = f.iter().map(|&i| verts[i as usize]).collect();
@@ -2934,19 +3087,18 @@ impl Builder<'_> {
     /// or (when shading) its faces.
     fn solid(&mut self, o: &Object, look: &Look) {
         if self.shaded {
-            let faces = self.doc.solid_faces(o);
-            if !faces.is_empty() {
-                let mut tris = Vec::new();
-                for f in &faces {
-                    crate::shade::tessellate(f, &mut tris);
+            let tris = self.doc.solid_tris(o);
+            if !tris.is_empty() {
+                if self.reuse.is_some() {
+                    return;
                 }
-                for t in tris {
+                for t in tris.iter() {
                     self.shade_tri(t.p, t.n, look);
                 }
                 return;
             }
         }
-        let wires = self.doc.solid_wires(o);
+        let wires = self.doc.solid_wires_cached(o);
         if wires.is_empty() {
             // No modeller data: its proxy graphics, if any.
             let drawn = match &o.graphics {
@@ -2958,8 +3110,8 @@ impl Builder<'_> {
             }
             return;
         }
-        for w in wires {
-            self.poly3(w, false, look);
+        for w in wires.iter() {
+            self.poly3(w.clone(), false, look);
         }
     }
 
@@ -3157,7 +3309,7 @@ impl Builder<'_> {
             if self.doc.layouts.first().is_none_or(|l| l.name != "Model") {
                 return;
             }
-            let m = self.doc.build_inner(0, false, None, &Affine::IDENTITY, false);
+            let m = self.doc.build_inner(0, false, None, &Affine::IDENTITY, false, false);
             self.g.diagnostics.extend(m.diagnostics);
             self.model = Some(m.prims);
         }

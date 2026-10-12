@@ -40,33 +40,102 @@ pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> (Vec<bool>, Depth) {
     let mut zbuf = vec![f32::MIN; nx * ny];
     let mut ids = vec![u32::MAX; nx * ny];
     let to_px = |p: &[f64; 3]| [(p[0] - lo[0]) * s, (p[1] - lo[1]) * s];
-    for (id, t) in tris.iter().enumerate() {
-        let (a, b, c) = (to_px(&t[0]), to_px(&t[1]), to_px(&t[2]));
-        let min_x = a[0].min(b[0]).min(c[0]).floor().max(0.0) as usize;
-        let max_x = (a[0].max(b[0]).max(c[0]).ceil() as usize).min(nx - 1);
-        let min_y = a[1].min(b[1]).min(c[1]).floor().max(0.0) as usize;
-        let max_y = (a[1].max(b[1]).max(c[1]).ceil() as usize).min(ny - 1);
-        let den = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-        if den.abs() < 1e-12 {
-            continue;
-        }
-        for y in min_y..=max_y {
-            for x in min_x..=max_x {
-                let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
-                let l0 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / den;
-                let l1 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / den;
-                let l2 = 1.0 - l0 - l1;
-                if l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9 {
-                    continue;
-                }
-                let z = (l0 * t[0][2] + l1 * t[1][2] + l2 * t[2][2]) as f32;
-                let i = y * nx + x;
-                if z > zbuf[i] {
-                    zbuf[i] = z;
-                    ids[i] = id as u32;
-                }
+    // Per triangle: its pixel box and the steps of its barycentric weights
+    // and depth, all linear in the pixel.
+    struct Setup {
+        id: u32,
+        x0: usize,
+        x1: usize,
+        y0: usize,
+        y1: usize,
+        // Values at pixel (x0, y0): weights l0, l1 and depth z.
+        start: [f64; 3],
+        // Steps in x then in y: l0, l1, z.
+        dx: [f64; 3],
+        dy: [f64; 3],
+    }
+    let setups: Vec<Setup> = tris
+        .iter()
+        .enumerate()
+        .filter_map(|(id, t)| {
+            let (a, b, c) = (to_px(&t[0]), to_px(&t[1]), to_px(&t[2]));
+            let den = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+            if den.abs() < 1e-12 {
+                return None;
             }
+            let x0 = a[0].min(b[0]).min(c[0]).floor().max(0.0) as usize;
+            let x1 = (a[0].max(b[0]).max(c[0]).ceil() as usize).min(nx - 1);
+            let y0 = a[1].min(b[1]).min(c[1]).floor().max(0.0) as usize;
+            let y1 = (a[1].max(b[1]).max(c[1]).ceil() as usize).min(ny - 1);
+            if x0 > x1 || y0 > y1 {
+                return None;
+            }
+            let inv = 1.0 / den;
+            let (d0x, d0y) = ((b[1] - c[1]) * inv, (c[0] - b[0]) * inv);
+            let (d1x, d1y) = ((c[1] - a[1]) * inv, (a[0] - c[0]) * inv);
+            let (z0, z1, z2) = (t[0][2], t[1][2], t[2][2]);
+            let dzx = d0x * (z0 - z2) + d1x * (z1 - z2);
+            let dzy = d0y * (z0 - z2) + d1y * (z1 - z2);
+            let (px, py) = (x0 as f64 + 0.5 - c[0], y0 as f64 + 0.5 - c[1]);
+            let (l0, l1) = (d0x * px + d0y * py, d1x * px + d1y * py);
+            let z = l0 * z0 + l1 * z1 + (1.0 - l0 - l1) * z2;
+            Some(Setup {
+                id: id as u32,
+                x0,
+                x1,
+                y0,
+                y1,
+                start: [l0, l1, z],
+                dx: [d0x, d1x, dzx],
+                dy: [d0y, d1y, dzy],
+            })
+        })
+        .collect();
+    // Bands of rows, one per task: each owns its part of the buffers.
+    const BAND: usize = 16;
+    let mut buckets: Vec<Vec<u32>> = vec![Vec::new(); ny.div_ceil(BAND)];
+    for (k, sp) in setups.iter().enumerate() {
+        for b in &mut buckets[sp.y0 / BAND..=sp.y1 / BAND] {
+            b.push(k as u32);
         }
+    }
+    {
+        use rayon::prelude::*;
+        zbuf.par_chunks_mut(BAND * nx)
+            .zip(ids.par_chunks_mut(BAND * nx))
+            .enumerate()
+            .for_each(|(bi, (zb, ib))| {
+                let (band_y0, band_y1) = (bi * BAND, bi * BAND + zb.len() / nx - 1);
+                for &k in &buckets[bi] {
+                    let sp = &setups[k as usize];
+                    let ys = sp.y0.max(band_y0);
+                    let k = (ys - sp.y0) as f64;
+                    let mut l0r = sp.start[0] + sp.dy[0] * k;
+                    let mut l1r = sp.start[1] + sp.dy[1] * k;
+                    let mut zr = sp.start[2] + sp.dy[2] * k;
+                    for y in ys..=sp.y1.min(band_y1) {
+                        let (mut l0, mut l1, mut z) = (l0r, l1r, zr);
+                        let row = (y - band_y0) * nx;
+                        for x in sp.x0..=sp.x1 {
+                            let l2 = 1.0 - l0 - l1;
+                            if l0 >= -1e-9 && l1 >= -1e-9 && l2 >= -1e-9 {
+                                let i = row + x;
+                                let zf = z as f32;
+                                if zf > zb[i] {
+                                    zb[i] = zf;
+                                    ib[i] = sp.id;
+                                }
+                            }
+                            l0 += sp.dx[0];
+                            l1 += sp.dx[1];
+                            z += sp.dx[2];
+                        }
+                        l0r += sp.dy[0];
+                        l1r += sp.dy[1];
+                        zr += sp.dy[2];
+                    }
+                }
+            });
     }
     let mut seen = vec![false; n];
     for &i in &ids {
