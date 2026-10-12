@@ -2607,6 +2607,7 @@ impl Builder<'_> {
             ObjectData::Unknown if dwg::acis::is_modeller_type(&o.type_name) => {
                 self.solid(o, look)
             }
+            ObjectData::Unknown if o.type_name == "MESH" => self.mesh(o, look),
             _ => {
                 let _ = e;
                 // Entities with proxy graphics (MESH, ...) are drawn from them.
@@ -2658,25 +2659,53 @@ impl Builder<'_> {
         });
     }
 
-    /// A planar polygon (a fan of triangles), shaded.
+    /// A planar polygon, triangulated (concave ones too) and shaded.
     fn shade_polygon(&mut self, pts: &[[f64; 3]], look: &Look) {
-        if pts.len() < 3 {
+        let mut tris = Vec::new();
+        crate::shade::polygon(pts, &mut tris);
+        for t in tris {
+            self.shade_tri(t.p, t.n, look);
+        }
+    }
+
+    /// A subdivision mesh: its faces shaded, or as edges (from its proxy
+    /// graphics, which show the subdivided surface, when it has them).
+    fn mesh(&mut self, o: &Object, look: &Look) {
+        let ctx = dwg::bits::Ctx::new(self.doc.drawing.version);
+        let mesh = dwg::objects::entities::Mesh::from_rest(&o.rest, ctx);
+        if self.shaded
+            && let Some(m) = &mesh
+        {
+            let verts: Vec<[f64; 3]> = m.vertices.iter().map(|p| [p.x, p.y, p.z]).collect();
+            for f in &m.faces {
+                let pts: Vec<[f64; 3]> = f.iter().map(|&i| verts[i as usize]).collect();
+                self.shade_polygon(&pts, look);
+            }
             return;
         }
-        let nrm = {
-            let (a, b, c) = (pts[0], pts[1], pts[2]);
-            let (u, v) = (
-                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
-                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
-            );
-            [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ]
+        let drawn = match &o.graphics {
+            Some(g) => self.proxy_graphics(g, look),
+            None => false,
         };
-        for k in 1..pts.len() - 1 {
-            self.shade_tri([pts[0], pts[k], pts[k + 1]], nrm, look);
+        if drawn {
+            return;
+        }
+        match mesh {
+            Some(m) => {
+                for f in &m.faces {
+                    let pts: Vec<[f64; 3]> = f
+                        .iter()
+                        .map(|&i| {
+                            let p = m.vertices[i as usize];
+                            [p.x, p.y, p.z]
+                        })
+                        .collect();
+                    self.poly3(pts, true, look);
+                }
+            }
+            None => {
+                *self.unsupported.entry(o.type_name.clone()).or_default() += 1;
+            }
         }
     }
 

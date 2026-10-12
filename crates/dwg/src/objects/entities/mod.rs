@@ -4,6 +4,7 @@
 //! contain only the type-specific fields.
 
 mod acis;
+mod mesh;
 mod annotation;
 mod basic;
 mod block;
@@ -20,6 +21,7 @@ mod text;
 mod viewport;
 
 pub use acis::*;
+pub use mesh::*;
 pub use annotation::*;
 pub use basic::*;
 pub use block::*;

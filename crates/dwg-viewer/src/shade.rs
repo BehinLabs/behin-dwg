@@ -377,6 +377,25 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
     }
 }
 
+/// Triangles for a single planar polygon (concave ones included).
+pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
+    match pts.len() {
+        0..=2 => {}
+        3 => out.push(Tri {
+            p: [pts[0], pts[1], pts[2]],
+            n: unit(newell(pts)),
+        }),
+        _ => {
+            let face = Face {
+                loops: vec![pts.to_vec()],
+                surface: Surface::Other,
+                reversed: false,
+            };
+            planar(&face, newell(pts), out);
+        }
+    }
+}
+
 /// Triangles for a face.
 pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
     if face.loops.is_empty() || face.loops[0].len() < 3 {
@@ -488,5 +507,21 @@ mod tests {
         for t in &out {
             assert!(t.n[2].abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn a_concave_polygon_keeps_its_area() {
+        // An L: 3x3 with a 2x2 notch cut from a corner, area 5.
+        let l = [
+            [0.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [3.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 3.0, 0.0],
+            [0.0, 3.0, 0.0],
+        ];
+        let mut out = Vec::new();
+        polygon(&l, &mut out);
+        assert!((area(&out) - 5.0).abs() < 1e-9, "{}", area(&out));
     }
 }
