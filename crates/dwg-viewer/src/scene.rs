@@ -1922,6 +1922,21 @@ impl Document {
 
     /// The edges of a REGION, 3DSOLID or BODY as 3D polylines: from the
     /// AcDs section for R2013+, else from the object's own modeller data.
+    /// The faces of a solid, region or surface (see [`dwg::acis::faces`]).
+    pub fn solid_faces(&self, o: &Object) -> Vec<dwg::acis::Face> {
+        let ds = self
+            .data_storage
+            .get_or_init(|| self.drawing.data_storage().and_then(|r| r.ok()));
+        match self
+            .drawing
+            .modeller_data(o, ds.as_ref())
+            .and_then(|b| dwg::acis::parse(&b).ok())
+        {
+            Some(recs) => dwg::acis::faces(&recs),
+            None => Vec::new(),
+        }
+    }
+
     pub fn solid_wires(&self, o: &Object) -> Vec<Vec<[f64; 3]>> {
         let ds = self
             .data_storage
@@ -1938,18 +1953,20 @@ impl Document {
 
     /// Flatten one layout (block record) into primitives.
     pub fn build(&self, layout: usize) -> Geometry {
-        self.build_inner(layout, true, None, &Affine::IDENTITY)
+        self.build_inner(layout, true, None, &Affine::IDENTITY, false)
     }
 
-    /// [`Document::build`] seen through `view` (see [`Affine::view`]).
-    pub fn build_view(&self, layout: usize, view: &Affine) -> Geometry {
-        self.build_inner(layout, true, None, view)
+    /// [`Document::build`] seen through `view` (see [`Affine::view`]); with
+    /// `shaded`, surfaces (solids, regions, 3D faces, ...) are filled and
+    /// shaded instead of drawn as their edges.
+    pub fn build_view(&self, layout: usize, view: &Affine, shaded: bool) -> Geometry {
+        self.build_inner(layout, true, None, view, shaded)
     }
 
     /// [`Document::build`], reporting how many of the layout's entities are
     /// done to `progress`.
     pub fn build_with_progress(&self, layout: usize, progress: &LoadProgress) -> Geometry {
-        self.build_inner(layout, true, Some(progress), &Affine::IDENTITY)
+        self.build_inner(layout, true, Some(progress), &Affine::IDENTITY, false)
     }
 
     /// `viewports`: show model space through the layout's viewports (off
@@ -1960,9 +1977,10 @@ impl Document {
         viewports: bool,
         progress: Option<&LoadProgress>,
         view: &Affine,
+        shaded: bool,
     ) -> Geometry {
         match self.layouts.get(layout) {
-            Some(l) => self.build_block_inner(l.block, viewports, progress, view),
+            Some(l) => self.build_block_inner(l.block, viewports, progress, view, shaded),
             None => Geometry {
                 layer_counts: vec![0; self.layers.len()],
                 ..Default::default()
@@ -1976,6 +1994,7 @@ impl Document {
         viewports: bool,
         progress: Option<&LoadProgress>,
         view: &Affine,
+        shaded: bool,
     ) -> Geometry {
         let g = Geometry {
             layer_counts: vec![0; self.layers.len()],
@@ -1996,6 +2015,8 @@ impl Document {
             dims_without_block: Vec::new(),
             progress,
             top_block: block,
+            shaded,
+            tris: Vec::new(),
         };
         let top = Ctx {
             layer: NO_LAYER,
@@ -2028,6 +2049,17 @@ struct Ctx {
     dashing: Option<Dashing>,
 }
 
+/// A shaded triangle in view coordinates, with what a primitive needs.
+struct ShadedTri {
+    /// Toward the viewer: larger is nearer.
+    depth: f64,
+    pts: [P; 3],
+    rgb: u32,
+    layer: u32,
+    top: u64,
+    source: u64,
+}
+
 struct Builder<'a> {
     doc: &'a Document,
     /// Show model space through VIEWPORT entities.
@@ -2040,6 +2072,10 @@ struct Builder<'a> {
     /// Told how far through the top-level block the build is.
     progress: Option<&'a LoadProgress>,
     top_block: u64,
+    /// Draw surfaces filled and shaded; the triangles wait here to be
+    /// sorted far to near.
+    shaded: bool,
+    tris: Vec<ShadedTri>,
     g: Geometry,
     unsupported: BTreeMap<String, usize>,
     missing_layer: usize,
@@ -2076,6 +2112,20 @@ impl Look<'_> {
 
 impl Builder<'_> {
     fn finish(mut self) -> Geometry {
+        // Shaded triangles, far to near (the painter's algorithm).
+        let mut tris = std::mem::take(&mut self.tris);
+        tris.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+        for t in tris {
+            let look = Look {
+                layer: t.layer,
+                color: t.rgb,
+                top: t.top,
+                source: t.source,
+                xf: &Affine::IDENTITY,
+                dashing: None,
+            };
+            self.push(Shape::Fill(t.pts.to_vec()), &t.pts, &look);
+        }
         if self.missing_layer > 0 {
             self.g.diagnostics.push(Diagnostic::new(
                 Severity::Warning,
@@ -2389,7 +2439,11 @@ impl Builder<'_> {
                         .filter(|&&i| i != 0)
                         .filter_map(|&i| verts.get(i.unsigned_abs() as usize - 1).copied())
                         .collect();
-                    self.poly3(pts, true, look);
+                    if self.shaded && pts.len() >= 3 {
+                        self.shade_polygon(&pts, look);
+                    } else {
+                        self.poly3(pts, true, look);
+                    }
                 }
             }
             ObjectData::Face3d(f) => {
@@ -2398,7 +2452,11 @@ impl Builder<'_> {
                 if pts[3] == pts[2] {
                     pts.pop();
                 }
-                self.poly3(pts, true, look);
+                if self.shaded {
+                    self.shade_polygon(&pts, look);
+                } else {
+                    self.poly3(pts, true, look);
+                }
             }
             ObjectData::Solid(s) => {
                 // Corners 3 and 4 are swapped relative to the outline order.
@@ -2563,8 +2621,81 @@ impl Builder<'_> {
         }
     }
 
-    /// A solid, region or surface: the edges of its boundary representation.
+    /// A triangle of a surface, shaded by its normal (in the entity's
+    /// coordinates) against a fixed light, for the sorted fill pass.
+    fn shade_tri(&mut self, p: [[f64; 3]; 3], n: [f64; 3], look: &Look) {
+        let xf = look.xf;
+        let q: Vec<[f64; 3]> = p.iter().map(|&v| xf.apply3(v)).collect();
+        // The normal in view space (the linear part of the transform).
+        let nv = [
+            xf.a * n[0] + xf.c * n[1] + xf.g * n[2],
+            xf.b * n[0] + xf.d * n[1] + xf.h * n[2],
+            xf.i * n[0] + xf.j * n[1] + xf.k * n[2],
+        ];
+        let l = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
+        let lambert = if l > 1e-12 {
+            // Light from the upper left, in front.
+            const L: [f64; 3] = [-0.37, 0.46, 0.81];
+            ((nv[0] * L[0] + nv[1] * L[1] + nv[2] * L[2]) / l).abs()
+        } else {
+            0.6
+        };
+        let f = 0.30 + 0.70 * lambert;
+        let base = if look.color == FOREGROUND || look.color == BACKGROUND {
+            0xB4BCCC
+        } else {
+            look.color
+        };
+        let ch = |sh: u32| (((base >> sh) & 0xFF) as f64 * f).round().min(255.0) as u32;
+        let rgb = (ch(16) << 16) | (ch(8) << 8) | ch(0);
+        self.tris.push(ShadedTri {
+            depth: (q[0][2] + q[1][2] + q[2][2]) / 3.0,
+            pts: [[q[0][0], q[0][1]], [q[1][0], q[1][1]], [q[2][0], q[2][1]]],
+            rgb,
+            layer: look.layer,
+            top: look.top,
+            source: look.source,
+        });
+    }
+
+    /// A planar polygon (a fan of triangles), shaded.
+    fn shade_polygon(&mut self, pts: &[[f64; 3]], look: &Look) {
+        if pts.len() < 3 {
+            return;
+        }
+        let nrm = {
+            let (a, b, c) = (pts[0], pts[1], pts[2]);
+            let (u, v) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+            );
+            [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ]
+        };
+        for k in 1..pts.len() - 1 {
+            self.shade_tri([pts[0], pts[k], pts[k + 1]], nrm, look);
+        }
+    }
+
+    /// A solid, region or surface: the edges of its boundary representation,
+    /// or (when shading) its faces.
     fn solid(&mut self, o: &Object, look: &Look) {
+        if self.shaded {
+            let faces = self.doc.solid_faces(o);
+            if !faces.is_empty() {
+                let mut tris = Vec::new();
+                for f in &faces {
+                    crate::shade::tessellate(f, &mut tris);
+                }
+                for t in tris {
+                    self.shade_tri(t.p, t.n, look);
+                }
+                return;
+            }
+        }
         let wires = self.doc.solid_wires(o);
         if wires.is_empty() {
             // No modeller data: its proxy graphics, if any.
@@ -2776,7 +2907,7 @@ impl Builder<'_> {
             if self.doc.layouts.first().is_none_or(|l| l.name != "Model") {
                 return;
             }
-            let m = self.doc.build_inner(0, false, None, &Affine::IDENTITY);
+            let m = self.doc.build_inner(0, false, None, &Affine::IDENTITY, false);
             self.g.diagnostics.extend(m.diagnostics);
             self.model = Some(m.prims);
         }

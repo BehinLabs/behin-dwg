@@ -1,0 +1,492 @@
+//! Faces of a boundary representation as triangles with normals, for the
+//! shaded view.
+//!
+//! Planar faces are triangulated in their plane (holes included). Cylinders,
+//! cones, spheres and tori are triangulated in the surface's own (u, v)
+//! parameters: a patch that fills its parameter rectangle (or a band around
+//! a full turn) becomes a grid of points on the surface, anything else is
+//! triangulated from its boundary points. Other surfaces (splines) are
+//! treated as flat, which is only right for gentle ones.
+
+use dwg::acis::{Face, Surface, V3};
+
+/// A triangle and the unit normal of the surface at its middle.
+#[derive(Debug, Clone, Copy)]
+pub struct Tri {
+    pub p: [V3; 3],
+    pub n: V3,
+}
+
+const TAU: f64 = std::f64::consts::TAU;
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn mul(a: V3, k: f64) -> V3 {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn unit(a: V3) -> V3 {
+    let l = dot(a, a).sqrt();
+    if l > 1e-300 { mul(a, 1.0 / l) } else { a }
+}
+
+/// A unit vector perpendicular to `n`.
+fn perpendicular(n: V3) -> V3 {
+    let a = if n[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    unit(cross(n, a))
+}
+
+/// The normal of a polygon (Newell's method), not normalised.
+fn newell(pts: &[V3]) -> V3 {
+    let mut n = [0.0; 3];
+    for i in 0..pts.len() {
+        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    n
+}
+
+fn area2(p: &[[f64; 2]]) -> f64 {
+    let mut s = 0.0;
+    for i in 0..p.len() {
+        let (a, b) = (p[i], p[(i + 1) % p.len()]);
+        s += a[0] * b[1] - a[1] * b[0];
+    }
+    s / 2.0
+}
+
+/// Triangulate `rings` (an outer ring and holes, as 2D points) with their 3D
+/// points alongside; the triangles are pushed with the normal `n`.
+fn earcut_rings(rings2: &[Vec<[f64; 2]>], rings3: &[Vec<V3>], n: V3, out: &mut Vec<Tri>) {
+    // The ring with the largest area is the outer one, first.
+    let Some(outer) = (0..rings2.len()).max_by(|&a, &b| {
+        area2(&rings2[a])
+            .abs()
+            .total_cmp(&area2(&rings2[b]).abs())
+    }) else {
+        return;
+    };
+    let mut order = vec![outer];
+    order.extend((0..rings2.len()).filter(|&i| i != outer));
+    let mut data: Vec<f64> = Vec::new();
+    let mut pts3: Vec<V3> = Vec::new();
+    let mut holes: Vec<usize> = Vec::new();
+    for (k, &i) in order.iter().enumerate() {
+        if k > 0 {
+            holes.push(pts3.len());
+        }
+        for (p2, p3) in rings2[i].iter().zip(&rings3[i]) {
+            data.extend_from_slice(p2);
+            pts3.push(*p3);
+        }
+    }
+    if pts3.len() < 3 || pts3.len() > 100_000 {
+        return;
+    }
+    if let Ok(idx) = earcutr::earcut(&data, &holes, 2) {
+        for t in idx.as_chunks::<3>().0 {
+            out.push(Tri {
+                p: [pts3[t[0]], pts3[t[1]], pts3[t[2]]],
+                n,
+            });
+        }
+    }
+}
+
+fn planar(face: &Face, normal: V3, out: &mut Vec<Tri>) {
+    let n = unit(normal);
+    if dot(n, n) < 0.5 {
+        return;
+    }
+    let e1 = perpendicular(n);
+    let e2 = cross(n, e1);
+    let o = face.loops[0][0];
+    let rings2: Vec<Vec<[f64; 2]>> = face
+        .loops
+        .iter()
+        .map(|l| {
+            l.iter()
+                .map(|&p| {
+                    let d = sub(p, o);
+                    [dot(d, e1), dot(d, e2)]
+                })
+                .collect()
+        })
+        .collect();
+    earcut_rings(&rings2, &face.loops, n, out);
+}
+
+/// How a curved surface maps points to parameters and back.
+struct Param {
+    uv: Box<dyn Fn(V3) -> [f64; 2]>,
+    eval: Box<dyn Fn(f64, f64) -> V3>,
+    normal: Box<dyn Fn(V3) -> V3>,
+    periodic_v: bool,
+    /// Grid steps per radian of v (0: one step across).
+    v_steps_per_turn: f64,
+}
+
+fn param_of(face: &Face) -> Option<Param> {
+    match face.surface {
+        Surface::Cone {
+            center,
+            axis,
+            major,
+            ratio,
+            ..
+        } => {
+            let r0 = dot(major, major).sqrt();
+            if r0 <= 0.0 {
+                return None;
+            }
+            let e1 = mul(major, 1.0 / r0);
+            let e2 = cross(axis, e1);
+            let ratio = if ratio.is_finite() && ratio > 1e-9 {
+                ratio
+            } else {
+                1.0
+            };
+            // The radius along the axis, fitted to the boundary: a cylinder
+            // is constant, a cone is linear.
+            let (mut n, mut sh, mut sr, mut shh, mut shr) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            for p in face.loops.iter().flatten() {
+                let rel = sub(*p, center);
+                let h = dot(rel, axis);
+                let r = dot(sub(rel, mul(axis, h)), sub(rel, mul(axis, h))).sqrt();
+                n += 1.0;
+                sh += h;
+                sr += r;
+                shh += h * h;
+                shr += h * r;
+            }
+            let den = n * shh - sh * sh;
+            let (k, r_at0) = if den.abs() > 1e-9 * (1.0 + shh.abs()) {
+                let k = (n * shr - sh * sr) / den;
+                (k, (sr - k * sh) / n)
+            } else {
+                (0.0, sr / n)
+            };
+            Some(Param {
+                uv: Box::new(move |p| {
+                    let rel = sub(p, center);
+                    let h = dot(rel, axis);
+                    let rad = sub(rel, mul(axis, h));
+                    [dot(rad, e2).atan2(dot(rad, e1) * ratio), h]
+                }),
+                eval: Box::new(move |u, h| {
+                    let r = r_at0 + k * h;
+                    let (s, c) = u.sin_cos();
+                    add(
+                        add(center, mul(axis, h)),
+                        add(mul(e1, r * c), mul(e2, r * s * ratio)),
+                    )
+                }),
+                normal: Box::new(move |p| {
+                    let rel = sub(p, center);
+                    let h = dot(rel, axis);
+                    unit(sub(rel, mul(axis, h)))
+                }),
+                periodic_v: false,
+                v_steps_per_turn: 0.0,
+            })
+        }
+        Surface::Sphere {
+            center,
+            radius,
+            uvec,
+            pole,
+        } => {
+            if radius <= 0.0 {
+                return None;
+            }
+            let e1 = unit(sub(uvec, mul(pole, dot(uvec, pole))));
+            let e1 = if dot(e1, e1) > 0.5 { e1 } else { perpendicular(pole) };
+            let e2 = cross(pole, e1);
+            Some(Param {
+                uv: Box::new(move |p| {
+                    let rel = sub(p, center);
+                    let lat = (dot(rel, pole) / radius).clamp(-1.0, 1.0).asin();
+                    [dot(rel, e2).atan2(dot(rel, e1)), lat]
+                }),
+                eval: Box::new(move |lon, lat| {
+                    let (sl, cl) = lat.sin_cos();
+                    let (so, co) = lon.sin_cos();
+                    add(
+                        center,
+                        mul(
+                            add(
+                                mul(add(mul(e1, co), mul(e2, so)), cl),
+                                mul(pole, sl),
+                            ),
+                            radius,
+                        ),
+                    )
+                }),
+                normal: Box::new(move |p| unit(sub(p, center))),
+                periodic_v: false,
+                v_steps_per_turn: 48.0 / TAU,
+            })
+        }
+        Surface::Torus {
+            center,
+            axis,
+            major,
+            minor,
+            uvec,
+        } => {
+            if minor <= 0.0 {
+                return None;
+            }
+            let e1 = unit(sub(uvec, mul(axis, dot(uvec, axis))));
+            let e1 = if dot(e1, e1) > 0.5 { e1 } else { perpendicular(axis) };
+            let e2 = cross(axis, e1);
+            Some(Param {
+                uv: Box::new(move |p| {
+                    let rel = sub(p, center);
+                    let lon = dot(rel, e2).atan2(dot(rel, e1));
+                    let (so, co) = lon.sin_cos();
+                    let dir = add(mul(e1, co), mul(e2, so));
+                    let w = sub(rel, mul(dir, major));
+                    [lon, dot(w, axis).atan2(dot(w, dir))]
+                }),
+                eval: Box::new(move |lon, lat| {
+                    let (so, co) = lon.sin_cos();
+                    let dir = add(mul(e1, co), mul(e2, so));
+                    let (sl, cl) = lat.sin_cos();
+                    add(
+                        center,
+                        add(mul(dir, major + minor * cl), mul(axis, minor * sl)),
+                    )
+                }),
+                normal: Box::new(move |p| {
+                    let rel = sub(p, center);
+                    let lon = dot(rel, e2).atan2(dot(rel, e1));
+                    let (so, co) = lon.sin_cos();
+                    unit(sub(rel, mul(add(mul(e1, co), mul(e2, so)), major)))
+                }),
+                periodic_v: true,
+                v_steps_per_turn: 48.0 / TAU,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Make a loop of angles continuous (no jumps of a turn).
+fn unwrap_loop(uv: &mut [[f64; 2]], dim: usize) {
+    for i in 1..uv.len() {
+        let d = uv[i][dim] - uv[i - 1][dim];
+        uv[i][dim] -= TAU * (d / TAU).round();
+    }
+}
+
+fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
+    let mut loops_uv: Vec<Vec<[f64; 2]>> = face
+        .loops
+        .iter()
+        .map(|l| l.iter().map(|&p| (prm.uv)(p)).collect())
+        .collect();
+    for l in &mut loops_uv {
+        unwrap_loop(l, 0);
+        if prm.periodic_v {
+            unwrap_loop(l, 1);
+        }
+    }
+    // Put the loops one turn apart at most.
+    let anchor = loops_uv[0][0];
+    for l in loops_uv.iter_mut().skip(1) {
+        let shift = TAU * ((anchor[0] - l[0][0]) / TAU).round();
+        for p in l.iter_mut() {
+            p[0] += shift;
+        }
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in loops_uv.iter().flatten() {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let (mut du, dv) = (hi[0] - lo[0], hi[1] - lo[1]);
+    let areas: Vec<f64> = loops_uv.iter().map(|l| area2(l).abs()).collect();
+    let outer_area = areas.iter().cloned().fold(0.0, f64::max);
+    // Circles around a full turn at constant v bound a band; a single loop
+    // that fills its parameter rectangle is a patch.
+    let band = loops_uv.len() >= 2
+        && du >= 0.98 * TAU
+        && loops_uv.iter().all(|l| {
+            let (a, b) = l
+                .iter()
+                .fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p[1]), m.1.max(p[1])));
+            b - a < 1e-6 * (1.0 + dv.abs())
+        });
+    if band {
+        // The loops do not repeat their first point: close the turn.
+        du = TAU;
+    }
+    let patch = loops_uv.len() == 1 && du > 1e-9 && dv > 1e-12 && outer_area >= 0.9 * du * dv;
+    if (band || patch) && du > 1e-9 {
+        let nu = ((du / TAU * 48.0).ceil() as usize).clamp(1, 256);
+        let nv = ((dv * prm.v_steps_per_turn).ceil() as usize).clamp(1, 128);
+        let pt = |i: usize, j: usize| {
+            (prm.eval)(
+                lo[0] + du * i as f64 / nu as f64,
+                lo[1] + dv * j as f64 / nv as f64,
+            )
+        };
+        for i in 0..nu {
+            for j in 0..nv {
+                let (a, b, c, d) = (pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1));
+                for p in [[a, b, c], [a, c, d]] {
+                    let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
+                    out.push(Tri {
+                        p,
+                        n: (prm.normal)(mid),
+                    });
+                }
+            }
+        }
+        return;
+    }
+    // The boundary points only.
+    let mut tris = Vec::new();
+    earcut_rings(&loops_uv, &face.loops, [0.0, 0.0, 1.0], &mut tris);
+    for mut t in tris {
+        let mid = mul(add(add(t.p[0], t.p[1]), t.p[2]), 1.0 / 3.0);
+        t.n = (prm.normal)(mid);
+        out.push(t);
+    }
+}
+
+/// Triangles for a face.
+pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
+    if face.loops.is_empty() || face.loops[0].len() < 3 {
+        return;
+    }
+    match &face.surface {
+        Surface::Plane { normal, .. } => planar(face, *normal, out),
+        Surface::Other => {
+            // Flat, along the boundary's own plane.
+            let outer = face
+                .loops
+                .iter()
+                .max_by_key(|l| l.len())
+                .map(|l| newell(l))
+                .unwrap_or([0.0, 0.0, 1.0]);
+            planar(face, outer, out);
+        }
+        _ => match param_of(face) {
+            Some(prm) => curved(face, &prm, out),
+            None => {
+                let n = newell(&face.loops[0]);
+                planar(face, n, out);
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(z: f64) -> Face {
+        Face {
+            loops: vec![vec![
+                [0.0, 0.0, z],
+                [4.0, 0.0, z],
+                [4.0, 4.0, z],
+                [0.0, 4.0, z],
+            ]],
+            surface: Surface::Plane {
+                origin: [0.0, 0.0, z],
+                normal: [0.0, 0.0, 1.0],
+            },
+            reversed: false,
+        }
+    }
+
+    fn area(t: &[Tri]) -> f64 {
+        t.iter()
+            .map(|t| {
+                let c = cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0]));
+                dot(c, c).sqrt() / 2.0
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_square_is_two_triangles() {
+        let mut out = Vec::new();
+        tessellate(&square(1.0), &mut out);
+        assert_eq!(out.len(), 2);
+        assert!((area(&out) - 16.0).abs() < 1e-9);
+        assert!((out[0].n[2].abs() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_hole_is_left_out() {
+        let mut f = square(0.0);
+        f.loops.push(vec![
+            [1.0, 1.0, 0.0],
+            [3.0, 1.0, 0.0],
+            [3.0, 3.0, 0.0],
+            [1.0, 3.0, 0.0],
+        ]);
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        assert!((area(&out) - 12.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_cylinder_side_between_two_circles() {
+        // Radius 2, height 5, axis z; the loops are the end circles.
+        let circle = |z: f64| -> Vec<V3> {
+            (0..64)
+                .map(|i| {
+                    let t = TAU * i as f64 / 64.0;
+                    [2.0 * t.cos(), 2.0 * t.sin(), z]
+                })
+                .collect()
+        };
+        let f = Face {
+            loops: vec![circle(0.0), circle(5.0)],
+            surface: Surface::Cone {
+                center: [0.0, 0.0, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                major: [2.0, 0.0, 0.0],
+                ratio: 1.0,
+                sin: 0.0,
+                cos: 1.0,
+            },
+            reversed: false,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        // The lateral area 2πrh, within the polygon's error.
+        let want = TAU * 2.0 * 5.0;
+        assert!((area(&out) - want).abs() / want < 0.01, "{}", area(&out));
+        // Every normal points radially.
+        for t in &out {
+            assert!(t.n[2].abs() < 1e-9);
+        }
+    }
+}

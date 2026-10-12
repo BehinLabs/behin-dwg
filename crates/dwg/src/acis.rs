@@ -300,7 +300,8 @@ fn parse_sat(data: &[u8]) -> Result<Vec<Rec>> {
 // ---------------------------------------------------------------------------
 // Wires
 
-type V3 = [f64; 3];
+/// A point or vector.
+pub type V3 = [f64; 3];
 
 fn cross(a: V3, b: V3) -> V3 {
     [
@@ -319,6 +320,13 @@ struct Xf {
 }
 
 impl Xf {
+    /// A direction (or a vector): turned and scaled, not moved.
+    fn apply_dir(&self, d: V3) -> V3 {
+        std::array::from_fn(|k| {
+            (d[0] * self.r[0][k] + d[1] * self.r[1][k] + d[2] * self.r[2][k]) * self.s
+        })
+    }
+
     fn apply(&self, p: V3) -> V3 {
         let mut o = [0.0; 3];
         for (k, ok) in o.iter_mut().enumerate() {
@@ -474,11 +482,9 @@ impl Nurbs {
     }
 }
 
-/// The edges of the body as polylines in world coordinates.
-pub fn wires(recs: &[Rec]) -> Vec<Vec<V3>> {
+fn body_transform(recs: &[Rec]) -> Option<Xf> {
     // The body's transform: its last pointer.
-    let xf = recs
-        .iter()
+    recs.iter()
         .find(|r| r.name == "body")
         .and_then(|b| rec_at(recs, *b.ptrs().last()?))
         .filter(|t| t.name == "transform")
@@ -489,79 +495,275 @@ pub fn wires(recs: &[Rec]) -> Vec<Vec<V3>> {
                 t: [r[9], r[10], r[11]],
                 s: r[12],
             })
-        });
-    let place = |p: V3| xf.map_or(p, |x| x.apply(p));
+        })
+}
 
-    let mut out = Vec::new();
-    for e in recs.iter().filter(|r| r.name == "edge") {
-        let ptrs = e.ptrs();
-        // attrib, [history,] start vertex, end vertex, coedge, curve.
-        if ptrs.len() < 5 {
-            continue;
-        }
-        let k = ptrs.len() - 5;
-        let (sv, ev, curve) = (ptrs[k + 1], ptrs[k + 2], ptrs[k + 4]);
-        let reals = e.reals();
-        let (t0, t1) = match reals[..] {
-            [a, b, ..] => (a, b),
-            _ => (0.0, 1.0),
-        };
-        let (Some(a), Some(b)) = (point_of(recs, sv), point_of(recs, ev)) else {
-            continue;
-        };
-        let mut pts: Vec<V3> = vec![a, b];
-        if let Some(c) = rec_at(recs, curve) {
-            match c.name.as_str() {
-                "ellipse-curve" => {
-                    let r = c.reals();
-                    if r.len() >= 10 {
-                        let (ctr, n, maj, ratio) =
-                            ([r[0], r[1], r[2]], [r[3], r[4], r[5]], [r[6], r[7], r[8]], r[9]);
-                        let min = cross(n, maj);
-                        let mut span = t1 - t0;
-                        if span.abs() < 1e-12 {
-                            span = std::f64::consts::TAU;
-                        }
-                        let steps = ((span.abs() / std::f64::consts::TAU) * 64.0).ceil().max(2.0)
-                            as usize;
-                        pts = (0..=steps)
-                            .map(|i| {
-                                let t = t0 + span * i as f64 / steps as f64;
-                                let (s, co) = t.sin_cos();
-                                [
-                                    ctr[0] + maj[0] * co + min[0] * ratio * s,
-                                    ctr[1] + maj[1] * co + min[1] * ratio * s,
-                                    ctr[2] + maj[2] * co + min[2] * ratio * s,
-                                ]
-                            })
-                            .collect();
-                    }
-                }
-                "intcurve-curve" => {
-                    if let Some(nb) = find_nurbs(c) {
-                        let (lo, hi) = nb.range();
-                        // The edge's parameters when they lie inside the
-                        // curve's range, else all of it.
-                        let (u0, u1) = if t0 >= lo - 1e-9 && t1 <= hi + 1e-9 && t1 > t0 {
-                            (t0, t1)
-                        } else {
-                            (lo, hi)
-                        };
-                        let steps = 8 * (nb.ctrl.len() - 1).clamp(2, 64);
-                        pts = (0..=steps)
-                            .map(|i| nb.eval(u0 + (u1 - u0) * i as f64 / steps as f64))
-                            .collect();
-                    }
-                }
-                _ => {}
-            }
-        }
-        out.push(pts.into_iter().map(place).collect());
+/// The points of an `edge` record, from its start vertex to its end vertex,
+/// in the body's own coordinates.
+fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
+    let ptrs = e.ptrs();
+    // attrib, [history,] start vertex, end vertex, coedge, curve.
+    if ptrs.len() < 5 {
+        return None;
     }
+    let k = ptrs.len() - 5;
+    let (sv, ev, curve) = (ptrs[k + 1], ptrs[k + 2], ptrs[k + 4]);
+    let reals = e.reals();
+    let (t0, t1) = match reals[..] {
+        [a, b, ..] => (a, b),
+        _ => (0.0, 1.0),
+    };
+    let (a, b) = (point_of(recs, sv)?, point_of(recs, ev)?);
+    let mut pts: Vec<V3> = vec![a, b];
+    if let Some(c) = rec_at(recs, curve) {
+        match c.name.as_str() {
+            "ellipse-curve" => {
+                let r = c.reals();
+                if r.len() >= 10 {
+                    let (ctr, n, maj, ratio) =
+                        ([r[0], r[1], r[2]], [r[3], r[4], r[5]], [r[6], r[7], r[8]], r[9]);
+                    let min = cross(n, maj);
+                    let mut span = t1 - t0;
+                    if span.abs() < 1e-12 {
+                        span = std::f64::consts::TAU;
+                    }
+                    let steps =
+                        ((span.abs() / std::f64::consts::TAU) * 64.0).ceil().max(2.0) as usize;
+                    pts = (0..=steps)
+                        .map(|i| {
+                            let t = t0 + span * i as f64 / steps as f64;
+                            let (s, co) = t.sin_cos();
+                            [
+                                ctr[0] + maj[0] * co + min[0] * ratio * s,
+                                ctr[1] + maj[1] * co + min[1] * ratio * s,
+                                ctr[2] + maj[2] * co + min[2] * ratio * s,
+                            ]
+                        })
+                        .collect();
+                }
+            }
+            "intcurve-curve" => {
+                if let Some(nb) = find_nurbs(c) {
+                    let (lo, hi) = nb.range();
+                    // The edge's parameters when they lie inside the
+                    // curve's range, else all of it.
+                    let (u0, u1) = if t0 >= lo - 1e-9 && t1 <= hi + 1e-9 && t1 > t0 {
+                        (t0, t1)
+                    } else {
+                        (lo, hi)
+                    };
+                    let steps = 8 * (nb.ctrl.len() - 1).clamp(2, 64);
+                    pts = (0..=steps)
+                        .map(|i| nb.eval(u0 + (u1 - u0) * i as f64 / steps as f64))
+                        .collect();
+                }
+            }
+            _ => {}
+        }
+    }
+    // Make it run from the start vertex to the end vertex.
+    let d = |p: V3, q: V3| (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2);
+    if let (Some(&first), Some(&last)) = (pts.first(), pts.last())
+        && pts.len() > 2
+        && d(first, a) > d(last, a)
+    {
+        pts.reverse();
+    }
+    Some(pts)
+}
+
+/// The edges of the body as polylines in world coordinates.
+pub fn wires(recs: &[Rec]) -> Vec<Vec<V3>> {
+    let xf = body_transform(recs);
+    let place = |p: V3| xf.map_or(p, |x| x.apply(p));
+    let mut out: Vec<Vec<V3>> = recs
+        .iter()
+        .filter(|r| r.name == "edge")
+        .filter_map(|e| edge_points(recs, e))
+        .map(|pts| pts.into_iter().map(place).collect())
+        .collect();
     if out.is_empty() {
         // A face with no boundary (a whole torus or sphere) has no edges:
         // show it the way AutoCAD does, by isolines.
         out.extend(isolines(recs).into_iter().map(|l| l.into_iter().map(place).collect()));
+    }
+    out
+}
+
+/// The geometry a face lies on, in world coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Surface {
+    Plane {
+        origin: V3,
+        normal: V3,
+    },
+    /// A cylinder (`sin` 0) or a cone: `major` runs from the axis to the
+    /// surface at u = 0 (its length is the radius); `ratio` is the ellipse
+    /// ratio of the section.
+    Cone {
+        center: V3,
+        axis: V3,
+        major: V3,
+        ratio: f64,
+        sin: f64,
+        cos: f64,
+    },
+    Sphere {
+        center: V3,
+        radius: f64,
+        uvec: V3,
+        pole: V3,
+    },
+    Torus {
+        center: V3,
+        axis: V3,
+        major: f64,
+        minor: f64,
+        uvec: V3,
+    },
+    /// Anything else (splines, ...): known only by its boundary.
+    Other,
+}
+
+/// A face: its boundary loops (closed polylines of 3D points, the first and
+/// last point not repeated), the surface, and whether the face's normal is
+/// the surface's reversed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Face {
+    pub loops: Vec<Vec<V3>>,
+    pub surface: Surface,
+    pub reversed: bool,
+}
+
+/// `true` for a SAB `true` or a SAT `reversed` (the first sense token).
+fn sense_of(r: &Rec) -> bool {
+    for t in &r.toks {
+        match t {
+            Tok::Bool(b) => return *b,
+            Tok::Str(s) if s == "reversed" => return true,
+            Tok::Str(s) if s == "forward" => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The faces of the body, with their boundaries, in world coordinates.
+pub fn faces(recs: &[Rec]) -> Vec<Face> {
+    let xf = body_transform(recs);
+    let place = |p: V3| xf.map_or(p, |x| x.apply(p));
+    // Directions turn and scale with the transform, but do not move.
+    let dir = |d: V3| xf.map_or(d, |x| x.apply_dir(d));
+    let scale = xf.map_or(1.0, |x| x.s);
+    let mut out = Vec::new();
+    for f in recs.iter().filter(|r| r.name == "face") {
+        let p = f.ptrs();
+        if p.len() < 4 {
+            continue;
+        }
+        let (surf, first_loop) = (p[p.len() - 1], p[p.len() - 4]);
+        let mut loops: Vec<Vec<V3>> = Vec::new();
+        let mut l = first_loop;
+        let mut guard = 0;
+        while let Some(lr) = rec_at(recs, l)
+            && lr.name == "loop"
+            && guard < 1000
+        {
+            guard += 1;
+            let lp = lr.ptrs();
+            if lp.len() < 3 {
+                break;
+            }
+            let (next_loop, first_coedge) = (lp[lp.len() - 3], lp[lp.len() - 2]);
+            let mut pts: Vec<V3> = Vec::new();
+            let mut c = first_coedge;
+            let mut steps = 0;
+            while let Some(cr) = rec_at(recs, c)
+                && cr.name == "coedge"
+                && steps < 100_000
+            {
+                steps += 1;
+                let cp = cr.ptrs();
+                if cp.len() < 6 {
+                    break;
+                }
+                let (next, edge) = (cp[cp.len() - 6], cp[cp.len() - 3]);
+                if let Some(er) = rec_at(recs, edge)
+                    && er.name == "edge"
+                    && let Some(mut e) = edge_points(recs, er)
+                {
+                    if sense_of(cr) {
+                        e.reverse();
+                    }
+                    for q in e {
+                        if pts.last() != Some(&q) {
+                            pts.push(q);
+                        }
+                    }
+                }
+                c = next;
+                if c == first_coedge {
+                    break;
+                }
+            }
+            if pts.len() > 1 && pts.first() == pts.last() {
+                pts.pop();
+            }
+            if pts.len() >= 3 {
+                loops.push(pts.into_iter().map(place).collect());
+            }
+            if next_loop == l {
+                break;
+            }
+            l = next_loop;
+        }
+        if loops.is_empty() {
+            continue;
+        }
+        let surface = match rec_at(recs, surf) {
+            Some(s) => {
+                let r = s.reals();
+                let v3 = |i: usize| [r[i], r[i + 1], r[i + 2]];
+                match s.name.as_str() {
+                    "plane-surface" if r.len() >= 6 => Surface::Plane {
+                        origin: place(v3(0)),
+                        normal: unit(dir(v3(3))),
+                    },
+                    "cone-surface" if r.len() >= 12 => Surface::Cone {
+                        center: place(v3(0)),
+                        axis: unit(dir(v3(3))),
+                        major: dir(v3(6)),
+                        ratio: r[9],
+                        sin: r[10],
+                        cos: r[11],
+                    },
+                    "sphere-surface" if r.len() >= 10 => Surface::Sphere {
+                        center: place(v3(0)),
+                        radius: r[3].abs() * scale,
+                        uvec: unit(dir(v3(4))),
+                        pole: unit(dir(v3(7))),
+                    },
+                    "torus-surface" if r.len() >= 8 => Surface::Torus {
+                        center: place(v3(0)),
+                        axis: unit(dir(v3(3))),
+                        major: r[6].abs() * scale,
+                        minor: r[7].abs() * scale,
+                        uvec: if r.len() >= 11 {
+                            unit(dir(v3(8)))
+                        } else {
+                            perpendicular(unit(dir(v3(3))))
+                        },
+                    },
+                    _ => Surface::Other,
+                }
+            }
+            None => Surface::Other,
+        };
+        out.push(Face {
+            loops,
+            surface,
+            reversed: sense_of(f),
+        });
     }
     out
 }

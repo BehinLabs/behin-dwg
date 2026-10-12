@@ -285,6 +285,8 @@ pub struct App {
     view_angle: (f64, f64),
     /// The View angle pane under the details.
     show_view: bool,
+    /// Surfaces drawn filled and shaded instead of as edges.
+    shaded: bool,
     /// The view saved in the file: the point looked at, the view centre
     /// relative to it, and the height; and the angle it was saved with.
     saved_view: Option<([f64; 3], [f64; 2], f64)>,
@@ -388,6 +390,7 @@ impl App {
             show_about: false,
             view_angle: PLAN_VIEW,
             show_view: true,
+            shaded: false,
             saved_view: None,
             saved_angle: PLAN_VIEW,
             want_saved: false,
@@ -413,6 +416,7 @@ impl App {
             if ui.contains("light") {
                 app.dark = false;
             }
+            app.shaded = ui.contains("shaded");
         }
         if let Some(p) = path {
             app.load(&_cc.egui_ctx, p);
@@ -650,11 +654,24 @@ impl App {
                 } else {
                     PLAN_VIEW
                 };
-                doc.build_view(self.layout, &crate::scene::Affine::view(az, el))
+                doc.build_view(
+                    self.layout,
+                    &crate::scene::Affine::view(az, el),
+                    self.shaded,
+                )
             }
             None => Geometry::default(),
         };
         self.set_geometry(geom);
+    }
+
+    /// Draw surfaces filled and shaded, or as edges. The drawing is built
+    /// again; the zoom stays.
+    fn set_shaded(&mut self, shaded: bool) {
+        if self.shaded != shaded {
+            self.shaded = shaded;
+            self.rebuild();
+        }
     }
 
     /// Go back to the view the file was saved with: its angle and its extent.
@@ -1088,6 +1105,11 @@ impl App {
                         self.zoom_to(b);
                         ui.close();
                     }
+                    let mut shaded = self.shaded;
+                    if ui.checkbox(&mut shaded, "Shaded surfaces").changed() {
+                        self.set_shaded(shaded);
+                        ui.close();
+                    }
                     ui.menu_button("View angle", |ui| {
                         for (name, angle) in VIEW_PRESETS {
                             if ui
@@ -1147,6 +1169,16 @@ impl App {
                     .clicked()
                 {
                     self.restore_saved_view();
+                }
+                if self.doc.is_some() {
+                    let mut shaded = self.shaded;
+                    if ui
+                        .toggle_value(&mut shaded, "Shaded")
+                        .on_hover_text("Draw surfaces (solids, regions, 3D faces) filled and shaded instead of as edges")
+                        .changed()
+                    {
+                        self.set_shaded(shaded);
+                    }
                 }
                 if let Some(doc) = self.doc.clone()
                     && doc.layouts.len() > 1
@@ -2058,6 +2090,10 @@ impl App {
                 }
             }
         });
+        let mut shaded = self.shaded;
+        if ui.checkbox(&mut shaded, "Shaded surfaces").changed() {
+            self.set_shaded(shaded);
+        }
         ui.weak("Drag with the middle or right button to orbit.");
         if apply {
             self.angle_draft = None;

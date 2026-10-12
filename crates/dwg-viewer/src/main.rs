@@ -11,6 +11,7 @@ mod app;
 mod fonts;
 mod gpu;
 mod scene;
+mod shade;
 mod shaping;
 mod shx;
 
