@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DWG Viewer
+Comment=View .dwg and .dxf drawings
+Exec=dwgview %f
+Icon=text-x-generic
+Terminal=false
+Categories=Graphics;Viewer;Engineering;
+MimeType=image/vnd.dwg;image/x-dwg;application/acad;image/vnd.dxf;image/x-dxf;application/dxf;

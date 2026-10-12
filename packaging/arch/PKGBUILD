@@ -1,0 +1,49 @@
+# Maintainer: Alireza <alireza6677@gmail.com>
+#
+# Builds the working tree this file lives in (packaging/arch/ of the
+# repository), not a release tarball:  cd packaging/arch && makepkg -f
+pkgname=dwg-tools
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='DWG/DXF reader and writer library, dwgdump CLI and dwgview desktop viewer'
+arch=('x86_64')
+url='https://github.com/alireza/dwg'
+license=('MIT' 'Apache-2.0')
+# eframe/winit load these at runtime with dlopen; fontdb scans system fonts.
+depends=('gcc-libs' 'libxkbcommon' 'libglvnd' 'wayland' 'libx11' 'libxcursor'
+         'libxi' 'libxrandr' 'fontconfig' 'xdg-desktop-portal')
+makedepends=('cargo')
+options=('!lto')
+
+prepare() {
+  rm -rf "$srcdir/$pkgname"
+  mkdir -p "$srcdir/$pkgname"
+  tar -C "$startdir/../.." \
+    --exclude=./target --exclude=./corpus --exclude=./fuzz --exclude=./.git \
+    --exclude=./packaging -cf - . | tar -C "$srcdir/$pkgname" -xf -
+  cd "$srcdir/$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$srcdir/$pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  export RUSTFLAGS="${RUSTFLAGS} --remap-path-prefix=$PWD=/build"
+  cargo build --frozen --release -p dwg-viewer -p dwg-cli
+}
+
+check() {
+  cd "$srcdir/$pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen --release -p dwg-viewer
+}
+
+package() {
+  cd "$srcdir/$pkgname"
+  install -Dm755 target/release/dwgview "$pkgdir/usr/bin/dwgview"
+  install -Dm755 target/release/dwgdump "$pkgdir/usr/bin/dwgdump"
+  install -Dm644 "$startdir/dwgview.desktop" \
+    "$pkgdir/usr/share/applications/dwgview.desktop"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}
