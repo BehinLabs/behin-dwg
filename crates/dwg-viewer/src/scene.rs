@@ -194,6 +194,17 @@ impl Affine {
         ])
     }
 
+    /// The point that this (rotation-only, orthonormal) transform takes to
+    /// the screen position `c` at `depth`.
+    pub fn unproject(&self, c: [f64; 2], depth: f64) -> [f64; 3] {
+        // The rows are orthonormal, so the inverse is the transpose.
+        [
+            c[0] * self.a + c[1] * self.b + depth * self.i,
+            c[0] * self.c + c[1] * self.d + depth * self.j,
+            c[0] * self.g + c[1] * self.h + depth * self.k,
+        ]
+    }
+
     /// The full transform of an INSERT: the block's points are scaled and
     /// rotated about its base point, placed at `insertion` in the insert's
     /// OCS (axes `ocs_x`, `ocs_y`, `normal`), and taken to the world.
@@ -637,6 +648,9 @@ pub struct Document {
 pub struct Geometry {
     pub prims: Vec<Prim>,
     pub bounds: Option<[f64; 4]>,
+    /// The range of depths (toward the viewer) of the 3D geometry, in the
+    /// view it was built for: where to put the pivot when the angle changes.
+    pub depth: Option<[f64; 2]>,
     /// Entities drawn per layer (index = layer index).
     pub layer_counts: Vec<usize>,
     pub diagnostics: Vec<Diagnostic>,
@@ -2627,6 +2641,9 @@ impl Builder<'_> {
     fn shade_tri(&mut self, p: [[f64; 3]; 3], n: [f64; 3], look: &Look) {
         let xf = look.xf;
         let q: Vec<[f64; 3]> = p.iter().map(|&v| xf.apply3(v)).collect();
+        for v in &q {
+            self.note_depth(v[2]);
+        }
         // The normal in view space (the linear part of the transform).
         let nv = [
             xf.a * n[0] + xf.c * n[1] + xf.g * n[2],
@@ -2657,6 +2674,15 @@ impl Builder<'_> {
             top: look.top,
             source: look.source,
         });
+    }
+
+    fn note_depth(&mut self, z: f64) {
+        if z.is_finite() {
+            self.g.depth = Some(match self.g.depth {
+                None => [z, z],
+                Some(d) => [d[0].min(z), d[1].max(z)],
+            });
+        }
     }
 
     /// A planar polygon, triangulated (concave ones too) and shaded.
@@ -3624,6 +3650,7 @@ impl Builder<'_> {
             .iter()
             .map(|&p| {
                 let q = look.xf.apply3(p);
+                self.note_depth(q[2]);
                 [q[0], q[1]]
             })
             .collect();
@@ -5912,5 +5939,18 @@ mod tests {
         // Right (camera on +x): the world's y points right.
         let right = Affine::view(90.0, 0.0);
         assert!(near(right.apply3([0.0, 1.0, 0.0]), [1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn unproject_inverts_a_view() {
+        for (az, el) in [(0.0, 90.0), (315.0, 35.264), (123.0, -20.0), (270.0, 0.0)] {
+            let v = Affine::view(az, el);
+            let w = [12.5, -3.0, 7.25];
+            let p = v.apply3(w);
+            let back = v.unproject([p[0], p[1]], p[2]);
+            for k in 0..3 {
+                assert!((back[k] - w[k]).abs() < 1e-9, "{az} {el} {k}");
+            }
+        }
     }
 }

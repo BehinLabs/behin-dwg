@@ -695,16 +695,36 @@ impl App {
     }
 
     /// Look from another direction: the drawing is built again through the
-    /// projection and fitted to the window.
+    /// projection, turned about the centre of the screen.
     fn set_view_angle(&mut self, angle: (f64, f64)) {
         if self.view_angle == angle {
             return;
         }
-        self.view_angle = angle;
         self.selected = None;
+        self.turn_to(angle);
+    }
+
+    /// Look from `angle`, turning the drawing about what is at the centre of
+    /// the screen (at the middle depth of the drawing): the zoom stays and
+    /// that point stays where it is.
+    fn turn_to(&mut self, angle: (f64, f64)) {
+        use crate::scene::Affine;
+        let old = Affine::view(self.view_angle.0, self.view_angle.1);
+        let mid = self.geom.depth.map_or(0.0, |d| (d[0] + d[1]) / 2.0);
+        let world = old.unproject(self.view.center, mid);
+        self.view_angle = angle;
+        self.angle_draft = None;
         self.rebuild();
-        self.fit_all = true;
-        self.snap = true;
+        if self.layout == 0 {
+            let p = Affine::view(angle.0, angle.1).apply3(world);
+            let c = [p[0], p[1]];
+            self.view.center = c;
+            self.goal = Goal {
+                scale: self.view.scale,
+                center: c,
+                anchor: None,
+            };
+        }
     }
 
     /// Take a built layout: the canvas's shapes, what can be selected, and
@@ -2106,18 +2126,7 @@ impl App {
     /// Look from `angle` while orbiting: build the drawing again, keeping
     /// the zoom and the selection, and centre on it.
     fn orbit_to(&mut self, angle: (f64, f64)) {
-        self.view_angle = angle;
-        self.angle_draft = None;
-        self.rebuild();
-        if let Some(b) = self.geom.bounds {
-            let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
-            self.view.center = c;
-            self.goal = Goal {
-                scale: self.view.scale,
-                center: c,
-                anchor: None,
-            };
-        }
+        self.turn_to(angle);
         self.orbit_built = std::time::Instant::now();
     }
 

@@ -37,7 +37,7 @@ impl Mesh {
         let (mut level, mut nv) = (0i32, 0i32);
         d.bl(&mut level).ok()?;
         d.bl(&mut nv).ok()?;
-        if !(0..=5_000_000).contains(&nv) || level < 0 || level > 100 {
+        if !(0..=5_000_000).contains(&nv) || !(0..=100).contains(&level) {
             return None;
         }
         let mut vertices = Vec::with_capacity(nv as usize);
