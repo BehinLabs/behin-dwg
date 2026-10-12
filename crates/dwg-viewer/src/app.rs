@@ -283,7 +283,12 @@ pub struct App {
     /// Where the drawing is looked at from: azimuth and elevation in
     /// degrees (see `Affine::view`). The default is the plan view.
     view_angle: (f64, f64),
-    show_angle: bool,
+    /// The View angle pane under the details.
+    show_view: bool,
+    min_view: bool,
+    /// An orbit in progress: the angle to build next, and when one was last built.
+    orbit_pending: Option<(f64, f64)>,
+    orbit_built: std::time::Instant,
     /// The sliders' value while one is being dragged.
     angle_draft: Option<(f64, f64)>,
     sev_filter: [bool; 3],
@@ -376,7 +381,10 @@ impl App {
             min_diagnostics: false,
             show_about: false,
             view_angle: PLAN_VIEW,
-            show_angle: false,
+            show_view: true,
+            min_view: false,
+            orbit_pending: None,
+            orbit_built: std::time::Instant::now(),
             angle_draft: None,
             sev_filter: [true; 3],
         };
@@ -1048,13 +1056,15 @@ impl App {
                         }
                         ui.separator();
                         if ui.button("Custom angle…").clicked() {
-                            self.show_angle = true;
+                            self.show_view = true;
+                            self.min_view = false;
                             ui.close();
                         }
                     });
                     ui.separator();
                     ui.checkbox(&mut self.show_layers, "Left panel  Ctrl+B");
                     ui.checkbox(&mut self.show_details, "Details panel  Ctrl+I");
+                    ui.checkbox(&mut self.show_view, "View angle panel");
                     ui.checkbox(&mut self.show_diagnostics, "Diagnostics panel  Ctrl+J");
                     ui.separator();
                     ui.checkbox(&mut self.dark, "Dark background  Ctrl+T");
@@ -1122,7 +1132,8 @@ impl App {
                             }
                             ui.separator();
                             if ui.button("Custom angle…").clicked() {
-                                self.show_angle = true;
+                                self.show_view = true;
+                                self.min_view = false;
                                 ui.close();
                             }
                         })
@@ -1590,10 +1601,11 @@ impl App {
     }
 
     fn details_panel(&mut self, ctx: &egui::Context) {
-        if !self.show_details {
+        let show_view = self.show_view && self.doc.is_some();
+        if !self.show_details && !show_view {
             return;
         }
-        if self.min_details {
+        if self.show_details && self.min_details {
             let mut restore = false;
             egui::SidePanel::right("details_min")
                 .resizable(false)
@@ -1608,6 +1620,15 @@ impl App {
             .resizable(true)
             .default_width(300.0)
             .show(ctx, |ui| {
+                // The pane under the details claims its space first.
+                if show_view {
+                    egui::TopBottomPanel::bottom("view_pane")
+                        .resizable(false)
+                        .show_inside(ui, |ui| self.view_pane(ui));
+                }
+                if !self.show_details {
+                    return;
+                }
                 ui.horizontal(|ui| {
                     ui.heading("Details");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1933,48 +1954,83 @@ impl App {
     }
 
     /// The list of shortcuts (F1).
-    fn angle_window(&mut self, ctx: &egui::Context) {
-        if !self.show_angle {
-            return;
-        }
-        let mut open = true;
+    /// The View angle pane (under the Details): presets, and the azimuth and
+    /// elevation as sliders. The angle can also be dragged in the drawing
+    /// with the middle or right button.
+    fn view_pane(&mut self, ui: &mut egui::Ui) {
         let mut angle = self.angle_draft.unwrap_or(self.view_angle);
         let mut apply = false;
-        egui::Window::new("View angle")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                // Applied when a slider is let go, since each change builds
-                // the drawing again.
-                egui::Grid::new("angle").num_columns(2).show(ui, |ui| {
-                    ui.label("Azimuth");
-                    let r = ui.add(egui::Slider::new(&mut angle.0, 0.0..=360.0).suffix("°"));
-                    apply |= r.drag_stopped() || (r.changed() && !r.dragged());
-                    ui.end_row();
-                    ui.label("Elevation");
-                    let r = ui.add(egui::Slider::new(&mut angle.1, -90.0..=90.0).suffix("°"));
-                    apply |= r.drag_stopped() || (r.changed() && !r.dragged());
-                    ui.end_row();
-                });
-                ui.horizontal_wrapped(|ui| {
-                    for (name, a) in VIEW_PRESETS {
-                        if ui.small_button(*name).clicked() {
-                            angle = *a;
-                            apply = true;
-                        }
-                    }
-                });
-                ui.label("Elevation 90° is the plan; 0° looks from the side.");
+        ui.horizontal(|ui| {
+            ui.heading("View angle");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (glyph, hover) = if self.min_view {
+                    ("+", "Show the View angle pane")
+                } else {
+                    ("–", "Minimize the View angle pane")
+                };
+                if ui.small_button(glyph).on_hover_text(hover).clicked() {
+                    self.min_view = !self.min_view;
+                }
+                if self.min_view {
+                    ui.label(view_name(self.view_angle));
+                }
             });
-        self.show_angle = open;
-        // Keep the sliders where they are dragged, apply when released.
+        });
+        if self.layout != 0 {
+            ui.label("Paper space is flat: the angle is for model space.");
+            return;
+        }
+        if self.min_view {
+            return;
+        }
+        // Applied when a slider is let go, since each change builds the
+        // drawing again.
+        egui::Grid::new("angle").num_columns(2).show(ui, |ui| {
+            ui.label("Azimuth");
+            let r = ui.add(egui::Slider::new(&mut angle.0, 0.0..=360.0).suffix("°"));
+            apply |= r.drag_stopped() || (r.changed() && !r.dragged());
+            ui.end_row();
+            ui.label("Elevation");
+            let r = ui.add(egui::Slider::new(&mut angle.1, -90.0..=90.0).suffix("°"));
+            apply |= r.drag_stopped() || (r.changed() && !r.dragged());
+            ui.end_row();
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (name, a) in VIEW_PRESETS {
+                if ui
+                    .selectable_label(self.view_angle == *a, *name)
+                    .clicked()
+                {
+                    angle = *a;
+                    apply = true;
+                }
+            }
+        });
+        ui.weak("Drag with the middle or right button to orbit.");
         if apply {
             self.angle_draft = None;
             self.set_view_angle(angle);
         } else {
-            self.angle_draft = (open && angle != self.view_angle).then_some(angle);
+            self.angle_draft = (angle != self.view_angle).then_some(angle);
         }
+    }
+
+    /// Look from `angle` while orbiting: build the drawing again, keeping
+    /// the zoom and the selection, and centre on it.
+    fn orbit_to(&mut self, angle: (f64, f64)) {
+        self.view_angle = angle;
+        self.angle_draft = None;
+        self.rebuild();
+        if let Some(b) = self.geom.bounds {
+            let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+            self.view.center = c;
+            self.goal = Goal {
+                scale: self.view.scale,
+                center: c,
+                anchor: None,
+            };
+        }
+        self.orbit_built = std::time::Instant::now();
     }
 
     fn about_window(&mut self, ctx: &egui::Context) {
@@ -2019,6 +2075,7 @@ impl App {
             ("Mouse wheel, + / -", "Zoom about the cursor"),
             ("Arrow keys (Shift: faster)", "Pan"),
             ("Drag", "Pan"),
+            ("Middle or right drag", "Orbit: change the viewing angle (model space)"),
             ("Right click", "Menu: copy coordinates, save screenshot"),
             ("Click", "Select an object"),
             ("Double-click", "Zoom to the object"),
@@ -2204,10 +2261,35 @@ impl App {
                 // Input.
                 let hover = resp.hover_pos();
                 self.cursor = hover.map(|p| self.view.to_world(rect, p));
-                if resp.dragged_by(PointerButton::Primary)
-                    || resp.dragged_by(PointerButton::Middle)
-                    || resp.dragged_by(PointerButton::Secondary)
+                // Middle or right drag: orbit (model space), built at most
+                // every 60 ms and once more when the button is let go.
+                if self.layout == 0
+                    && (resp.dragged_by(PointerButton::Middle)
+                        || resp.dragged_by(PointerButton::Secondary))
                 {
+                    let d = resp.drag_delta();
+                    let (az, el) = self.orbit_pending.unwrap_or(self.view_angle);
+                    self.orbit_pending = Some((
+                        (az - d.x as f64 * 0.4).rem_euclid(360.0),
+                        (el + d.y as f64 * 0.4).clamp(-90.0, 90.0),
+                    ));
+                    ctx.request_repaint();
+                }
+                if let Some(angle) = self.orbit_pending {
+                    let released = resp.drag_stopped();
+                    if (released
+                        || self.orbit_built.elapsed() >= std::time::Duration::from_millis(60))
+                        && angle != self.view_angle
+                    {
+                        self.orbit_to(angle);
+                    }
+                    if released {
+                        self.orbit_pending = None;
+                    } else {
+                        ctx.request_repaint();
+                    }
+                }
+                if resp.dragged_by(PointerButton::Primary) {
                     // Panning takes over from any zoom in flight.
                     let d = resp.drag_delta();
                     self.view.center[0] -= d.x as f64 / self.view.scale;
@@ -3604,7 +3686,6 @@ impl eframe::App for App {
         self.details_panel(ctx);
         self.canvas(ctx);
         self.help_window(ctx);
-        self.angle_window(ctx);
         self.about_window(ctx);
         if let Some(p) = self.prof.as_mut()
             && p.frame > 40
