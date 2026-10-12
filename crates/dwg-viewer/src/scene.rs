@@ -5558,14 +5558,33 @@ impl Geometry {
     /// The nearest top-level entity within `tol` world units of `p`, among
     /// primitives whose layer `visible` accepts.
     pub fn pick(&self, p: P, tol: f64, visible: impl Fn(u32) -> bool) -> Option<u64> {
-        let mut best: Option<(f64, u64)> = None;
-        for pr in &self.prims {
+        // The best of the rest: its distance, entity, and whether it is an
+        // area (a fill or hatch, which a surface in front of it hides).
+        let mut best: Option<(f64, u64, bool)> = None;
+        // The shaded surface nearest the viewer under `p`: depth, entity.
+        let mut surface: Option<(f32, u64)> = None;
+        let n = self.tri_start.min(self.prims.len());
+        for (i, pr) in self.prims.iter().enumerate() {
             let unbounded = matches!(pr.shape, Shape::Ray { .. });
             let outside = p[0] < pr.bbox[0] - tol
                 || p[0] > pr.bbox[2] + tol
                 || p[1] < pr.bbox[1] - tol
                 || p[1] > pr.bbox[3] + tol;
             if !visible(pr.layer) || (outside && !unbounded) {
+                continue;
+            }
+            if i >= n
+                && let Shape::Fill(pts) = &pr.shape
+                && pts.len() == 3
+                && let Some(z) = self.tri_z.get((i - n) * 3..(i - n) * 3 + 3)
+            {
+                // A surface triangle: only where it covers `p`, and the
+                // nearest one wins.
+                if let Some(d) = tri_depth(p, pts, z)
+                    && surface.is_none_or(|(sd, _)| d < sd)
+                {
+                    surface = Some((d, pr.entity));
+                }
                 continue;
             }
             let d = match &pr.shape {
@@ -5582,11 +5601,17 @@ impl Geometry {
                 Shape::Ray { origin, dir, both } => ray_distance(p, *origin, *dir, *both),
                 Shape::Hatch(h) => hatch_pick_distance(p, h, tol),
             };
-            if d <= tol && best.is_none_or(|(bd, _)| d < bd) {
-                best = Some((d, pr.entity));
+            if d <= tol && best.is_none_or(|(bd, _, _)| d < bd) {
+                let area = matches!(pr.shape, Shape::Fill(_) | Shape::Hatch(_));
+                best = Some((d, pr.entity, area));
             }
         }
-        best.map(|b| b.1)
+        match (best, surface) {
+            (Some((_, e, false)), _) => Some(e),
+            (_, Some((_, e))) => Some(e),
+            (Some((_, e, true)), None) => Some(e),
+            (None, None) => None,
+        }
     }
 
     /// Bounding box of the primitives that satisfy `f`.
@@ -5604,6 +5629,22 @@ impl Geometry {
                 ]
             })
     }
+}
+
+/// The depth (clip space: smaller is nearer) at `p` of a triangle with
+/// corner depths `z`, or `None` when `p` is outside it.
+fn tri_depth(p: P, t: &[P], z: &[f32]) -> Option<f32> {
+    let den = (t[1][1] - t[2][1]) * (t[0][0] - t[2][0]) + (t[2][0] - t[1][0]) * (t[0][1] - t[2][1]);
+    if den.abs() < 1e-18 {
+        return None;
+    }
+    let l0 = ((t[1][1] - t[2][1]) * (p[0] - t[2][0]) + (t[2][0] - t[1][0]) * (p[1] - t[2][1])) / den;
+    let l1 = ((t[2][1] - t[0][1]) * (p[0] - t[2][0]) + (t[0][0] - t[2][0]) * (p[1] - t[2][1])) / den;
+    let l2 = 1.0 - l0 - l1;
+    if l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9 {
+        return None;
+    }
+    Some((l0 * z[0] as f64 + l1 * z[1] as f64 + l2 * z[2] as f64) as f32)
 }
 
 fn ray_distance(p: P, o: P, d: P, both: bool) -> f64 {
@@ -5792,6 +5833,34 @@ mod tests {
     fn mtext_codes_are_stripped() {
         assert_eq!(strip_mtext("{\\fArial|b0;Hello}\\PWorld"), "Hello\nWorld");
         assert_eq!(strip_mtext("\\H2.5;big \\Lunder\\l"), "big under");
+    }
+
+    #[test]
+    fn picking_takes_the_surface_in_front() {
+        let tri = |entity| Prim {
+            shape: Shape::Fill(vec![[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]]),
+            layer: 0,
+            color: FOREGROUND,
+            entity,
+            source: entity,
+            bbox: [0.0, 0.0, 10.0, 10.0],
+            dashing: None,
+        };
+        // Entity 1 is drawn first but is nearer (smaller clip depth).
+        let g = Geometry {
+            prims: vec![tri(1), tri(2)],
+            tri_start: 0,
+            tri_z: vec![-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+            ..Default::default()
+        };
+        assert_eq!(g.pick([2.0, 2.0], 0.1, |_| true), Some(1));
+        let g = Geometry {
+            prims: vec![tri(1), tri(2)],
+            tri_start: 0,
+            tri_z: vec![0.5, 0.5, 0.5, -0.5, -0.5, -0.5],
+            ..Default::default()
+        };
+        assert_eq!(g.pick([2.0, 2.0], 0.1, |_| true), Some(2));
     }
 
     #[test]
