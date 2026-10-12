@@ -150,25 +150,30 @@ pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> (Vec<bool>, Depth) {
         if seen[id] {
             continue;
         }
-        let mid = [
+        // Not owning a pixel does not make it hidden (a long sliver owns
+        // none at this resolution): it is hidden when points across it are
+        // all behind what the buffer holds.
+        let m = [
             (t[0][0] + t[1][0] + t[2][0]) / 3.0,
             (t[0][1] + t[1][1] + t[2][1]) / 3.0,
             (t[0][2] + t[1][2] + t[2][2]) / 3.0,
         ];
-        let p = to_px(&mid);
-        let (x, y) = (
-            (p[0].floor().max(0.0) as usize).min(nx - 1),
-            (p[1].floor().max(0.0) as usize).min(ny - 1),
-        );
-        // Only the tiny ones: a large triangle with no pixel is hidden.
-        let ext = {
-            let (a, b, c) = (to_px(&t[0]), to_px(&t[1]), to_px(&t[2]));
-            (a[0].max(b[0]).max(c[0]) - a[0].min(b[0]).min(c[0]))
-                .max(a[1].max(b[1]).max(c[1]) - a[1].min(b[1]).min(c[1]))
-        };
-        if ext < 2.0 && mid[2] as f32 >= zbuf[y * nx + x] - eps {
-            seen[id] = true;
+        let mut samples: Vec<[f64; 3]> = vec![m];
+        for k in 0..3 {
+            for w in [0.85, 0.5] {
+                samples.push(std::array::from_fn(|j| m[j] * (1.0 - w) + t[k][j] * w));
+            }
+            let nk = (k + 1) % 3;
+            samples.push(std::array::from_fn(|j| (t[k][j] + t[nk][j]) / 2.0 * 0.8 + m[j] * 0.2));
         }
+        seen[id] = samples.iter().any(|s: &[f64; 3]| {
+            let p = to_px(s);
+            let (x, y) = (
+                (p[0].floor().max(0.0) as usize).min(nx - 1),
+                (p[1].floor().max(0.0) as usize).min(ny - 1),
+            );
+            s[2] as f32 >= zbuf[y * nx + x] - eps
+        });
     }
     let depth = Depth {
         lo: [lo[0], lo[1]],

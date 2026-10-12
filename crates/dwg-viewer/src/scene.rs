@@ -2468,7 +2468,7 @@ impl Builder<'_> {
             })
             .collect();
         let tv = std::time::Instant::now();
-        let (keep, depth) = crate::shade::visible(&corners, if self.fast { 400_000 } else { 1_500_000 });
+        let (keep, depth) = crate::shade::visible(&corners, if self.fast { 600_000 } else { 3_000_000 });
         if std::env::var_os("DWGVIEW_PROFILE").is_some() {
             eprintln!("  split {:?} ({} tris), visible {:?}", t_split, corners.len(), tv.elapsed());
         }
