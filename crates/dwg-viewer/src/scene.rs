@@ -5649,7 +5649,8 @@ fn tri_depth(p: P, t: &[P], z: &[f32]) -> Option<f32> {
 }
 
 /// How far a point is from a text for picking: its turned box, as wide as
-/// an average letter makes it (the real glyph widths are the renderer's).
+/// an average letter makes it (the real glyph widths are the renderer's),
+/// padded a little.
 /// Inside, just under the tolerance, so a line drawn under the text is
 /// picked first when the cursor is on it.
 fn text_pick_distance(p: P, t: &TextShape, tol: f64) -> f64 {
@@ -5671,12 +5672,16 @@ fn text_pick_distance(p: P, t: &TextShape, tol: f64) -> f64 {
     let first = t.text.lines().next().map_or(0, |l| l.chars().count());
     let extra: usize = t.extra.iter().map(|r| r.text.chars().count()).sum();
     // Heights of extra runs are close to the main one; widths add up.
-    let w = 0.55 * h * (chars.max(first + extra)) as f64 * t.style.width.max(0.1);
+    // Letters are about half an em wide, and the height is the capital
+    // height (0.72 of the em).
+    let w = 0.74 * h * (chars.max(first + extra)) as f64 * t.style.width.max(0.1) + 0.3 * h;
+    let pad = 0.15 * h;
     let (x0, x1) = match t.h {
         1 => (-w / 2.0, w / 2.0),
         2 => (-w, 0.0),
         _ => (0.0, w),
     };
+    let (x0, x1) = (x0 - pad, x1 + pad);
     // Lines stack downward from the first.
     let below = (lines - 1) as f64 * 1.5 * h;
     let (y0, y1) = match t.v {
@@ -5685,6 +5690,7 @@ fn text_pick_distance(p: P, t: &TextShape, tol: f64) -> f64 {
         3 => (-below, h * 1.2),
         _ => (-0.3 * h - below, h),
     };
+    let (y0, y1) = (y0 - pad, y1 + pad);
     let dx = (x0 - x).max(x - x1).max(0.0);
     let dy = (y0 - y).max(y - y1).max(0.0);
     let out = (dx * dx + dy * dy).sqrt();
@@ -5922,8 +5928,8 @@ mod tests {
             tri_start: 2,
             ..Default::default()
         };
-        // Text turned 90 degrees runs up the y axis from (0,0), 0.55*8*7 long,
-        // and 8 wide to its left: (-8..2.4, 0..30.8). On its body:
+        // Text turned 90 degrees runs up the y axis from (0,0), about 42
+        // long, and a capital height to its left. On its body:
         assert_eq!(g.pick([-3.0, 15.0], 0.5, |_| true), Some(1));
         // Right of it, off the body: nothing.
         assert_eq!(g.pick([6.0, 10.0], 0.5, |_| true), None);
