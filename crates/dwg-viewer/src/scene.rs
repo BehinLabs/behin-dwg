@@ -620,6 +620,8 @@ pub struct Document {
     pub layouts: Vec<LayoutInfo>,
     /// Problems found while reading the file.
     pub diagnostics: Vec<Diagnostic>,
+    /// Diffuse colours (0xRRGGBB) of the MATERIAL objects that set one.
+    materials: HashMap<u64, u32>,
     /// The AcDs section (R2013+: the modeller data of solids), read on
     /// first use.
     data_storage: std::sync::OnceLock<Option<dwg::sections::datastorage::DataStorage>>,
@@ -1060,6 +1062,18 @@ impl Document {
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(1.0);
         let psltscale = drawing.header.int("PSLTSCALE").is_none_or(|v| v != 0);
+        let materials: HashMap<u64, u32> = {
+            let ctx = dwg::bits::Ctx::new(drawing.version);
+            drawing
+                .objects
+                .iter()
+                .filter(|o| o.type_name == "MATERIAL")
+                .filter_map(|o| {
+                    let m = ent::Material::from_rest(&o.rest, ctx)?;
+                    Some((o.handle.value, m.diffuse?))
+                })
+                .collect()
+        };
         Document {
             drawing,
             format,
@@ -1067,6 +1081,7 @@ impl Document {
             layers,
             layouts,
             diagnostics,
+            materials,
             data_storage: std::sync::OnceLock::new(),
             layer_by_handle,
             by_owner,
@@ -2031,6 +2046,7 @@ impl Document {
             top_block: block,
             shaded,
             tris: Vec::new(),
+            cur_material: None,
         };
         let top = Ctx {
             layer: NO_LAYER,
@@ -2038,6 +2054,7 @@ impl Document {
             top: 0,
             depth: 0,
             dashing: None,
+            material: None,
         };
         b.block_entities(block, view, &top);
         b.finish()
@@ -2061,6 +2078,8 @@ struct Ctx {
     depth: usize,
     /// The INSERT's resolved linetype (for BYBLOCK entities).
     dashing: Option<Dashing>,
+    /// The INSERT's material (a MATERIAL handle), for ByBlock entities.
+    material: Option<u64>,
 }
 
 /// A shaded triangle in view coordinates, with what a primitive needs.
@@ -2092,6 +2111,8 @@ struct Builder<'a> {
     /// sorted far to near.
     shaded: bool,
     tris: Vec<ShadedTri>,
+    /// The material of the entity being drawn (a MATERIAL handle).
+    cur_material: Option<u64>,
     g: Geometry,
     unsupported: BTreeMap<String, usize>,
     missing_layer: usize,
@@ -2229,6 +2250,15 @@ impl Builder<'_> {
             return;
         }
         let own = o.handle.value;
+        // Its material: its own (by handle), or the insert's (ByBlock).
+        self.cur_material = match e.material_flags {
+            3 => e
+                .material
+                .and_then(|h| h.resolve(Handle(own)))
+                .map(|h| h.0),
+            1 => ctx.material,
+            _ => None,
+        };
         // Parts of a composite entity are drawn through their parent.
         if matches!(
             o.data,
@@ -2671,10 +2701,11 @@ impl Builder<'_> {
             0.6
         };
         let f = 0.30 + 0.70 * lambert;
-        let base = if look.color == FOREGROUND || look.color == BACKGROUND {
-            0xB4BCCC
-        } else {
-            look.color
+        // The material's diffuse colour, else the entity's colour.
+        let base = match self.cur_material.and_then(|h| self.doc.materials.get(&h)) {
+            Some(&rgb) => rgb,
+            None if look.color == FOREGROUND || look.color == BACKGROUND => 0xB4BCCC,
+            None => look.color,
         };
         let ch = |sh: u32| (((base >> sh) & 0xFF) as f64 * f).round().min(255.0) as u32;
         let rgb = (ch(16) << 16) | (ch(8) << 8) | ch(0);
@@ -3350,6 +3381,7 @@ impl Builder<'_> {
             top: look.top,
             depth: ctx.depth + 1,
             dashing: look.dashing.clone(),
+            material: self.cur_material,
         };
         self.block_entities(block, xf, &inner);
         self.stack.pop();
