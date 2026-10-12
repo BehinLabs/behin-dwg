@@ -18,6 +18,13 @@ pub const PAGE_MAP_TYPE: u32 = 0x4163_0E3B;
 pub const SECTION_MAP_TYPE: u32 = 0x4163_003B;
 pub const DATA_PAGE_TYPE: u32 = 0x4163_043B;
 const DATA_PAGE_MASK: u32 = 0x4164_536B;
+/// The sections without which there is no drawing.
+const REQUIRED_SECTIONS: [&str; 4] = [
+    "AcDb:Header",
+    "AcDb:Classes",
+    "AcDb:Handles",
+    "AcDb:AcDbObjects",
+];
 
 /// The pseudo-random sequence used to encrypt the file header and to fill gaps
 /// between pages (§4.1).
@@ -275,6 +282,167 @@ struct DataPageHeader {
     data_checksum: u32,
 }
 
+/// The descriptors at the start of a section map that can be trusted: parsing
+/// stops at the first one that is cut off or has a name that is not one of a
+/// section's. Some AutoCAD files with very long page lists have a section map
+/// whose tail does not decode (the page lists after the first few thousand
+/// entries are fine, the descriptors that follow them are not).
+fn parse_section_map_lenient(data: &[u8]) -> Vec<SectionDesc> {
+    let mut sections = Vec::new();
+    let Some(prefix) = data.get(..0x14) else {
+        return sections;
+    };
+    let count = u32_at(prefix, 0);
+    let mut at = 0x14;
+    for _ in 0..count {
+        let Some(d) = data.get(at..at + 0x60) else {
+            break;
+        };
+        let name_bytes = &d[0x20..0x60];
+        let name_len = name_bytes.iter().position(|&b| b == 0).unwrap_or(64);
+        let name = &name_bytes[..name_len];
+        let named = name.is_empty() || name.starts_with(b"AcDb:");
+        let printable = name.iter().all(|b| (0x20..0x7F).contains(b));
+        let page_count = u32_at(d, 8) as usize;
+        if !named || !printable || at + 0x60 + page_count.saturating_mul(16) > data.len() {
+            break;
+        }
+        let mut desc = SectionDesc {
+            size: u64_at(d, 0),
+            page_count: page_count as u32,
+            max_page_size: u32_at(d, 0x0C),
+            unknown: u32_at(d, 0x10),
+            compressed: u32_at(d, 0x14),
+            id: u32_at(d, 0x18),
+            encrypted: u32_at(d, 0x1C),
+            name: String::from_utf8_lossy(name).into_owned(),
+            pages: Vec::new(),
+        };
+        at += 0x60;
+        for _ in 0..page_count {
+            let p = &data[at..at + 16];
+            desc.pages.push(PageRef {
+                number: u32_at(p, 0),
+                data_size: u32_at(p, 4),
+                start_offset: u64_at(p, 8),
+            });
+            at += 16;
+        }
+        sections.push(desc);
+    }
+    sections
+}
+
+/// Whether a parsed section map describes the sections a drawing needs, with
+/// pages that exist.
+fn section_map_is_sane(map: &SectionMap, pages: &[PageEntry]) -> bool {
+    let known = |n: &str| map.sections.iter().any(|d| d.name == n && d.size > 0);
+    REQUIRED_SECTIONS.iter().all(|n| known(n))
+        && map.sections.iter().all(|d| {
+            (d.name.is_empty() || d.name.starts_with("AcDb:"))
+                && d.pages
+                    .iter()
+                    .all(|p| pages.iter().any(|e| e.number == p.number as i32))
+        })
+}
+
+/// The standard section name of a section number, as AutoCAD numbers them.
+fn standard_section_name(id: u32) -> Option<&'static str> {
+    Some(match id {
+        1 => "AcDb:Header",
+        2 => "AcDb:AuxHeader",
+        3 => "AcDb:Classes",
+        4 => "AcDb:Handles",
+        5 => "AcDb:Template",
+        6 => "AcDb:ObjFreeSpace",
+        7 => "AcDb:AcDbObjects",
+        8 => "AcDb:RevHistory",
+        9 => "AcDb:SummaryInfo",
+        10 => "AcDb:Preview",
+        11 => "AcDb:AppInfo",
+        12 => "AcDb:AppInfoHistory",
+        _ => return None,
+    })
+}
+
+/// Build a section map from the data pages themselves: every data page says
+/// which section it belongs to and where in it it starts. `trusted` are the
+/// descriptors that did decode; they supply names and flags.
+fn rebuild_section_map(file: &[u8], pages: &[PageEntry], trusted: &[SectionDesc]) -> SectionMap {
+    use std::collections::BTreeMap;
+    let mut by_section: BTreeMap<u32, Vec<(PageRef, DataPageHeader)>> = BTreeMap::new();
+    for e in pages {
+        if e.number <= 0 || e.gap.is_some() {
+            continue;
+        }
+        let Ok(h) = read_data_page_header(file, e.address) else {
+            continue;
+        };
+        if h.page_type != DATA_PAGE_TYPE || h.section == 0 {
+            continue;
+        }
+        by_section.entry(h.section).or_default().push((
+            PageRef {
+                number: e.number as u32,
+                data_size: h.data_size,
+                start_offset: h.start_offset,
+            },
+            h,
+        ));
+    }
+    let mut sections = Vec::new();
+    for (id, mut list) in by_section {
+        list.sort_by_key(|(p, _)| p.start_offset);
+        let known = trusted.iter().find(|d| d.id == id);
+        let name = match known {
+            Some(d) if !d.name.is_empty() => d.name.clone(),
+            _ => match standard_section_name(id) {
+                Some(n) => n.to_owned(),
+                None => continue,
+            },
+        };
+        let compressed = known.map_or(if (9..=12).contains(&id) { 1 } else { 2 }, |d| d.compressed);
+        let max_page_size = known.map_or(0x7400, |d| d.max_page_size);
+        // The size: where the last page starts plus what it holds.
+        let size = match list.last() {
+            Some((p, h)) => {
+                let tail = pages
+                    .iter()
+                    .find(|e| e.number == p.number as i32)
+                    .and_then(|e| get(file, e.address + 32, h.data_size as usize, "data page").ok())
+                    .map(|data| {
+                        if compressed == 2 {
+                            lz_r18::decompress(data, max_page_size as usize)
+                                .map_or(max_page_size as usize, |v| v.len())
+                        } else {
+                            data.len()
+                        }
+                    })
+                    .unwrap_or(max_page_size as usize);
+                p.start_offset + tail as u64
+            }
+            None => 0,
+        };
+        sections.push(SectionDesc {
+            size,
+            page_count: list.len() as u32,
+            max_page_size,
+            unknown: 1,
+            compressed,
+            id,
+            encrypted: 0,
+            name,
+            pages: list.into_iter().map(|(p, _)| p).collect(),
+        });
+    }
+    // Names in the order AutoCAD writes them: descending section number.
+    sections.sort_by_key(|d| std::cmp::Reverse(d.id));
+    SectionMap {
+        prefix: [sections.len() as u32, 2, 0x7400, 0, sections.len() as u32],
+        sections,
+    }
+}
+
 fn read_data_page_header(file: &[u8], address: u64) -> Result<DataPageHeader> {
     let raw = get(file, address, 32, "data page header")?;
     let mask = DATA_PAGE_MASK ^ address as u32;
@@ -393,10 +561,29 @@ pub fn read_container(file: &[u8]) -> Result<Container> {
         .iter()
         .find(|p| p.number == map_id)
         .ok_or_else(|| Error::invalid("section map", "not in page map"))?;
-    let map = parse_section_map(&read_system_page(file, map_page.address, SECTION_MAP_TYPE)?)?;
+    let map_data = read_system_page(file, map_page.address, SECTION_MAP_TYPE)?;
+    let map = match parse_section_map(&map_data) {
+        Ok(m) if section_map_is_sane(&m, &pages) => m,
+        // A section map whose tail does not decode (seen in AutoCAD files
+        // with thousands of data pages): the data pages know their sections.
+        _ => {
+            let trusted = parse_section_map_lenient(&map_data);
+            let rebuilt = rebuild_section_map(file, &pages, &trusted);
+            if !section_map_is_sane(&rebuilt, &pages) {
+                return Err(Error::invalid("section map", "damaged and not recoverable"));
+            }
+            rebuilt
+        }
+    };
     let mut sections = Vec::new();
     for desc in &map.sections {
-        sections.push((desc.name.clone(), read_section(file, &pages, desc)?));
+        match read_section(file, &pages, desc) {
+            Ok(data) => sections.push((desc.name.clone(), data)),
+            // Sections a drawing does not need (the ACIS/ACDS data, the
+            // preview...) may be unreadable without losing the drawing.
+            Err(_) if !REQUIRED_SECTIONS.contains(&desc.name.as_str()) => {}
+            Err(e) => return Err(e),
+        }
     }
     Ok(Container {
         header,
@@ -670,6 +857,29 @@ fn write_pass(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> R
 
 #[cfg(test)]
 mod tests {
+    /// A section map whose tail is cut or garbled yields the descriptors in
+    /// front of the damage, not an error.
+    #[test]
+    fn lenient_section_map_stops_at_the_first_bad_descriptor() {
+        let mut m = vec![0u8; 0x14];
+        m[0] = 3; // three descriptors announced
+        let mut desc = |name: &[u8], pages: u32| {
+            let mut d = vec![0u8; 0x60];
+            d[8..12].copy_from_slice(&pages.to_le_bytes());
+            d[0x20..0x20 + name.len()].copy_from_slice(name);
+            m.extend_from_slice(&d);
+            m.extend(std::iter::repeat_n(0u8, 16 * pages as usize));
+        };
+        desc(b"AcDb:Header", 1);
+        desc(b"AcDb:Handles", 2);
+        desc(b"eeSpac\x03", 1); // garbled name
+        let got = parse_section_map_lenient(&m);
+        let names: Vec<_> = got.iter().map(|d| d.name.as_str()).collect();
+        assert_eq!(names, ["AcDb:Header", "AcDb:Handles"]);
+        assert_eq!(got[1].pages.len(), 2);
+        assert_eq!(standard_section_name(4), Some("AcDb:Handles"));
+    }
+
     use super::*;
 
     #[test]

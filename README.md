@@ -26,6 +26,104 @@ Versions can be given as `R13`, `R14`, `R2000`, `R2004`, `R2007`, `R2010`,
 from the input's contents and the output file's extension. The command prints
 a warning for any object it could not convert.
 
+## Viewer
+
+```sh
+cargo run --release -p dwg-viewer -- drawing.dwg     # or .dxf; or open one from the window
+```
+
+A desktop viewer built on [egui/eframe](https://github.com/emilk/egui)
+(pure Rust, Linux/Windows/macOS). It opens DWG and DXF files (told apart by
+content, also by drag and drop) and shows:
+
+- the drawing, with eased **zoom** (mouse wheel / pinch / `+` `-`, about the
+  cursor), **pan** (drag), **zoom extents** (`F`, `Home`, middle
+  double-click) and **zoom to selection** (`Z`); the view glides to its
+  target instead of jumping;
+- a **right-click menu** on the drawing: copy the coordinates under the
+  cursor, save a screenshot of the drawing area as PNG, zoom extents / to the
+  selection (right-drag still pans);
+- **click to select**: the object's type, handle, layer, colour, linetype,
+  lineweight, owner and extents, and all its decoded fields;
+- the **layer list**, with visibility toggles, filter, isolate (right-click),
+  colour, flags (off, frozen, locked) and object counts;
+- an **object tree** (the Objects tab beside Layers; it starts with the
+  header: file information, summary, application and all header variables,
+  a Statistics group (entities by type, in layouts and in block definitions,
+  other objects by type, and extents: the header's EXTMIN/EXTMAX, limits, and
+  what is drawn in each layout),
+  and has a Resources group with the fonts and how each was resolved, images,
+  external references and the file's dependency list): layouts with their
+  entities grouped by type, block definitions, symbol tables (layers,
+  linetypes, text and dimension styles, views, UCS, viewports, application
+  IDs), all other objects (dictionaries, layouts, XRECORDs, ...), and objects
+  that could not be decoded. Selecting a row selects the object in the
+  drawing as it is (nothing is hidden) and fills the Details panel: an entity
+  in a block definition is highlighted wherever it is drawn (in every insert
+  of that block), a block highlights all its inserts, and a row in another
+  layout shows that layout. Double-clicking a row, or an object in the
+  drawing, zooms to it. Rows for objects that are not drawn in the current
+  layout are dimmed and cannot be zoomed to; the search box matches type,
+  handle, layer and text;
+- a **layout switcher** with the real tab names, in tab order; paper spaces
+  show model space through their viewports (viewport scale, centre, twist,
+  clipping to the window and per-viewport frozen layers; plan views only);
+- a **diagnostics panel**: objects that failed to decode, DXF repairs and
+  conversion gaps, missing layers or blocks, xrefs, and the entity types the
+  viewer does not draw. Entries that name an object select it when clicked.
+
+Text uses the fonts the drawing asks for (a style's font file, or an MTEXT
+`\f`/`\F` code, with bold, italic, width factor and oblique), looked up among
+the installed fonts: first a font file or family of that name, then a
+look-alike of the same class (sans, serif, monospace, script). Fonts that are
+not installed (AutoCAD's own TrueType fonts, SHX stroke fonts) are listed in
+the diagnostics panel with the font that stood in for them.
+
+SHX stroke fonts are drawn from their own glyph data (`shapes 1.0` and
+`unifont 1.0` files; vectors, arcs, bulges and subshapes), including the
+legacy Persian/Arabic SHX fonts whose text is stored as font-specific
+character codes. They are looked up by name (ignoring case, `_` and `-`) in
+the drawing's folder (top level, and a `fonts` subfolder), in the folders of
+`DWGVIEW_SHX_PATH`, in `~/.local/share/dwgview/shx` (or the platform's
+equivalent), and in folders added with File ▸ Add SHX font folder…, which are
+remembered. Fonts that are not found are substituted as described above.
+
+Right-to-left scripts are supported: Arabic and Persian letters are joined
+into their contextual forms, lines are reordered visually (Unicode bidi, with
+bracket mirroring), and a font that covers the script (Arabic, Hebrew, CJK,
+Hangul, Thai, Devanagari) is found among the installed ones. Combining marks
+(harakat, vowel signs) and scripts with complex clusters are drawn without
+mark positioning.
+
+Drawn: lines, circles, arcs, ellipses, (lw)polylines with bulges, 3D/mesh/
+polyface polylines, splines, 3DFACE/SOLID/TRACE, text, MTEXT, attributes,
+inserts (nested, with arrays), dimensions (through their blocks), leaders,
+mlines, hatches (solid and gradient fills, with islands by hatch style; pattern
+lines with dashes, generated for the zoom and shown as a tint when finer than
+a few pixels), image frames, viewports (with the model seen
+through them), points, rays and xlines.
+Not drawn yet (and listed as warnings): 3DSOLID/REGION/BODY, ACAD_TABLE,
+MULTILEADER, lineweights, embedded text/shapes in linetypes, and
+dimensions that store no geometry block (newer associative dimensions).
+Linetype patterns (dashes, gaps, dots) are drawn, with LTSCALE, the entity's
+scale and PSLTSCALE; patterns too fine to resolve at the current zoom are
+drawn solid.
+The view is a plan view; Z is ignored.
+
+The geometry code is in `crates/dwg-viewer/src/scene.rs` and does not depend
+on the GUI; `app.rs` is the egui front end.
+
+A progress bar shows the stages of loading (reading, decoding objects with
+counts, indexing, building the first layout) while the file loads in the
+background.
+
+Keyboard: Ctrl+O open, Ctrl+R reload, Ctrl+Q quit, F / Home / Ctrl+0 zoom
+extents, Z zoom to selection, + / - and the wheel zoom, arrow keys pan (Shift:
+faster), PageUp / PageDown change layout, Ctrl+F find in the object tree,
+Ctrl+1 / Ctrl+2 switch tab, Ctrl+B / Ctrl+I / Ctrl+J toggle the left, Details
+and Diagnostics panels, Ctrl+T theme, Ctrl+C copy the selection's properties,
+Esc deselect, F11 full screen, F1 or ? the list.
+
 ## Library
 
 ```rust

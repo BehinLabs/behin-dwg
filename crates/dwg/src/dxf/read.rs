@@ -129,6 +129,44 @@ fn groups(tags: &[Tag]) -> Vec<(String, Vec<Tag>)> {
     out
 }
 
+/// Some writers emit the common entity groups (layer 8, linetype 6, colour 62,
+/// …) after the entity's own subclass marker (`100 AcDbEntity`, `100 AcDbLine`,
+/// `8 …`). They belong to `AcDbEntity`; the reader looks for them there, so
+/// move them back. Returns whether anything moved.
+fn hoist_entity_groups(tags: &mut Vec<Tag>) -> bool {
+    const COMMON: [i16; 8] = [6, 8, 48, 60, 62, 67, 370, 420];
+    let Some(ent) = tags.iter().position(|t| t.is(100, "AcDbEntity")) else {
+        return false;
+    };
+    let end = tags[ent + 1..]
+        .iter()
+        .position(|t| t.code == 100)
+        .map_or(tags.len(), |p| ent + 1 + p);
+    // Only a file whose AcDbEntity lacks the layer but has one later.
+    if tags[ent + 1..end].iter().any(|t| t.code == 8) || !tags[end..].iter().any(|t| t.code == 8) {
+        return false;
+    }
+    let mut moved: Vec<Tag> = Vec::new();
+    let mut i = end;
+    while i < tags.len() {
+        let code = tags[i].code;
+        // Extended data and what follows it are not subclass data.
+        if code >= 1000 {
+            break;
+        }
+        let present = moved.iter().any(|m| m.code == code)
+            || tags[ent + 1..end].iter().any(|t| t.code == code);
+        if COMMON.contains(&code) && !present {
+            moved.push(tags.remove(i));
+        } else {
+            i += 1;
+        }
+    }
+    let any = !moved.is_empty();
+    tags.splice(end..end, moved);
+    any
+}
+
 /// The object's own handle: the first 5/105 before any subclass marker.
 fn own_handle(tags: &[Tag]) -> Option<u64> {
     tags.iter()
@@ -376,6 +414,7 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
 
     // Objects.
     let mut raws: Vec<Raw> = Vec::new();
+    let mut hoisted = 0usize;
     for (name, sec) in [
         ("TABLES", Sec::Tables),
         ("BLOCKS", Sec::Blocks),
@@ -410,6 +449,10 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
                 _ => {}
             }
             let _ = &table;
+            let mut t = t;
+            if matches!(sec, Sec::Entities | Sec::Blocks) && hoist_entity_groups(&mut t) {
+                hoisted += 1;
+            }
             let handle = own_handle(&t).unwrap_or(0);
             raws.push(Raw {
                 dxf: kind,
@@ -419,6 +462,12 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
                 table: None,
             });
         }
+    }
+    if hoisted > 0 {
+        report.warnings.push(format!(
+            "{hoisted} entities have their layer, colour or linetype after the entity's own \
+             subclass marker; they were read as part of AcDbEntity"
+        ));
     }
     // Handles for objects without one.
     let mut next = raws.iter().map(|r| r.handle).max().unwrap_or(0) + 1;
@@ -525,6 +574,7 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
     // Ownership: block contents, sub-entities, top-level entity order.
     let mut block_list: HashMap<u64, Vec<u64>> = HashMap::new(); // block record → top-level entities
     let mut block_begin: HashMap<u64, u64> = HashMap::new();
+    let mut owner_repairs = 0usize;
     let mut block_end: HashMap<u64, u64> = HashMap::new();
     let mut children: HashMap<u64, (Vec<u64>, Option<u64>)> = HashMap::new();
     let mut parent_of: HashMap<u64, u64> = HashMap::new();
@@ -575,7 +625,20 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
                 current_block.unwrap_or(0)
             } else {
                 let o = r.owner();
-                if o != 0 {
+                // Some writers give the BLOCK entity's handle as the owner
+                // instead of the block record's.
+                let by_block = (o != 0)
+                    .then(|| {
+                        block_begin
+                            .iter()
+                            .find(|(_, b)| **b == o)
+                            .map(|(rec, _)| *rec)
+                    })
+                    .flatten();
+                if let Some(rec) = by_block {
+                    owner_repairs += 1;
+                    rec
+                } else if o != 0 {
                     o
                 } else if r.first(67).and_then(Value::as_i64) == Some(1) {
                     ps
@@ -591,6 +654,13 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
                 parent_type.insert(r.handle, dwg_type(r, None));
             }
         }
+    }
+
+    if owner_repairs > 0 {
+        report.warnings.push(format!(
+            "{owner_repairs} entities name a BLOCK entity as their owner instead of its block record; \
+             they were assigned to the record of that block"
+        ));
     }
 
     // Build objects.

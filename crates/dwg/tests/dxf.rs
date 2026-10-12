@@ -298,3 +298,127 @@ fn sab_sat_roundtrip() {
     }
     assert!(checked > 0);
 }
+
+/// Some writers give the handle of the BLOCK entity as the owner of
+/// ENTITIES-section entities (instead of the block record's). The reader
+/// repairs that, so they land in model space.
+#[test]
+fn entity_owner_naming_the_block_entity_is_repaired() {
+    use dwg::dxf::tags::{Tag, Value};
+    let mut tested = 0;
+    for (name, data) in samples() {
+        let (mut t, _) = tags::read(&data).unwrap();
+        // The BLOCK entity named *Model_Space: its own handle and the
+        // block record that owns it.
+        let group = t
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.is(0, "BLOCK"))
+            .map(|(i, _)| {
+                t[i + 1..]
+                    .iter()
+                    .take_while(|x| x.code != 0)
+                    .collect::<Vec<&Tag>>()
+            })
+            .find(|g| g.iter().any(|x| x.is(2, "*Model_Space")));
+        let Some(group) = group else { continue };
+        let find = |code| {
+            group
+                .iter()
+                .find(|x| x.code == code)
+                .and_then(|x| x.value.as_handle())
+        };
+        let (Some(block_handle), Some(record)) = (find(5), find(330)) else {
+            continue;
+        };
+        let (reference, _) = dwg::dxf::read::read_tags(&t, &Default::default()).unwrap();
+        let in_model = |d: &dwg::Drawing| {
+            d.entities()
+                .filter(|o| matches!(&o.common, dwg::objects::Common::Entity(e) if e.entmode == 2))
+                .count()
+        };
+        // Point every ENTITIES-section owner at the BLOCK entity.
+        let start = t.iter().position(|x| x.is(2, "ENTITIES")).unwrap();
+        let mut changed = 0;
+        let mut seen_handle = false;
+        for tag in &mut t[start..] {
+            if tag.is(0, "ENDSEC") {
+                break;
+            }
+            if tag.code == 0 {
+                seen_handle = false;
+            } else if tag.code == 5 {
+                seen_handle = true;
+            } else if tag.code == 330 && seen_handle && tag.value.as_handle() == Some(record) {
+                *tag = Tag::new(330, Value::Handle(block_handle));
+                changed += 1;
+                seen_handle = false;
+            }
+        }
+        if changed == 0 {
+            continue;
+        }
+        let (fixed, report) = dwg::dxf::read::read_tags(&t, &Default::default()).unwrap();
+        assert_eq!(in_model(&fixed), in_model(&reference), "{name}");
+        assert!(
+            report.warnings.iter().any(|w| w.contains("BLOCK entity")),
+            "{name}: {:?}",
+            report.warnings
+        );
+        tested += 1;
+    }
+    assert!(tested > 0, "no sample has a BLOCK *Model_Space with owner");
+}
+
+/// A writer that puts the layer (8) after `100 AcDbLine` still has its layers
+/// read; they used to fall back to layer "0".
+#[test]
+fn entity_groups_after_the_subclass_marker_are_read() {
+    use dwg::dxf::tags::Tag;
+    let mut tested = 0;
+    for (name, data) in samples() {
+        let (mut t, _) = tags::read(&data).unwrap();
+        let (reference, _) = dwg::dxf::read::read_tags(&t, &Default::default()).unwrap();
+        // Move group 8 behind the second subclass marker of every ENTITIES entity.
+        let start = t.iter().position(|x| x.is(2, "ENTITIES")).unwrap();
+        let mut i = start;
+        let mut moved = 0;
+        while i < t.len() && !t[i].is(0, "ENDSEC") {
+            if t[i].is(100, "AcDbEntity") {
+                let end = (i + 1..t.len()).find(|&j| t[j].code == 100 || t[j].code == 0);
+                if let Some(end) = end.filter(|&e| t[e].code == 100)
+                    && let Some(p) = (i + 1..end).find(|&j| t[j].code == 8)
+                {
+                    let layer: Tag = t.remove(p);
+                    // `end` shifted down by one; put it right after the marker.
+                    t.insert(end, layer);
+                    moved += 1;
+                }
+            }
+            i += 1;
+        }
+        if moved == 0 {
+            continue;
+        }
+        let (fixed, report) = dwg::dxf::read::read_tags(&t, &Default::default()).unwrap();
+        let layers = |d: &dwg::Drawing| -> Vec<u64> {
+            d.entities()
+                .filter_map(|o| match &o.common {
+                    dwg::objects::Common::Entity(e) => Some(e.layer.value),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(layers(&fixed), layers(&reference), "{name}");
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("subclass marker")),
+            "{name}: {:?}",
+            report.warnings
+        );
+        tested += 1;
+    }
+    assert!(tested > 0, "no sample has entities with a layer group");
+}

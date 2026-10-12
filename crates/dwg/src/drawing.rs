@@ -11,6 +11,18 @@ use crate::sections::{Classes, Header, ObjectMap};
 use crate::text::Codepage;
 use crate::version::Version;
 
+/// The stages of loading a drawing, reported by
+/// [`Drawing::from_bytes_with_progress`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadStage {
+    /// Reading the container: decompressing and checking the sections.
+    Container,
+    /// Header variables, classes and the object map.
+    Sections,
+    /// Decoding the objects: `done` of `total`.
+    Objects,
+}
+
 /// A decoded drawing.
 #[derive(Debug)]
 pub struct Drawing {
@@ -37,7 +49,18 @@ impl Drawing {
     }
 
     pub fn from_bytes(file: &[u8]) -> Result<Drawing> {
+        Drawing::from_bytes_with_progress(file, &mut |_, _, _| {})
+    }
+
+    /// Like [`Drawing::from_bytes`], reporting `(stage, done, total)` as it
+    /// goes. While decoding objects it is called about every half percent.
+    pub fn from_bytes_with_progress(
+        file: &[u8],
+        progress: &mut dyn FnMut(LoadStage, usize, usize),
+    ) -> Result<Drawing> {
+        progress(LoadStage::Container, 0, 1);
         let sections = container::read(file)?;
+        progress(LoadStage::Sections, 0, 1);
         let version = sections.version;
         let info = sections.info.clone();
         let header = Header::read(&sections.header, version, &info)?;
@@ -46,11 +69,16 @@ impl Drawing {
         let ctx = Ctx::new(version)
             .with_codepage(Codepage(info.codepage))
             .with_t_nul(header.t_nul);
-        let mut objects = Vec::with_capacity(object_map.entries.len());
+        let total = object_map.entries.len();
+        let step = (total / 200).max(1);
+        let mut objects = Vec::with_capacity(total);
         let mut errors = Vec::new();
         let mut raw_errors = HashMap::new();
         let mut index = HashMap::with_capacity(object_map.entries.len());
-        for &(handle, loc) in &object_map.entries {
+        for (n, &(handle, loc)) in object_map.entries.iter().enumerate() {
+            if n % step == 0 {
+                progress(LoadStage::Objects, n, total);
+            }
             let bytes = usize::try_from(loc)
                 .ok()
                 .and_then(|l| sections.objects.get(l..))
@@ -74,6 +102,7 @@ impl Drawing {
                 }
             }
         }
+        progress(LoadStage::Objects, total, total);
         Ok(Drawing {
             version,
             info,
