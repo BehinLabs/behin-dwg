@@ -1,0 +1,1003 @@
+//! Retained GPU drawing of the bulk of a drawing.
+//!
+//! Plain polylines, filled polygons and solid hatches (nearly everything in a
+//! survey or a map) are turned into vertex buffers once, in world
+//! coordinates, and uploaded to the GPU. Panning and zooming then only
+//! changes a few uniforms. What depends on the view (dashed lines, pattern
+//! hatches, text, the selection) stays on the egui path in `app.rs`.
+//!
+//! The buffers are laid out in primitive order, so any run of primitives (a
+//! stacking segment, see `App::z_segments`) is one contiguous range to draw.
+//! Layer visibility is a small texture the vertex shaders look up, so hiding
+//! a layer does not rebuild anything.
+//!
+//! Polylines are also stored simplified (Douglas-Peucker) at a few
+//! tolerances; the one whose error is under a pixel at the current zoom is
+//! drawn, so zoomed out only a fraction of the segments is processed.
+//!
+//! This is the only module with `unsafe` (the GL calls).
+#![allow(unsafe_code)]
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
+
+use eframe::egui::{self, Color32};
+use eframe::egui_glow::{self, glow};
+use glow::HasContext as _;
+use rayon::prelude::*;
+
+use crate::scene::{NO_LAYER, Prim, Shape};
+
+/// A vertex of the fill pass, and a point of a polyline in the line pass.
+/// 16 bytes: position relative to the scene origin, premultiplied colour,
+/// layer, and the corner offset (in dot half-sizes) of a dot quad.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Vtx {
+    pos: [f32; 2],
+    color: [u8; 4],
+    layer: u16,
+    corner: [i8; 2],
+}
+
+/// Line detail levels: 0 is the drawing's own polylines, level k is
+/// simplified with a tolerance of [`tolerance`]`(k)`.
+pub const LEVELS: usize = 8;
+
+/// The simplification tolerance of level `k` (>= 1), in drawing units, for a
+/// drawing `extent` units across: 4x the previous level's.
+fn tolerance(extent: f64, k: usize) -> f64 {
+    extent * 2e-6 * 4f64.powi(k as i32 - 1)
+}
+
+/// The layer of the separator between two polylines.
+const SEPARATOR: u16 = 0xFFFF;
+/// The largest layer id (the one after it is "always visible").
+const MAX_LAYER: u16 = 0xFFFE;
+
+/// The CPU side of a built scene: where each primitive's geometry is.
+pub struct GpuIndex {
+    /// Identifies the buffers this goes with.
+    pub version: u64,
+    pub origin: [f64; 2],
+    /// Per primitive (and one more): start in the fill index buffer.
+    pub fill_off: Vec<u32>,
+    /// The line buffers are in tile order: primitives sorted by (tile, index).
+    pub order: Vec<u32>,
+    /// Tile `t` is `order[tile_start[t]..tile_start[t + 1]]`.
+    pub tile_start: Vec<u32>,
+    /// Bounds of the primitives of each tile.
+    pub tile_bbox: Vec<[f64; 4]>,
+    /// Per level, per position in `order` (and one more): start in that
+    /// level's line point buffer.
+    pub line_pos: Vec<Vec<u32>>,
+    /// Tolerance of each level (index 0 unused), in drawing units.
+    pub tols: [f64; LEVELS],
+    /// Bounds of each run of [`BLOCK`] primitives that the GPU draws (empty
+    /// ones are inverted), for culling whole runs.
+    pub block_bbox: Vec<[f64; 4]>,
+    /// Primitives the GPU does not draw (dashed lines, pattern hatches,
+    /// points, rays), ascending.
+    pub exceptions: Vec<u32>,
+    /// Text primitives, ascending.
+    pub text: Vec<u32>,
+}
+
+/// The buffers, until they are uploaded.
+pub struct GpuData {
+    version: u64,
+    fill_verts: Vec<Vtx>,
+    fill_idx: Vec<u32>,
+    line_pts: Vec<Vec<Vtx>>,
+}
+
+/// Primitives per culling block.
+pub const BLOCK: usize = 1024;
+
+impl GpuIndex {
+    /// The line points of primitives `from..to` in the tiles that touch
+    /// `view`, as ranges of level `level`'s buffer (adjacent ones joined).
+    pub fn line_ranges(
+        &self,
+        level: usize,
+        from: usize,
+        to: usize,
+        view: [f64; 4],
+    ) -> Vec<Range<u32>> {
+        let pos = &self.line_pos[level];
+        let mut out: Vec<Range<u32>> = Vec::new();
+        for t in 0..self.tile_bbox.len() {
+            let bb = self.tile_bbox[t];
+            if bb[2] < view[0] || bb[0] > view[2] || bb[3] < view[1] || bb[1] > view[3] {
+                continue;
+            }
+            let (ts, te) = (self.tile_start[t] as usize, self.tile_start[t + 1] as usize);
+            let ids = &self.order[ts..te];
+            let a = ts + ids.partition_point(|&i| (i as usize) < from);
+            let b = ts + ids.partition_point(|&i| (i as usize) < to);
+            if a >= b || pos[a] >= pos[b] {
+                continue;
+            }
+            let r = pos[a]..pos[b];
+            match out.last_mut() {
+                Some(last) if last.end == r.start => last.end = r.end,
+                _ => out.push(r),
+            }
+        }
+        out
+    }
+
+    /// The parts of primitives `from..to` whose blocks touch `view`
+    /// (`[min_x, min_y, max_x, max_y]`), as primitive ranges, adjacent ones
+    /// joined. At most a few dozen: past that the gaps are drawn too.
+    pub fn visible_runs(&self, from: usize, to: usize, view: [f64; 4]) -> Vec<Range<usize>> {
+        let mut runs: Vec<Range<usize>> = Vec::new();
+        if from >= to {
+            return runs;
+        }
+        for b in from / BLOCK..=(to - 1) / BLOCK {
+            let bb = self.block_bbox[b];
+            if bb[2] < view[0] || bb[0] > view[2] || bb[3] < view[1] || bb[1] > view[3] {
+                continue;
+            }
+            let r = (b * BLOCK).max(from)..((b + 1) * BLOCK).min(to);
+            match runs.last_mut() {
+                Some(last) if last.end == r.start => last.end = r.end,
+                _ => runs.push(r),
+            }
+        }
+        if runs.len() > 48 {
+            let (a, z) = (runs[0].start, runs[runs.len() - 1].end);
+            runs.clear();
+            runs.push(a..z);
+        }
+        runs
+    }
+
+    /// The coarsest level whose error is under `px` pixels at `scale`.
+    pub fn level_for(&self, scale: f64, px: f64) -> usize {
+        (1..LEVELS)
+            .rev()
+            .find(|&k| self.tols[k] * scale <= px)
+            .unwrap_or(0)
+    }
+}
+
+#[derive(Default)]
+struct Chunk {
+    fv: Vec<Vtx>,
+    fi: Vec<u32>,
+    lp: [Vec<Vtx>; LEVELS],
+    fill_counts: Vec<u32>,
+    line_counts: Vec<[u32; LEVELS]>,
+    exceptions: Vec<u32>,
+    text: Vec<u32>,
+}
+
+fn rgba(c: Color32) -> [u8; 4] {
+    c.to_array()
+}
+
+/// Build the buffers for `prims`. `color(rgb, fill)` maps a drawing colour to
+/// the screen colour; `version` identifies the result.
+pub fn build(
+    prims: &[Prim],
+    n_layers: usize,
+    version: u64,
+    extent_hint: Option<f64>,
+    color: &(dyn Fn(u32, bool) -> Color32 + Sync),
+) -> (GpuIndex, GpuData) {
+    // The origin: the middle of everything that is not unbounded.
+    let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for p in prims {
+        if matches!(p.shape, Shape::Ray { .. } | Shape::Text(_)) {
+            continue;
+        }
+        if p.bbox.iter().all(|v| v.is_finite()) {
+            b[0] = b[0].min(p.bbox[0]);
+            b[1] = b[1].min(p.bbox[1]);
+            b[2] = b[2].max(p.bbox[2]);
+            b[3] = b[3].max(p.bbox[3]);
+        }
+    }
+    let origin = if b[0] <= b[2] {
+        [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]
+    } else {
+        [0.0, 0.0]
+    };
+    let extent = extent_hint
+        .filter(|e| e.is_finite() && *e > 0.0)
+        .unwrap_or((b[2] - b[0]).max(b[3] - b[1]))
+        .max(1e-9);
+    let mut tols = [0.0; LEVELS];
+    for (k, t) in tols.iter_mut().enumerate().skip(1) {
+        *t = tolerance(extent, k);
+    }
+    let layer_id = |l: u32| -> u16 {
+        if l == NO_LAYER || l as usize >= n_layers || l >= MAX_LAYER as u32 {
+            n_layers.min(MAX_LAYER as usize) as u16
+        } else {
+            l as u16
+        }
+    };
+
+    const RUN: usize = 4096;
+    let chunks: Vec<Chunk> = prims
+        .par_chunks(RUN)
+        .enumerate()
+        .map(|(ci, run)| {
+            let mut c = Chunk::default();
+            for (k, p) in run.iter().enumerate() {
+                let f0 = c.fi.len();
+                let l0: [usize; LEVELS] = std::array::from_fn(|i| c.lp[i].len());
+                add_prim(
+                    &mut c,
+                    (ci * RUN + k) as u32,
+                    p,
+                    origin,
+                    layer_id(p.layer),
+                    &tols,
+                    color,
+                );
+                c.fill_counts.push((c.fi.len() - f0) as u32);
+                c.line_counts
+                    .push(std::array::from_fn(|i| (c.lp[i].len() - l0[i]) as u32));
+            }
+            c
+        })
+        .collect();
+
+    let nv: usize = chunks.iter().map(|c| c.fv.len()).sum();
+    let ni: usize = chunks.iter().map(|c| c.fi.len()).sum();
+    let nl: [usize; LEVELS] = std::array::from_fn(|i| chunks.iter().map(|c| c.lp[i].len()).sum());
+    let mut data = GpuData {
+        version,
+        fill_verts: Vec::with_capacity(nv),
+        fill_idx: Vec::with_capacity(ni),
+        line_pts: nl.iter().map(|&n| Vec::with_capacity(n)).collect(),
+    };
+    let mut index = GpuIndex {
+        version,
+        origin,
+        fill_off: Vec::with_capacity(prims.len() + 1),
+        order: Vec::new(),
+        tile_start: Vec::new(),
+        tile_bbox: Vec::new(),
+        line_pos: Vec::new(),
+        tols,
+        block_bbox: Vec::new(),
+        exceptions: Vec::new(),
+        text: Vec::new(),
+    };
+    let mut prim_line_off: Vec<Vec<u32>> = (0..LEVELS).map(|_| Vec::with_capacity(prims.len() + 1)).collect();
+    for c in chunks {
+        let base = data.fill_verts.len() as u32;
+        let mut f = data.fill_idx.len() as u32;
+        let mut l: Vec<u32> = data.line_pts.iter().map(|v| v.len() as u32).collect();
+        for (&fc, lc) in c.fill_counts.iter().zip(&c.line_counts) {
+            index.fill_off.push(f);
+            f += fc;
+            for k in 0..LEVELS {
+                prim_line_off[k].push(l[k]);
+                l[k] += lc[k];
+            }
+        }
+        data.fill_verts.extend_from_slice(&c.fv);
+        data.fill_idx.extend(c.fi.iter().map(|i| i + base));
+        for (dst, src) in data.line_pts.iter_mut().zip(&c.lp) {
+            dst.extend_from_slice(src);
+        }
+        index.exceptions.extend_from_slice(&c.exceptions);
+        index.text.extend_from_slice(&c.text);
+    }
+    index.block_bbox = prims
+        .chunks(BLOCK)
+        .map(|run| {
+            let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+            for p in run.iter().filter(|p| on_gpu(p)) {
+                if p.bbox.iter().all(|v| v.is_finite()) {
+                    b[0] = b[0].min(p.bbox[0]);
+                    b[1] = b[1].min(p.bbox[1]);
+                    b[2] = b[2].max(p.bbox[2]);
+                    b[3] = b[3].max(p.bbox[3]);
+                }
+            }
+            b
+        })
+        .collect();
+    index.fill_off.push(data.fill_idx.len() as u32);
+    for (off, pts) in prim_line_off.iter_mut().zip(&data.line_pts) {
+        off.push(pts.len() as u32);
+    }
+    tile_lines(prims, &mut index, &mut data, &prim_line_off);
+    (index, data)
+}
+
+/// Tiles per side of the grid the line buffers are sorted by.
+const TILES: usize = 16;
+
+/// Reorder the line buffers into tiles, so that what is off screen can be
+/// skipped. Inside a tile, primitives stay in drawing order.
+fn tile_lines(
+    prims: &[Prim],
+    index: &mut GpuIndex,
+    data: &mut GpuData,
+    prim_off: &[Vec<u32>],
+) {
+    let n = prims.len();
+    // Which primitives have line geometry, and where they are.
+    let has_line = |i: usize| prim_off[0][i + 1] > prim_off[0][i];
+    let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for (i, p) in prims.iter().enumerate() {
+        if has_line(i) && p.bbox.iter().all(|v| v.is_finite()) {
+            b[0] = b[0].min(p.bbox[0]);
+            b[1] = b[1].min(p.bbox[1]);
+            b[2] = b[2].max(p.bbox[2]);
+            b[3] = b[3].max(p.bbox[3]);
+        }
+    }
+    let (w, h) = ((b[2] - b[0]).max(1e-12), (b[3] - b[1]).max(1e-12));
+    let tile_of = |p: &Prim| -> usize {
+        if !p.bbox.iter().all(|v| v.is_finite()) || b[0] > b[2] {
+            return 0;
+        }
+        let cx = (((p.bbox[0] + p.bbox[2]) / 2.0 - b[0]) / w * TILES as f64) as usize;
+        let cy = (((p.bbox[1] + p.bbox[3]) / 2.0 - b[1]) / h * TILES as f64) as usize;
+        cy.min(TILES - 1) * TILES + cx.min(TILES - 1)
+    };
+    let tiles = TILES * TILES;
+    let mut count = vec![0u32; tiles + 1];
+    let mut tid = Vec::with_capacity(n);
+    for (i, p) in prims.iter().enumerate() {
+        let t = if has_line(i) { tile_of(p) } else { usize::MAX };
+        tid.push(t);
+        if t != usize::MAX {
+            count[t + 1] += 1;
+        }
+    }
+    for t in 0..tiles {
+        count[t + 1] += count[t];
+    }
+    let total = count[tiles] as usize;
+    let mut order = vec![0u32; total];
+    let mut next = count.clone();
+    let mut tile_bbox = vec![[f64::MAX, f64::MAX, f64::MIN, f64::MIN]; tiles];
+    for (i, p) in prims.iter().enumerate() {
+        let t = tid[i];
+        if t == usize::MAX {
+            continue;
+        }
+        order[next[t] as usize] = i as u32;
+        next[t] += 1;
+        if p.bbox.iter().all(|v| v.is_finite()) {
+            let tb = &mut tile_bbox[t];
+            tb[0] = tb[0].min(p.bbox[0]);
+            tb[1] = tb[1].min(p.bbox[1]);
+            tb[2] = tb[2].max(p.bbox[2]);
+            tb[3] = tb[3].max(p.bbox[3]);
+        } else {
+            // Unbounded: always drawn.
+            tile_bbox[t] = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
+        }
+    }
+    let mut line_pos = Vec::with_capacity(LEVELS);
+    for (k, old) in std::mem::take(&mut data.line_pts).into_iter().enumerate() {
+        let mut new = Vec::with_capacity(old.len());
+        let mut pos = Vec::with_capacity(total + 1);
+        for &i in &order {
+            pos.push(new.len() as u32);
+            let (a, z) = (prim_off[k][i as usize] as usize, prim_off[k][i as usize + 1] as usize);
+            new.extend_from_slice(&old[a..z]);
+        }
+        pos.push(new.len() as u32);
+        line_pos.push(pos);
+        data.line_pts.push(new);
+    }
+    index.order = order;
+    index.tile_start = count;
+    index.tile_bbox = tile_bbox;
+    index.line_pos = line_pos;
+}
+
+/// Whether the GPU draws this primitive (see `add_prim`).
+fn on_gpu(p: &Prim) -> bool {
+    match &p.shape {
+        Shape::Poly { .. } => p.dashing.is_none(),
+        Shape::Fill(_) => true,
+        Shape::Hatch(h) => h.solid,
+        _ => false,
+    }
+}
+
+fn rel(p: [f64; 2], origin: [f64; 2]) -> [f32; 2] {
+    [(p[0] - origin[0]) as f32, (p[1] - origin[1]) as f32]
+}
+
+fn finite(p: [f64; 2]) -> bool {
+    p[0].is_finite() && p[1].is_finite()
+}
+
+fn add_prim(
+    c: &mut Chunk,
+    index: u32,
+    p: &Prim,
+    origin: [f64; 2],
+    layer: u16,
+    tols: &[f64; LEVELS],
+    color: &(dyn Fn(u32, bool) -> Color32 + Sync),
+) {
+    let vtx = |q: [f64; 2], col: Color32| Vtx {
+        pos: rel(q, origin),
+        color: rgba(col),
+        layer,
+        corner: [0, 0],
+    };
+    match &p.shape {
+        Shape::Poly { pts, closed } if p.dashing.is_none() => {
+            let col = color(p.color, false);
+            let mut line: Vec<[f64; 2]> = pts.iter().copied().filter(|&q| finite(q)).collect();
+            if *closed && line.len() > 1 {
+                line.push(line[0]);
+            }
+            push_levels(c, line, tols, |q| vtx(q, col));
+        }
+        Shape::Fill(pts) => {
+            let pts: Vec<[f64; 2]> = pts.iter().copied().filter(|&q| finite(q)).collect();
+            if pts.len() < 2 {
+                return;
+            }
+            let fill = color(p.color, true);
+            let base = c.fv.len() as u32;
+            for &q in &pts {
+                c.fv.push(vtx(q, fill));
+            }
+            for k in 1..pts.len().saturating_sub(1) as u32 {
+                c.fi.extend_from_slice(&[base, base + k, base + k + 1]);
+            }
+            // The outline keeps a fill too thin to cover a pixel visible.
+            let mut line = pts.clone();
+            line.push(pts[0]);
+            push_levels(c, line, tols, |q| vtx(q, fill));
+        }
+        Shape::Hatch(h) if h.solid => {
+            let grad = h.gradient.and_then(|(c1, c2, a)| {
+                let b = h.bounds()?;
+                let d = [a.cos(), a.sin()];
+                let proj = |p: [f64; 2]| p[0] * d[0] + p[1] * d[1];
+                let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+                let lo = corners.iter().map(|&q| proj(q)).fold(f64::MAX, f64::min);
+                let hi = corners.iter().map(|&q| proj(q)).fold(f64::MIN, f64::max);
+                Some((c1, c2, d, lo, hi))
+            });
+            let flat = color(p.color, true);
+            let col_at = |q: [f64; 2]| match grad {
+                Some((c1, c2, d, lo, hi)) if hi > lo => {
+                    let f = (((q[0] * d[0] + q[1] * d[1]) - lo) / (hi - lo)).clamp(0.0, 1.0);
+                    let mix = |s: u32, e: u32, sh: u32| {
+                        let (s, e) = (((s >> sh) & 0xFF) as f64, ((e >> sh) & 0xFF) as f64);
+                        (s + (e - s) * f).round() as u32
+                    };
+                    let rgb = (mix(c1, c2, 16) << 16) | (mix(c1, c2, 8) << 8) | mix(c1, c2, 0);
+                    color(rgb, true)
+                }
+                _ => flat,
+            };
+            // Triangles share their corners: index them.
+            let mut seen: HashMap<[u64; 2], u32> = HashMap::with_capacity(h.tris.len() * 2);
+            for t in &h.tris {
+                if !t.iter().all(|&q| finite(q)) {
+                    continue;
+                }
+                for &q in t {
+                    let key = [q[0].to_bits(), q[1].to_bits()];
+                    let i = *seen.entry(key).or_insert_with(|| {
+                        c.fv.push(vtx(q, col_at(q)));
+                        c.fv.len() as u32 - 1
+                    });
+                    c.fi.push(i);
+                }
+            }
+            // A hatch under a pixel would not be rasterised at all: a
+            // small dot quad, covered by the hatch itself when it is larger.
+            if grad.is_none() && p.bbox.iter().all(|v| v.is_finite()) {
+                let mid = [(p.bbox[0] + p.bbox[2]) / 2.0, (p.bbox[1] + p.bbox[3]) / 2.0];
+                let b = c.fv.len() as u32;
+                for corner in [[-1i8, -1i8], [1, -1], [1, 1], [-1, 1]] {
+                    let mut v = vtx(mid, flat);
+                    v.corner = corner;
+                    c.fv.push(v);
+                }
+                c.fi.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+            }
+        }
+        Shape::Text(_) => c.text.push(index),
+        _ => c.exceptions.push(index),
+    }
+}
+
+/// Append a polyline to every level of the line buffers, each simplified
+/// from the one before.
+fn push_levels(c: &mut Chunk, line: Vec<[f64; 2]>, tols: &[f64; LEVELS], vtx: impl Fn([f64; 2]) -> Vtx) {
+    if line.is_empty() {
+        return;
+    }
+    let mut cur = line;
+    for (k, lp) in c.lp.iter_mut().enumerate() {
+        if k > 0 {
+            cur = simplify(&cur, tols[k]);
+        }
+        lp.extend(cur.iter().map(|&q| vtx(q)));
+        lp.push(separator());
+    }
+}
+
+/// Douglas-Peucker: the points of `pts` that keep every other within `tol`
+/// of the simplified path. The ends always stay.
+fn simplify(pts: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
+    let n = pts.len();
+    if n <= 2 {
+        return pts.to_vec();
+    }
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    let mut stack = vec![(0usize, n - 1)];
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 {
+            continue;
+        }
+        let (p, q) = (pts[a], pts[b]);
+        let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+        let len = dx.hypot(dy);
+        let (mut far, mut at) = (0.0, a);
+        for (i, r) in pts.iter().enumerate().take(b).skip(a + 1) {
+            let d = if len > 1e-300 {
+                ((r[0] - p[0]) * dy - (r[1] - p[1]) * dx).abs() / len
+            } else {
+                (r[0] - p[0]).hypot(r[1] - p[1])
+            };
+            if d > far {
+                far = d;
+                at = i;
+            }
+        }
+        if far > tol {
+            keep[at] = true;
+            stack.push((a, at));
+            stack.push((at, b));
+        }
+    }
+    pts.iter()
+        .zip(keep)
+        .filter(|&(_, k)| k)
+        .map(|(&p, _)| p)
+        .collect()
+}
+
+fn separator() -> Vtx {
+    Vtx {
+        pos: [0.0, 0.0],
+        color: [0; 4],
+        layer: SEPARATOR,
+        corner: [0, 0],
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GL
+
+const FILL_VS: &str = r#"#version 330 core
+layout(location = 0) in vec2 a_pos;
+layout(location = 1) in vec4 a_color;
+layout(location = 2) in uint a_layer;
+layout(location = 3) in vec2 a_corner;
+uniform vec2 u_center;
+uniform float u_scale;
+uniform vec2 u_half;
+uniform float u_ppp;
+uniform sampler2D u_layers;
+out vec4 v_color;
+void main() {
+    int l = int(a_layer);
+    if (texelFetch(u_layers, ivec2(l & 1023, l >> 10), 0).r < 0.5) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        v_color = vec4(0.0);
+        return;
+    }
+    vec2 px = (a_pos - u_center) * u_scale + a_corner * (0.7 * u_ppp);
+    gl_Position = vec4(px / u_half, 0.0, 1.0);
+    v_color = a_color;
+}
+"#;
+
+const LINE_VS: &str = r#"#version 330 core
+layout(location = 0) in vec2 a_pos0;
+layout(location = 1) in vec4 a_color;
+layout(location = 2) in uint a_layer0;
+layout(location = 3) in vec2 a_pos1;
+layout(location = 4) in uint a_layer1;
+uniform vec2 u_center;
+uniform float u_scale;
+uniform vec2 u_half;
+uniform float u_ppp;
+uniform sampler2D u_layers;
+out vec4 v_color;
+out float v_d;
+// A quad (triangle strip) per segment: across it the coverage falls
+// linearly from 1 on the line to 0 one point away, as the feathered
+// hairlines of the egui path do.
+void main() {
+    int l = int(a_layer0);
+    if (a_layer0 == 65535u || a_layer1 == 65535u
+        || texelFetch(u_layers, ivec2(l & 1023, l >> 10), 0).r < 0.5) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        v_color = vec4(0.0);
+        v_d = 0.0;
+        return;
+    }
+    vec2 pa = (a_pos0 - u_center) * u_scale;
+    vec2 pb = (a_pos1 - u_center) * u_scale;
+    vec2 d = pb - pa;
+    float len = length(d);
+    vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
+    // A segment under a pixel is drawn as a one pixel dash.
+    if (len < 1.0) {
+        pb = pa + dir;
+    }
+    vec2 n = vec2(-dir.y, dir.x);
+    float side = float((gl_VertexID & 1) * 2 - 1);
+    vec2 p = ((gl_VertexID >> 1) == 0 ? pa : pb) + n * (side * u_ppp);
+    gl_Position = vec4(p / u_half, 0.0, 1.0);
+    v_color = a_color;
+    v_d = side;
+}
+"#;
+
+const LINE_FS: &str = r#"#version 330 core
+in vec4 v_color;
+in float v_d;
+out vec4 f_color;
+void main() {
+    f_color = v_color * (1.0 - abs(v_d));
+}
+"#;
+
+const FS: &str = r#"#version 330 core
+in vec4 v_color;
+out vec4 f_color;
+void main() {
+    f_color = v_color;
+}
+"#;
+
+struct Program {
+    id: glow::Program,
+    center: Option<glow::UniformLocation>,
+    scale: Option<glow::UniformLocation>,
+    half: Option<glow::UniformLocation>,
+    ppp: Option<glow::UniformLocation>,
+    layers: Option<glow::UniformLocation>,
+}
+
+struct Resources {
+    fill: Program,
+    line: Program,
+    vao: glow::VertexArray,
+    vbo_fill: glow::Buffer,
+    ibo_fill: glow::Buffer,
+    vbo_line: Vec<glow::Buffer>,
+    layer_tex: glow::Texture,
+    uploaded: u64,
+    layer_hash: u64,
+}
+
+fn compile(gl: &glow::Context, vs: &str, fs: &str) -> Result<Program, String> {
+    unsafe {
+        let program = gl.create_program()?;
+        let mut shaders = Vec::new();
+        for (kind, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
+            let sh = gl.create_shader(kind)?;
+            gl.shader_source(sh, src);
+            gl.compile_shader(sh);
+            if !gl.get_shader_compile_status(sh) {
+                return Err(gl.get_shader_info_log(sh));
+            }
+            gl.attach_shader(program, sh);
+            shaders.push(sh);
+        }
+        gl.link_program(program);
+        if !gl.get_program_link_status(program) {
+            return Err(gl.get_program_info_log(program));
+        }
+        for sh in shaders {
+            gl.detach_shader(program, sh);
+            gl.delete_shader(sh);
+        }
+        let u = |n: &str| gl.get_uniform_location(program, n);
+        Ok(Program {
+            id: program,
+            center: u("u_center"),
+            scale: u("u_scale"),
+            half: u("u_half"),
+            ppp: u("u_ppp"),
+            layers: u("u_layers"),
+        })
+    }
+}
+
+/// The GL state shared by the paint callbacks of a window.
+pub struct GlShared {
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    pending: Option<GpuData>,
+    res: Option<Resources>,
+    layers: Arc<Vec<u8>>,
+    layer_hash: u64,
+}
+
+impl GlShared {
+    /// Compile the shaders and create the buffers; `None` if this GL cannot
+    /// do it (before 3.3, or ES), and the egui path is used instead.
+    pub fn new(gl: &Arc<glow::Context>) -> Option<Arc<GlShared>> {
+        let v = gl.version();
+        if v.is_embedded || (v.major, v.minor) < (3, 3) {
+            return None;
+        }
+        let res = unsafe {
+            let fill = compile(gl, FILL_VS, FS).ok()?;
+            let line = compile(gl, LINE_VS, LINE_FS).ok()?;
+            let vao = gl.create_vertex_array().ok()?;
+            let vbo_fill = gl.create_buffer().ok()?;
+            let ibo_fill = gl.create_buffer().ok()?;
+            let mut vbo_line = Vec::new();
+            for _ in 0..LEVELS {
+                vbo_line.push(gl.create_buffer().ok()?);
+            }
+            let layer_tex = gl.create_texture().ok()?;
+            Resources {
+                fill,
+                line,
+                vao,
+                vbo_fill,
+                ibo_fill,
+                vbo_line,
+                layer_tex,
+                uploaded: u64::MAX,
+                layer_hash: u64::MAX,
+            }
+        };
+        Some(Arc::new(GlShared {
+            inner: Mutex::new(Inner {
+                pending: None,
+                res: Some(res),
+                layers: Arc::new(Vec::new()),
+                layer_hash: 0,
+            }),
+        }))
+    }
+
+    /// Hand over new buffers; they are uploaded by the next callback.
+    pub fn set_data(&self, data: GpuData) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.pending = Some(data);
+        }
+    }
+
+    /// Layer visibility for the next callbacks (one byte a layer, then the
+    /// "always" texel).
+    pub fn set_layers(&self, visible: Arc<Vec<u8>>, hash: u64) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.layers = visible;
+            g.layer_hash = hash;
+        }
+    }
+}
+
+/// What a callback draws.
+#[derive(Clone)]
+pub enum Pass {
+    /// Indices of the fill buffer.
+    Fill(Range<u32>),
+    /// Points of a level's line buffer (segments between consecutive ones).
+    Line(usize, Range<u32>),
+}
+
+/// The view, as the shaders need it.
+#[derive(Clone, Copy)]
+pub struct ViewParams {
+    /// The view centre relative to the scene origin, in drawing units.
+    pub center: [f32; 2],
+    /// Points per drawing unit.
+    pub scale: f32,
+}
+
+pub fn callback(
+    shared: Arc<GlShared>,
+    version: u64,
+    pass: Pass,
+    view: ViewParams,
+    rect: egui::Rect,
+) -> egui::Shape {
+    let cb = egui_glow::CallbackFn::new(move |info, painter| {
+        let gl = painter.gl();
+        let Ok(mut g) = shared.inner.lock() else {
+            return;
+        };
+        let Inner {
+            pending,
+            res,
+            layers,
+            layer_hash,
+        } = &mut *g;
+        let Some(res) = res.as_mut() else {
+            return;
+        };
+        unsafe {
+            if let Some(data) = pending.take() {
+                upload(gl, res, &data);
+            }
+            if res.uploaded != version {
+                return;
+            }
+            if res.layer_hash != *layer_hash {
+                upload_layers(gl, res, layers);
+                res.layer_hash = *layer_hash;
+            }
+            let vp = info.viewport_in_pixels();
+            let ppp = info.pixels_per_point;
+            let prog = match &pass {
+                Pass::Fill(_) => &res.fill,
+                Pass::Line(..) => &res.line,
+            };
+            gl.use_program(Some(prog.id));
+            gl.uniform_2_f32(prog.center.as_ref(), view.center[0], view.center[1]);
+            gl.uniform_1_f32(prog.scale.as_ref(), view.scale * ppp);
+            gl.uniform_2_f32(
+                prog.half.as_ref(),
+                vp.width_px as f32 / 2.0,
+                vp.height_px as f32 / 2.0,
+            );
+            gl.uniform_1_f32(prog.ppp.as_ref(), ppp);
+            gl.uniform_1_i32(prog.layers.as_ref(), 1);
+            gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
+            gl.bind_vertex_array(Some(res.vao));
+            match &pass {
+                Pass::Fill(r) => {
+                    if r.end > r.start {
+                        bind_fill(gl, res);
+                        gl.draw_elements(
+                            glow::TRIANGLES,
+                            (r.end - r.start) as i32,
+                            glow::UNSIGNED_INT,
+                            (r.start as i32) * 4,
+                        );
+                    }
+                }
+                Pass::Line(level, r) => {
+                    if r.end > r.start + 1 {
+                        bind_lines(gl, res, *level, r.start);
+                        gl.draw_arrays_instanced(
+                            glow::TRIANGLE_STRIP,
+                            0,
+                            4,
+                            (r.end - r.start - 1) as i32,
+                        );
+                    }
+                }
+            }
+            gl.bind_vertex_array(None);
+            gl.active_texture(glow::TEXTURE0);
+        }
+    });
+    egui::Shape::Callback(egui::PaintCallback {
+        rect,
+        callback: Arc::new(cb),
+    })
+}
+
+const STRIDE: i32 = std::mem::size_of::<Vtx>() as i32;
+
+unsafe fn upload(gl: &glow::Context, res: &mut Resources, data: &GpuData) {
+    unsafe {
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(res.vbo_fill));
+        gl.buffer_data_u8_slice(
+            glow::ARRAY_BUFFER,
+            bytemuck::cast_slice(&data.fill_verts),
+            glow::STATIC_DRAW,
+        );
+        for (buf, pts) in res.vbo_line.iter().zip(&data.line_pts) {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(*buf));
+            gl.buffer_data_u8_slice(
+                glow::ARRAY_BUFFER,
+                bytemuck::cast_slice(pts),
+                glow::STATIC_DRAW,
+            );
+        }
+        gl.bind_buffer(glow::ARRAY_BUFFER, None);
+        gl.bind_vertex_array(Some(res.vao));
+        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(res.ibo_fill));
+        gl.buffer_data_u8_slice(
+            glow::ELEMENT_ARRAY_BUFFER,
+            bytemuck::cast_slice(&data.fill_idx),
+            glow::STATIC_DRAW,
+        );
+        gl.bind_vertex_array(None);
+        res.uploaded = data.version;
+    }
+}
+
+unsafe fn upload_layers(gl: &glow::Context, res: &Resources, visible: &[u8]) {
+    unsafe {
+        const W: usize = 1024;
+        let h = visible.len().div_ceil(W).max(1);
+        let mut texels = vec![255u8; W * h];
+        texels[..visible.len()].copy_from_slice(visible);
+        gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::R8 as i32,
+            W as i32,
+            h as i32,
+            0,
+            glow::RED,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(&texels)),
+        );
+        for (p, v) in [
+            (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+        }
+    }
+}
+
+unsafe fn bind_fill(gl: &glow::Context, res: &Resources) {
+    unsafe {
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(res.vbo_fill));
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, STRIDE, 0);
+        gl.enable_vertex_attrib_array(1);
+        gl.vertex_attrib_pointer_f32(1, 4, glow::UNSIGNED_BYTE, true, STRIDE, 8);
+        gl.enable_vertex_attrib_array(2);
+        gl.vertex_attrib_pointer_i32(2, 1, glow::UNSIGNED_SHORT, STRIDE, 12);
+        gl.enable_vertex_attrib_array(3);
+        gl.vertex_attrib_pointer_f32(3, 2, glow::BYTE, false, STRIDE, 14);
+        for l in 0..4 {
+            gl.vertex_attrib_divisor(l, 0);
+        }
+        gl.disable_vertex_attrib_array(4);
+        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(res.ibo_fill));
+    }
+}
+
+/// Point `start` and the next one are the ends of the first instance.
+unsafe fn bind_lines(gl: &glow::Context, res: &Resources, level: usize, start: u32) {
+    unsafe {
+        let a = start as i32 * STRIDE;
+        let b = a + STRIDE;
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(res.vbo_line[level]));
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, STRIDE, a);
+        gl.enable_vertex_attrib_array(1);
+        gl.vertex_attrib_pointer_f32(1, 4, glow::UNSIGNED_BYTE, true, STRIDE, a + 8);
+        gl.enable_vertex_attrib_array(2);
+        gl.vertex_attrib_pointer_i32(2, 1, glow::UNSIGNED_SHORT, STRIDE, a + 12);
+        gl.enable_vertex_attrib_array(3);
+        gl.vertex_attrib_pointer_f32(3, 2, glow::FLOAT, false, STRIDE, b);
+        gl.enable_vertex_attrib_array(4);
+        gl.vertex_attrib_pointer_i32(4, 1, glow::UNSIGNED_SHORT, STRIDE, b + 12);
+        for l in 0..5 {
+            gl.vertex_attrib_divisor(l, 1);
+        }
+        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, None);
+    }
+}

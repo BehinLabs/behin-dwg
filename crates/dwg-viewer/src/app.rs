@@ -1,0 +1,3662 @@
+//! The egui application: canvas, layer list, details and diagnostics panels.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use eframe::egui::{
+    self, Align2, Color32, FontId, Key, PointerButton, Pos2, Rect, Sense, Shape as EShape, Stroke,
+    Vec2,
+};
+
+use crate::scene::{
+    Diagnostic, Document, FOREGROUND, FontSpec, Geometry, HatchData, LoadProgress, LoadStep,
+    NO_LAYER, P, Severity, Shape, TextShape, pattern_segments, ring_edges,
+};
+
+/// A file as the worker hands it over.
+struct Loaded {
+    doc: Document,
+    /// The first layout, built.
+    geom: Geometry,
+    /// What is drawn in each layout (the first few; `None` where not built).
+    extents: Vec<Option<[f64; 4]>>,
+}
+
+enum Msg {
+    Loaded(PathBuf, Box<Result<Loaded, String>>),
+    /// A message for the status bar (a screenshot saved, or why not).
+    Note(String),
+}
+
+/// World ↔ screen mapping: `scale` pixels per drawing unit, `center` the
+/// world point at the middle of the canvas.
+#[derive(Clone, Copy)]
+struct View {
+    center: P,
+    scale: f64,
+}
+
+impl View {
+    fn to_screen(self, rect: Rect, p: P) -> Pos2 {
+        let c = rect.center();
+        Pos2::new(
+            c.x + ((p[0] - self.center[0]) * self.scale) as f32,
+            c.y - ((p[1] - self.center[1]) * self.scale) as f32,
+        )
+    }
+
+    fn to_world(self, rect: Rect, s: Pos2) -> P {
+        let c = rect.center();
+        [
+            self.center[0] + (s.x - c.x) as f64 / self.scale,
+            self.center[1] - (s.y - c.y) as f64 / self.scale,
+        ]
+    }
+
+    fn fit(rect: Rect, b: [f64; 4]) -> View {
+        let (w, h) = ((b[2] - b[0]).max(0.0), (b[3] - b[1]).max(0.0));
+        let (rw, rh) = (rect.width() as f64 * 0.92, rect.height() as f64 * 0.92);
+        let scale = match (w > 1e-12, h > 1e-12) {
+            (true, true) => (rw / w).min(rh / h),
+            (true, false) => rw / w,
+            (false, true) => rh / h,
+            (false, false) => 1.0,
+        };
+        View {
+            center: [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0],
+            scale: if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            },
+        }
+    }
+}
+
+/// Where the view is heading; the view eases toward it every frame.
+/// How long the view must rest before the full-detail drawing is built.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+/// Detail scale while the view moves.
+const MOVING_LOD: f64 = 3.0;
+
+/// Retained GPU drawing of plain polylines, fills and solid hatches
+/// (see `gpu.rs`); `None` when the GL context cannot do it.
+/// A small button that collapses a pane.
+/// The plan view: from above.
+const PLAN_VIEW: (f64, f64) = (0.0, 90.0);
+
+/// Named viewing directions (azimuth, elevation).
+const VIEW_PRESETS: &[(&str, (f64, f64))] = &[
+    ("Top", PLAN_VIEW),
+    ("Bottom", (0.0, -90.0)),
+    ("Front", (0.0, 0.0)),
+    ("Back", (180.0, 0.0)),
+    ("Right", (90.0, 0.0)),
+    ("Left", (270.0, 0.0)),
+    ("SW isometric", (315.0, 35.264)),
+    ("SE isometric", (45.0, 35.264)),
+    ("NE isometric", (135.0, 35.264)),
+    ("NW isometric", (225.0, 35.264)),
+];
+
+fn view_name(angle: (f64, f64)) -> &'static str {
+    VIEW_PRESETS
+        .iter()
+        .find(|(_, a)| (a.0 - angle.0).abs() < 0.01 && (a.1 - angle.1).abs() < 0.01)
+        .map_or("Custom", |(n, _)| n)
+}
+
+fn minimize_button(ui: &mut egui::Ui, hover: &str) -> bool {
+    ui.small_button("–").on_hover_text(hover).clicked()
+}
+
+/// The button of a collapsed pane's strip that brings it back.
+fn restore_button(ui: &mut egui::Ui, hover: &str, glyph: &str) -> bool {
+    ui.small_button(glyph).on_hover_text(hover).clicked()
+}
+
+/// What a list of selected primitives was found for: the selection, the users
+/// of a selected block, the geometry version.
+type SelKey = (Option<u64>, (Option<u64>, u64), u64);
+
+struct GpuState {
+    shared: Arc<crate::gpu::GlShared>,
+    index: Option<Arc<crate::gpu::GpuIndex>>,
+    /// What the buffers were built for: geometry version and dark mode.
+    built_for: Option<(u64, bool)>,
+    version: u64,
+    layers_hash: u64,
+    /// The selected primitives (indices), for the key they were found with.
+    sel: Option<(SelKey, Vec<u32>)>,
+}
+
+#[derive(Default)]
+struct Prof {
+    frame: u32,
+    last: Option<std::time::Instant>,
+    frame_ms: Vec<f64>,
+    build_ms: Vec<f64>,
+    update_ms: Vec<f64>,
+    extend_ms: Vec<f64>,
+    verts: Vec<f64>,
+    base: Option<(P, f64)>,
+}
+
+impl Prof {
+    fn report(&self, what: &str, v: &[f64]) {
+        if v.is_empty() {
+            return;
+        }
+        let mut s = v.to_vec();
+        s.sort_by(|a, b| a.total_cmp(b));
+        let mean = s.iter().sum::<f64>() / s.len() as f64;
+        eprintln!(
+            "{what}: n={} mean={mean:.1}ms p50={:.1} p95={:.1} max={:.1}",
+            s.len(),
+            s[s.len() / 2],
+            s[s.len() * 95 / 100],
+            s[s.len() - 1]
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Goal {
+    scale: f64,
+    center: P,
+    /// While zooming about a point: the screen position and the world point
+    /// that must stay under it.
+    anchor: Option<(Pos2, P)>,
+}
+
+/// How fast the view closes on its goal (1/s). About 90% in 0.09 s.
+const EASE_RATE: f64 = 25.0;
+/// Zoom factor of one mouse-wheel notch (about 50 points of scroll): ×1.4.
+const WHEEL_ZOOM_PER_POINT: f64 = 0.0068;
+const MIN_SCALE: f64 = 1e-9;
+const MAX_SCALE: f64 = 1e12;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeftTab {
+    Layers,
+    Objects,
+}
+
+pub struct App {
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    loading: Option<String>,
+    /// What the load in progress is doing (for the progress bar).
+    progress: Option<Arc<LoadProgress>>,
+    load_error: Option<String>,
+
+    path: Option<PathBuf>,
+    doc: Option<Arc<Document>>,
+    geom: Geometry,
+    layout: usize,
+    layer_visible: Vec<bool>,
+    layer_filter: String,
+    left_tab: LeftTab,
+    /// Where the context menu was opened, in drawing coordinates.
+    menu_world: Option<P>,
+    /// A screenshot of the canvas has been asked for: frames to wait (so the
+    /// menu has closed), and the canvas rectangle to keep.
+    shot_wait: u8,
+    shot_rect: Option<Rect>,
+    /// A short message for the status bar.
+    note: Option<(String, std::time::Instant)>,
+    /// Bounds of the drawing in each layout, by layout index.
+    layout_extents: Vec<Option<[f64; 4]>>,
+    /// Focus the tree's search box on the next frame.
+    focus_find: bool,
+    /// The tree was built before the fonts were scanned: rebuild it once.
+    tree_fonts_ready: bool,
+    show_help: bool,
+    fullscreen: bool,
+    /// What the current view draws: its top-level entities, and what they
+    /// were made from (entities in block definitions, and the blocks
+    /// themselves). These can be highlighted and zoomed to.
+    top_entities: std::collections::HashSet<u64>,
+    shown: std::collections::HashSet<u64>,
+    /// For a selected block: the top-level entities that draw it. Kept for
+    /// one selection and view.
+    sel_users: std::collections::HashSet<u64>,
+    sel_users_key: (Option<u64>, u64),
+    /// The object tree (built when first shown), which rows are open, and
+    /// the search text.
+    tree: Option<Arc<crate::scene::Tree>>,
+    tree_open: std::collections::HashSet<usize>,
+    tree_filter: String,
+
+    view: View,
+    goal: Goal,
+    paint_cache: Option<(PaintKey, Vec<EShape>)>,
+    gpu: Option<GpuState>,
+    /// A finished load waiting for one frame with the full bar.
+    finishing: Option<(PathBuf, Result<Loaded, String>)>,
+    finishing_frames: u8,
+    /// `DWGVIEW_SHOT=file.png`: save the window after the drawing is up.
+    auto_shot: Option<(PathBuf, u32)>,
+    geom_version: u64,
+    /// Bumped only when the primitives change (not when fonts go live),
+    /// which is all the GPU buffers depend on.
+    scene_version: u64,
+    last_view: ([f64; 2], f64),
+    view_moved: std::time::Instant,
+    /// `DWGVIEW_PROFILE=1`: a scripted pan and zoom with timings on stderr.
+    prof: Option<Prof>,
+    /// Fonts handed to egui so far, and what each drawing font resolved to
+    /// (`None`: not installed, use the default).
+    font_defs: egui::FontDefinitions,
+    font_known: std::collections::HashMap<FontSpec, Option<FontSlot>>,
+    /// The slots by font id, as live in egui.
+    font_slots: Vec<Option<FontSlot>>,
+    /// Slots whose fonts egui picks up next frame.
+    font_pending: Option<Vec<Option<FontSlot>>>,
+    fonts_dirty: bool,
+    /// Folders searched for SHX stroke fonts (kept between runs).
+    shx_dirs: Vec<std::path::PathBuf>,
+    /// Scripts the open drawing's text uses beyond what the default fonts
+    /// cover, and the ones whose fallback font is already in egui.
+    scripts_needed: std::collections::HashSet<crate::fonts::Script>,
+    scripts_done: std::collections::HashSet<crate::fonts::Script>,
+    /// What was found for the fonts of the open drawing.
+    font_notes: Vec<Diagnostic>,
+    font_notes_by_spec: std::collections::HashMap<FontSpec, Diagnostic>,
+    /// Apply the next fit at once instead of gliding (a new drawing).
+    snap: bool,
+    fit_pending: Option<[f64; 4]>,
+    fit_all: bool,
+    selected: Option<u64>,
+    cursor: Option<P>,
+
+    dark: bool,
+    show_layers: bool,
+    show_details: bool,
+    show_diagnostics: bool,
+    /// Panes collapsed to a thin strip with a restore button.
+    min_layers: bool,
+    min_details: bool,
+    min_diagnostics: bool,
+    show_about: bool,
+    /// Where the drawing is looked at from: azimuth and elevation in
+    /// degrees (see `Affine::view`). The default is the plan view.
+    view_angle: (f64, f64),
+    show_angle: bool,
+    /// The sliders' value while one is being dragged.
+    angle_draft: Option<(f64, f64)>,
+    sev_filter: [bool; 3],
+}
+
+impl App {
+    pub fn new(_cc: &eframe::CreationContext<'_>, path: Option<PathBuf>) -> Self {
+        let (tx, rx) = channel();
+        let mut app = App {
+            tx,
+            rx,
+            loading: None,
+            progress: None,
+            load_error: None,
+            path: None,
+            doc: None,
+            geom: Geometry::default(),
+            layout: 0,
+            layer_visible: Vec::new(),
+            layer_filter: String::new(),
+            left_tab: LeftTab::Layers,
+            menu_world: None,
+            shot_wait: 0,
+            shot_rect: None,
+            note: None,
+            layout_extents: Vec::new(),
+            focus_find: false,
+            tree_fonts_ready: false,
+            show_help: false,
+            fullscreen: false,
+            top_entities: std::collections::HashSet::new(),
+            shown: std::collections::HashSet::new(),
+            sel_users: std::collections::HashSet::new(),
+            sel_users_key: (None, u64::MAX),
+            tree: None,
+            tree_open: std::collections::HashSet::new(),
+            tree_filter: String::new(),
+            view: View {
+                center: [0.0, 0.0],
+                scale: 1.0,
+            },
+            paint_cache: None,
+            auto_shot: std::env::var_os("DWGVIEW_SHOT").map(|p| (PathBuf::from(p), 0)),
+            finishing: None,
+            finishing_frames: 0,
+            gpu: _cc
+                .gl
+                .as_ref()
+                .filter(|_| std::env::var_os("DWGVIEW_NOGPU").is_none())
+                .and_then(crate::gpu::GlShared::new)
+                .map(|shared| GpuState {
+                    shared,
+                    index: None,
+                    built_for: None,
+                    version: 0,
+                    layers_hash: u64::MAX,
+                    sel: None,
+                }),
+            geom_version: 0,
+            scene_version: 0,
+            last_view: ([0.0; 2], 1.0),
+            view_moved: std::time::Instant::now() - SETTLE,
+            prof: std::env::var_os("DWGVIEW_PROFILE").map(|_| Prof::default()),
+            font_defs: egui::FontDefinitions::default(),
+            font_known: std::collections::HashMap::new(),
+            font_slots: Vec::new(),
+            font_pending: None,
+            fonts_dirty: false,
+            shx_dirs: Vec::new(),
+            scripts_needed: std::collections::HashSet::new(),
+            scripts_done: std::collections::HashSet::new(),
+            font_notes: Vec::new(),
+            font_notes_by_spec: std::collections::HashMap::new(),
+            goal: Goal {
+                scale: 1.0,
+                center: [0.0, 0.0],
+                anchor: None,
+            },
+            snap: false,
+            fit_pending: None,
+            fit_all: false,
+            selected: None,
+            cursor: None,
+            dark: true,
+            show_layers: true,
+            show_details: true,
+            show_diagnostics: true,
+            min_layers: false,
+            min_details: false,
+            min_diagnostics: false,
+            show_about: false,
+            view_angle: PLAN_VIEW,
+            show_angle: false,
+            angle_draft: None,
+            sev_filter: [true; 3],
+        };
+        if let Some(saved) = _cc.storage.and_then(|s| s.get_string("shx_dirs")) {
+            app.shx_dirs = saved
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(std::path::PathBuf::from)
+                .collect();
+        }
+        // Debug: start with panes minimised / the About window open.
+        if let Ok(ui) = std::env::var("DWGVIEW_UI") {
+            app.min_layers = ui.contains("min-left");
+            app.min_details = ui.contains("min-right");
+            app.min_diagnostics = ui.contains("min-bottom");
+            app.show_about = ui.contains("about");
+        }
+        if let Some(p) = path {
+            app.load(&_cc.egui_ctx, p);
+        }
+        app
+    }
+
+    /// Scripted view changes for `DWGVIEW_PROFILE`: 60 frames of panning,
+    /// 60 zooming in and 60 out, then the timings and exit.
+    fn profile_step(&mut self, ctx: &egui::Context) {
+        if let Some((path, frame)) = self.auto_shot.take() {
+            ctx.request_repaint();
+            let ready = !self.geom.prims.is_empty() && self.progress.is_none();
+            let mut frame = frame;
+            if ready {
+                frame += 1;
+                if frame == 40
+                    && let Ok(z) = std::env::var("DWGVIEW_ZOOM")
+                {
+                    // "factor,dx,dy": zoom about the fitted centre, offset
+                    // by fractions of the fitted view's width.
+                    let v: Vec<f64> = z.split(',').filter_map(|t| t.parse().ok()).collect();
+                    if let [k, dx, dy] = v[..] {
+                        let w = 800.0 / self.view.scale;
+                        self.view.center[0] += w * dx;
+                        self.view.center[1] += w * dy;
+                        self.view.scale *= k;
+                        self.goal.center = self.view.center;
+                        self.goal.scale = self.view.scale;
+                        self.goal.anchor = None;
+                        self.fit_pending = None;
+                    }
+                }
+                if frame == 90 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                        egui::UserData::default(),
+                    ));
+                }
+            }
+            let images: Vec<Arc<egui::ColorImage>> = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            if let Some(img) = images.first() {
+                let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                let _ = image::save_buffer(
+                    &path,
+                    &rgba,
+                    img.size[0] as u32,
+                    img.size[1] as u32,
+                    image::ColorType::Rgba8,
+                );
+                std::process::exit(0);
+            }
+            self.auto_shot = Some((path, frame));
+            return;
+        }
+        let Some(mut p) = self.prof.take() else {
+            return;
+        };
+        ctx.request_repaint();
+        let ready = !self.geom.prims.is_empty() && self.progress.is_none();
+        if ready {
+            let now = std::time::Instant::now();
+            if let Some(l) = p.last {
+                p.frame_ms.push(now.duration_since(l).as_secs_f64() * 1e3);
+            }
+            p.last = Some(now);
+            p.frame += 1;
+            // Let the fit glide finish first.
+            if p.frame > 40 {
+                let (c0, s0) = *p.base.get_or_insert((self.view.center, self.view.scale));
+                let k = p.frame - 40;
+                let w = 800.0 / s0;
+                let (c, s) = match k {
+                    0..60 => ([c0[0] + w * 0.005 * k as f64, c0[1]], s0 * 4.0),
+                    60..120 => (c0, s0 * 1.05f64.powi(k as i32 - 60)),
+                    120..180 => (c0, s0 * 1.05f64.powi(180 - k as i32)),
+                    _ => {
+                        p.report("frame", &p.frame_ms[40..]);
+                        p.report("build_shapes", &p.build_ms);
+                        p.report("update()", &p.update_ms);
+                        p.report("painter.extend", &p.extend_ms);
+                        let vs: Vec<f64> = p.verts.iter().step_by(2).copied().collect();
+                        let is: Vec<f64> = p.verts.iter().skip(1).step_by(2).copied().collect();
+                        p.report("kvertices", &vs);
+                        p.report("kindices", &is);
+                        {
+                            let mut c = std::collections::BTreeMap::<String, (usize, usize)>::new();
+                            for pr in &self.geom.prims {
+                                let (k, n) = match &pr.shape {
+                                    Shape::Poly { pts, .. } => (
+                                        if pr.dashing.is_some() { "poly-dashed" } else { "poly" }.to_string(),
+                                        pts.len(),
+                                    ),
+                                    Shape::Fill(p) => ("fill".into(), p.len()),
+                                    Shape::Hatch(h) => (
+                                        format!(
+                                            "hatch-{}{}",
+                                            if h.solid { "solid" } else { "pattern" },
+                                            if h.gradient.is_some() { "-grad" } else { "" }
+                                        ),
+                                        h.tris.len() * 3,
+                                    ),
+                                    Shape::Text(_) => ("text".into(), 0),
+                                    Shape::Point(_) => ("point".into(), 1),
+                                    Shape::Ray { .. } => ("ray".into(), 2),
+                                };
+                                let e = c.entry(k).or_default();
+                                e.0 += 1;
+                                e.1 += n;
+                            }
+                            for (k, (n, v)) in c {
+                                eprintln!("  {k}: {n} prims, {v} points");
+                            }
+                        }
+                        eprintln!(
+                            "prims={} shapes_in_last_frame={}",
+                            self.geom.prims.len(),
+                            self.paint_cache.as_ref().map_or(0, |c| c.1.len())
+                        );
+                        std::process::exit(0);
+                    }
+                };
+                self.view.center = c;
+                self.view.scale = s;
+                self.goal.center = c;
+                self.goal.scale = s;
+                self.goal.anchor = None;
+                self.fit_pending = None;
+            }
+        }
+        self.prof = Some(p);
+    }
+
+    /// Decode a file, and build its first layout, on a worker thread.
+    fn load(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.loading = Some(path.display().to_string());
+        let progress = Arc::new(LoadProgress::default());
+        self.progress = Some(progress.clone());
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let dirs = self.shx_dirs.clone();
+        std::thread::spawn(move || {
+            let r = load_file(&path, &dirs, &progress);
+            let _ = tx.send(Msg::Loaded(path, Box::new(r)));
+            ctx.request_repaint();
+        });
+    }
+
+    fn pick_file(&mut self, ctx: &egui::Context) {
+        // The dialog blocks, so it runs off the UI thread too.
+        let (tx, ctx2) = (self.tx.clone(), ctx.clone());
+        let dirs = self.shx_dirs.clone();
+        self.loading = Some("…".into());
+        let progress = Arc::new(LoadProgress::default());
+        self.progress = Some(progress.clone());
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .add_filter("CAD drawings", &["dwg", "dxf", "DWG", "DXF"])
+                .add_filter("All files", &["*"])
+                .pick_file();
+            match picked {
+                Some(path) => {
+                    let r = load_file(&path, &dirs, &progress);
+                    let _ = tx.send(Msg::Loaded(path, Box::new(r)));
+                }
+                None => {
+                    let _ = tx.send(Msg::Loaded(PathBuf::new(), Box::new(Err(String::new()))));
+                }
+            }
+            ctx2.request_repaint();
+        });
+    }
+
+    fn install(&mut self, ctx: &egui::Context, path: PathBuf, r: Result<Loaded, String>) {
+        self.loading = None;
+        self.progress = None;
+        match r {
+            Err(e) if e.is_empty() => {} // dialog cancelled
+            Err(e) => {
+                self.load_error = Some(format!("{}: {e}", path.display()));
+            }
+            Ok(Loaded { doc, geom, extents }) => {
+                self.load_error = None;
+                self.layout_extents = extents;
+                self.layer_visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
+                let saved = doc.default_view_angle();
+                self.doc = Some(Arc::new(doc));
+                self.tree = None;
+                self.tree_open.clear();
+                self.layout = 0;
+                self.selected = None;
+                self.view_angle = PLAN_VIEW;
+                self.angle_draft = None;
+                self.set_geometry(geom);
+                // The view the file was saved with (model space only).
+                if let Some(angle) = saved {
+                    self.set_view_angle(angle);
+                }
+                // Debug: DWGVIEW_ANGLE=azimuth,elevation starts at that angle.
+                if let Ok(v) = std::env::var("DWGVIEW_ANGLE") {
+                    let n: Vec<f64> = v.split(',').filter_map(|t| t.parse().ok()).collect();
+                    if let [az, el] = n[..] {
+                        self.set_view_angle((az, el));
+                    }
+                }
+                self.fit_all = true;
+                self.snap = true;
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
+                    "{} — DWG viewer",
+                    name.unwrap_or_default()
+                )));
+                self.path = Some(path);
+            }
+        }
+    }
+
+    fn rebuild(&mut self) {
+        let geom = match &self.doc {
+            Some(doc) => {
+                // Paper space is flat: the angle is for model space.
+                let (az, el) = if self.layout == 0 {
+                    self.view_angle
+                } else {
+                    PLAN_VIEW
+                };
+                doc.build_view(self.layout, &crate::scene::Affine::view(az, el))
+            }
+            None => Geometry::default(),
+        };
+        self.set_geometry(geom);
+    }
+
+    /// Look from another direction: the drawing is built again through the
+    /// projection and fitted to the window.
+    fn set_view_angle(&mut self, angle: (f64, f64)) {
+        if self.view_angle == angle {
+            return;
+        }
+        self.view_angle = angle;
+        self.selected = None;
+        self.rebuild();
+        self.fit_all = true;
+        self.snap = true;
+    }
+
+    /// Take a built layout: the canvas's shapes, what can be selected, and
+    /// the fonts and scripts the text needs.
+    fn set_geometry(&mut self, geom: Geometry) {
+        self.geom_version += 1;
+        self.scene_version += 1;
+        self.fonts_dirty = true;
+        if self.layout_extents.len() <= self.layout {
+            self.layout_extents.resize(self.layout + 1, None);
+        }
+        self.layout_extents[self.layout] = geom.bounds;
+        self.geom = geom;
+        self.top_entities = self.geom.prims.iter().map(|p| p.entity).collect();
+        self.shown = self.top_entities.clone();
+        self.shown.extend(self.geom.prims.iter().map(|p| p.source));
+        if let Some(doc) = &self.doc {
+            self.shown.extend(doc.blocks_used(&self.top_entities));
+        }
+        self.sel_users_key = (None, u64::MAX);
+        self.scripts_needed.clear();
+        for p in &self.geom.prims {
+            if let Shape::Text(t) = &p.shape {
+                crate::fonts::scripts_in(&t.text, &mut self.scripts_needed);
+                for r in &t.extra {
+                    crate::fonts::scripts_in(&r.text, &mut self.scripts_needed);
+                }
+            }
+        }
+    }
+
+    /// Make the fonts the geometry refers to available in egui. A family
+    /// handed to `set_fonts` exists from the next frame on, and drawing with
+    /// an unknown family panics, so slots go live one frame later.
+    fn sync_fonts(&mut self, ctx: &egui::Context) {
+        if let Some(slots) = self.font_pending.take() {
+            self.font_slots = slots;
+            self.geom_version += 1;
+        }
+        if !self.fonts_dirty {
+            return;
+        }
+        let Some(doc) = self.doc.clone() else {
+            self.fonts_dirty = false;
+            return;
+        };
+        if !crate::fonts::ready() {
+            // Still scanning the installed fonts: keep the default for now.
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            return;
+        }
+        self.fonts_dirty = false;
+        let specs = doc.font_specs();
+        let mut changed = false;
+        for spec in specs.iter().skip(1) {
+            if self.font_known.contains_key(spec) {
+                continue;
+            }
+            // An SHX stroke font that was found is drawn as lines by the
+            // scene; it needs no font from the system.
+            if let Some(path) = doc.shx_path(&spec.name) {
+                self.font_notes_by_spec.insert(
+                    spec.clone(),
+                    Diagnostic {
+                        severity: Severity::Info,
+                        message: format!(
+                            "font \"{}\" is the SHX font {}",
+                            spec.name,
+                            path.display()
+                        ),
+                        handle: None,
+                    },
+                );
+                self.font_known.insert(spec.clone(), None);
+                continue;
+            }
+            let resolved = crate::fonts::resolve(spec);
+            let note = match &resolved {
+                Some(f) if f.exact => None,
+                Some(f) => Some(Diagnostic {
+                    severity: Severity::Info,
+                    message: format!(
+                        "font \"{}\" is not installed; drawn with {}",
+                        spec.name, f.family
+                    ),
+                    handle: None,
+                }),
+                None => Some(Diagnostic {
+                    severity: Severity::Warning,
+                    message: format!(
+                        "font \"{}\" is not installed and no substitute was found; using the default",
+                        spec.name
+                    ),
+                    handle: None,
+                }),
+            };
+            if let Some(n) = note {
+                self.font_notes_by_spec.insert(spec.clone(), n);
+            }
+            let slot = resolved.map(|f| {
+                let key = format!("cad:{}|{}|{}", spec.name, spec.bold, spec.italic);
+                let mut data = egui::FontData::from_owned(f.data);
+                data.index = f.index;
+                self.font_defs
+                    .font_data
+                    .insert(key.clone(), std::sync::Arc::new(data));
+                // The glyphs the face lacks come from the default fonts.
+                let mut chain = vec![key.clone()];
+                if let Some(d) = self.font_defs.families.get(&egui::FontFamily::Proportional) {
+                    chain.extend(d.iter().cloned());
+                }
+                let family = egui::FontFamily::Name(key.as_str().into());
+                self.font_defs.families.insert(family.clone(), chain);
+                changed = true;
+                FontSlot {
+                    family,
+                    synth_italic: f.synth_italic,
+                }
+            });
+            self.font_known.insert(spec.clone(), slot);
+        }
+        // Fonts for scripts the defaults lack (Arabic, Hebrew, CJK, ...). They
+        // go at the end of every family, so Latin stays in the chosen face.
+        let mut waiting = false;
+        let needed: Vec<_> = self.scripts_needed.iter().copied().collect();
+        for script in needed {
+            if self.scripts_done.contains(&script) {
+                continue;
+            }
+            match crate::fonts::fallback(script) {
+                crate::fonts::Lookup::Pending => waiting = true,
+                crate::fonts::Lookup::Ready(found) => {
+                    self.scripts_done.insert(script);
+                    match found {
+                        Some(f) => {
+                            let key = format!("cad-fallback:{script:?}");
+                            let mut data = egui::FontData::from_owned(f.data);
+                            data.index = f.index;
+                            self.font_defs
+                                .font_data
+                                .insert(key.clone(), std::sync::Arc::new(data));
+                            for chain in self.font_defs.families.values_mut() {
+                                if !chain.contains(&key) {
+                                    chain.push(key.clone());
+                                }
+                            }
+                            changed = true;
+                            self.font_notes_by_spec.insert(
+                                FontSpec {
+                                    name: format!("{script:?} text"),
+                                    bold: false,
+                                    italic: false,
+                                },
+                                Diagnostic {
+                                    severity: Severity::Info,
+                                    message: format!("{script:?} text is drawn with {}", f.family),
+                                    handle: None,
+                                },
+                            );
+                        }
+                        None => {
+                            self.font_notes_by_spec.insert(
+                                FontSpec {
+                                    name: format!("{script:?} text"),
+                                    bold: false,
+                                    italic: false,
+                                },
+                                Diagnostic {
+                                    severity: Severity::Warning,
+                                    message: format!(
+                                        "no installed font covers {script:?} text; it is drawn as boxes"
+                                    ),
+                                    handle: None,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if waiting {
+            // The search runs in the background.
+            self.fonts_dirty = true;
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        let script_keys: Vec<FontSpec> = self
+            .scripts_needed
+            .iter()
+            .map(|s| FontSpec {
+                name: format!("{s:?} text"),
+                bold: false,
+                italic: false,
+            })
+            .collect();
+        self.font_notes = specs
+            .iter()
+            .chain(&script_keys)
+            .filter_map(|s| self.font_notes_by_spec.get(s).cloned())
+            .collect();
+        let slots: Vec<Option<FontSlot>> = specs
+            .iter()
+            .map(|s| self.font_known.get(s).cloned().flatten())
+            .collect();
+        if changed {
+            ctx.set_fonts(self.font_defs.clone());
+            self.font_pending = Some(slots);
+            ctx.request_repaint();
+        } else if slots.iter().zip(&self.font_slots).any(|(a, b)| a != b)
+            || slots.len() != self.font_slots.len()
+        {
+            self.font_slots = slots;
+            self.geom_version += 1;
+        }
+    }
+
+    fn layer_shown(&self, layer: u32) -> bool {
+        layer == NO_LAYER
+            || self
+                .layer_visible
+                .get(layer as usize)
+                .copied()
+                .unwrap_or(true)
+    }
+
+    fn all_diagnostics(&self) -> Vec<&Diagnostic> {
+        let mut v: Vec<&Diagnostic> = Vec::new();
+        if let Some(d) = &self.doc {
+            v.extend(d.diagnostics.iter());
+        }
+        v.extend(self.geom.diagnostics.iter());
+        v
+    }
+
+    /// Where the selection is on the canvas, if it is drawn there.
+    fn selection_bounds(&self) -> Option<[f64; 4]> {
+        self.selected.and_then(|s| self.bounds_of(s))
+    }
+
+    /// Whether an object is a block definition record.
+    fn is_block(&self, h: u64) -> bool {
+        self.doc.as_ref().is_some_and(|d| {
+            d.object(h)
+                .is_some_and(|o| matches!(o.data, dwg::objects::ObjectData::BlockHeader(_)))
+        })
+    }
+
+    /// Where an object is drawn in this view: the entity itself, what was
+    /// made from it (all the instances of an entity in a block definition),
+    /// or every INSERT of a block.
+    fn bounds_of(&self, h: u64) -> Option<[f64; 4]> {
+        let users = match &self.doc {
+            Some(d) if self.is_block(h) => d.block_users(h, &self.top_entities),
+            _ => std::collections::HashSet::new(),
+        };
+        self.geom
+            .bounds_matching(|p| p.entity == h || p.source == h || users.contains(&p.entity))
+    }
+
+    /// Whether a primitive belongs to the selection.
+    fn refresh_selection(&mut self) {
+        let key = (self.selected, self.geom_version);
+        if self.sel_users_key == key {
+            return;
+        }
+        self.sel_users_key = key;
+        self.sel_users = match (&self.doc, self.selected) {
+            (Some(d), Some(h)) if self.is_block(h) => d.block_users(h, &self.top_entities),
+            _ => std::collections::HashSet::new(),
+        };
+    }
+
+    fn zoom_to(&mut self, b: Option<[f64; 4]>) {
+        if let Some(b) = b {
+            self.fit_pending = Some(b);
+        }
+    }
+
+    /// What "fit" shows: the bounds of the visible drawing, without stray
+    /// objects far from the rest (a point left at the origin, a text moved
+    /// away): the box holding the middle 99% of the primitives, widened by
+    /// half its size, decides which primitives are near enough to count.
+    fn visible_bounds(&self) -> Option<[f64; 4]> {
+        let shown: Vec<&crate::scene::Prim> = self
+            .geom
+            .prims
+            .iter()
+            .filter(|p| self.layer_shown(p.layer))
+            .collect();
+        let union = |it: &mut dyn Iterator<Item = &&crate::scene::Prim>| {
+            it.fold(None, |out: Option<[f64; 4]>, p| {
+                Some(match out {
+                    None => p.bbox,
+                    Some(b) => [
+                        b[0].min(p.bbox[0]),
+                        b[1].min(p.bbox[1]),
+                        b[2].max(p.bbox[2]),
+                        b[3].max(p.bbox[3]),
+                    ],
+                })
+            })
+        };
+        let all = union(&mut shown.iter());
+        if shown.len() < 50 {
+            return all;
+        }
+        // The 0.5th and 99.5th percentile of the centres, per axis.
+        let spread = |axis: usize| -> (f64, f64) {
+            let mut v: Vec<f64> = shown
+                .iter()
+                .map(|p| (p.bbox[axis] + p.bbox[axis + 2]) / 2.0)
+                .filter(|c| c.is_finite())
+                .collect();
+            if v.is_empty() {
+                return (0.0, 0.0);
+            }
+            let n = v.len();
+            let lo = ((n - 1) as f64 * 0.005) as usize;
+            let hi = ((n - 1) as f64 * 0.995).ceil() as usize;
+            let (_, &mut a, _) = v.select_nth_unstable_by(lo, f64::total_cmp);
+            let (_, &mut b, _) = v.select_nth_unstable_by(hi, f64::total_cmp);
+            (a, b)
+        };
+        let (x0, x1) = spread(0);
+        let (y0, y1) = spread(1);
+        let (px, py) = ((x1 - x0) * 0.5, (y1 - y0) * 0.5);
+        let core = [x0 - px, y0 - py, x1 + px, y1 + py];
+        let near = union(&mut shown.iter().filter(|p| {
+            p.bbox[2] >= core[0]
+                && p.bbox[0] <= core[2]
+                && p.bbox[3] >= core[1]
+                && p.bbox[1] <= core[3]
+        }));
+        near.or(all)
+    }
+
+    // ---- panels -----------------------------------------------------------
+
+    fn top_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("top").show(ctx, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button("File", |ui| {
+                    if ui.button("Open…  Ctrl+O").clicked() {
+                        ui.close();
+                        self.pick_file(ctx);
+                    }
+                    if ui
+                        .add_enabled(self.path.is_some(), egui::Button::new("Reload  Ctrl+R"))
+                        .clicked()
+                    {
+                        ui.close();
+                        if let Some(p) = self.path.clone() {
+                            self.load(ctx, p);
+                        }
+                    }
+                    if ui
+                        .button("Add SHX font folder…")
+                        .on_hover_text(
+                            "Folder with .shx stroke fonts the drawing uses (kept between runs)",
+                        )
+                        .clicked()
+                    {
+                        ui.close();
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            if !self.shx_dirs.contains(&dir) {
+                                self.shx_dirs.push(dir);
+                            }
+                            // Reopen so the fonts are looked up again.
+                            if let Some(p) = self.path.clone() {
+                                self.load(ctx, p);
+                            }
+                        }
+                    }
+                    if ui.button("Quit").clicked() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+                ui.menu_button("View", |ui| {
+                    if ui.button("Zoom extents  F").clicked() {
+                        self.fit_all = true;
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(
+                            self.selection_bounds().is_some(),
+                            egui::Button::new("Zoom to selection  Z"),
+                        )
+                        .on_disabled_hover_text("The selection is not drawn in this view")
+                        .clicked()
+                    {
+                        let b = self.selection_bounds();
+                        self.zoom_to(b);
+                        ui.close();
+                    }
+                    ui.menu_button("View angle", |ui| {
+                        for (name, angle) in VIEW_PRESETS {
+                            if ui
+                                .selectable_label(self.view_angle == *angle, *name)
+                                .clicked()
+                            {
+                                self.set_view_angle(*angle);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Custom angle…").clicked() {
+                            self.show_angle = true;
+                            ui.close();
+                        }
+                    });
+                    ui.separator();
+                    ui.checkbox(&mut self.show_layers, "Left panel  Ctrl+B");
+                    ui.checkbox(&mut self.show_details, "Details panel  Ctrl+I");
+                    ui.checkbox(&mut self.show_diagnostics, "Diagnostics panel  Ctrl+J");
+                    ui.separator();
+                    ui.checkbox(&mut self.dark, "Dark background  Ctrl+T");
+                    ui.separator();
+                    if ui.button("Full screen  F11").clicked() {
+                        self.fullscreen = !self.fullscreen;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+                        ui.close();
+                    }
+                });
+                ui.menu_button("Help", |ui| {
+                    if ui.button("Keyboard shortcuts  F1").clicked() {
+                        self.show_help = true;
+                        ui.close();
+                    }
+                    if ui.button("About DWG viewer").clicked() {
+                        self.show_about = true;
+                        ui.close();
+                    }
+                });
+                ui.separator();
+                if ui.button("Open").clicked() {
+                    self.pick_file(ctx);
+                }
+                if ui
+                    .button("Fit")
+                    .on_hover_text("Zoom extents (F / Home)")
+                    .clicked()
+                {
+                    self.fit_all = true;
+                }
+                if let Some(doc) = self.doc.clone()
+                    && doc.layouts.len() > 1
+                {
+                    let mut sel = self.layout;
+                    egui::ComboBox::from_id_salt("layout")
+                        .selected_text(&doc.layouts[self.layout.min(doc.layouts.len() - 1)].name)
+                        .show_ui(ui, |ui| {
+                            for (i, l) in doc.layouts.iter().enumerate() {
+                                ui.selectable_value(&mut sel, i, &l.name);
+                            }
+                        });
+                    if sel != self.layout {
+                        self.layout = sel;
+                        self.selected = None;
+                        self.rebuild();
+                        self.fit_all = true;
+                        self.snap = true;
+                    }
+                }
+                if self.doc.is_some() {
+                    let mut pick: Option<(f64, f64)> = None;
+                    // Paper space is flat; the angle is for model space.
+                    ui.add_enabled_ui(self.layout == 0, |ui| {
+                    egui::ComboBox::from_id_salt("view_angle")
+                        .selected_text(format!("View: {}", view_name(self.view_angle)))
+                        .show_ui(ui, |ui| {
+                            for (name, angle) in VIEW_PRESETS {
+                                if ui
+                                    .selectable_label(self.view_angle == *angle, *name)
+                                    .clicked()
+                                {
+                                    pick = Some(*angle);
+                                }
+                            }
+                            ui.separator();
+                            if ui.button("Custom angle…").clicked() {
+                                self.show_angle = true;
+                                ui.close();
+                            }
+                        })
+                        .response
+                        .on_hover_text("Viewing direction");
+                    });
+                    if let Some(angle) = pick {
+                        self.set_view_angle(angle);
+                    }
+                }
+                if let Some(name) = &self.loading {
+                    ui.spinner();
+                    ui.label(format!("Loading {name}"));
+                }
+            });
+        });
+    }
+
+    fn status_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                match self.cursor {
+                    Some(p) => ui.monospace(format!("X {:>14.4}  Y {:>14.4}", p[0], p[1])),
+                    None => ui.monospace(format!("{:>34}", "")),
+                };
+                ui.separator();
+                if let Some((text, at)) = &self.note
+                    && at.elapsed().as_secs() < 8
+                {
+                    ui.label(text);
+                    ui.separator();
+                }
+                ui.label(format!("{} primitives", self.geom.prims.len()));
+                ui.separator();
+                ui.label(format!("scale {:.4} px/unit", self.view.scale));
+                if let Some(p) = &self.path {
+                    ui.separator();
+                    ui.label(p.display().to_string());
+                }
+            });
+        });
+    }
+
+    fn diagnostics_panel(&mut self, ctx: &egui::Context) {
+        if !self.show_diagnostics {
+            return;
+        }
+        let mut errors: Vec<Diagnostic> = Vec::new();
+        if let Some(e) = &self.load_error {
+            errors.push(Diagnostic {
+                severity: Severity::Error,
+                message: e.clone(),
+                handle: None,
+            });
+        }
+        let all: Vec<Diagnostic> = errors
+            .into_iter()
+            .chain(self.all_diagnostics().into_iter().cloned())
+            .chain(self.font_notes.iter().cloned())
+            .collect();
+        let count = |s: Severity| all.iter().filter(|d| d.severity == s).count();
+        let (ne, nw, ni) = (
+            count(Severity::Error),
+            count(Severity::Warning),
+            count(Severity::Info),
+        );
+        let mut clicked: Option<u64> = None;
+
+        if self.min_diagnostics {
+            let mut restore = false;
+            egui::TopBottomPanel::bottom("diagnostics_min")
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        restore = restore_button(ui, "Restore the Diagnostics panel", "+");
+                        ui.strong("Diagnostics");
+                        ui.label(format!("{ne} errors, {nw} warnings, {ni} info"));
+                    });
+                });
+            self.min_diagnostics = !restore;
+            return;
+        }
+        egui::TopBottomPanel::bottom("diagnostics")
+            .resizable(true)
+            .default_height(150.0)
+            .min_height(60.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if minimize_button(ui, "Minimize the Diagnostics panel") {
+                        self.min_diagnostics = true;
+                    }
+                    ui.strong("Diagnostics");
+                    ui.separator();
+                    let sev_color = |s| severity_color(s, self.dark);
+                    ui.toggle_value(
+                        &mut self.sev_filter[2],
+                        egui::RichText::new(format!("{ne} errors"))
+                            .color(sev_color(Severity::Error)),
+                    );
+                    ui.toggle_value(
+                        &mut self.sev_filter[1],
+                        egui::RichText::new(format!("{nw} warnings"))
+                            .color(sev_color(Severity::Warning)),
+                    );
+                    ui.toggle_value(
+                        &mut self.sev_filter[0],
+                        egui::RichText::new(format!("{ni} info")).color(sev_color(Severity::Info)),
+                    );
+                    if ne == 0 && nw == 0 && self.doc.is_some() {
+                        ui.label("— no problems found");
+                    }
+                });
+                ui.separator();
+                egui::ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for d in &all {
+                            let idx = match d.severity {
+                                Severity::Info => 0,
+                                Severity::Warning => 1,
+                                Severity::Error => 2,
+                            };
+                            if !self.sev_filter[idx] {
+                                continue;
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(match d.severity {
+                                        Severity::Error => "ERROR",
+                                        Severity::Warning => "WARN ",
+                                        Severity::Info => "INFO ",
+                                    })
+                                    .monospace()
+                                    .color(severity_color(d.severity, self.dark)),
+                                );
+                                match d.handle {
+                                    Some(h) => {
+                                        let r = ui.add(egui::Button::new(&d.message).frame(false));
+                                        if r.on_hover_text("Select this object").clicked() {
+                                            clicked = Some(h);
+                                        }
+                                    }
+                                    None => {
+                                        ui.label(&d.message);
+                                    }
+                                }
+                            });
+                        }
+                    });
+            });
+        if let Some(h) = clicked {
+            self.selected = Some(h);
+            let b = self.bounds_of(h);
+            self.zoom_to(b);
+        }
+    }
+
+    /// The object tree: layouts with their entities by type, blocks, tables
+    /// and the other objects. Rows are virtualised, so a file with tens of
+    /// thousands of objects stays fast.
+    fn objects_tab(&mut self, ui: &mut egui::Ui, doc: &Arc<Document>) {
+        // Built before the installed fonts were scanned: its font rows say
+        // "checking": build it again now.
+        if self.tree.is_some() && !self.tree_fonts_ready && crate::fonts::ready() {
+            self.tree = None;
+        }
+        let tree = match &self.tree {
+            Some(t) => t.clone(),
+            None => {
+                let status = |name: &str| -> String {
+                    if let Some(p) = doc.shx_path(name) {
+                        return format!("SHX font {}", p.display());
+                    }
+                    let spec = FontSpec {
+                        name: name.to_string(),
+                        bold: false,
+                        italic: false,
+                    };
+                    match crate::fonts::describe(&spec) {
+                        Some((family, true)) => format!("installed: {family}"),
+                        Some((family, false)) => format!("not installed; drawn with {family}"),
+                        None if crate::fonts::ready() => "not installed, no substitute".to_string(),
+                        None => "checking installed fonts...".to_string(),
+                    }
+                };
+                let t = Arc::new(doc.tree(&status, &self.layout_extents));
+                self.tree_fonts_ready = crate::fonts::ready();
+                // The layouts start open.
+                if self.tree_open.is_empty()
+                    && let Some(&l) = t
+                        .roots
+                        .iter()
+                        .find(|&&r| t.nodes[r].label.starts_with("Layouts"))
+                {
+                    self.tree_open.insert(l);
+                }
+                self.tree = Some(t.clone());
+                t
+            }
+        };
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 92.0).max(40.0);
+            let find = ui.add(
+                egui::TextEdit::singleline(&mut self.tree_filter)
+                    .id_salt("tree_find")
+                    .hint_text("find (type, handle, name)  Ctrl+F")
+                    .desired_width(w),
+            );
+            if std::mem::take(&mut self.focus_find) {
+                find.request_focus();
+            }
+            if ui.small_button("Collapse").clicked() {
+                self.tree_open.clear();
+            }
+        });
+        // The rows to show: the open part of the tree, or, while searching,
+        // every matching object.
+        let filter = self.tree_filter.trim().to_lowercase();
+        let mut rows: Vec<(usize, usize)> = Vec::new();
+        let mut truncated = false;
+        if filter.is_empty() {
+            let mut stack: Vec<(usize, usize)> = tree.roots.iter().rev().map(|&r| (r, 0)).collect();
+            while let Some((n, depth)) = stack.pop() {
+                rows.push((n, depth));
+                if self.tree_open.contains(&n) {
+                    stack.extend(tree.nodes[n].children.iter().rev().map(|&c| (c, depth + 1)));
+                }
+            }
+        } else {
+            for (i, n) in tree.nodes.iter().enumerate() {
+                if (n.handle.is_some() || n.children.is_empty())
+                    && n.label.to_lowercase().contains(&filter)
+                {
+                    if rows.len() >= 5000 {
+                        truncated = true;
+                        break;
+                    }
+                    rows.push((i, 0));
+                }
+            }
+            ui.weak(format!(
+                "{} match{}{}",
+                rows.len(),
+                if rows.len() == 1 { "" } else { "es" },
+                if truncated { " (first 5000)" } else { "" }
+            ));
+        }
+        ui.separator();
+
+        let row_h = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+        let mut toggle: Option<usize> = None;
+        let mut pick: Option<usize> = None;
+        let mut zoom: Option<usize> = None;
+        egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .show_rows(ui, row_h, rows.len(), |ui, range| {
+                for &(n, depth) in &rows[range] {
+                    let node = &tree.nodes[n];
+                    ui.horizontal(|ui| {
+                        ui.add_space(depth as f32 * 12.0);
+                        if node.children.is_empty() {
+                            ui.add_space(16.0);
+                        } else {
+                            let open = self.tree_open.contains(&n);
+                            let (rect, resp) =
+                                ui.allocate_exact_size(Vec2::splat(14.0), Sense::click());
+                            egui::collapsing_header::paint_default_icon(
+                                ui,
+                                if open { 1.0 } else { 0.0 },
+                                &resp.clone().with_new_rect(rect),
+                            );
+                            if resp.clicked() {
+                                toggle = Some(n);
+                            }
+                        }
+                        let selected = node.handle.is_some() && node.handle == self.selected;
+                        // An object that is not drawn in this view cannot be
+                        // highlighted or zoomed to: shown dimmed.
+                        let drawn = node.handle.is_some_and(|h| self.shown.contains(&h));
+                        let text = if node.handle.is_some() && !drawn {
+                            egui::RichText::new(&node.label).weak()
+                        } else {
+                            egui::RichText::new(&node.label)
+                        };
+                        let mut r = ui.selectable_label(selected, text);
+                        if node.handle.is_some() && !drawn {
+                            r = r.on_hover_text(
+                                "Not drawn in the current layout: click to see its details",
+                            );
+                        }
+                        if r.double_clicked() {
+                            if node.handle.is_some() {
+                                zoom = Some(n);
+                            } else if !node.children.is_empty() {
+                                toggle = Some(n);
+                            }
+                        } else if r.clicked() {
+                            pick = Some(n);
+                        }
+                    });
+                }
+            });
+
+        if let Some(n) = toggle
+            && !self.tree_open.remove(&n)
+        {
+            self.tree_open.insert(n);
+        }
+        // A row: show what it belongs to (a layout, or a block definition),
+        // select its object, and on double click go to it.
+        if let Some(n) = pick.or(zoom) {
+            let node = &tree.nodes[n];
+            // A row in a layout shows that layout; everything else is
+            // selected where it is drawn in the current view.
+            if let Some(l) = node.layout
+                && l != self.layout
+            {
+                self.layout = l;
+                self.selected = None;
+                self.rebuild();
+                self.fit_all = true;
+                self.snap = true;
+            }
+            if let Some(h) = node.handle {
+                // Selecting is shown in the drawing as it is; a double click
+                // also goes there.
+                self.selected = Some(h);
+                if zoom.is_some() {
+                    self.refresh_selection();
+                    let b = self.bounds_of(h);
+                    self.zoom_to(b);
+                }
+            } else if pick.is_some() && !node.children.is_empty() && filter.is_empty() {
+                // A group row: a click also opens it.
+                if !self.tree_open.remove(&n) {
+                    self.tree_open.insert(n);
+                }
+            }
+        }
+    }
+
+    fn layers_panel(&mut self, ctx: &egui::Context) {
+        if !self.show_layers {
+            return;
+        }
+        if self.min_layers {
+            let mut restore = false;
+            egui::SidePanel::left("layers_min")
+                .resizable(false)
+                .exact_width(28.0)
+                .show(ctx, |ui| {
+                    restore = restore_button(ui, "Restore the Layers panel", "+");
+                });
+            self.min_layers = !restore;
+            return;
+        }
+        egui::SidePanel::left("layers")
+            .resizable(true)
+            .default_width(230.0)
+            .show(ctx, |ui| {
+                let Some(doc) = self.doc.clone() else {
+                    ui.horizontal(|ui| {
+                        ui.heading("Layers");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if minimize_button(ui, "Minimize the Layers panel") {
+                                self.min_layers = true;
+                            }
+                        });
+                    });
+                    ui.label("Open a DWG or DXF file.");
+                    return;
+                };
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.left_tab, LeftTab::Layers, "Layers");
+                    ui.selectable_value(&mut self.left_tab, LeftTab::Objects, "Objects");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if minimize_button(ui, "Minimize the Layers panel") {
+                            self.min_layers = true;
+                        }
+                    });
+                });
+                ui.separator();
+                if self.left_tab == LeftTab::Objects {
+                    self.objects_tab(ui, &doc);
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    ui.heading(format!("Layers ({})", doc.layers.len()));
+                });
+                ui.horizontal(|ui| {
+                    if ui.small_button("All").clicked() {
+                        self.layer_visible.iter_mut().for_each(|v| *v = true);
+                    }
+                    if ui.small_button("None").clicked() {
+                        self.layer_visible.iter_mut().for_each(|v| *v = false);
+                    }
+                    if ui.small_button("Invert").clicked() {
+                        self.layer_visible.iter_mut().for_each(|v| *v = !*v);
+                    }
+                    let w = ui.available_width();
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.layer_filter)
+                            .hint_text("filter")
+                            .desired_width(w),
+                    );
+                });
+                ui.separator();
+                let filter = self.layer_filter.to_lowercase();
+                let mut isolate = None;
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    for (i, l) in doc.layers.iter().enumerate() {
+                        if !filter.is_empty() && !l.name.to_lowercase().contains(&filter) {
+                            continue;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut self.layer_visible[i], "");
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                            ui.painter().rect_filled(r, 2.0, self.screen_color(l.color, true));
+                            ui.painter().rect_stroke(
+                                r,
+                                2.0,
+                                Stroke::new(1.0f32, ui.visuals().weak_text_color()),
+                                egui::StrokeKind::Inside,
+                            );
+                            let mut text = egui::RichText::new(&l.name);
+                            if !l.on || l.frozen {
+                                text = text.weak().strikethrough();
+                            }
+                            let resp = ui.label(text);
+                            let mut tags = String::new();
+                            if l.frozen {
+                                tags.push_str(" frozen");
+                            } else if !l.on {
+                                tags.push_str(" off");
+                            }
+                            if l.locked {
+                                tags.push_str(" locked");
+                            }
+                            let n = self.geom.layer_counts.get(i).copied().unwrap_or(0);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.weak(n.to_string());
+                            });
+                            resp.on_hover_text(format!(
+                                "{}\nlinetype: {}{}\n{} objects in this layout\nright-click: isolate",
+                                l.name,
+                                if l.linetype.is_empty() { "?" } else { &l.linetype },
+                                if tags.is_empty() { String::new() } else { format!("\n{}", tags.trim()) },
+                                n
+                            ))
+                            .context_menu(|ui| {
+                                if ui.button("Isolate").clicked() {
+                                    isolate = Some(i);
+                                    ui.close();
+                                }
+                            });
+                        });
+                    }
+                });
+                if let Some(i) = isolate {
+                    for (j, v) in self.layer_visible.iter_mut().enumerate() {
+                        *v = j == i;
+                    }
+                }
+            });
+    }
+
+    fn details_panel(&mut self, ctx: &egui::Context) {
+        if !self.show_details {
+            return;
+        }
+        if self.min_details {
+            let mut restore = false;
+            egui::SidePanel::right("details_min")
+                .resizable(false)
+                .exact_width(28.0)
+                .show(ctx, |ui| {
+                    restore = restore_button(ui, "Restore the Details panel", "+");
+                });
+            self.min_details = !restore;
+            return;
+        }
+        egui::SidePanel::right("details")
+            .resizable(true)
+            .default_width(300.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("Details");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if minimize_button(ui, "Minimize the Details panel") {
+                            self.min_details = true;
+                        }
+                    });
+                });
+                ui.separator();
+                let Some(doc) = self.doc.clone() else {
+                    return;
+                };
+                let Some(handle) = self.selected else {
+                    egui::Grid::new("file").num_columns(2).show(ui, |ui| {
+                        ui.label("Format");
+                        ui.label(format!("{} {:?}", doc.format, doc.drawing.version));
+                        ui.end_row();
+                        ui.label("Objects");
+                        ui.label(doc.drawing.objects.len().to_string());
+                        ui.end_row();
+                        ui.label("Layers");
+                        ui.label(doc.layers.len().to_string());
+                        ui.end_row();
+                        ui.label("Drawn");
+                        ui.label(format!(
+                            "{} entities, {} primitives",
+                            self.top_entities.len(),
+                            self.geom.prims.len()
+                        ));
+                        ui.end_row();
+                        if let Some(b) = self.geom.bounds {
+                            ui.label("Extents");
+                            ui.add(
+                                egui::Label::new(format!(
+                                    "({:.3}, {:.3}) – ({:.3}, {:.3})",
+                                    b[0], b[1], b[2], b[3]
+                                ))
+                                .wrap(),
+                            );
+                            ui.end_row();
+                            ui.label("Size");
+                            ui.add(
+                                egui::Label::new(format!(
+                                    "{:.3} × {:.3}",
+                                    b[2] - b[0],
+                                    b[3] - b[1]
+                                ))
+                                .wrap(),
+                            );
+                            ui.end_row();
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.weak("Click an object in the drawing to see its properties.");
+                    return;
+                };
+                match doc.describe(handle) {
+                    None => {
+                        ui.label(format!("Object {handle:X} not found"));
+                    }
+                    Some(rows) => {
+                        egui::Grid::new("props")
+                            .num_columns(2)
+                            .striped(true)
+                            .show(ui, |ui| {
+                                for (k, v) in rows {
+                                    ui.label(k);
+                                    ui.add(egui::Label::new(v).wrap());
+                                    ui.end_row();
+                                }
+                                if let Some(b) = self.bounds_of(handle) {
+                                    // Wrapping labels: the numbers get long
+                                    // (map coordinates) in a narrow panel.
+                                    ui.label("Extents");
+                                    ui.add(
+                                        egui::Label::new(format!(
+                                            "({:.3}, {:.3}) – ({:.3}, {:.3})",
+                                            b[0], b[1], b[2], b[3]
+                                        ))
+                                        .wrap(),
+                                    );
+                                    ui.end_row();
+                                    ui.label("Size");
+                                    ui.add(
+                                        egui::Label::new(format!(
+                                            "{:.3} × {:.3}",
+                                            b[2] - b[0],
+                                            b[3] - b[1]
+                                        ))
+                                        .wrap(),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let b = self.bounds_of(handle);
+                    if ui
+                        .add_enabled(b.is_some(), egui::Button::new("Zoom to"))
+                        .on_disabled_hover_text("This object is not drawn in the current view")
+                        .clicked()
+                    {
+                        self.zoom_to(b);
+                    }
+                    if ui.button("Deselect").clicked() {
+                        self.selected = None;
+                    }
+                });
+                if let Some(o) = doc.object(handle) {
+                    ui.add_space(6.0);
+                    egui::CollapsingHeader::new("All decoded fields")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            egui::ScrollArea::both()
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(format!("{:#?}", o.data))
+                                                .monospace()
+                                                .small(),
+                                        )
+                                        .extend(),
+                                    );
+                                });
+                        });
+                }
+            });
+    }
+
+    // ---- canvas -----------------------------------------------------------
+
+    /// Map a drawing colour to the on-screen colour for the current background.
+    ///
+    /// `fill`: a filled area keeps its true colour on a light background (the
+    /// darkening that keeps thin yellow lines readable would distort it).
+    fn screen_color(&self, rgb: u32, fill: bool) -> Color32 {
+        screen_color_for(self.dark, rgb, fill)
+    }
+
+    /// Take a screenshot of the canvas: ask for one once the menu is gone,
+    /// and when the window's image comes back, crop it and offer to save it.
+    fn screenshot_step(&mut self, ctx: &egui::Context) {
+        if self.shot_wait > 0 {
+            self.shot_wait -= 1;
+            ctx.request_repaint();
+            if self.shot_wait == 0 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            }
+        }
+        let images: Vec<Arc<egui::ColorImage>> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                    _ => None,
+                })
+                .collect()
+        });
+        for img in images {
+            let Some(r) = self.shot_rect.take() else {
+                continue;
+            };
+            let Some((rgba, w, h)) = crop_rgba(&img, r, ctx.pixels_per_point()) else {
+                self.note = Some(("Nothing to capture".into(), std::time::Instant::now()));
+                continue;
+            };
+            let name = self
+                .path
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .map(|s| format!("{}.png", s.to_string_lossy()))
+                .unwrap_or_else(|| "screenshot.png".to_string());
+            let dir = self
+                .path
+                .as_ref()
+                .and_then(|p| p.parent().map(PathBuf::from));
+            let (tx, ctx2) = (self.tx.clone(), ctx.clone());
+            // The dialog blocks: ask on a worker thread.
+            std::thread::spawn(move || {
+                let mut dialog = rfd::FileDialog::new()
+                    .add_filter("PNG image", &["png"])
+                    .set_file_name(name);
+                if let Some(d) = dir {
+                    dialog = dialog.set_directory(d);
+                }
+                let Some(path) = dialog.save_file() else {
+                    return;
+                };
+                let path = if path.extension().is_none() {
+                    path.with_extension("png")
+                } else {
+                    path
+                };
+                let note = match image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8) {
+                    Ok(()) => format!("Saved {} ({w} × {h})", path.display()),
+                    Err(e) => format!("Could not save {}: {e}", path.display()),
+                };
+                let _ = tx.send(Msg::Note(note));
+                ctx2.request_repaint();
+            });
+        }
+    }
+
+    /// Keyboard shortcuts. Combinations with Ctrl work while typing in a box
+    /// (except those a text box uses itself); plain keys only when not.
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        let typing = ctx.wants_keyboard_input();
+        // Each key press with the modifiers it was made with: a quick
+        // Ctrl+key tap is down and up within one frame, so the modifier
+        // state at the end of the frame would say "no Ctrl".
+        let presses: Vec<(Key, bool, bool, bool)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => Some((*key, modifiers.command, modifiers.shift, modifiers.alt)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (k, ctrl, shift, alt) in presses {
+            match (k, ctrl, alt) {
+                // File.
+                (Key::O, true, _) => self.pick_file(ctx),
+                (Key::R, true, _) => {
+                    if let Some(p) = self.path.clone() {
+                        self.load(ctx, p);
+                    }
+                }
+                (Key::Q, true, _) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                // Find, tabs, panels.
+                (Key::F, true, _) => {
+                    self.left_tab = LeftTab::Objects;
+                    self.show_layers = true;
+                    self.focus_find = true;
+                }
+                (Key::Num1, true, _) => {
+                    self.left_tab = LeftTab::Layers;
+                    self.show_layers = true;
+                }
+                (Key::Num2, true, _) => {
+                    self.left_tab = LeftTab::Objects;
+                    self.show_layers = true;
+                }
+                (Key::B, true, _) => self.show_layers = !self.show_layers,
+                (Key::I, true, _) => self.show_details = !self.show_details,
+                (Key::J, true, _) => self.show_diagnostics = !self.show_diagnostics,
+                (Key::T, true, _) => self.dark = !self.dark,
+                // View.
+                (Key::Num0, true, _) => self.fit_all = true,
+                (Key::F | Key::Home, false, _) if !typing => self.fit_all = true,
+                (Key::Z, false, _) if !typing => {
+                    let b = self.selection_bounds();
+                    self.zoom_to(b);
+                }
+                (Key::F11, _, _) => {
+                    self.fullscreen = !self.fullscreen;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+                }
+                (Key::PageDown | Key::PageUp, false, _) if !typing => {
+                    if let Some(doc) = self.doc.clone()
+                        && doc.layouts.len() > 1
+                    {
+                        let n = doc.layouts.len();
+                        self.layout = if k == Key::PageDown {
+                            (self.layout + 1) % n
+                        } else {
+                            (self.layout + n - 1) % n
+                        };
+                        self.selected = None;
+                        self.rebuild();
+                        self.fit_all = true;
+                        self.snap = true;
+                    }
+                }
+                (Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown, false, _)
+                    if !typing =>
+                {
+                    // Pan by a fraction of the screen (more with Shift).
+                    let step = if shift { 240.0 } else { 60.0 } / self.view.scale;
+                    match k {
+                        Key::ArrowLeft => self.view.center[0] -= step,
+                        Key::ArrowRight => self.view.center[0] += step,
+                        Key::ArrowUp => self.view.center[1] += step,
+                        _ => self.view.center[1] -= step,
+                    }
+                    self.goal = Goal {
+                        scale: self.view.scale,
+                        center: self.view.center,
+                        anchor: None,
+                    };
+                }
+                // Selection.
+                (Key::Escape, _, _) => self.selected = None,
+                (Key::C, true, _) if !typing => {
+                    if let (Some(doc), Some(h)) = (&self.doc, self.selected)
+                        && let Some(rows) = doc.describe(h)
+                    {
+                        let mut text: String =
+                            rows.iter().map(|(k, v)| format!("{k}: {v}\n")).collect();
+                        if let Some(b) = self.bounds_of(h) {
+                            text.push_str(&format!(
+                                "Extents: ({:.4}, {:.4}) - ({:.4}, {:.4})\n",
+                                b[0], b[1], b[2], b[3]
+                            ));
+                        }
+                        ctx.copy_text(text);
+                    }
+                }
+                // Help.
+                (Key::F1, _, _) => self.show_help = !self.show_help,
+                (Key::Questionmark, _, _) if !typing => self.show_help = !self.show_help,
+                _ => {}
+            }
+        }
+    }
+
+    /// The list of shortcuts (F1).
+    fn angle_window(&mut self, ctx: &egui::Context) {
+        if !self.show_angle {
+            return;
+        }
+        let mut open = true;
+        let mut angle = self.angle_draft.unwrap_or(self.view_angle);
+        let mut apply = false;
+        egui::Window::new("View angle")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                // Applied when a slider is let go, since each change builds
+                // the drawing again.
+                egui::Grid::new("angle").num_columns(2).show(ui, |ui| {
+                    ui.label("Azimuth");
+                    let r = ui.add(egui::Slider::new(&mut angle.0, 0.0..=360.0).suffix("°"));
+                    apply |= r.drag_stopped() || (r.changed() && !r.dragged());
+                    ui.end_row();
+                    ui.label("Elevation");
+                    let r = ui.add(egui::Slider::new(&mut angle.1, -90.0..=90.0).suffix("°"));
+                    apply |= r.drag_stopped() || (r.changed() && !r.dragged());
+                    ui.end_row();
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for (name, a) in VIEW_PRESETS {
+                        if ui.small_button(*name).clicked() {
+                            angle = *a;
+                            apply = true;
+                        }
+                    }
+                });
+                ui.label("Elevation 90° is the plan; 0° looks from the side.");
+            });
+        self.show_angle = open;
+        // Keep the sliders where they are dragged, apply when released.
+        if apply {
+            self.angle_draft = None;
+            self.set_view_angle(angle);
+        } else {
+            self.angle_draft = (open && angle != self.view_angle).then_some(angle);
+        }
+    }
+
+    fn about_window(&mut self, ctx: &egui::Context) {
+        if !self.show_about {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("About DWG viewer")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.heading("DWG viewer");
+                ui.label("Desktop viewer for .dwg and .dxf files");
+                ui.add_space(6.0);
+                egui::Grid::new("about").num_columns(2).show(ui, |ui| {
+                    ui.label("Version");
+                    ui.label(env!("CARGO_PKG_VERSION"));
+                    ui.end_row();
+                    ui.label("Build");
+                    ui.label(env!("DWGVIEW_BUILD_ID"));
+                    ui.end_row();
+                    ui.label("Built");
+                    ui.label(env!("DWGVIEW_BUILD_TIME"));
+                    ui.end_row();
+                });
+            });
+        self.show_about = open;
+    }
+
+    fn help_window(&mut self, ctx: &egui::Context) {
+        if !self.show_help {
+            return;
+        }
+        let rows: &[(&str, &str)] = &[
+            ("Ctrl+O", "Open a file"),
+            ("Ctrl+R", "Reload the file"),
+            ("Ctrl+Q", "Quit"),
+            ("F / Home / Ctrl+0", "Zoom extents"),
+            ("Z", "Zoom to the selection"),
+            ("Mouse wheel, + / -", "Zoom about the cursor"),
+            ("Arrow keys (Shift: faster)", "Pan"),
+            ("Drag", "Pan"),
+            ("Right click", "Menu: copy coordinates, save screenshot"),
+            ("Click", "Select an object"),
+            ("Double-click", "Zoom to the object"),
+            ("PageUp / PageDown", "Previous / next layout"),
+            ("Ctrl+F", "Find in the object tree"),
+            ("Ctrl+1 / Ctrl+2", "Layers / Objects tab"),
+            ("Ctrl+B", "Show or hide the left panel"),
+            ("Ctrl+I", "Show or hide the Details panel"),
+            ("Ctrl+J", "Show or hide the Diagnostics panel"),
+            ("Ctrl+T", "Dark / light background"),
+            ("Ctrl+C", "Copy the selection's properties"),
+            ("Esc", "Deselect"),
+            ("F11", "Full screen"),
+            ("F1 / ?", "This list"),
+        ];
+        let mut open = true;
+        egui::Window::new("Keyboard shortcuts")
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                egui::Grid::new("shortcuts")
+                    .num_columns(2)
+                    .spacing([24.0, 4.0])
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (k, what) in rows {
+                            ui.monospace(*k);
+                            ui.label(*what);
+                            ui.end_row();
+                        }
+                    });
+            });
+        if !open {
+            self.show_help = false;
+        }
+    }
+
+    /// Zoom by `factor` about a screen point; the view eases there.
+    fn zoom_about(&mut self, at: Pos2, rect: Rect, factor: f64) {
+        let world = self.view.to_world(rect, at);
+        self.goal.scale = (self.goal.scale * factor).clamp(MIN_SCALE, MAX_SCALE);
+        self.goal.anchor = Some((at, world));
+    }
+
+    /// Head for `v`: at once for a new drawing, otherwise by gliding.
+    fn go_to(&mut self, v: View) {
+        self.goal = Goal {
+            scale: v.scale,
+            center: v.center,
+            anchor: None,
+        };
+        if std::mem::take(&mut self.snap) {
+            self.view = v;
+        }
+    }
+
+    /// One animation step of the view toward its goal.
+    fn ease(&mut self, ctx: &egui::Context, rect: Rect) {
+        let g = self.goal;
+        let ratio = g.scale / self.view.scale;
+        let dt = ctx.input(|i| i.stable_dt).min(0.05) as f64;
+        let t = 1.0 - (-dt * EASE_RATE).exp();
+        let center_off = match g.anchor {
+            Some(_) => 0.0,
+            None => {
+                let (dx, dy) = (
+                    g.center[0] - self.view.center[0],
+                    g.center[1] - self.view.center[1],
+                );
+                (dx.hypot(dy)) * self.view.scale
+            }
+        };
+        if (ratio - 1.0).abs() < 1e-4 && center_off < 0.05 {
+            // Arrived: land exactly, and forget the anchor.
+            if (ratio - 1.0).abs() > 0.0 || center_off > 0.0 {
+                self.view.scale = g.scale;
+                if g.anchor.is_none() {
+                    self.view.center = g.center;
+                }
+            }
+            if let Some((screen, world)) = g.anchor {
+                self.keep_under(rect, screen, world);
+            }
+            self.goal.anchor = None;
+            self.goal.center = self.view.center;
+            return;
+        }
+        self.view.scale = (self.view.scale * ratio.powf(t)).clamp(MIN_SCALE, MAX_SCALE);
+        match g.anchor {
+            Some((screen, world)) => self.keep_under(rect, screen, world),
+            None => {
+                self.view.center[0] += (g.center[0] - self.view.center[0]) * t;
+                self.view.center[1] += (g.center[1] - self.view.center[1]) * t;
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Set the centre so that `world` sits at `screen`.
+    fn keep_under(&mut self, rect: Rect, screen: Pos2, world: P) {
+        let c = rect.center();
+        self.view.center = [
+            world[0] - (screen.x - c.x) as f64 / self.view.scale,
+            world[1] + (screen.y - c.y) as f64 / self.view.scale,
+        ];
+    }
+
+    fn canvas(&mut self, ctx: &egui::Context) {
+        // Selections made by the panels earlier in this frame count now, so
+        // the cached shapes are never built for a stale selection.
+        self.refresh_selection();
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                let rect = ui.available_rect_before_wrap();
+                let resp = ui.allocate_rect(rect, Sense::click_and_drag());
+                // Right click (without dragging, which pans) opens the menu.
+                if resp.secondary_clicked()
+                    && let Some(h) = resp.hover_pos()
+                {
+                    self.menu_world = Some(self.view.to_world(rect, h));
+                }
+                let at = self.menu_world;
+                resp.context_menu(|ui| {
+                    let w = at.unwrap_or([0.0, 0.0]);
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(format!("X {:.4}   Y {:.4}", w[0], w[1]))
+                            .monospace()
+                            .weak(),
+                    ));
+                    if ui.button("Copy coordinates").clicked() {
+                        ui.ctx().copy_text(format!("{:.4}, {:.4}", w[0], w[1]));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Save screenshot…").clicked() {
+                        self.shot_rect = Some(rect);
+                        // Two frames: the menu is gone before the capture.
+                        self.shot_wait = 2;
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Zoom extents").clicked() {
+                        self.fit_all = true;
+                        ui.close();
+                    }
+                    let sel = self.selection_bounds();
+                    if ui
+                        .add_enabled(sel.is_some(), egui::Button::new("Zoom to selection"))
+                        .clicked()
+                    {
+                        self.zoom_to(sel);
+                        ui.close();
+                    }
+                });
+                let painter = ui.painter_at(rect);
+                painter.rect_filled(
+                    rect,
+                    0.0,
+                    if self.dark {
+                        Color32::from_rgb(20, 22, 26)
+                    } else {
+                        Color32::from_rgb(250, 250, 248)
+                    },
+                );
+
+                // Pending zoom requests need the canvas size.
+                if self.fit_all {
+                    self.fit_all = false;
+                    if let Some(b) = self.visible_bounds().or(self.geom.bounds) {
+                        self.go_to(View::fit(rect, b));
+                    }
+                }
+                if let Some(b) = self.fit_pending.take() {
+                    // A single point or a thin entity: keep some context.
+                    let pad = ((b[2] - b[0]).max(b[3] - b[1]) * 0.15).max(1e-6);
+                    let b = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
+                    self.go_to(View::fit(rect, b));
+                }
+
+                // Input.
+                let hover = resp.hover_pos();
+                self.cursor = hover.map(|p| self.view.to_world(rect, p));
+                if resp.dragged_by(PointerButton::Primary)
+                    || resp.dragged_by(PointerButton::Middle)
+                    || resp.dragged_by(PointerButton::Secondary)
+                {
+                    // Panning takes over from any zoom in flight.
+                    let d = resp.drag_delta();
+                    self.view.center[0] -= d.x as f64 / self.view.scale;
+                    self.view.center[1] += d.y as f64 / self.view.scale;
+                    self.goal = Goal {
+                        scale: self.view.scale,
+                        center: self.view.center,
+                        anchor: None,
+                    };
+                }
+                if let Some(h) = hover {
+                    // Raw (unsmoothed) scroll: the easing below does the smoothing.
+                    let (scroll, pinch) = ctx.input(|i| (i.raw_scroll_delta.y, i.zoom_delta()));
+                    let factor = (scroll as f64 * WHEEL_ZOOM_PER_POINT).exp() * pinch as f64;
+                    if (factor - 1.0).abs() > 1e-9 {
+                        self.zoom_about(h, rect, factor);
+                    }
+                }
+                // (Not inside `ctx.input`: asking the context again from within
+                // that closure would deadlock.)
+                let typing = ctx.wants_keyboard_input();
+                let key_zoom = ctx.input(|i| {
+                    if typing {
+                        1.0
+                    } else if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
+                        1.5
+                    } else if i.key_pressed(Key::Minus) {
+                        1.0 / 1.5
+                    } else {
+                        1.0
+                    }
+                });
+                if key_zoom != 1.0 {
+                    self.zoom_about(hover.unwrap_or(rect.center()), rect, key_zoom);
+                }
+                self.ease(ctx, rect);
+                self.cursor = hover.map(|p| self.view.to_world(rect, p));
+                if resp.double_clicked_by(PointerButton::Middle) {
+                    self.fit_all = true;
+                }
+                if (resp.clicked_by(PointerButton::Primary)
+                    || resp.double_clicked_by(PointerButton::Primary))
+                    && let Some(h) = hover
+                {
+                    let w = self.view.to_world(rect, h);
+                    let tol = 6.0 / self.view.scale;
+                    self.selected = self.geom.pick(w, tol, |l| self.layer_shown(l));
+                    // Double click: go to what is there (nothing: stay).
+                    if resp.double_clicked_by(PointerButton::Primary) {
+                        let b = self.selection_bounds();
+                        self.zoom_to(b);
+                    }
+                }
+
+                if self.doc.is_none() {
+                    let msg = match (&self.loading, &self.load_error) {
+                        (Some(_), _) => "Loading…".to_string(),
+                        (None, Some(e)) => format!("Could not open the file:\n{e}"),
+                        _ => {
+                            "Open a .dwg or .dxf file (File ▸ Open, Ctrl+O, or drop it here)".into()
+                        }
+                    };
+                    painter.text(
+                        rect.center() - Vec2::new(0.0, 40.0),
+                        Align2::CENTER_CENTER,
+                        msg,
+                        FontId::proportional(16.0),
+                        ui.visuals().weak_text_color(),
+                    );
+                    self.progress_overlay(ui, rect);
+                    return;
+                }
+                self.paint(&painter, rect);
+                self.progress_overlay(ui, rect);
+            });
+    }
+
+    /// The loading progress bar, over the middle of the canvas.
+    fn progress_overlay(&self, ui: &mut egui::Ui, rect: Rect) {
+        let Some(p) = &self.progress else {
+            return;
+        };
+        let (label, fraction, counts) = p.snapshot();
+        let text = match counts {
+            Some((done, total)) => format!("{label}: {done} / {total}"),
+            None => label.to_string(),
+        };
+        let bar = Rect::from_center_size(rect.center(), Vec2::new(380.0, 22.0));
+        ui.painter().rect_filled(
+            bar.expand(14.0),
+            6.0,
+            Color32::from_black_alpha(if self.dark { 170 } else { 90 }),
+        );
+        ui.put(
+            bar,
+            egui::ProgressBar::new(fraction)
+                .text(text)
+                .animate(true)
+                .desired_width(380.0),
+        );
+    }
+
+    /// Draw the drawing. The shapes are rebuilt only when something that
+    /// affects them changed; hovering a menu repaints the frame, not the model.
+    fn paint(&mut self, painter: &egui::Painter, rect: Rect) {
+        // While the view changes (and for a moment after) a simplified
+        // drawing is built; once it has settled, the full one.
+        let now = std::time::Instant::now();
+        let at = ([self.view.center[0], self.view.center[1]], self.view.scale);
+        if self.last_view != at {
+            self.last_view = at;
+            self.view_moved = now;
+        }
+        let moving = std::env::var_os("DWGVIEW_FINE").is_none()
+            && now.duration_since(self.view_moved) < SETTLE;
+        if moving {
+            painter.ctx().request_repaint_after(SETTLE);
+        }
+        self.sync_gpu();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&self.layer_visible, &mut hasher);
+        let key = PaintKey {
+            view: [
+                self.view.center[0].to_bits(),
+                self.view.center[1].to_bits(),
+                self.view.scale.to_bits(),
+            ],
+            rect: [
+                rect.min.x.to_bits(),
+                rect.min.y.to_bits(),
+                rect.max.x.to_bits(),
+                rect.max.y.to_bits(),
+            ],
+            dark: self.dark,
+            moving,
+            selected: self.selected,
+            layers: std::hash::Hasher::finish(&hasher),
+            geom: self.geom_version,
+            atlas: painter.ctx().fonts(|f| f.font_image_size()),
+        };
+        let shapes = match self.paint_cache.take() {
+            Some((k, shapes)) if k == key => shapes,
+            _ => {
+                let t = std::time::Instant::now();
+                let r = self.build_shapes(painter, rect, if moving { MOVING_LOD } else { 1.0 });
+                if let Some(p) = self.prof.as_mut() {
+                    p.build_ms.push(t.elapsed().as_secs_f64() * 1e3);
+                }
+                r
+            }
+        };
+        let t = std::time::Instant::now();
+        painter.extend(shapes.iter().cloned());
+        if let Some(p) = self.prof.as_mut() {
+            p.extend_ms.push(t.elapsed().as_secs_f64() * 1e3);
+            let mut v = 0usize;
+            let mut idx = 0usize;
+            for sh in &shapes {
+                if let EShape::Mesh(m) = sh {
+                    v += m.vertices.len();
+                    idx += m.indices.len();
+                }
+            }
+            p.verts.push(v as f64 * 1e-3);
+            p.verts.push(idx as f64 * 1e-3);
+        }
+        self.paint_cache = Some((key, shapes));
+    }
+
+    /// Build (or rebuild) the GPU buffers when the geometry or the colours
+    /// changed, and hand over the layer visibility and the selection.
+    fn sync_gpu(&mut self) {
+        let Some(g) = self.gpu.as_mut() else {
+            return;
+        };
+        let want = (self.scene_version, self.dark);
+        if g.built_for != Some(want) {
+            let t = std::time::Instant::now();
+            g.version += 1;
+            let dark = self.dark;
+            let (index, data) = crate::gpu::build(
+                &self.geom.prims,
+                self.layer_visible.len(),
+                g.version,
+                self.geom
+                    .bounds
+                    .map(|b| (b[2] - b[0]).max(b[3] - b[1])),
+                &|rgb, fill| screen_color_for(dark, rgb, fill),
+            );
+            g.shared.set_data(data);
+            g.index = Some(Arc::new(index));
+            g.built_for = Some(want);
+            g.sel = None;
+            g.layers_hash = u64::MAX;
+            if self.prof.is_some() {
+                eprintln!("gpu scene built in {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+            }
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(&self.layer_visible, &mut hasher);
+        let hash = std::hash::Hasher::finish(&hasher);
+        if g.layers_hash != hash {
+            let mut v: Vec<u8> = self
+                .layer_visible
+                .iter()
+                .map(|&on| if on { 255 } else { 0 })
+                .collect();
+            v.push(255);
+            g.shared.set_layers(Arc::new(v), hash);
+            g.layers_hash = hash;
+        }
+        let key = (self.selected, self.sel_users_key, self.scene_version);
+        if g.sel.as_ref().map(|s| s.0) != Some(key) {
+            let list: Vec<u32> = match self.selected {
+                Some(s) => self
+                    .geom
+                    .prims
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| {
+                        p.entity != 0
+                            && (p.entity == s
+                                || p.source == s
+                                || self.sel_users.contains(&p.entity))
+                    })
+                    .map(|(i, _)| i as u32)
+                    .collect(),
+                None => Vec::new(),
+            };
+            g.sel = Some((key, list));
+        }
+    }
+
+    fn build_shapes(&self, painter: &egui::Painter, rect: Rect, lod: f64) -> Vec<EShape> {
+        use rayon::prelude::*;
+        let v = self.view;
+        let min = v.to_world(rect, rect.left_bottom());
+        let max = v.to_world(rect, rect.right_top());
+        let sel_color = Color32::from_rgb(255, 160, 0);
+        let cx = BuildCx {
+            view: v,
+            rect,
+            min,
+            max,
+            dark: self.dark,
+            selected: self.selected,
+            sel_users: &self.sel_users,
+            layer_visible: &self.layer_visible,
+            lod,
+        };
+        if let Some(g) = &self.gpu
+            && let Some(index) = &g.index
+        {
+            return self.build_shapes_gpu(painter, rect, &cx, g, index);
+        }
+        // The drawing is cut into stacking segments (see `z_segments`).
+        // Inside one, fills are under lines are under text; a later segment
+        // is over everything of the earlier ones.
+        let starts = self.z_segments(&cx);
+        let end_of = |k: usize| starts.get(k + 1).copied().unwrap_or(self.geom.prims.len());
+        // Everything but text is built in parallel, in runs of primitives;
+        // the runs are joined in their original order, so the stacking does
+        // not change.
+        const RUN: usize = 2048;
+        let mut work: Vec<(usize, &[crate::scene::Prim])> = Vec::new();
+        for (k, &from) in starts.iter().enumerate() {
+            for c in self.geom.prims[from..end_of(k)].chunks(RUN) {
+                work.push((k, c));
+            }
+        }
+        let chunks: Vec<(usize, ChunkOut)> = work
+            .par_iter()
+            .map(|&(k, c)| (k, build_chunk(&cx, c.iter())))
+            .collect();
+        // Glyph meshes, with atlas (texel) coordinates until the end.
+        let mut text_sel = MeshSet::default();
+        let mut seg_text: Vec<(MeshSet, MeshSet)> = Vec::new();
+        for (k, &from) in starts.iter().enumerate() {
+            let mut text = MeshSet::default();
+            let mut text_lines = MeshSet::default();
+            for p in &self.geom.prims[from..end_of(k)] {
+                let Shape::Text(t) = &p.shape else {
+                    continue;
+                };
+                if p.bbox[2] < min[0]
+                    || p.bbox[0] > max[0]
+                    || p.bbox[3] < min[1]
+                    || p.bbox[1] > max[1]
+                    || !cx.layer_shown(p.layer)
+                {
+                    continue;
+                }
+                let is_sel = cx.is_selected(p);
+                let color = if is_sel {
+                    sel_color
+                } else {
+                    cx.screen_color(p.color, false)
+                };
+                let set = if is_sel { &mut text_sel } else { &mut text };
+                self.text_mesh(painter, rect, t, color, set, &mut text_lines);
+            }
+            seg_text.push((text, text_lines));
+        }
+        let mut all = Vec::new();
+        // The atlas may have grown while laying out text: normalise the
+        // glyph coordinates by its size now.
+        let atlas = painter.ctx().fonts(|f| f.font_image_size());
+        let norm = Vec2::new(1.0 / atlas[0] as f32, 1.0 / atlas[1] as f32);
+        let mut selected = Vec::new();
+        let mut chunks = chunks.into_iter().peekable();
+        for (k, (text, text_lines)) in seg_text.into_iter().enumerate() {
+            let mut line_runs = Vec::new();
+            while let Some((_, c)) = chunks.next_if(|(seg, _)| *seg == k) {
+                all.extend(c.fills);
+                line_runs.push(c.lines);
+                selected.extend(c.selected);
+            }
+            all.extend(line_runs.into_iter().flatten());
+            all.extend(text_lines.finish());
+            all.extend(text.finish_textured(norm));
+        }
+        all.extend(selected);
+        all.extend(text_sel.finish_textured(norm));
+        all
+    }
+
+    /// `build_shapes` with the bulk of the drawing on the GPU: per stacking
+    /// segment, a fill callback, the fills the egui path adds, a line
+    /// callback, then the rest (dashed lines, text, the selection).
+    fn build_shapes_gpu(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        cx: &BuildCx,
+        g: &GpuState,
+        index: &Arc<crate::gpu::GpuIndex>,
+    ) -> Vec<EShape> {
+        use crate::gpu::{Pass, ViewParams, callback};
+        use rayon::prelude::*;
+        let n = self.geom.prims.len();
+        let starts = self.z_segments(cx);
+        let end_of = |k: usize| starts.get(k + 1).copied().unwrap_or(n);
+        let slice = |list: &[u32], from: usize, to: usize| -> Vec<u32> {
+            let a = list.partition_point(|&i| (i as usize) < from);
+            let b = list.partition_point(|&i| (i as usize) < to);
+            list[a..b].to_vec()
+        };
+        let selected_ids: &[u32] = g.sel.as_ref().map_or(&[], |s| &s.1);
+        let work: Vec<Vec<&crate::scene::Prim>> = starts
+            .iter()
+            .enumerate()
+            .map(|(k, &from)| {
+                let to = end_of(k);
+                let mut ids = slice(&index.exceptions, from, to);
+                ids.extend(slice(selected_ids, from, to));
+                ids.sort_unstable();
+                ids.dedup();
+                ids.into_iter().map(|i| &self.geom.prims[i as usize]).collect()
+            })
+            .collect();
+        let chunks: Vec<ChunkOut> = work
+            .par_iter()
+            .map(|prims| build_chunk(cx, prims.iter().copied()))
+            .collect();
+
+        let sel_color = Color32::from_rgb(255, 160, 0);
+        let view = ViewParams {
+            center: [
+                (cx.view.center[0] - index.origin[0]) as f32,
+                (cx.view.center[1] - index.origin[1]) as f32,
+            ],
+            scale: cx.view.scale as f32,
+        };
+        // The simplified copy of the polylines whose error is under a pixel
+        // (a few while the view moves).
+        let level = index.level_for(cx.view.scale, 0.6 * cx.lod);
+        // Glyphs carry atlas texel coordinates until the atlas size is known.
+        let mut text_sel = MeshSet::default();
+        let mut seg_text: Vec<(MeshSet, MeshSet)> = Vec::new();
+        for (k, &from) in starts.iter().enumerate() {
+            let mut text = MeshSet::default();
+            let mut text_lines = MeshSet::default();
+            for i in slice(&index.text, from, end_of(k)) {
+                let p = &self.geom.prims[i as usize];
+                let Shape::Text(t) = &p.shape else {
+                    continue;
+                };
+                if p.bbox[2] < cx.min[0]
+                    || p.bbox[0] > cx.max[0]
+                    || p.bbox[3] < cx.min[1]
+                    || p.bbox[1] > cx.max[1]
+                    || !cx.layer_shown(p.layer)
+                {
+                    continue;
+                }
+                let is_sel = cx.is_selected(p);
+                let color = if is_sel {
+                    sel_color
+                } else {
+                    cx.screen_color(p.color, false)
+                };
+                let set = if is_sel { &mut text_sel } else { &mut text };
+                self.text_mesh(painter, rect, t, color, set, &mut text_lines);
+            }
+            seg_text.push((text, text_lines));
+        }
+        let atlas = painter.ctx().fonts(|f| f.font_image_size());
+        let norm = Vec2::new(1.0 / atlas[0] as f32, 1.0 / atlas[1] as f32);
+        let mut all = Vec::new();
+        let mut selected = Vec::new();
+        for (k, ((text, text_lines), c)) in seg_text.into_iter().zip(chunks).enumerate() {
+            let (from, to) = (starts[k], end_of(k));
+            // Only the blocks of primitives that can be on screen (a line's
+            // width and a dot's size are within two pixels).
+            let m = 2.0 / cx.view.scale;
+            let runs = index.visible_runs(
+                from,
+                to,
+                [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m],
+            );
+            for r in &runs {
+                let (f0, f1) = (index.fill_off[r.start], index.fill_off[r.end]);
+                all.push(callback(g.shared.clone(), index.version, Pass::Fill(f0..f1), view, rect));
+            }
+            all.extend(c.fills);
+            let view_box = [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m];
+            for r in index.line_ranges(level, from, to, view_box) {
+                all.push(callback(
+                    g.shared.clone(),
+                    index.version,
+                    Pass::Line(level, r),
+                    view,
+                    rect,
+                ));
+            }
+            all.extend(c.lines);
+            selected.extend(c.selected);
+            all.extend(text_lines.finish());
+            all.extend(text.finish_textured(norm));
+        }
+        all.extend(selected);
+        all.extend(text_sel.finish_textured(norm));
+        all
+    }
+
+    /// Where the stacking segments start (indices into the primitives; the
+    /// first is 0).
+    ///
+    /// Fills are normally drawn under all lines and text, which is right for
+    /// almost every drawing and lets them be batched. A solid fill that comes
+    /// *after* things it covers (a legend's opaque background, a wipeout
+    /// panel) must hide them, so it starts a new segment, drawn over the
+    /// earlier ones. Only visible primitives count, and the number of segments
+    /// is capped (and fills of a few pixels do not count) so a drawing with
+    /// thousands of overlapping fills keeps its batching.
+    fn z_segments(&self, cx: &BuildCx) -> Vec<usize> {
+        const MAX_SEGMENTS: usize = 1024;
+        let mut starts = vec![0];
+        let mut seen: Option<[f64; 4]> = None;
+        let scale = cx.view.scale;
+        for (i, p) in self.geom.prims.iter().enumerate() {
+            let on_ray = matches!(p.shape, Shape::Ray { .. });
+            if !on_ray
+                && (p.bbox[2] < cx.min[0]
+                    || p.bbox[0] > cx.max[0]
+                    || p.bbox[3] < cx.min[1]
+                    || p.bbox[1] > cx.max[1])
+                || !cx.layer_shown(p.layer)
+            {
+                continue;
+            }
+            // Too small to hide anything worth the extra batch.
+            let big = (p.bbox[2] - p.bbox[0]) * scale >= 3.0
+                && (p.bbox[3] - p.bbox[1]) * scale >= 3.0;
+            let covers = match &p.shape {
+                Shape::Fill(_) => big,
+                Shape::Hatch(h) => h.solid && big,
+                _ => false,
+            };
+            if covers {
+                if let Some(s) = seen
+                    && starts.len() < MAX_SEGMENTS
+                    && p.bbox[0] <= s[2]
+                    && p.bbox[2] >= s[0]
+                    && p.bbox[1] <= s[3]
+                    && p.bbox[3] >= s[1]
+                {
+                    starts.push(i);
+                    seen = None;
+                }
+                continue;
+            }
+            // Something a later fill could cover.
+            let b = if on_ray {
+                [f64::MIN, f64::MIN, f64::MAX, f64::MAX]
+            } else {
+                p.bbox
+            };
+            seen = Some(match seen {
+                Some(s) => [s[0].min(b[0]), s[1].min(b[1]), s[2].max(b[2]), s[3].max(b[3])],
+                None => b,
+            });
+        }
+        starts
+    }
+
+    /// Text as glyph meshes, scaled by the exact ratio between the wanted size
+    /// and the integer size it was laid out at. egui rasterises glyphs at
+    /// whole-pixel sizes, so asking for a continuously changing size makes the
+    /// text hop while zooming; this keeps it smooth.
+    ///
+    /// A text is one or more runs (a font or height change starts a new one)
+    /// placed one after another on the baseline.
+    fn text_mesh(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        t: &TextShape,
+        color: Color32,
+        glyphs: &mut MeshSet,
+        lines: &mut MeshSet,
+    ) {
+        // Capital height in pixels, and the em size that gives it.
+        let cap = (t.height * self.view.scale) as f32;
+        let em = cap / 0.72;
+        let anchor = self.view.to_screen(rect, t.pos);
+        if !(em.is_finite() && anchor.x.is_finite() && anchor.y.is_finite()) {
+            return;
+        }
+        if em > 1500.0 || !rect.expand(em * 60.0).contains(anchor) {
+            return;
+        }
+        let phi = -t.rotation as f32;
+        let (sn, cs) = phi.sin_cos();
+        let rot = |v: Vec2| Vec2::new(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
+        let fx = [0.0, 0.5, 1.0][t.h.min(2) as usize];
+
+        if em < 5.0 {
+            // Too small to read: a faint bar of about the text's length, which
+            // fades in as it grows rather than switching between two looks.
+            let chars = |s: &str| s.lines().map(|l| l.chars().count()).max().unwrap_or(1);
+            let n = chars(&t.text) + t.extra.iter().map(|r| chars(&r.text)).sum::<usize>();
+            let w = n as f32 * em * 0.5;
+            let a = anchor - rot(Vec2::new(fx * w, 0.0));
+            let b = a + rot(Vec2::new(w, 0.0));
+            add_polyline(lines, &[a, b], 0.5, color.gamma_multiply(0.55));
+            return;
+        }
+
+        // Lay out every run first: the total width places the block.
+        struct Laid {
+            galley: std::sync::Arc<egui::Galley>,
+            r: f32,
+            wf: f32,
+            shear: f32,
+            baseline: f32,
+            cap: f32,
+        }
+        let mut laid: Vec<Laid> = Vec::with_capacity(1 + t.extra.len());
+        let runs = std::iter::once((&t.text, t.height, t.style))
+            .chain(t.extra.iter().map(|r| (&r.text, r.height, r.style)));
+        for (text, height, style) in runs {
+            let cap_i = (height * self.view.scale) as f32;
+            let em_i = (cap_i / 0.72).max(1.0);
+            let q = em_i.round().clamp(8.0, 400.0);
+            let r = em_i / q;
+            let slot = self.font_slots.get(style.font as usize).cloned().flatten();
+            let (family, synth) = match slot {
+                Some(s) => (s.family, s.synth_italic),
+                None => (egui::FontFamily::Proportional, false),
+            };
+            let galley = painter.layout_no_wrap(text.clone(), FontId::new(q, family), color);
+            let size = galley.size();
+            // Distance from the galley's top to the first baseline.
+            let baseline = galley
+                .rows
+                .first()
+                .and_then(|row| row.glyphs.first().map(|g| row.pos.y + g.pos.y))
+                .unwrap_or(size.y * 0.8);
+            let wf = if style.width > 0.0 {
+                style.width as f32
+            } else {
+                1.0
+            };
+            // Shear (x per unit above the baseline): the oblique angle, or an
+            // upright face standing in for an italic.
+            let shear = style.oblique.tan() as f32 + if synth { 0.21 } else { 0.0 };
+            laid.push(Laid {
+                galley,
+                r,
+                wf,
+                shear,
+                baseline,
+                cap: cap_i,
+            });
+        }
+        let total: f32 = laid.iter().map(|l| l.galley.size().x * l.r * l.wf).sum();
+        let mut cursor = -fx * total;
+        for l in &laid {
+            let size = l.galley.size();
+            let ref_y = match t.v {
+                0 => l.baseline * l.r,
+                1 => l.baseline * l.r - l.cap / 2.0,
+                2 => l.baseline * l.r - l.cap,
+                _ => size.y * l.r,
+            };
+            // Top-left of this run's galley on screen.
+            let origin = anchor + rot(Vec2::new(cursor, -ref_y));
+            cursor += size.x * l.r * l.wf;
+            for row in &l.galley.rows {
+                let mesh = &row.row.visuals.mesh;
+                if mesh.is_empty() {
+                    continue;
+                }
+                let m = glyphs.cur();
+                let base = m.vertices.len() as u32;
+                for v in &mesh.vertices {
+                    let g = row.pos.to_vec2() + v.pos.to_vec2();
+                    let local =
+                        Vec2::new((g.x + (l.baseline - g.y) * l.shear) * l.r * l.wf, g.y * l.r);
+                    let c = if v.color == Color32::PLACEHOLDER {
+                        color
+                    } else {
+                        v.color
+                    };
+                    m.vertices.push(egui::epaint::Vertex {
+                        pos: origin + rot(local),
+                        uv: v.uv,
+                        color: c,
+                    });
+                }
+                m.indices.extend(mesh.indices.iter().map(|i| i + base));
+            }
+        }
+    }
+}
+
+/// An installed font a drawing font resolved to.
+#[derive(Clone, PartialEq)]
+struct FontSlot {
+    family: egui::FontFamily,
+    /// Italic was asked for and the face is upright: shear it.
+    synth_italic: bool,
+}
+
+fn screen_color_for(dark: bool, rgb: u32, fill: bool) -> Color32 {
+    let (r, g, b) = ((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+    if rgb == FOREGROUND {
+        return if dark { Color32::WHITE } else { Color32::BLACK };
+    }
+    if !dark && !fill {
+        let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+        if luma > 190.0 {
+            let k = 0.55;
+            return Color32::from_rgb(
+                (r as f32 * k) as u8,
+                (g as f32 * k) as u8,
+                (b as f32 * k) as u8,
+            );
+        }
+    }
+    Color32::from_rgb(r, g, b)
+}
+
+/// What building the shapes of a primitive needs, shareable between threads.
+struct BuildCx<'a> {
+    view: View,
+    rect: Rect,
+    min: P,
+    max: P,
+    dark: bool,
+    selected: Option<u64>,
+    sel_users: &'a std::collections::HashSet<u64>,
+    layer_visible: &'a [bool],
+    /// Detail scale: 1 for a still view; larger while the view moves, so
+    /// features under that many times the usual size are simplified.
+    lod: f64,
+}
+
+impl BuildCx<'_> {
+    fn layer_shown(&self, layer: u32) -> bool {
+        layer == NO_LAYER
+            || self
+                .layer_visible
+                .get(layer as usize)
+                .copied()
+                .unwrap_or(true)
+    }
+
+    fn is_selected(&self, p: &crate::scene::Prim) -> bool {
+        match self.selected {
+            Some(s) => {
+                p.entity != 0
+                    && (p.entity == s || p.source == s || self.sel_users.contains(&p.entity))
+            }
+            None => false,
+        }
+    }
+
+    fn screen_color(&self, rgb: u32, fill: bool) -> Color32 {
+        screen_color_for(self.dark, rgb, fill)
+    }
+}
+
+/// The meshes and selection shapes of a run of primitives.
+struct ChunkOut {
+    fills: Vec<EShape>,
+    lines: Vec<EShape>,
+    selected: Vec<EShape>,
+}
+
+/// Build everything but text for `prims`: fills, lines and dots go into a few
+/// big meshes, the selection stays individual shapes.
+fn build_chunk<'a>(cx: &BuildCx, prims: impl Iterator<Item = &'a crate::scene::Prim>) -> ChunkOut {
+    let (v, rect, min, max) = (cx.view, cx.rect, cx.min, cx.max);
+    let lod = cx.lod;
+    let sel_color = Color32::from_rgb(255, 160, 0);
+    let mut fills = MeshSet::default();
+    let mut lines = MeshSet::default();
+    let mut selected: Vec<EShape> = Vec::new();
+    for p in prims {
+        if (!matches!(p.shape, Shape::Ray { .. })
+            && (p.bbox[2] < min[0]
+                || p.bbox[0] > max[0]
+                || p.bbox[3] < min[1]
+                || p.bbox[1] > max[1]))
+            || !cx.layer_shown(p.layer)
+        {
+            continue;
+        }
+        let is_sel = cx.is_selected(p);
+        let color = if is_sel {
+            sel_color
+        } else {
+            cx.screen_color(p.color, false)
+        };
+        let stroke = Stroke::new(if is_sel { 2.5f32 } else { 1.0f32 }, color);
+        let px_w = (p.bbox[2] - p.bbox[0]) * v.scale;
+        let px_h = (p.bbox[3] - p.bbox[1]) * v.scale;
+        match &p.shape {
+            Shape::Poly { pts, closed } => {
+                if px_w < 0.5 * lod && px_h < 0.5 * lod && !is_sel {
+                    add_dot(fills.cur(), v.to_screen(rect, pts[0]), color);
+                    continue;
+                }
+                let mut s: Vec<Pos2> = Vec::with_capacity(pts.len().min(256) + 1);
+                if px_w < 3.0 * lod && px_h < 3.0 * lod && !is_sel && p.dashing.is_none() {
+                    // Too small to show a shape: first point to the one
+                    // farthest from it.
+                    let a = v.to_screen(rect, pts[0]);
+                    let mut far = a;
+                    for &q in pts.iter().skip(1) {
+                        let q = v.to_screen(rect, q);
+                        if (q - a).length_sq() > (far - a).length_sq() {
+                            far = q;
+                        }
+                    }
+                    add_polyline(&mut lines, &[a, far], 0.5, color);
+                    continue;
+                }
+                // Points less than half a pixel apart add nothing but
+                // quads: dense contours and survey lines have many.
+                for &q in pts.iter() {
+                    let q = v.to_screen(rect, q);
+                    if s.last().is_none_or(|l| (q - *l).length_sq() >= (0.25 * lod * lod) as f32) {
+                        s.push(q);
+                    }
+                }
+                if pts.len() > 1 && s.len() > 1 {
+                    let end = v.to_screen(rect, pts[pts.len() - 1]);
+                    if let Some(l) = s.last_mut() {
+                        *l = end;
+                    }
+                }
+                if *closed && s.len() > 2 {
+                    s.push(s[0]);
+                }
+                if is_sel {
+                    stroke_path(&mut selected, s, stroke);
+                } else if let Some((pat, k)) = &p.dashing {
+                    add_dashed(&mut lines, &s, &pat.dashes, k * v.scale, 0.0, color);
+                } else {
+                    add_polyline(&mut lines, &s, 0.5, color);
+                }
+            }
+            Shape::Fill(pts) => {
+                let s: Vec<Pos2> = pts.iter().map(|&q| v.to_screen(rect, q)).collect();
+                // Triangles, not egui's feathered convex polygon: a
+                // degenerate or bow-tie quad would spike.
+                // Opaque, and one colour for fill and outline: a
+                // translucent fill shows the background through, and
+                // which thin quads get an outline depends on the zoom.
+                let color = if is_sel {
+                    color
+                } else {
+                    cx.screen_color(p.color, true)
+                };
+                let fill = color;
+                let m = fills.cur();
+                let base = m.vertices.len() as u32;
+                for &q in &s {
+                    m.colored_vertex(q, fill);
+                }
+                for k in 1..s.len().saturating_sub(1) as u32 {
+                    m.add_triangle(base, base + k, base + k + 1);
+                }
+                // An outline where the fill is too thin to see, or when
+                // selected.
+                if is_sel || px_w.min(px_h) < 1.5 {
+                    let mut o = s;
+                    if let Some(&first) = o.first() {
+                        o.push(first);
+                    }
+                    if is_sel {
+                        stroke_path(&mut selected, o, stroke);
+                    } else {
+                        add_polyline(&mut lines, &o, 0.5, color);
+                    }
+                }
+            }
+            Shape::Hatch(_) if px_w < lod && px_h < lod && !is_sel => {
+                let c = v.to_screen(
+                    rect,
+                    [(p.bbox[0] + p.bbox[2]) / 2.0, (p.bbox[1] + p.bbox[3]) / 2.0],
+                );
+                add_dot(fills.cur(), c, cx.screen_color(p.color, true));
+            }
+            Shape::Hatch(h) if px_w < 3.0 * lod && px_h < 3.0 * lod && !is_sel && h.gradient.is_none() => {
+                // Too small to show its outline: its bounds, filled.
+                let a = v.to_screen(rect, [p.bbox[0], p.bbox[1]]);
+                let b = v.to_screen(rect, [p.bbox[2], p.bbox[3]]);
+                let c = cx.screen_color(p.color, true);
+                let c = if h.solid { c } else { c.gamma_multiply(0.4) };
+                let m = fills.cur();
+                let base = m.vertices.len() as u32;
+                for q in [a, Pos2::new(b.x, a.y), b, Pos2::new(a.x, b.y)] {
+                    m.colored_vertex(q, c);
+                }
+                m.add_triangle(base, base + 1, base + 2);
+                m.add_triangle(base, base + 2, base + 3);
+            }
+            Shape::Hatch(h) => {
+                // The visible part of the hatch (and of its viewport window).
+                let mut window = [
+                    min[0].max(p.bbox[0]),
+                    min[1].max(p.bbox[1]),
+                    max[0].min(p.bbox[2]),
+                    max[1].min(p.bbox[3]),
+                ];
+                if let Some(c) = h.clip {
+                    window = [
+                        window[0].max(c[0]),
+                        window[1].max(c[1]),
+                        window[2].min(c[2]),
+                        window[3].min(c[3]),
+                    ];
+                }
+                if is_sel {
+                    // The boundaries, on top.
+                    for poly in &h.polys {
+                        for ring in std::iter::once(&poly.outer).chain(poly.holes.iter()) {
+                            for [a, b] in ring_edges(ring) {
+                                selected.push(EShape::line_segment(
+                                    [v.to_screen(rect, a), v.to_screen(rect, b)],
+                                    stroke,
+                                ));
+                            }
+                        }
+                    }
+                }
+                let fill_color = if is_sel {
+                    color.gamma_multiply(0.5)
+                } else {
+                    cx.screen_color(p.color, true)
+                };
+                if h.solid {
+                    add_hatch_fill(fills.cur(), h, v, rect, fill_color, |c| {
+                        cx.screen_color(c, true)
+                    });
+                    continue;
+                }
+                // Pattern lines. A pattern finer than a few pixels cannot
+                // be told apart from a tint, so it is drawn as one.
+                let dense = h.lines.is_empty()
+                    || h.lines.iter().any(|f| {
+                        let n = [-f.dir[1], f.dir[0]];
+                        let sp = (n[0] * f.step[0] + n[1] * f.step[1]).abs() * v.scale;
+                        sp < 3.0
+                    });
+                let mut segs = Vec::new();
+                let mut too_many = false;
+                if !dense && window[0] < window[2] && window[1] < window[3] {
+                    for f in &h.lines {
+                        match pattern_segments(h, f, window, 4000) {
+                            Some(s) => segs.push((f, s)),
+                            None => {
+                                too_many = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if dense || too_many {
+                    add_hatch_fill(
+                        fills.cur(),
+                        h,
+                        v,
+                        rect,
+                        fill_color.gamma_multiply(0.4),
+                        |c| cx.screen_color(c, true).gamma_multiply(0.4),
+                    );
+                } else {
+                    for (f, list) in segs {
+                        for (seg, phase) in list {
+                            let a = v.to_screen(rect, seg[0]);
+                            let b = v.to_screen(rect, seg[1]);
+                            if f.dashes.is_empty() {
+                                add_polyline(&mut lines, &[a, b], 0.5, color);
+                            } else {
+                                add_dashed(
+                                    &mut lines,
+                                    &[a, b],
+                                    &f.dashes,
+                                    v.scale,
+                                    (phase * v.scale) as f32,
+                                    color,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            Shape::Point(q) => {
+                let c = v.to_screen(rect, *q);
+                let cross = [
+                    [c - Vec2::new(3.0, 0.0), c + Vec2::new(3.0, 0.0)],
+                    [c - Vec2::new(0.0, 3.0), c + Vec2::new(0.0, 3.0)],
+                ];
+                for l in cross {
+                    if is_sel {
+                        selected.push(EShape::line_segment(l, stroke));
+                    } else {
+                        add_polyline(&mut lines, &l, 0.5, color);
+                    }
+                }
+            }
+            // Text goes through egui's font system: laid out serially.
+            Shape::Text(_) => {}
+            Shape::Ray { origin, dir, both } => {
+                // Long enough to leave the canvas in any direction.
+                let reach = (rect.width().hypot(rect.height()) as f64 / v.scale) * 2.0;
+                let from = if *both {
+                    [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach]
+                } else {
+                    *origin
+                };
+                let to = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
+                let l = [v.to_screen(rect, from), v.to_screen(rect, to)];
+                if is_sel {
+                    selected.push(EShape::line_segment(l, stroke));
+                } else {
+                    add_polyline(&mut lines, &l, 0.5, color);
+                }
+            }
+        }
+    }
+    ChunkOut {
+        fills: fills.finish(),
+        lines: lines.finish(),
+        selected,
+    }
+}
+
+/// What the cached shapes were built for.
+#[derive(PartialEq)]
+struct PaintKey {
+    view: [u64; 3],
+    rect: [u32; 4],
+    dark: bool,
+    moving: bool,
+    selected: Option<u64>,
+    layers: u64,
+    geom: u64,
+    /// Text meshes carry atlas coordinates, valid for one atlas size.
+    atlas: [usize; 2],
+}
+
+/// Meshes that roll over before their vertex count gets large.
+#[derive(Default)]
+struct MeshSet {
+    done: Vec<egui::Mesh>,
+    cur: egui::Mesh,
+}
+
+impl MeshSet {
+    const MAX_VERTICES: usize = 60_000;
+
+    fn cur(&mut self) -> &mut egui::Mesh {
+        if self.cur.vertices.len() > Self::MAX_VERTICES {
+            self.done.push(std::mem::take(&mut self.cur));
+        }
+        &mut self.cur
+    }
+
+    /// Like [`Self::finish`], for glyph meshes whose coordinates are in atlas
+    /// texels: scale them to 0..1.
+    fn finish_textured(mut self, norm: Vec2) -> Vec<EShape> {
+        self.done.push(self.cur);
+        self.done
+            .into_iter()
+            .filter(|m| !m.is_empty())
+            .map(|mut m| {
+                for v in &mut m.vertices {
+                    v.uv = Pos2::new(v.uv.x * norm.x, v.uv.y * norm.y);
+                }
+                EShape::mesh(m)
+            })
+            .collect()
+    }
+
+    fn finish(mut self) -> Vec<EShape> {
+        self.done.push(self.cur);
+        self.done
+            .into_iter()
+            .filter(|m| !m.is_empty())
+            .map(EShape::mesh)
+            .collect()
+    }
+}
+
+/// A polyline as antialiased quads (one per segment, no joins). The core is
+/// `2 * half_width` wide; it fades out over one more pixel on each side.
+/// Joins are what make egui's strokes spike where a path doubles back, so
+/// not having them also makes this robust against degenerate CAD data.
+fn add_polyline(set: &mut MeshSet, pts: &[Pos2], half_width: f32, color: Color32) {
+    let clear = Color32::TRANSPARENT;
+    let outer = half_width + 0.5;
+    let inner = (half_width - 0.5).max(0.0);
+    let mut prev: Option<Pos2> = None;
+    for &p in pts {
+        if !(p.x.is_finite() && p.y.is_finite()) {
+            continue;
+        }
+        let Some(a) = prev else {
+            prev = Some(p);
+            continue;
+        };
+        let d = p - a;
+        let len = d.length();
+        // Repeated points: wait for a point that is really somewhere else.
+        if len < 0.05 {
+            continue;
+        }
+        prev = Some(p);
+        let n = Vec2::new(-d.y, d.x) / len;
+        let m = set.cur();
+        let base = m.vertices.len() as u32;
+        if inner == 0.0 {
+            // A hairline: the two core vertices would coincide, so the
+            // cross-section is feather, core, feather (6 vertices a segment,
+            // not 8).
+            for end in [a, p] {
+                m.colored_vertex(end + n * outer, clear);
+                m.colored_vertex(end, color);
+                m.colored_vertex(end - n * outer, clear);
+            }
+            for k in 0..2 {
+                m.add_triangle(base + k, base + k + 1, base + k + 4);
+                m.add_triangle(base + k, base + k + 4, base + k + 3);
+            }
+            continue;
+        }
+        for end in [a, p] {
+            m.colored_vertex(end + n * outer, clear);
+            m.colored_vertex(end + n * inner, color);
+            m.colored_vertex(end - n * inner, color);
+            m.colored_vertex(end - n * outer, clear);
+        }
+        for k in 0..3 {
+            m.add_triangle(base + k, base + k + 1, base + k + 5);
+            m.add_triangle(base + k, base + k + 5, base + k + 4);
+        }
+    }
+}
+
+/// A polyline with a dash pattern, walked in screen space. `px_per_unit`
+/// turns the pattern's lengths into pixels. A pattern too fine to resolve is
+/// drawn solid (as CAD programs do when zoomed out), and so is one that would
+/// make an unreasonable number of dashes.
+fn add_dashed(
+    set: &mut MeshSet,
+    pts: &[Pos2],
+    dashes: &[f64],
+    px_per_unit: f64,
+    phase: f32,
+    color: Color32,
+) {
+    let lens: Vec<f32> = dashes.iter().map(|d| (d * px_per_unit) as f32).collect();
+    let total: f32 = lens.iter().map(|l| l.abs()).sum();
+    let path: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+    if !(total.is_finite() && total >= 4.0 && path.is_finite())
+        || path / total * lens.len() as f32 > 20_000.0
+    {
+        add_polyline(set, pts, 0.5, color);
+        return;
+    }
+    let mut idx = 0usize;
+    let mut left = lens[0].abs();
+    // Start `phase` pixels into the pattern.
+    if phase.is_finite() && phase != 0.0 {
+        let mut ph = phase.rem_euclid(total);
+        loop {
+            let l = lens[idx].abs();
+            if ph < l {
+                left = l - ph;
+                break;
+            }
+            ph -= l;
+            idx = (idx + 1) % lens.len();
+            left = lens[idx].abs();
+            if ph <= 0.0 && left > 0.0 {
+                break;
+            }
+        }
+    }
+    let mut on = lens[idx] >= 0.0;
+    let mut cur: Vec<Pos2> = Vec::new();
+    // A zero-length dash is a dot: one pixel along the path.
+    let dot = |set: &mut MeshSet, at: Pos2, along: Vec2| {
+        let d = along.normalized() * 0.5;
+        add_polyline(set, &[at - d, at + d], 0.5, color);
+    };
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let seg = b - a;
+        let len = seg.length();
+        if !(len > 0.0 && len.is_finite()) {
+            continue;
+        }
+        let dir = seg / len;
+        let mut pos = 0.0f32;
+        if on && cur.is_empty() {
+            cur.push(a);
+        }
+        while pos < len {
+            if lens[idx] == 0.0 {
+                dot(set, a + dir * pos, dir);
+                idx = (idx + 1) % lens.len();
+                left = lens[idx].abs();
+                on = lens[idx] >= 0.0;
+                if on && lens[idx] != 0.0 {
+                    cur.clear();
+                    cur.push(a + dir * pos);
+                }
+                continue;
+            }
+            let take = left.min(len - pos);
+            pos += take;
+            left -= take;
+            if left <= 1e-4 {
+                if on {
+                    cur.push(a + dir * pos);
+                    add_polyline(set, &cur, 0.5, color);
+                    cur.clear();
+                }
+                idx = (idx + 1) % lens.len();
+                left = lens[idx].abs();
+                on = lens[idx] >= 0.0;
+                if on && pos < len {
+                    cur.push(a + dir * pos);
+                }
+            }
+        }
+        // The dash goes on around the vertex.
+        if on && !cur.is_empty() && *cur.last().unwrap_or(&b) != b {
+            cur.push(b);
+        }
+    }
+    if on && cur.len() >= 2 {
+        add_polyline(set, &cur, 0.5, color);
+    }
+}
+
+/// A hatch's filled area into the batched mesh. A gradient takes its colour
+/// per vertex: it is linear in position, so interpolating between vertices
+/// is exact.
+fn add_hatch_fill(
+    mesh: &mut egui::Mesh,
+    h: &HatchData,
+    v: View,
+    rect: Rect,
+    color: Color32,
+    map: impl Fn(u32) -> Color32,
+) {
+    let grad = h.gradient.and_then(|(c1, c2, a)| {
+        let b = h.bounds()?;
+        let d = [a.cos(), a.sin()];
+        let proj = |p: P| p[0] * d[0] + p[1] * d[1];
+        let corners = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+        let lo = corners.iter().map(|&c| proj(c)).fold(f64::MAX, f64::min);
+        let hi = corners.iter().map(|&c| proj(c)).fold(f64::MIN, f64::max);
+        Some((c1, c2, d, lo, hi))
+    });
+    for t in &h.tris {
+        let base = mesh.vertices.len() as u32;
+        for &p in t {
+            let col = match grad {
+                Some((c1, c2, d, lo, hi)) if hi > lo => {
+                    let f = (((p[0] * d[0] + p[1] * d[1]) - lo) / (hi - lo)).clamp(0.0, 1.0);
+                    let mix = |s: u32, e: u32, sh: u32| {
+                        let (s, e) = (((s >> sh) & 0xFF) as f64, ((e >> sh) & 0xFF) as f64);
+                        (s + (e - s) * f).round() as u32
+                    };
+                    let rgb = (mix(c1, c2, 16) << 16) | (mix(c1, c2, 8) << 8) | mix(c1, c2, 0);
+                    map(rgb)
+                }
+                _ => color,
+            };
+            mesh.colored_vertex(v.to_screen(rect, p), col);
+        }
+        mesh.add_triangle(base, base + 1, base + 2);
+    }
+}
+
+/// A 1.4 px square, as two triangles of the batched mesh.
+fn add_dot(mesh: &mut egui::Mesh, c: Pos2, color: Color32) {
+    if !(c.x.is_finite() && c.y.is_finite()) {
+        return;
+    }
+    let h = 0.7;
+    let base = mesh.vertices.len() as u32;
+    for d in [(-h, -h), (h, -h), (h, h), (-h, h)] {
+        mesh.colored_vertex(Pos2::new(c.x + d.0, c.y + d.1), color);
+    }
+    mesh.add_triangle(base, base + 1, base + 2);
+    mesh.add_triangle(base, base + 2, base + 3);
+}
+
+/// Stroke a polyline without egui's miter spikes.
+///
+/// egui joins segments with miters, which grow without bound where the path
+/// reverses on itself (and are NaN for zero-length segments). CAD data has
+/// both, and shapes shrinking at low zoom make it worse. So: drop repeated
+/// points, and draw a path that turns sharply as separate segments.
+fn stroke_path(out: &mut Vec<EShape>, pts: Vec<Pos2>, stroke: Stroke) {
+    let mut s: Vec<Pos2> = Vec::with_capacity(pts.len());
+    for p in pts {
+        if !(p.x.is_finite() && p.y.is_finite()) {
+            continue;
+        }
+        if s.last().is_none_or(|l| l.distance(p) > 0.05) {
+            s.push(p);
+        }
+    }
+    match s.len() {
+        0 => {}
+        1 => {
+            out.push(EShape::circle_filled(
+                s[0],
+                stroke.width.max(1.0) * 0.5,
+                stroke.color,
+            ));
+        }
+        2 => {
+            out.push(EShape::line_segment([s[0], s[1]], stroke));
+        }
+        _ => {
+            // cos of the turn between consecutive segments; below -0.3 the
+            // path bends back by more than about 107 degrees.
+            let sharp = s.windows(3).any(|w| {
+                let (u, v) = (w[1] - w[0], w[2] - w[1]);
+                let d = u.length() * v.length();
+                d > 0.0 && u.dot(v) / d < -0.3
+            });
+            if sharp {
+                for w in s.windows(2) {
+                    out.push(EShape::line_segment([w[0], w[1]], stroke));
+                }
+            } else {
+                out.push(EShape::line(s, stroke));
+            }
+        }
+    }
+}
+
+fn severity_color(s: Severity, dark: bool) -> Color32 {
+    match (s, dark) {
+        (Severity::Error, _) => Color32::from_rgb(235, 80, 80),
+        (Severity::Warning, true) => Color32::from_rgb(235, 190, 70),
+        (Severity::Warning, false) => Color32::from_rgb(170, 110, 0),
+        (Severity::Info, true) => Color32::from_rgb(130, 170, 220),
+        (Severity::Info, false) => Color32::from_rgb(40, 90, 160),
+    }
+}
+
+/// The part of a screenshot (in physical pixels) that covers `rect` (in
+/// points) as RGBA bytes with its width and height; `None` if nothing of it
+/// is inside the image.
+fn crop_rgba(img: &egui::ColorImage, rect: Rect, ppp: f32) -> Option<(Vec<u8>, u32, u32)> {
+    let x = ((rect.min.x * ppp).round().max(0.0) as usize).min(img.width());
+    let y = ((rect.min.y * ppp).round().max(0.0) as usize).min(img.height());
+    let w = ((rect.width() * ppp).round().max(0.0) as usize).min(img.width() - x);
+    let h = ((rect.height() * ppp).round().max(0.0) as usize).min(img.height() - y);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let crop = img.region_by_pixels([x, y], [w, h]);
+    let rgba = crop
+        .pixels
+        .iter()
+        .flat_map(|c| [c.r(), c.g(), c.b(), c.a()])
+        .collect();
+    Some((rgba, w as u32, h as u32))
+}
+
+/// Open a file and build its first layout, reporting to `progress`.
+fn load_file(
+    path: &std::path::Path,
+    dirs: &[PathBuf],
+    progress: &LoadProgress,
+) -> Result<Loaded, String> {
+    let doc = Document::open(path, dirs, Some(progress))?;
+    progress.set(LoadStep::Geometry, 0, 1);
+    let geom = doc.build_with_progress(0, progress);
+    // The other layouts' extents, for the statistics (not for a file with
+    // dozens of layouts: those are built when shown).
+    let mut extents: Vec<Option<[f64; 4]>> = vec![geom.bounds];
+    for i in 1..doc.layouts.len().min(8) {
+        extents.push(doc.build(i).bounds);
+    }
+    progress.set(LoadStep::Done, 1, 1);
+    Ok(Loaded { doc, geom, extents })
+}
+
+impl eframe::App for App {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let dirs: Vec<String> = self
+            .shx_dirs
+            .iter()
+            .map(|d| d.display().to_string())
+            .collect();
+        storage.set_string("shx_dirs", dirs.join("\n"));
+    }
+
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let t_update = std::time::Instant::now();
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                // Show the bar full for a frame before the (blocking)
+                // install and first draw.
+                Msg::Loaded(path, r) => {
+                    if let Some(p) = &self.progress {
+                        p.set(LoadStep::Done, 1, 1);
+                    }
+                    self.finishing = Some((path, *r));
+                    ctx.request_repaint();
+                }
+                Msg::Note(text) => self.note = Some((text, std::time::Instant::now())),
+            }
+        }
+        if let Some((path, r)) = self.finishing.take() {
+            if self.finishing_frames == 0 {
+                self.finishing_frames = 1;
+                self.finishing = Some((path, r));
+                ctx.request_repaint();
+            } else {
+                self.finishing_frames = 0;
+                self.install(ctx, path, r);
+            }
+        }
+        self.screenshot_step(ctx);
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        if let Some(p) = dropped.into_iter().find_map(|f| f.path) {
+            self.load(ctx, p);
+        }
+        self.handle_shortcuts(ctx);
+        // Keep the progress bar moving while a file loads.
+        if self.progress.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        ctx.set_visuals(if self.dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        });
+
+        self.profile_step(ctx);
+        self.refresh_selection();
+        self.sync_fonts(ctx);
+        self.top_bar(ctx);
+        self.status_bar(ctx);
+        self.diagnostics_panel(ctx);
+        self.layers_panel(ctx);
+        self.details_panel(ctx);
+        self.canvas(ctx);
+        self.help_window(ctx);
+        self.angle_window(ctx);
+        self.about_window(ctx);
+        if let Some(p) = self.prof.as_mut()
+            && p.frame > 40
+        {
+            p.update_ms.push(t_update.elapsed().as_secs_f64() * 1e3);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(w: usize, h: usize) -> egui::ColorImage {
+        let mut img = egui::ColorImage::filled([w, h], Color32::BLACK);
+        // A red pixel at (3, 2) and a blue one at (9, 7).
+        img.pixels[2 * w + 3] = Color32::RED;
+        img.pixels[7 * w + 9] = Color32::BLUE;
+        img
+    }
+
+    #[test]
+    fn screenshot_is_cropped_to_the_canvas_in_physical_pixels() {
+        let img = image(20, 10);
+        // At 1x: columns 2..12, rows 1..9.
+        let r = Rect::from_min_max(Pos2::new(2.0, 1.0), Pos2::new(12.0, 9.0));
+        let (rgba, w, h) = crop_rgba(&img, r, 1.0).unwrap();
+        assert_eq!((w, h), (10, 8));
+        assert_eq!(rgba.len(), 10 * 8 * 4);
+        // The red pixel moved to (1, 1) of the crop.
+        let at = |x: usize, y: usize| &rgba[(y * 10 + x) * 4..(y * 10 + x) * 4 + 4];
+        assert_eq!(at(1, 1), &[255, 0, 0, 255]);
+        assert_eq!(at(7, 6), &[0, 0, 255, 255]);
+        // At 2x the same points cover twice the pixels, clamped to the image:
+        // columns 4..24 of 20 and rows 2..18 of 10.
+        let (_, w2, h2) = crop_rgba(&img, r, 2.0).unwrap();
+        assert_eq!((w2, h2), (16, 8));
+        // Outside the image: nothing.
+        let out = Rect::from_min_max(Pos2::new(50.0, 50.0), Pos2::new(60.0, 60.0));
+        assert!(crop_rgba(&img, out, 1.0).is_none());
+    }
+
+    #[test]
+    fn screenshot_round_trips_through_png() {
+        let img = image(20, 10);
+        let r = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(20.0, 10.0));
+        let (rgba, w, h) = crop_rgba(&img, r, 1.0).unwrap();
+        let path = std::env::temp_dir().join(format!("dwgview-shot-{}.png", std::process::id()));
+        image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8).unwrap();
+        let back = image::open(&path).unwrap().to_rgba8();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(back.dimensions(), (20, 10));
+        assert_eq!(back.get_pixel(3, 2).0, [255, 0, 0, 255]);
+    }
+}

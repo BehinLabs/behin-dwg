@@ -1,0 +1,29 @@
+[package]
+name = "dwg-viewer"
+version = "0.1.0"
+description = "Desktop viewer for .dwg and .dxf files"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "dwgview"
+path = "src/main.rs"
+
+[dependencies]
+ar-reshaper = "1.5.0"
+bytemuck = { version = "1", features = ["derive"] }
+dwg = { path = "../dwg" }
+earcutr = "0.5"
+eframe = "0.33.3"
+encoding_rs = "0.8"
+fontdb = "0.24.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.17.2"
+rayon = "1"
+ttf-parser = "0.25.1"
+unicode-bidi = "0.3.18"
+
+# The GL calls in `gpu.rs` are unsafe; nothing else in the crate is.
+[lints.rust]
+unsafe_code = "deny"
