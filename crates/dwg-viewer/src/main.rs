@@ -23,6 +23,8 @@ fn main() -> eframe::Result {
             .with_inner_size([1280.0, 800.0])
             .with_title("DWG viewer")
             .with_drag_and_drop(true),
+        // The shaded view's surfaces are depth tested.
+        depth_buffer: 24,
         ..Default::default()
     };
     eframe::run_native(

@@ -633,6 +633,8 @@ pub struct Document {
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
     world_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<WorldTri>>>>,
+    /// Meshes whose faces are in `world_cache`.
+    mesh_surfaces: std::sync::Mutex<HashSet<u64>>,
     /// The edges of each solid (by handle).
     wire_cache: std::sync::Mutex<HashMap<u64, Arc<Wires>>>,
     layer_by_handle: HashMap<u64, usize>,
@@ -663,6 +665,12 @@ pub struct Geometry {
     /// The range of depths (toward the viewer) of the 3D geometry, in the
     /// view it was built for: where to put the pivot when the angle changes.
     pub depth: Option<[f64; 2]>,
+    /// Shaded surfaces: the primitives from this index on are triangles to
+    /// draw with a depth buffer (in any order); `prims.len()` if none.
+    pub tri_start: usize,
+    /// Per triangle from `tri_start`, the clip-space depth of its three
+    /// corners (-1 near, 1 far).
+    pub tri_z: Vec<f32>,
     /// Entities drawn per layer (index = layer index).
     pub layer_counts: Vec<usize>,
     pub diagnostics: Vec<Diagnostic>,
@@ -1095,6 +1103,7 @@ impl Document {
             data_storage: std::sync::OnceLock::new(),
             tess_cache: Default::default(),
             wire_cache: Default::default(),
+            mesh_surfaces: Default::default(),
             world_cache: Default::default(),
             layer_by_handle,
             by_owner,
@@ -2024,7 +2033,7 @@ impl Document {
 
     /// Flatten one layout (block record) into primitives.
     pub fn build(&self, layout: usize) -> Geometry {
-        self.build_inner(layout, true, None, &Affine::IDENTITY, false, false)
+        self.build_inner(layout, true, None, &Affine::IDENTITY, false, false, false)
     }
 
     /// [`Document::build`] seen through `view` (see [`Affine::view`]); with
@@ -2032,19 +2041,27 @@ impl Document {
     /// shaded instead of drawn as their edges.
     ///
     /// `fast` trades some of the hidden-surface accuracy for speed (while
-    /// turning the view).
-    pub fn build_view(&self, layout: usize, view: &Affine, shaded: bool, fast: bool) -> Geometry {
-        self.build_inner(layout, true, None, view, shaded, fast)
+    /// turning the view). With `gpu` the surfaces are left to a depth buffer.
+    pub fn build_view(
+        &self,
+        layout: usize,
+        view: &Affine,
+        shaded: bool,
+        fast: bool,
+        gpu: bool,
+    ) -> Geometry {
+        self.build_inner(layout, true, None, view, shaded, fast, gpu)
     }
 
     /// [`Document::build`], reporting how many of the layout's entities are
     /// done to `progress`.
     pub fn build_with_progress(&self, layout: usize, progress: &LoadProgress) -> Geometry {
-        self.build_inner(layout, true, Some(progress), &Affine::IDENTITY, false, false)
+        self.build_inner(layout, true, Some(progress), &Affine::IDENTITY, false, false, false)
     }
 
     /// `viewports`: show model space through the layout's viewports (off
     /// when building the model itself, which is what they show).
+    #[allow(clippy::too_many_arguments)]
     fn build_inner(
         &self,
         layout: usize,
@@ -2053,9 +2070,12 @@ impl Document {
         view: &Affine,
         shaded: bool,
         fast: bool,
+        gpu: bool,
     ) -> Geometry {
         match self.layouts.get(layout) {
-            Some(l) => self.build_block_inner(l.block, viewports, progress, view, shaded, fast),
+            Some(l) => {
+                self.build_block_inner(l.block, viewports, progress, view, shaded, fast, gpu)
+            }
             None => Geometry {
                 layer_counts: vec![0; self.layers.len()],
                 ..Default::default()
@@ -2079,6 +2099,7 @@ impl Document {
             reuse: None,
             capture: Vec::new(),
             fast: false,
+            gpu: false,
             doc: self,
             g: Geometry::default(),
             unsupported: BTreeMap::new(),
@@ -2107,8 +2128,7 @@ impl Document {
             material: None,
         };
         b.block_entities(block, &Affine::IDENTITY, &top);
-        let mut tris = std::mem::take(&mut b.capture);
-        split_long(&mut tris);
+        let tris = std::mem::take(&mut b.capture);
         let w = Arc::new(tris);
         if let Ok(mut m) = self.world_cache.lock() {
             m.insert(block, w.clone());
@@ -2116,6 +2136,7 @@ impl Document {
         w
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_block_inner(
         &self,
         block: u64,
@@ -2124,10 +2145,19 @@ impl Document {
         view: &Affine,
         shaded: bool,
         fast: bool,
+        gpu: bool,
     ) -> Geometry {
-        // The surfaces in drawing coordinates, made once.
+        // The surfaces in drawing coordinates, made once. Without a depth
+        // buffer the long ones are cut, so that what is hidden can be told.
         let reuse = if shaded {
-            Some(self.world_tris(block, viewports))
+            let w = self.world_tris(block, viewports);
+            Some(if gpu {
+                w
+            } else {
+                let mut cut = (*w).clone();
+                split_long(&mut cut);
+                Arc::new(cut)
+            })
         } else {
             None
         };
@@ -2140,6 +2170,7 @@ impl Document {
             reuse,
             capture: Vec::new(),
             fast,
+            gpu,
             doc: self,
             g,
             unsupported: BTreeMap::new(),
@@ -2167,8 +2198,14 @@ impl Document {
             dashing: None,
             material: None,
         };
+        let t0 = std::time::Instant::now();
         b.block_entities(block, view, &top);
-        b.finish()
+        let t1 = t0.elapsed();
+        let g = b.finish();
+        if std::env::var_os("DWGVIEW_PROFILE").is_some() {
+            eprintln!("  entities {:?}, finish {:?}", t1, t0.elapsed() - t1);
+        }
+        g
     }
 }
 
@@ -2276,6 +2313,8 @@ struct Builder<'a> {
     capture: Vec<WorldTri>,
     /// Hidden surfaces judged coarsely, for speed.
     fast: bool,
+    /// Surfaces are drawn with a depth buffer: none are culled here.
+    gpu: bool,
     /// Show model space through VIEWPORT entities.
     viewports: bool,
     /// The model's primitives, built on the first viewport.
@@ -2460,32 +2499,70 @@ impl Builder<'_> {
             }
         }
         let t_split = tt.elapsed();
-        // Hidden surfaces (the insides of solids behind their skin) go.
-        let corners: Vec<[[f64; 3]; 3]> = tris
-            .iter()
-            .map(|t| {
-                std::array::from_fn(|k| [t.pts[k][0], t.pts[k][1], t.z[k]])
-            })
-            .collect();
-        let tv = std::time::Instant::now();
-        let (keep, depth) = crate::shade::visible(&corners, if self.fast { 600_000 } else { 3_000_000 });
-        if std::env::var_os("DWGVIEW_PROFILE").is_some() {
-            eprintln!("  split {:?} ({} tris), visible {:?}", t_split, corners.len(), tv.elapsed());
+        let corners = |tris: &[ShadedTri]| -> Vec<[[f64; 3]; 3]> {
+            tris.iter()
+                .map(|t| std::array::from_fn(|k| [t.pts[k][0], t.pts[k][1], t.z[k]]))
+                .collect()
+        };
+        if self.gpu {
+            // The depth buffer sorts the surfaces out; the lines still need
+            // to know what covers them.
+            if !self.line_z.is_empty() {
+                let (_, depth) = crate::shade::visible(
+                    &corners(&tris),
+                    if self.fast { 250_000 } else { 1_000_000 },
+                );
+                self.hide_covered_lines(&depth);
+            }
+            let (lo, hi) = self.g.depth.map_or((0.0, 1.0), |d| (d[0], d[1]));
+            let span = (hi - lo).max(1e-12);
+            self.g.tri_start = self.g.prims.len();
+            self.g.tri_z.reserve(tris.len() * 3);
+            for t in tris {
+                for k in 0..3 {
+                    // Near (large depth) maps to -0.99, far to 0.99.
+                    let f = ((t.z[k] - lo) / span).clamp(0.0, 1.0);
+                    self.g.tri_z.push((0.99 - 1.98 * f) as f32);
+                }
+                let look = Look {
+                    layer: t.layer,
+                    color: t.rgb,
+                    top: t.top,
+                    source: t.source,
+                    xf: &Affine::IDENTITY,
+                    dashing: None,
+                };
+                self.push(Shape::Fill(t.pts.to_vec()), &t.pts, &look);
+            }
+        } else {
+            // Hidden surfaces (the insides of solids behind their skin) go.
+            let tv = std::time::Instant::now();
+            let (keep, depth) = crate::shade::visible(
+                &corners(&tris),
+                if self.fast { 600_000 } else { 3_000_000 },
+            );
+            if std::env::var_os("DWGVIEW_PROFILE").is_some() {
+                eprintln!("  split {:?} ({} tris), visible {:?}", t_split, tris.len(), tv.elapsed());
+            }
+            let mut it = keep.into_iter();
+            tris.retain(|_| it.next().unwrap_or(true));
+            self.hide_covered_lines(&depth);
+            tris.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+            for t in tris {
+                let look = Look {
+                    layer: t.layer,
+                    color: t.rgb,
+                    top: t.top,
+                    source: t.source,
+                    xf: &Affine::IDENTITY,
+                    dashing: None,
+                };
+                self.push(Shape::Fill(t.pts.to_vec()), &t.pts, &look);
+            }
         }
-        let mut it = keep.into_iter();
-        tris.retain(|_| it.next().unwrap_or(true));
-        self.hide_covered_lines(&depth);
-        tris.sort_by(|a, b| a.depth.total_cmp(&b.depth));
-        for t in tris {
-            let look = Look {
-                layer: t.layer,
-                color: t.rgb,
-                top: t.top,
-                source: t.source,
-                xf: &Affine::IDENTITY,
-                dashing: None,
-            };
-            self.push(Shape::Fill(t.pts.to_vec()), &t.pts, &look);
+        if self.g.tri_z.is_empty() {
+            // No depth values: everything is drawn in order.
+            self.g.tri_start = self.g.prims.len();
         }
         if self.missing_layer > 0 {
             self.g.diagnostics.push(Diagnostic::new(
@@ -3042,8 +3119,38 @@ impl Builder<'_> {
     /// A subdivision mesh: its faces shaded, or as edges (from its proxy
     /// graphics, which show the subdivided surface, when it has them).
     fn mesh(&mut self, o: &Object, look: &Look) {
+        // Its faces are already in the surface list.
+        if self.shaded
+            && self.reuse.is_some()
+            && self
+                .doc
+                .mesh_surfaces
+                .lock()
+                .is_ok_and(|s| s.contains(&o.handle.value))
+        {
+            return;
+        }
         let ctx = dwg::bits::Ctx::new(self.doc.drawing.version);
         let mesh = dwg::objects::entities::Mesh::from_rest(&o.rest, ctx);
+        // The proxy graphics hold the surface as AutoCAD shows it
+        // (subdivided); the cage is the coarse fallback.
+        if self.shaded
+            && let Some(g) = &o.graphics
+            && dwg::graphics::decode(g, dwg::text::Codepage(self.doc.drawing.info.codepage))
+                .is_ok_and(|pg| {
+                    pg.chunks.iter().any(|c| {
+                        matches!(
+                            c.primitive,
+                            dwg::graphics::Primitive::Shell { .. }
+                                | dwg::graphics::Primitive::Mesh { .. }
+                        )
+                    })
+                })
+            && self.proxy_graphics(g, look)
+        {
+            self.note_mesh_surface(o);
+            return;
+        }
         if self.shaded
             && let Some(m) = &mesh
         {
@@ -3055,6 +3162,7 @@ impl Builder<'_> {
                 let pts: Vec<[f64; 3]> = f.iter().map(|&i| verts[i as usize]).collect();
                 self.shade_polygon(&pts, look);
             }
+            self.note_mesh_surface(o);
             return;
         }
         let drawn = match &o.graphics {
@@ -3080,6 +3188,15 @@ impl Builder<'_> {
             None => {
                 *self.unsupported.entry(o.type_name.clone()).or_default() += 1;
             }
+        }
+    }
+
+    /// Remember that a mesh's faces went into the surface list.
+    fn note_mesh_surface(&self, o: &Object) {
+        if self.reuse.is_none()
+            && let Ok(mut s) = self.doc.mesh_surfaces.lock()
+        {
+            s.insert(o.handle.value);
         }
     }
 
@@ -3153,7 +3270,16 @@ impl Builder<'_> {
             ];
             (u, v)
         };
+        // Shaded: the surface's own faces are filled, and its edges left out.
+        let fills = self.shaded
+            && pg
+                .chunks
+                .iter()
+                .any(|c| matches!(c.primitive, Primitive::Shell { .. } | Primitive::Mesh { .. }));
         for c in &pg.chunks {
+            if fills && !matches!(c.primitive, Primitive::Shell { .. } | Primitive::Mesh { .. }) {
+                continue;
+            }
             match &c.primitive {
                 Primitive::Polyline(pts) | Primitive::PolylineNormal(pts, _) => {
                     self.poly3(pts.iter().map(p2).collect(), false, look);
@@ -3226,7 +3352,20 @@ impl Builder<'_> {
                     ..
                 } => {
                     let (r, c) = (*rows as usize, *cols as usize);
-                    if r * c == vertices.len() && r > 0 && c > 0 {
+                    if r * c == vertices.len() && r > 0 && c > 0 && self.shaded {
+                        for i in 0..r.saturating_sub(1) {
+                            for j in 0..c.saturating_sub(1) {
+                                let quad = [
+                                    p2(&vertices[i * c + j]),
+                                    p2(&vertices[i * c + j + 1]),
+                                    p2(&vertices[(i + 1) * c + j + 1]),
+                                    p2(&vertices[(i + 1) * c + j]),
+                                ];
+                                self.shade_polygon(&quad, look);
+                            }
+                        }
+                        drawn = true;
+                    } else if r * c == vertices.len() && r > 0 && c > 0 {
                         for i in 0..r {
                             let row: Vec<[f64; 3]> = (0..c).map(|j| p2(&vertices[i * c + j])).collect();
                             self.poly3(row, false, look);
@@ -3251,7 +3390,11 @@ impl Builder<'_> {
                             .filter_map(|&k| vertices.get(k.unsigned_abs() as usize))
                             .map(p2)
                             .collect();
-                        self.poly3(pts, true, look);
+                        if self.shaded && pts.len() >= 3 {
+                            self.shade_polygon(&pts, look);
+                        } else {
+                            self.poly3(pts, true, look);
+                        }
                         drawn = true;
                         i += 1 + n;
                     }
@@ -3309,7 +3452,7 @@ impl Builder<'_> {
             if self.doc.layouts.first().is_none_or(|l| l.name != "Model") {
                 return;
             }
-            let m = self.doc.build_inner(0, false, None, &Affine::IDENTITY, false, false);
+            let m = self.doc.build_inner(0, false, None, &Affine::IDENTITY, false, false, false);
             self.g.diagnostics.extend(m.diagnostics);
             self.model = Some(m.prims);
         }

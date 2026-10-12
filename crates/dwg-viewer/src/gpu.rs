@@ -30,8 +30,9 @@ use rayon::prelude::*;
 use crate::scene::{NO_LAYER, Prim, Shape};
 
 /// A vertex of the fill pass, and a point of a polyline in the line pass.
-/// 16 bytes: position relative to the scene origin, premultiplied colour,
-/// layer, and the corner offset (in dot half-sizes) of a dot quad.
+/// 20 bytes: position relative to the scene origin, premultiplied colour,
+/// layer, the corner offset (in dot half-sizes) of a dot quad, and the clip
+/// depth (used by the surfaces of the shaded view).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vtx {
@@ -39,6 +40,7 @@ pub struct Vtx {
     color: [u8; 4],
     layer: u16,
     corner: [i8; 2],
+    z: f32,
 }
 
 /// Line detail levels: 0 is the drawing's own polylines, level k is
@@ -186,8 +188,10 @@ pub fn build(
     n_layers: usize,
     version: u64,
     extent_hint: Option<f64>,
+    tris: (usize, &[f32]),
     color: &(dyn Fn(u32, bool) -> Color32 + Sync),
 ) -> (GpuIndex, GpuData) {
+    let (tri_start, tri_z) = tris;
     // The origin: the middle of everything that is not unbounded.
     let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     for p in prims {
@@ -238,6 +242,9 @@ pub fn build(
                     origin,
                     layer_id(p.layer),
                     &tols,
+                    (ci * RUN + k)
+                        .checked_sub(tri_start)
+                        .and_then(|t| tri_z.get(t * 3..t * 3 + 3)),
                     color,
                 );
                 c.fill_counts.push((c.fi.len() - f0) as u32);
@@ -418,6 +425,7 @@ fn finite(p: [f64; 2]) -> bool {
     p[0].is_finite() && p[1].is_finite()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_prim(
     c: &mut Chunk,
     index: u32,
@@ -425,6 +433,7 @@ fn add_prim(
     origin: [f64; 2],
     layer: u16,
     tols: &[f64; LEVELS],
+    tri_z: Option<&[f32]>,
     color: &(dyn Fn(u32, bool) -> Color32 + Sync),
 ) {
     let vtx = |q: [f64; 2], col: Color32| Vtx {
@@ -432,6 +441,7 @@ fn add_prim(
         color: rgba(col),
         layer,
         corner: [0, 0],
+        z: 0.0,
     };
     match &p.shape {
         Shape::Poly { pts, closed } if p.dashing.is_none() => {
@@ -441,6 +451,21 @@ fn add_prim(
                 line.push(line[0]);
             }
             push_levels(c, line, tols, |q| vtx(q, col));
+        }
+        Shape::Fill(pts) if tri_z.is_some() && pts.len() == 3 => {
+            // A triangle of a surface: depth tested, with no outline.
+            let z = tri_z.unwrap_or(&[0.0; 3]);
+            if !pts.iter().all(|&q| finite(q)) {
+                return;
+            }
+            let fill = color(p.color, true);
+            let base = c.fv.len() as u32;
+            for (k, &q) in pts.iter().enumerate() {
+                let mut v = vtx(q, fill);
+                v.z = z[k];
+                c.fv.push(v);
+            }
+            c.fi.extend_from_slice(&[base, base + 1, base + 2]);
         }
         Shape::Fill(pts) => {
             let pts: Vec<[f64; 2]> = pts.iter().copied().filter(|&q| finite(q)).collect();
@@ -581,6 +606,7 @@ fn separator() -> Vtx {
         color: [0; 4],
         layer: SEPARATOR,
         corner: [0, 0],
+        z: 0.0,
     }
 }
 
@@ -592,6 +618,7 @@ layout(location = 0) in vec2 a_pos;
 layout(location = 1) in vec4 a_color;
 layout(location = 2) in uint a_layer;
 layout(location = 3) in vec2 a_corner;
+layout(location = 5) in float a_z;
 uniform vec2 u_center;
 uniform float u_scale;
 uniform vec2 u_half;
@@ -606,7 +633,7 @@ void main() {
         return;
     }
     vec2 px = (a_pos - u_center) * u_scale + a_corner * (0.7 * u_ppp);
-    gl_Position = vec4(px / u_half, 0.0, 1.0);
+    gl_Position = vec4(px / u_half, a_z, 1.0);
     v_color = a_color;
 }
 "#;
@@ -801,6 +828,9 @@ impl GlShared {
 pub enum Pass {
     /// Indices of the fill buffer.
     Fill(Range<u32>),
+    /// Indices of surface triangles, drawn with the depth buffer (cleared
+    /// first when the flag is set).
+    Surface(Range<u32>, bool),
     /// Points of a level's line buffer (segments between consecutive ones).
     Line(usize, Range<u32>),
 }
@@ -849,7 +879,7 @@ pub fn callback(
             let vp = info.viewport_in_pixels();
             let ppp = info.pixels_per_point;
             let prog = match &pass {
-                Pass::Fill(_) => &res.fill,
+                Pass::Fill(_) | Pass::Surface(..) => &res.fill,
                 Pass::Line(..) => &res.line,
             };
             gl.use_program(Some(prog.id));
@@ -875,6 +905,26 @@ pub fn callback(
                             glow::UNSIGNED_INT,
                             (r.start as i32) * 4,
                         );
+                    }
+                }
+                Pass::Surface(r, clear) => {
+                    gl.depth_mask(true);
+                    if *clear {
+                        gl.clear_depth_f32(1.0);
+                        gl.clear(glow::DEPTH_BUFFER_BIT);
+                    }
+                    if r.end > r.start {
+                        gl.enable(glow::DEPTH_TEST);
+                        gl.depth_func(glow::LEQUAL);
+                        bind_fill(gl, res);
+                        gl.draw_elements(
+                            glow::TRIANGLES,
+                            (r.end - r.start) as i32,
+                            glow::UNSIGNED_INT,
+                            (r.start as i32) * 4,
+                        );
+                        gl.disable_vertex_attrib_array(5);
+                        gl.disable(glow::DEPTH_TEST);
                     }
                 }
                 Pass::Line(level, r) => {
@@ -971,7 +1021,9 @@ unsafe fn bind_fill(gl: &glow::Context, res: &Resources) {
         gl.vertex_attrib_pointer_i32(2, 1, glow::UNSIGNED_SHORT, STRIDE, 12);
         gl.enable_vertex_attrib_array(3);
         gl.vertex_attrib_pointer_f32(3, 2, glow::BYTE, false, STRIDE, 14);
-        for l in 0..4 {
+        gl.enable_vertex_attrib_array(5);
+        gl.vertex_attrib_pointer_f32(5, 1, glow::FLOAT, false, STRIDE, 16);
+        for l in [0, 1, 2, 3, 5] {
             gl.vertex_attrib_divisor(l, 0);
         }
         gl.disable_vertex_attrib_array(4);
@@ -998,6 +1050,7 @@ unsafe fn bind_lines(gl: &glow::Context, res: &Resources, level: usize, start: u
         for l in 0..5 {
             gl.vertex_attrib_divisor(l, 1);
         }
+        gl.disable_vertex_attrib_array(5);
         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, None);
     }
 }

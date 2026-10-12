@@ -660,6 +660,7 @@ impl App {
                     &crate::scene::Affine::view(az, el),
                     self.shaded,
                     self.orbit_pending.is_some(),
+                    self.gpu.is_some(),
                 )
             }
             None => Geometry::default(),
@@ -2616,6 +2617,7 @@ impl App {
                 self.geom
                     .bounds
                     .map(|b| (b[2] - b[0]).max(b[3] - b[1])),
+                (self.geom.tri_start, &self.geom.tri_z),
                 &|rgb, fill| screen_color_for(dark, rgb, fill),
             );
             g.shared.set_data(data);
@@ -2768,7 +2770,9 @@ impl App {
     ) -> Vec<EShape> {
         use crate::gpu::{Pass, ViewParams, callback};
         use rayon::prelude::*;
-        let n = self.geom.prims.len();
+        // Surfaces (depth tested) are the last primitives: drawn first, under
+        // everything else.
+        let n = self.geom.tri_start.min(self.geom.prims.len());
         let starts = self.z_segments(cx);
         let end_of = |k: usize| starts.get(k + 1).copied().unwrap_or(n);
         let slice = |list: &[u32], from: usize, to: usize| -> Vec<u32> {
@@ -2783,7 +2787,13 @@ impl App {
             .map(|(k, &from)| {
                 let to = end_of(k);
                 let mut ids = slice(&index.exceptions, from, to);
-                ids.extend(slice(selected_ids, from, to));
+                // Selected surface triangles come after the last segment.
+                let to_sel = if k + 1 == starts.len() {
+                    self.geom.prims.len()
+                } else {
+                    to
+                };
+                ids.extend(slice(selected_ids, from, to_sel));
                 ids.sort_unstable();
                 ids.dedup();
                 ids.into_iter().map(|i| &self.geom.prims[i as usize]).collect()
@@ -2838,6 +2848,24 @@ impl App {
         let atlas = painter.ctx().fonts(|f| f.font_image_size());
         let norm = Vec2::new(1.0 / atlas[0] as f32, 1.0 / atlas[1] as f32);
         let mut all = Vec::new();
+        if !self.geom.tri_z.is_empty() {
+            let m = 2.0 / cx.view.scale;
+            let runs = index.visible_runs(
+                n,
+                self.geom.prims.len(),
+                [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m],
+            );
+            for (i, r) in runs.iter().enumerate() {
+                let (f0, f1) = (index.fill_off[r.start], index.fill_off[r.end]);
+                all.push(callback(
+                    g.shared.clone(),
+                    index.version,
+                    Pass::Surface(f0..f1, i == 0),
+                    view,
+                    rect,
+                ));
+            }
+        }
         let mut selected = Vec::new();
         for (k, ((text, text_lines), c)) in seg_text.into_iter().zip(chunks).enumerate() {
             let (from, to) = (starts[k], end_of(k));
@@ -2889,7 +2917,8 @@ impl App {
         let mut starts = vec![0];
         let mut seen: Option<[f64; 4]> = None;
         let scale = cx.view.scale;
-        for (i, p) in self.geom.prims.iter().enumerate() {
+        let n = self.geom.tri_start.min(self.geom.prims.len());
+        for (i, p) in self.geom.prims[..n].iter().enumerate() {
             let on_ray = matches!(p.shape, Shape::Ray { .. });
             if !on_ray
                 && (p.bbox[2] < cx.min[0]
