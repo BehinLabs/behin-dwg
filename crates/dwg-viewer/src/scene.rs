@@ -5565,7 +5565,8 @@ impl Geometry {
         let mut surface: Option<(f32, u64)> = None;
         let n = self.tri_start.min(self.prims.len());
         for (i, pr) in self.prims.iter().enumerate() {
-            let unbounded = matches!(pr.shape, Shape::Ray { .. });
+            // (A text's box is not its bbox: it is turned.)
+            let unbounded = matches!(pr.shape, Shape::Ray { .. } | Shape::Text(_));
             let outside = p[0] < pr.bbox[0] - tol
                 || p[0] > pr.bbox[2] + tol
                 || p[1] < pr.bbox[1] - tol
@@ -5597,7 +5598,7 @@ impl Geometry {
                         poly_distance(p, pts, true)
                     }
                 }
-                Shape::Text(_) => 0.0, // inside the (padded) text box
+                Shape::Text(t) => text_pick_distance(p, t, tol),
                 Shape::Ray { origin, dir, both } => ray_distance(p, *origin, *dir, *both),
                 Shape::Hatch(h) => hatch_pick_distance(p, h, tol),
             };
@@ -5645,6 +5646,49 @@ fn tri_depth(p: P, t: &[P], z: &[f32]) -> Option<f32> {
         return None;
     }
     Some((l0 * z[0] as f64 + l1 * z[1] as f64 + l2 * z[2] as f64) as f32)
+}
+
+/// How far a point is from a text for picking: its turned box, as wide as
+/// an average letter makes it (the real glyph widths are the renderer's).
+/// Inside, just under the tolerance, so a line drawn under the text is
+/// picked first when the cursor is on it.
+fn text_pick_distance(p: P, t: &TextShape, tol: f64) -> f64 {
+    let (s, c) = t.rotation.sin_cos();
+    let d = [p[0] - t.pos[0], p[1] - t.pos[1]];
+    // The point along the baseline and up from it.
+    let (x, y) = (d[0] * c + d[1] * s, -d[0] * s + d[1] * c);
+    let h = t.height;
+    let mut chars = 0usize;
+    let mut lines = 1usize;
+    for (k, l) in t.text.lines().enumerate() {
+        if k == 0 {
+            chars = l.chars().count();
+        } else {
+            chars = chars.max(l.chars().count());
+            lines += 1;
+        }
+    }
+    let first = t.text.lines().next().map_or(0, |l| l.chars().count());
+    let extra: usize = t.extra.iter().map(|r| r.text.chars().count()).sum();
+    // Heights of extra runs are close to the main one; widths add up.
+    let w = 0.55 * h * (chars.max(first + extra)) as f64 * t.style.width.max(0.1);
+    let (x0, x1) = match t.h {
+        1 => (-w / 2.0, w / 2.0),
+        2 => (-w, 0.0),
+        _ => (0.0, w),
+    };
+    // Lines stack downward from the first.
+    let below = (lines - 1) as f64 * 1.5 * h;
+    let (y0, y1) = match t.v {
+        1 => (-h / 2.0 - below, h / 2.0),
+        2 => (-h - below, 0.0),
+        3 => (-below, h * 1.2),
+        _ => (-0.3 * h - below, h),
+    };
+    let dx = (x0 - x).max(x - x1).max(0.0);
+    let dy = (y0 - y).max(y - y1).max(0.0);
+    let out = (dx * dx + dy * dy).sqrt();
+    if out > 0.0 { out } else { tol * 0.99 }
 }
 
 fn ray_distance(p: P, o: P, d: P, both: bool) -> f64 {
@@ -5833,6 +5877,58 @@ mod tests {
     fn mtext_codes_are_stripped() {
         assert_eq!(strip_mtext("{\\fArial|b0;Hello}\\PWorld"), "Hello\nWorld");
         assert_eq!(strip_mtext("\\H2.5;big \\Lunder\\l"), "big under");
+    }
+
+    #[test]
+    fn picking_text_uses_its_turned_box_and_yields_to_lines() {
+        let text = Prim {
+            shape: Shape::Text(TextShape {
+                pos: [0.0, 0.0],
+                height: 8.0,
+                rotation: std::f64::consts::FRAC_PI_2,
+                text: "1025.51".into(),
+                h: 0,
+                v: 0,
+                style: TextStyle::default(),
+                extra: Vec::new(),
+            }),
+            layer: 0,
+            color: FOREGROUND,
+            entity: 1,
+            source: 1,
+            bbox: [-33.6, -9.6, 33.6, 9.6],
+            dashing: None,
+        };
+        // A circle's outline close to the text, to its right.
+        let circle = Prim {
+            shape: Shape::Poly {
+                pts: (0..64)
+                    .map(|i| {
+                        let a = i as f64 / 64.0 * std::f64::consts::TAU;
+                        [14.0 + 3.0 * a.cos(), 20.0 + 3.0 * a.sin()]
+                    })
+                    .collect(),
+                closed: true,
+            },
+            layer: 0,
+            color: FOREGROUND,
+            entity: 2,
+            source: 2,
+            bbox: [11.0, 17.0, 17.0, 23.0],
+            dashing: None,
+        };
+        let g = Geometry {
+            prims: vec![text, circle],
+            tri_start: 2,
+            ..Default::default()
+        };
+        // Text turned 90 degrees runs up the y axis from (0,0), 0.55*8*7 long,
+        // and 8 wide to its left: (-8..2.4, 0..30.8). On its body:
+        assert_eq!(g.pick([-3.0, 15.0], 0.5, |_| true), Some(1));
+        // Right of it, off the body: nothing.
+        assert_eq!(g.pick([6.0, 10.0], 0.5, |_| true), None);
+        // On the circle's outline, which overlaps the text's end region.
+        assert_eq!(g.pick([11.0, 20.0], 0.5, |_| true), Some(2));
     }
 
     #[test]
