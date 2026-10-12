@@ -1913,13 +1913,11 @@ impl Document {
             && v.view_height > 0.0
             && v.view_center.x.is_finite()
             && v.view_center.y.is_finite();
-        ok.then(|| {
-            (
-                [v.view_target.x, v.view_target.y, v.view_target.z],
-                [v.view_center.x, v.view_center.y],
-                v.view_height,
-            )
-        })
+        ok.then_some((
+            [v.view_target.x, v.view_target.y, v.view_target.z],
+            [v.view_center.x, v.view_center.y],
+            v.view_height,
+        ))
     }
 
     /// The edges of a REGION, 3DSOLID or BODY as 3D polylines: from the
@@ -5527,7 +5525,10 @@ mod tests {
                 assert!(
                     matches!(
                         o.data,
-                        ObjectData::Insert(_) | ObjectData::Minsert(_) | ObjectData::Dimension(_)
+                        ObjectData::Insert(_)
+                            | ObjectData::Minsert(_)
+                            | ObjectData::Dimension(_)
+                            | ObjectData::Table(_)
                     ),
                     "{}",
                     o.type_name
