@@ -5,8 +5,10 @@
 
 use crate::bits::{BitIo, BitReader, Ctx, Decoder, Rest};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Material {
+    /// The material's name (from the strings stream), if it reads.
+    pub name: String,
     /// 0xRRGGBB, when the material sets it.
     pub ambient: Option<u32>,
     pub diffuse: Option<u32>,
@@ -19,7 +21,14 @@ impl Material {
             return None;
         }
         let r = BitReader::with_end(rest.data.as_bytes(), bits);
-        let mut d = Decoder::new(r, ctx);
+        let sbits = rest.strings.bit_len();
+        let strings = (sbits > 0).then(|| BitReader::with_end(rest.strings.as_bytes(), sbits));
+        let mut d = Decoder::split(r, strings, None, ctx);
+        // The name leads the strings stream (when there is one).
+        let mut name = String::new();
+        if d.strings.is_some() {
+            let _ = d.tv(&mut name);
+        }
         let colour = |d: &mut Decoder| -> Option<Option<u32>> {
             let (mut method, mut factor) = (0u8, 0f64);
             d.rc(&mut method).ok()?;
@@ -34,7 +43,11 @@ impl Material {
         };
         let ambient = colour(&mut d)?;
         let diffuse = colour(&mut d)?;
-        Some(Material { ambient, diffuse })
+        Some(Material {
+            name,
+            ambient,
+            diffuse,
+        })
     }
 }
 

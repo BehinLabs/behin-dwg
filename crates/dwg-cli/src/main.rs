@@ -8,8 +8,10 @@ const USAGE: &str = "usage:
   dwgdump <info|header|objects|errors> <file.dwg>
   dwgdump trace <file.dwg> <handle-hex>
   dwgdump mesh <file.dwg> [handle-hex]
-      MESH objects: each one's cage, edges, creases and face data (all
-      MESHes when no handle is given; a summary per mesh).";
+      MESH objects: the cage, edges, creases and per-face overrides (all
+      MESHes when no handle is given; a summary per mesh).
+  dwgdump materials <file.dwg>
+      MATERIAL objects: handle, name, diffuse and ambient colour.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,6 +30,7 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "objects" => objects(path),
         [cmd, path, handle] if cmd == "trace" => trace(path, handle),
         [cmd, path] if cmd == "mesh" => mesh(path, None),
+        [cmd, path] if cmd == "materials" => materials(path),
         [cmd, path, handle] if cmd == "mesh" => mesh(path, Some(handle)),
         [cmd, path] if cmd == "errors" => errors(path),
         _ => {
@@ -238,11 +241,24 @@ fn trace(path: &str, handle: &str) -> dwg::Result<()> {
     Ok(())
 }
 
+/// The name and diffuse colour of a MATERIAL, for printing by handle.
+fn material_label(d: &dwg::Drawing, ctx: dwg::bits::Ctx, handle: u64) -> String {
+    use dwg::bits::Handle;
+    use dwg::objects::entities::Material;
+    match d.object(Handle(handle)).and_then(|o| Material::from_rest(&o.rest, ctx)) {
+        Some(m) => match m.diffuse {
+            Some(rgb) => format!("{:?} #{rgb:06X}", m.name),
+            None => format!("{:?}", m.name),
+        },
+        None => "(not a material)".into(),
+    }
+}
+
 /// Print the decoded MESH objects: all of them (a summary each), or one in
-/// full.
+/// full with its face overrides resolved to their materials.
 fn mesh(path: &str, handle: Option<&String>) -> dwg::Result<()> {
     use dwg::bits::Ctx;
-    use dwg::objects::entities::Mesh;
+    use dwg::objects::entities::{Mesh, OverrideProp};
     let d = dwg::Drawing::open(path)?;
     let ctx = Ctx::new(d.version)
         .with_codepage(dwg::text::Codepage(d.info.codepage))
@@ -266,15 +282,15 @@ fn mesh(path: &str, handle: Option<&String>) -> dwg::Result<()> {
         };
         if want.is_none() {
             println!(
-                "{:X}\tMESH\tlevel {} vertices {} faces {} edges {} creases {} face data {} extra {} unread bits {}",
+                "{:X}\tMESH\tlevel {} vertices {} faces {} edges {} creases {} overrides {}{} unread bits {}",
                 o.handle.value,
                 m.subdivision_level,
                 m.vertices.len(),
                 m.faces.len(),
                 m.edges.len(),
                 m.creases.len(),
-                m.face_data.len(),
-                m.extra.len(),
+                m.overrides.len(),
+                if m.complete { "" } else { " (incomplete)" },
                 m.unread_bits
             );
             continue;
@@ -297,15 +313,51 @@ fn mesh(path: &str, handle: Option<&String>) -> dwg::Result<()> {
             let crease = m.creases.get(i).map_or(String::new(), |c| format!(" crease {c}"));
             println!("  {i}: {} {}{crease}", e[0], e[1]);
         }
-        println!("face data ({}):", m.face_data.len());
-        for (i, v) in m.face_data.iter().enumerate() {
-            println!("  face {i}: {v}");
+        println!("overrides ({}){}:", m.overrides.len(), if m.complete { "" } else { " (reading stopped early)" });
+        for ov in &m.overrides {
+            for p in &ov.props {
+                match p {
+                    OverrideProp::Material(h) => println!(
+                        "  face {} (marker {}): material {:X} {}",
+                        ov.face,
+                        ov.marker,
+                        h.value,
+                        material_label(&d, ctx, h.value)
+                    ),
+                    OverrideProp::MaterialMapper(h) => println!(
+                        "  face {} (marker {}): material mapper {:X}",
+                        ov.face, ov.marker, h.value
+                    ),
+                }
+            }
         }
-        println!("extra values ({}): {:?}", m.extra.len(), m.extra);
         println!("unread bits: {}", m.unread_bits);
     }
     if found == 0 {
         println!("no MESH objects{}", if want.is_some() { " with that handle" } else { "" });
+    }
+    Ok(())
+}
+
+/// List the MATERIAL objects: handle, name, diffuse and ambient colour.
+fn materials(path: &str) -> dwg::Result<()> {
+    use dwg::bits::Ctx;
+    use dwg::objects::entities::Material;
+    let d = dwg::Drawing::open(path)?;
+    let ctx = Ctx::new(d.version)
+        .with_codepage(dwg::text::Codepage(d.info.codepage))
+        .with_t_nul(d.header.t_nul);
+    for o in d.objects.iter().filter(|o| o.type_name == "MATERIAL") {
+        match Material::from_rest(&o.rest, ctx) {
+            Some(m) => println!(
+                "{:X}\t{:?}\tdiffuse {}\tambient {}",
+                o.handle.value,
+                m.name,
+                m.diffuse.map_or("-".into(), |v| format!("#{v:06X}")),
+                m.ambient.map_or("-".into(), |v| format!("#{v:06X}"))
+            ),
+            None => println!("{:X}\tMATERIAL\tnot read", o.handle.value),
+        }
     }
     Ok(())
 }
@@ -372,3 +424,4 @@ fn errors(path: &str) -> dwg::Result<()> {
     }
     Ok(())
 }
+

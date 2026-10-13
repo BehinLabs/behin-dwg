@@ -11,14 +11,16 @@
 //! - the edges: `BL count`, then `BL start, BL end` each (the edges form the
 //!   cage's outline; the two ends are vertex indices)
 //! - the creases: `BL count`, then one `BD` a crease (one per edge)
-//! - face data: `BL count`, then one `BL` per face. Most are 1; the others
-//!   step by 8 (`1, 9, 17, …` in the faces' order)
-//! - what follows is kept as raw `BL` values in [`Mesh::extra`]: each face
-//!   seems to have two more of them (`1, 1`), which is not yet decoded.
+//! - the face overrides: `BL count`, then per record `BL marker, BL property
+//!   count`, and per property `BL type` and the value. The marker is
+//!   `8 × face + 1`. The types: `0` colour, `1` material, `2` transparency,
+//!   `3` material mapper. Material and mapper values are handles, which are
+//!   read from the handle stream (so they are not in the data stream).
+//!   Colour and transparency values are not decoded yet; reading stops there.
 //!
 //! [`ObjectData`]: crate::objects::ObjectData
 
-use crate::bits::{BitIo, BitReader, Ctx, Decoder, Point3, Rest};
+use crate::bits::{BitIo, BitReader, Ctx, Decoder, HandleRef, Point3, Rest};
 
 /// A subdivision mesh: its cage (vertices, faces and edges), its crease
 /// values and the per-face data that follows them.
@@ -34,12 +36,30 @@ pub struct Mesh {
     pub edges: Vec<[u32; 2]>,
     /// One crease value per edge.
     pub creases: Vec<f64>,
-    /// One value per face (see the module docs).
-    pub face_data: Vec<u32>,
-    /// The `BL` values after the face data, undecoded.
-    pub extra: Vec<u32>,
+    /// The per-face overrides (see the module docs), in record order.
+    pub overrides: Vec<FaceOverride>,
+    /// Whether all of the body was read (no override type was left unread).
+    pub complete: bool,
     /// Bits left over after the last value (0 when the body is used up).
     pub unread_bits: u64,
+}
+
+/// What one face's record overrides.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceOverride {
+    /// The face (its marker is `8 × face + 1`).
+    pub face: u32,
+    pub marker: u32,
+    pub props: Vec<OverrideProp>,
+}
+
+/// One property of a face override.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverrideProp {
+    /// A material (a handle to a MATERIAL object).
+    Material(HandleRef),
+    /// A material mapper (a handle).
+    MaterialMapper(HandleRef),
 }
 
 /// Sanity limits on the counts of a mesh body.
@@ -57,7 +77,9 @@ impl Mesh {
             return None;
         }
         let r = BitReader::with_end(rest.data.as_bytes(), bits);
-        let mut d = Decoder::new(r, ctx);
+        let hbits = rest.handles.bit_len();
+        let handles = (hbits > 0).then(|| BitReader::with_end(rest.handles.as_bytes(), hbits));
+        let mut d = Decoder::split(r, None, handles, ctx);
         let mut version = 0i16;
         d.bs(&mut version).ok()?;
         if !(0..=10).contains(&version) {
@@ -103,7 +125,7 @@ impl Mesh {
             ..Mesh::default()
         };
         // The rest is best effort: stop at the first thing that does not read.
-        let _ = read_rest(&mut d, &mut mesh);
+        mesh.complete = read_rest(&mut d, &mut mesh).is_some();
         mesh.unread_bits = d.data.remaining_bits();
         Some(mesh)
     }
@@ -152,12 +174,41 @@ fn read_rest(d: &mut Decoder, m: &mut Mesh) -> Option<()> {
         creases.push(c);
     }
     m.creases = creases;
-    let face_data = read_bl_list(d, MAX_LIST)?;
-    m.face_data = face_data.iter().map(|&v| v as u32).collect();
-    while d.data.remaining_bits() >= 2 {
-        let mut v = 0i32;
-        d.bl(&mut v).ok()?;
-        m.extra.push(v as u32);
+    let mut n = 0i32;
+    d.bl(&mut n).ok()?;
+    if !(0..=MAX_LIST).contains(&n) {
+        return None;
+    }
+    for _ in 0..n {
+        let (mut marker, mut count) = (0i32, 0i32);
+        d.bl(&mut marker).ok()?;
+        d.bl(&mut count).ok()?;
+        if !(0..=64).contains(&count) || marker < 1 {
+            return None;
+        }
+        let mut props = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let mut kind = 0i32;
+            d.bl(&mut kind).ok()?;
+            let mut h = HandleRef::default();
+            match kind {
+                1 => {
+                    d.handle(&mut h).ok()?;
+                    props.push(OverrideProp::Material(h));
+                }
+                3 => {
+                    d.handle(&mut h).ok()?;
+                    props.push(OverrideProp::MaterialMapper(h));
+                }
+                // Colour and transparency: their values are not decoded yet.
+                _ => return None,
+            }
+        }
+        m.overrides.push(FaceOverride {
+            face: ((marker - 1) / 8) as u32,
+            marker: marker as u32,
+            props,
+        });
     }
     Some(())
 }
