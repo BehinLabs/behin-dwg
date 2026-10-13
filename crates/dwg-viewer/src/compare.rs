@@ -70,8 +70,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_empty_comparison_has_no_differences() {
-        let d = Drawing::default();
+    fn a_drawing_compared_with_itself_has_no_differences() {
+        let dxf = b"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
+        let (d, _) = dwg::dxf::read::read(dxf, &dwg::dxf::read::ReadOptions::default())
+            .expect("a minimal DXF reads");
         assert_eq!(diff(&d, &d), Diff::default());
     }
 }
