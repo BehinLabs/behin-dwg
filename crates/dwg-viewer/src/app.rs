@@ -101,6 +101,58 @@ const VIEW_PRESETS: &[(&str, (f64, f64))] = &[
     ("NW isometric", (225.0, 35.264)),
 ];
 
+/// A visible cube face: its corners, its centre, its name and its view.
+type CubeFace = ([egui::Pos2; 4], egui::Pos2, &'static str, (f64, f64));
+
+/// Where the cube's faces point (their normal) and the view each one shows.
+/// The top and bottom views carry an azimuth of `f64::MAX`: the current one.
+const CUBE_FACES: [([f64; 3], &str, (f64, f64)); 6] = [
+    ([0.0, 0.0, 1.0], "Top", (f64::MAX, 90.0)),
+    ([0.0, 0.0, -1.0], "Bottom", (f64::MAX, -90.0)),
+    ([0.0, -1.0, 0.0], "Front", (0.0, 0.0)),
+    ([0.0, 1.0, 0.0], "Back", (180.0, 0.0)),
+    ([1.0, 0.0, 0.0], "Right", (90.0, 0.0)),
+    ([-1.0, 0.0, 0.0], "Left", (270.0, 0.0)),
+];
+
+/// The screen right, screen up and toward-the-viewer axes of a view (the
+/// same as the drawing's projection, `scene::Affine::view`).
+fn view_axes(az: f64, el: f64) -> ([f64; 3], [f64; 3], [f64; 3]) {
+    let (sa, ca) = az.to_radians().sin_cos();
+    let (se, ce) = el.to_radians().sin_cos();
+    let r = [ca, sa, 0.0];
+    let d = [sa * ce, -ca * ce, se];
+    let u = [
+        d[1] * r[2] - d[2] * r[1],
+        d[2] * r[0] - d[0] * r[2],
+        d[0] * r[1] - d[1] * r[0],
+    ];
+    (r, u, d)
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The view after a drag of `(dx, dy)` pixels: the canvas orbit's rule.
+fn orbit_step(angle: (f64, f64), dx: f64, dy: f64) -> (f64, f64) {
+    (
+        (angle.0 - dx * 0.4).rem_euclid(360.0),
+        (angle.1 + dy * 0.4).clamp(-90.0, 90.0),
+    )
+}
+
+/// Whether `p` is inside a convex quadrilateral (either winding).
+fn in_quad(p: egui::Pos2, q: &[egui::Pos2; 4]) -> bool {
+    let mut signs = [false; 2];
+    for k in 0..4 {
+        let (a, b) = (q[k], q[(k + 1) % 4]);
+        let cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+        signs[usize::from(cross < 0.0)] = true;
+    }
+    !(signs[0] && signs[1])
+}
+
 fn view_name(angle: (f64, f64)) -> &'static str {
     VIEW_PRESETS
         .iter()
@@ -2243,10 +2295,10 @@ impl App {
             apply |= r.drag_stopped() || (r.changed() && !r.dragged());
             ui.end_row();
         });
-        // A dial: the angle around the centre is the azimuth (0° up, turning
-        // clockwise), and the distance from the centre is the elevation: top
-        // view (90°) at the centre, bottom view (-90°) at the rim. So one drag
-        // sets both.
+        // A dial showing the view: the angle around the centre is the azimuth
+        // (0° up, turning clockwise), and the distance from the centre the
+        // elevation: top view at the centre, bottom view at the rim.
+        // Dragging turns it (see below).
         let side = ui.available_width().clamp(80.0, 200.0);
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
         let visuals = ui.visuals().clone();
@@ -2262,18 +2314,86 @@ impl App {
         painter.circle_stroke(centre, radius, visuals.widgets.noninteractive.bg_stroke);
         // The horizon (elevation 0) as a ring.
         painter.circle_stroke(centre, radius * 0.5, visuals.widgets.noninteractive.bg_stroke);
-        if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
-            let (dx, dy) = ((p.x - centre.x) as f64, (p.y - centre.y) as f64);
-            let r = (dx.hypot(dy) / radius as f64).min(1.0);
-            let e = 90.0 - r * 180.0;
-            let a = dx.atan2(-dy).to_degrees().rem_euclid(360.0);
-            angle = (a, e);
-            live |= resp.dragged();
-            apply |= resp.clicked() || resp.drag_stopped();
+        // Relative, like the canvas orbit: the dial turns with the pointer,
+        // wherever it was grabbed, at the same speed and in the same sense.
+        if resp.dragged() {
+            let d = resp.drag_delta();
+            angle = orbit_step(angle, d.x as f64, d.y as f64);
+            live = true;
         }
         apply |= resp.drag_stopped();
         painter.circle_filled(at(angle.0, angle.1), 5.0, visuals.selection.bg_fill);
         resp.on_hover_text("Drag around for the azimuth; toward the centre for a view from above");
+        // A temporary cube, to compare with the dial: drag to turn it, click a
+        // visible face to go to that view.
+        let cube_side = ui.available_width().clamp(90.0, 160.0);
+        let (crect, cresp) =
+            ui.allocate_exact_size(egui::vec2(cube_side, cube_side), egui::Sense::click_and_drag());
+        let cvisuals = ui.visuals().clone();
+        let cpainter = ui.painter_at(crect);
+        let (r, u, d) = view_axes(angle.0, angle.1);
+        let half = cube_side * 0.5 / 1.8;
+        let center = crect.center();
+        let project = |p: [f64; 3]| {
+            let x = dot3(r, p) as f32;
+            let y = dot3(u, p) as f32;
+            egui::pos2(center.x + half * x, center.y - half * y)
+        };
+        // Visible faces (facing the viewer), with their corners and centre.
+        let mut faces: Vec<CubeFace> = Vec::new();
+        for (n, name, view) in CUBE_FACES {
+            if dot3(n, d) <= 0.0 {
+                continue;
+            }
+            // The two axes across the face, in turn.
+            let k = (0..3).find(|&k| n[k] != 0.0).unwrap_or(0);
+            let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+            let corner = |a: f64, b: f64| {
+                let mut p = [0.0; 3];
+                p[k] = n[k];
+                p[i] = a;
+                p[j] = b;
+                project(p)
+            };
+            let quad = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+            let mid = project(n);
+            // A top or bottom view keeps the azimuth the dial shows.
+            let view = if view.0 == f64::MAX { (angle.0, view.1) } else { view };
+            faces.push((quad, mid, name, view));
+        }
+        let hovered = cresp.hover_pos().and_then(|p| {
+            faces.iter().position(|(q, _, _, _)| in_quad(p, q))
+        });
+        for (idx, (quad, mid, name, _)) in faces.iter().enumerate() {
+            let fill = if hovered == Some(idx) {
+                cvisuals.selection.bg_fill
+            } else {
+                cvisuals.widgets.inactive.bg_fill
+            };
+            cpainter.add(egui::Shape::convex_polygon(
+                quad.to_vec(),
+                fill,
+                cvisuals.widgets.noninteractive.bg_stroke,
+            ));
+            cpainter.text(
+                *mid,
+                egui::Align2::CENTER_CENTER,
+                *name,
+                egui::FontId::proportional(11.0),
+                cvisuals.text_color(),
+            );
+        }
+        if cresp.dragged() {
+            let dd = cresp.drag_delta();
+            angle = orbit_step(angle, dd.x as f64, dd.y as f64);
+            live = true;
+        } else if cresp.clicked()
+            && let Some(idx) = hovered
+        {
+            angle = faces[idx].3;
+            apply = true;
+        }
+        apply |= cresp.drag_stopped();
         if live && !apply {
             self.turn_live(angle);
         }
@@ -2293,6 +2413,9 @@ impl App {
             self.set_shaded(shaded);
         }
         ui.weak("Drag with the middle or right button to orbit.");
+        if live && !apply {
+            self.turn_live(angle);
+        }
         if apply {
             self.angle_draft = None;
             self.set_view_angle(angle);
@@ -4174,5 +4297,37 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(back.dimensions(), (20, 10));
         assert_eq!(back.get_pixel(3, 2).0, [255, 0, 0, 255]);
+    }
+}
+
+#[cfg(test)]
+mod cube_tests {
+    use super::*;
+
+    #[test]
+    fn each_cube_face_shows_the_view_that_looks_at_it() {
+        for (n, name, (az, el)) in CUBE_FACES {
+            let az = if az == f64::MAX { 37.0 } else { az };
+            let (_, _, d) = view_axes(az, el);
+            for k in 0..3 {
+                assert!((d[k] - n[k]).abs() < 1e-9, "{name}: {d:?} vs {n:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_is_in_a_quad_in_either_winding() {
+        let square = [
+            egui::pos2(0.0, 0.0),
+            egui::pos2(10.0, 0.0),
+            egui::pos2(10.0, 10.0),
+            egui::pos2(0.0, 10.0),
+        ];
+        assert!(in_quad(egui::pos2(5.0, 5.0), &square));
+        assert!(!in_quad(egui::pos2(12.0, 5.0), &square));
+        let mut back = square;
+        back.reverse();
+        assert!(in_quad(egui::pos2(5.0, 5.0), &back));
+        assert!(!in_quad(egui::pos2(-1.0, 5.0), &back));
     }
 }
