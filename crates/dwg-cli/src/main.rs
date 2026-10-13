@@ -1,5 +1,7 @@
 use std::process::ExitCode;
 
+mod progress;
+
 const USAGE: &str = "usage:
   dwgdump convert <input.dwg|dxf> <output.dwg|dxf> [--version V] [--binary]
       DWG ⇄ DXF (and DWG/DXF version changes). V: R13, R14, R2000, R2004,
@@ -14,6 +16,9 @@ const USAGE: &str = "usage:
       The objects added, removed and changed from a to b, matched by handle.
       Counts by type; --list prints each object's type and handle.
       A DWG and its DXF export differ in encoding, so compare like with like.
+  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
+      Converts many files (a folder's .dwg files to DXF, or its .dxf files to
+      DWG) into the folder, one by one, with a progress bar on a terminal.
   dwgdump materials <file.dwg>
       MATERIAL objects: handle, name, diffuse and ambient colour.
   dwgdump bits <file.dwg> <handle-hex>
@@ -21,6 +26,15 @@ const USAGE: &str = "usage:
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "batch") {
+        return match batch(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("batch: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if args.first().is_some_and(|a| a == "convert") {
         return match convert(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
@@ -58,86 +72,220 @@ fn main() -> ExitCode {
 }
 
 /// `convert <in> <out> [--version V] [--binary]`.
-fn convert(args: &[String]) -> Result<(), String> {
+#[derive(Clone, Copy)]
+struct ConvertOpts {
+    binary: bool,
+    version: Option<dwg::Version>,
+}
+
+/// Parses `convert`'s options (`--version V`, `--binary`) from `args`.
+fn convert_opts(args: &[String]) -> Result<(ConvertOpts, Vec<String>), String> {
+    let mut opts = ConvertOpts {
+        binary: false,
+        version: None,
+    };
     let mut paths = Vec::new();
-    let mut version = None;
-    let mut binary = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--binary" => binary = true,
+            "--binary" => opts.binary = true,
             "--version" => {
                 let v = it.next().ok_or("--version needs a value")?;
-                version =
+                opts.version =
                     Some(dwg::Version::parse(v).ok_or_else(|| format!("unknown version {v:?}"))?);
             }
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n{USAGE}")),
             p => paths.push(p.to_string()),
         }
     }
+    Ok((opts, paths))
+}
+
+fn convert(args: &[String]) -> Result<(), String> {
+    let (opts, paths) = convert_opts(args)?;
     let [input, output] = paths.as_slice() else {
         return Err(USAGE.into());
     };
+    let mut bar = progress::Bar::new();
+    let summary = convert_file(input, output, opts, &mut bar, 0.0, 1.0)?;
+    bar.clear();
+    eprintln!("{summary}");
+    Ok(())
+}
+
+/// Converts one file, showing its progress as `base` plus `span` times its own
+/// fraction on `bar`. Returns a one-line summary.
+fn convert_file(
+    input: &str,
+    output: &str,
+    opts: ConvertOpts,
+    bar: &mut progress::Bar,
+    base: f64,
+    span: f64,
+) -> Result<String, String> {
+    let at = |local: f64| base + span * local;
+    // The progress line shows file names, not whole paths.
+    let short = |p: &str| {
+        std::path::Path::new(p)
+            .file_name()
+            .map_or(p.to_string(), |n| n.to_string_lossy().into_owned())
+    };
+    let (name_in, name_out) = (short(input), short(output));
+    let fail = |e: dwg::Error| format!("{input}: {e}");
+    bar.set(at(0.0), &format!("reading {name_in}"));
     let data = std::fs::read(input).map_err(|e| format!("{input}: {e}"))?;
     let in_dwg = data.starts_with(b"AC10");
     let out_dxf = std::path::Path::new(output)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
-    let fail = |e: dwg::Error| format!("{input}: {e}");
-
-    // Load: a DWG directly, a DXF through the DXF reader (at the target
-    // version when the output is DWG).
     let source = if in_dwg {
         dwg::Version::detect(&data).ok()
     } else {
         None
     };
     let drawing = if in_dwg {
-        dwg::Drawing::from_bytes(&data).map_err(fail)?
-    } else {
-        let opts = dwg::dxf::read::ReadOptions {
-            version: if out_dxf { None } else { version },
+        // The decoding is the long part: it reports its objects as they go.
+        let mut report = |stage: dwg::LoadStage, done: usize, total: usize| {
+            let local = match stage {
+                dwg::LoadStage::Container => 0.02,
+                dwg::LoadStage::Sections => 0.08,
+                dwg::LoadStage::Objects => 0.10 + 0.78 * done as f64 / total.max(1) as f64,
+            };
+            bar.set(at(local), &format!("decoding {name_in}"));
         };
-        let (d, report) = dwg::dxf::read::read(&data, &opts).map_err(fail)?;
+        dwg::Drawing::from_bytes_with_progress(&data, &mut report).map_err(fail)?
+    } else {
+        bar.set(at(0.05), &format!("parsing {name_in}"));
+        let read_opts = dwg::dxf::read::ReadOptions {
+            version: if out_dxf { None } else { opts.version },
+        };
+        let (d, report) = dwg::dxf::read::read(&data, &read_opts).map_err(fail)?;
+        bar.clear();
         report_read(&report);
         d
     };
     // A DWG written at another version goes through the DXF model.
-    let drawing = if in_dwg && !out_dxf && version.is_some_and(|v| v != drawing.version) {
-        let v = version.unwrap();
+    let drawing = if in_dwg && !out_dxf && opts.version.is_some_and(|v| v != drawing.version) {
+        let v = opts.version.unwrap();
+        bar.set(at(0.6), &format!("converting {name_in}"));
         let (tags, report) = dwg::dxf::write::write_tags_as(&drawing, v).map_err(fail)?;
+        bar.clear();
         report_write(&report);
         let (d, report) =
             dwg::dxf::read::read_tags(&tags, &dwg::dxf::read::ReadOptions { version: Some(v) })
                 .map_err(fail)?;
+        bar.clear();
         report_read(&report);
         d
     } else {
         drawing
     };
+    bar.set(at(0.9), &format!("writing {name_out}"));
     let bytes = if out_dxf {
-        let opts = dwg::dxf::write::WriteOptions { binary, version };
-        let (bytes, report) = dwg::dxf::write::write(&drawing, &opts).map_err(fail)?;
+        let wopts = dwg::dxf::write::WriteOptions {
+            binary: opts.binary,
+            version: opts.version,
+        };
+        let (bytes, report) = dwg::dxf::write::write(&drawing, &wopts).map_err(fail)?;
+        bar.clear();
         report_write(&report);
         bytes
     } else {
         drawing.to_bytes().map_err(fail)?
     };
     std::fs::write(output, &bytes).map_err(|e| format!("{output}: {e}"))?;
-    eprintln!(
+    bar.set(at(1.0), &format!("wrote {name_out}"));
+    Ok(format!(
         "{input} ({}) -> {output} ({}, {} bytes, {} objects)",
         match source {
             Some(v) => format!("DWG {v:?}"),
             None => "DXF".into(),
         },
         if out_dxf {
-            format!("DXF {:?}", version.unwrap_or(drawing.version))
+            format!("DXF {:?}", opts.version.unwrap_or(drawing.version))
         } else {
             format!("DWG {:?}", drawing.version)
         },
         bytes.len(),
         drawing.objects.len()
-    );
+    ))
+}
+
+/// Converts many files to one format, into a folder. Inputs are files or
+/// folders (their .dwg or .dxf files, not subfolders).
+fn batch(args: &[String]) -> Result<(), String> {
+    let mut out: Option<String> = None;
+    let mut to: Option<String> = None;
+    let mut rest: Vec<String> = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => out = Some(it.next().ok_or("--out needs a folder")?.clone()),
+            "--to" => to = Some(it.next().ok_or("--to needs dxf or dwg")?.to_lowercase()),
+            _ => rest.push(a.clone()),
+        }
+    }
+    let out = out.ok_or("batch needs --out <folder>")?;
+    let to = match to.as_deref() {
+        Some(t @ ("dxf" | "dwg")) => t.to_string(),
+        _ => return Err("batch needs --to dxf or --to dwg".into()),
+    };
+    let (opts, inputs) = convert_opts(&rest)?;
+    if inputs.is_empty() {
+        return Err("batch needs files or folders to convert".into());
+    }
+    // The files to convert: from the inputs and folders, of the other format.
+    let from = if to == "dxf" { "dwg" } else { "dxf" };
+    let has_ext = |p: &std::path::Path, ext: &str| {
+        p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
+    };
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    for input in &inputs {
+        let path = std::path::Path::new(input);
+        if path.is_dir() {
+            let mut found: Vec<_> = std::fs::read_dir(path)
+                .map_err(|e| format!("{input}: {e}"))?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_file() && has_ext(p, from))
+                .collect();
+            found.sort();
+            files.extend(found);
+        } else {
+            files.push(path.to_path_buf());
+        }
+    }
+    if files.is_empty() {
+        return Err(format!("no .{from} files to convert"));
+    }
+    std::fs::create_dir_all(&out).map_err(|e| format!("{out}: {e}"))?;
+    let n = files.len();
+    let mut bar = progress::Bar::new();
+    let mut failed = 0usize;
+    for (i, file) in files.iter().enumerate() {
+        let stem = file
+            .file_stem()
+            .map_or("out".into(), |s| s.to_string_lossy().into_owned());
+        let output = std::path::Path::new(&out).join(format!("{stem}.{to}"));
+        let input = file.to_string_lossy().into_owned();
+        let base = i as f64 / n as f64;
+        match convert_file(&input, &output.to_string_lossy(), opts, &mut bar, base, 1.0 / n as f64) {
+            Ok(summary) => {
+                bar.clear();
+                eprintln!("[{}/{n}] {summary}", i + 1);
+            }
+            Err(e) => {
+                bar.clear();
+                eprintln!("[{}/{n}] failed: {e}", i + 1);
+                failed += 1;
+            }
+        }
+    }
+    bar.set(1.0, "done");
+    bar.clear();
+    eprintln!("converted {} of {n} to {to} in {out}", n - failed);
+    if failed > 0 {
+        return Err(format!("{failed} failed"));
+    }
     Ok(())
 }
 
