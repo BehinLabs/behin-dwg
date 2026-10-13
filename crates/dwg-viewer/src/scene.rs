@@ -2483,6 +2483,15 @@ impl WorldView {
         WorldView { scene, rot, k, depth, bounds }
     }
 
+    /// A point of the scene in the view (the plane the drawing is seen on).
+    pub fn project(&self, q: [f64; 3]) -> [f64; 2] {
+        let o = self.scene.centre();
+        let v: [f64; 3] = std::array::from_fn(|r| {
+            (0..3).map(|c| self.rot[r][c] * (q[c] - o[c])).sum::<f64>() + self.k[r]
+        });
+        [v[0], v[1]]
+    }
+
     /// What is seen under `p` (a point of the view): the nearest 3D line
     /// within reach or the nearest surface under it, whichever is nearer the
     /// viewer, as its `(top, source)` handles. Judged on the same surfaces the

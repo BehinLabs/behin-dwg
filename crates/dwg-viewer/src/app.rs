@@ -108,6 +108,16 @@ const VIEW_PRESETS: &[(&str, (f64, f64))] = &[
     ("NW isometric", (225.0, 35.264)),
 ];
 
+/// The point of `points` nearest `p`, if it is within `reach`.
+fn nearest_within(points: impl IntoIterator<Item = P>, p: P, reach: f64) -> Option<P> {
+    points
+        .into_iter()
+        .map(|q| ((q[0] - p[0]).hypot(q[1] - p[1]), q))
+        .filter(|(d, _)| *d <= reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, q)| q)
+}
+
 /// A visible cube face: its corners, its centre, its name, its brightness
 /// and the view it goes to.
 struct CubeFace {
@@ -1369,12 +1379,40 @@ impl App {
         }
     }
 
+    /// The nearest vertex or endpoint within 10 pixels of `p` (in the view):
+    /// the 2D shapes' vertices, and the ends of the 3D lines in the shaded view.
+    fn snap_point(&self, p: P) -> Option<P> {
+        let reach = 10.0 / self.view.scale;
+        let mut points: Vec<P> = Vec::new();
+        self.with_cpu_geom(|g| {
+            for pr in &g.prims {
+                if !self.layer_shown(pr.layer) {
+                    continue;
+                }
+                match &pr.shape {
+                    Shape::Poly { pts, .. } => points.extend_from_slice(pts),
+                    Shape::Point(q) => points.push(*q),
+                    _ => {}
+                }
+            }
+        });
+        if let Some(wv) = &self.geom.world {
+            for l in &wv.scene.lines {
+                if self.layer_shown(l.layer) {
+                    points.push(wv.project(l.a));
+                    points.push(wv.project(l.b));
+                }
+            }
+        }
+        nearest_within(points, p, reach)
+    }
+
     /// The measure tool's points, the line between them, and what it measures:
     /// the distance, the change across and up, and the angle (degrees from
     /// across). The points are on the screen's plane, so a true distance is
     /// read from the Top view.
     fn measure_overlay(&self, painter: &egui::Painter, rect: Rect, hover: Option<Pos2>) {
-        if self.measure.is_empty() {
+        if self.measure.is_empty() && !self.measuring {
             return;
         }
         let accent = Color32::from_rgb(255, 160, 0);
@@ -1383,16 +1421,21 @@ impl App {
         for p in &self.measure {
             painter.circle_stroke(at(*p), 4.0, stroke);
         }
-        // Still choosing the second point: a line to the pointer.
+        // The snap under the pointer, marked while it is measuring.
+        let snap = hover.and_then(|h| self.snap_point(self.view.to_world(rect, h)));
+        if let (Some(s), true) = (snap, self.measuring) {
+            let r = egui::Rect::from_center_size(at(s), egui::vec2(9.0, 9.0));
+            painter.rect_stroke(r, 0.0, egui::Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Middle);
+        }
+        // Still choosing the second point: a line to the pointer (or its snap).
         let end = match (self.measure.len(), hover) {
             (2, _) => Some(self.measure[1]),
-            (1, Some(h)) => Some(self.view.to_world(rect, h)),
+            (1, Some(h)) => Some(snap.unwrap_or_else(|| self.view.to_world(rect, h))),
             _ => None,
         };
-        let Some(end) = end else {
+        let (Some(end), Some(&start)) = (end, self.measure.first()) else {
             return;
         };
-        let start = self.measure[0];
         painter.line_segment([at(start), at(end)], stroke);
         if self.measure.len() == 2 {
             let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
@@ -3210,7 +3253,8 @@ impl App {
                     && resp.clicked_by(PointerButton::Primary)
                     && let Some(h) = hover
                 {
-                    let p = self.view.to_world(rect, h);
+                    let raw = self.view.to_world(rect, h);
+                    let p = self.snap_point(raw).unwrap_or(raw);
                     if self.measure.len() == 2 {
                         self.measure.clear();
                     }
@@ -4771,3 +4815,17 @@ mod cube_tests {
         assert!(!in_quad(egui::pos2(-1.0, 5.0), &back));
     }
 }
+
+#[cfg(test)]
+mod snap_tests {
+    use super::*;
+
+    #[test]
+    fn the_nearest_point_within_reach_is_the_snap() {
+        let pts = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]];
+        assert_eq!(nearest_within(pts, [9.5, 0.4], 1.0), Some([10.0, 0.0]));
+        assert_eq!(nearest_within(pts, [5.0, 5.0], 1.0), None);
+        assert_eq!(nearest_within(Vec::new(), [0.0, 0.0], 1.0), None);
+    }
+}
+
