@@ -6,7 +6,10 @@ const USAGE: &str = "usage:
       R2007, R2010, R2013, R2018 (or AC10xx); default: the input's version.
       --binary writes binary DXF.
   dwgdump <info|header|objects|errors> <file.dwg>
-  dwgdump trace <file.dwg> <handle-hex>";
+  dwgdump trace <file.dwg> <handle-hex>
+  dwgdump mesh <file.dwg> [handle-hex]
+      MESH objects: each one's cage, edges, creases and face data (all
+      MESHes when no handle is given; a summary per mesh).";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,6 +27,8 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "header" => header(path),
         [cmd, path] if cmd == "objects" => objects(path),
         [cmd, path, handle] if cmd == "trace" => trace(path, handle),
+        [cmd, path] if cmd == "mesh" => mesh(path, None),
+        [cmd, path, handle] if cmd == "mesh" => mesh(path, Some(handle)),
         [cmd, path] if cmd == "errors" => errors(path),
         _ => {
             eprintln!("{USAGE}");
@@ -229,6 +234,78 @@ fn trace(path: &str, handle: &str) -> dwg::Result<()> {
             o.rest.handles.bit_len()
         ),
         Err(e) => println!("=> error: {e}"),
+    }
+    Ok(())
+}
+
+/// Print the decoded MESH objects: all of them (a summary each), or one in
+/// full.
+fn mesh(path: &str, handle: Option<&String>) -> dwg::Result<()> {
+    use dwg::bits::Ctx;
+    use dwg::objects::entities::Mesh;
+    let d = dwg::Drawing::open(path)?;
+    let ctx = Ctx::new(d.version)
+        .with_codepage(dwg::text::Codepage(d.info.codepage))
+        .with_t_nul(d.header.t_nul);
+    let want = match handle {
+        Some(h) => Some(
+            u64::from_str_radix(h.trim_start_matches("0x"), 16)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?,
+        ),
+        None => None,
+    };
+    let mut found = 0;
+    for o in d.objects.iter().filter(|o| o.type_name == "MESH") {
+        if want.is_some_and(|w| w != o.handle.value) {
+            continue;
+        }
+        found += 1;
+        let Some(m) = Mesh::from_rest(&o.rest, ctx) else {
+            println!("{:X}\tMESH\tnot read as a mesh", o.handle.value);
+            continue;
+        };
+        if want.is_none() {
+            println!(
+                "{:X}\tMESH\tlevel {} vertices {} faces {} edges {} creases {} face data {} extra {} unread bits {}",
+                o.handle.value,
+                m.subdivision_level,
+                m.vertices.len(),
+                m.faces.len(),
+                m.edges.len(),
+                m.creases.len(),
+                m.face_data.len(),
+                m.extra.len(),
+                m.unread_bits
+            );
+            continue;
+        }
+        println!("MESH {:X}", o.handle.value);
+        println!(
+            "version {} blend crease {} subdivision level {}",
+            m.version, m.blend_crease, m.subdivision_level
+        );
+        println!("vertices ({}):", m.vertices.len());
+        for (i, v) in m.vertices.iter().enumerate() {
+            println!("  {i}: {} {} {}", v.x, v.y, v.z);
+        }
+        println!("faces ({}):", m.faces.len());
+        for (i, f) in m.faces.iter().enumerate() {
+            println!("  {i}: {f:?}");
+        }
+        println!("edges ({}):", m.edges.len());
+        for (i, e) in m.edges.iter().enumerate() {
+            let crease = m.creases.get(i).map_or(String::new(), |c| format!(" crease {c}"));
+            println!("  {i}: {} {}{crease}", e[0], e[1]);
+        }
+        println!("face data ({}):", m.face_data.len());
+        for (i, v) in m.face_data.iter().enumerate() {
+            println!("  face {i}: {v}");
+        }
+        println!("extra values ({}): {:?}", m.extra.len(), m.extra);
+        println!("unread bits: {}", m.unread_bits);
+    }
+    if found == 0 {
+        println!("no MESH objects{}", if want.is_some() { " with that handle" } else { "" });
     }
     Ok(())
 }
