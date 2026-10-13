@@ -1909,31 +1909,6 @@ impl App {
                     ui.checkbox(&mut self.show_view, "View angle panel");
                     ui.checkbox(&mut self.show_diagnostics, "Diagnostics panel  Ctrl+J");
                     ui.separator();
-                    if ui
-                        .add_enabled(
-                            self.selected.is_some() || self.isolated,
-                            egui::Button::new(if self.isolated {
-                                "Show everything  I"
-                            } else {
-                                "Isolate the selection  I"
-                            }),
-                        )
-                        .on_hover_text("Hides everything except the selection and the INSERT it belongs to. Temporary: press I again to show everything.")
-                        .clicked()
-                    {
-                        self.toggle_isolate();
-                        ui.close();
-                    }
-                    if ui
-                        .checkbox(&mut self.measuring, "Measure  M")
-                        .on_hover_text("Click two points: the distance, the change across and up, and the angle. Measured on the screen's plane: use the Top view for true distances.")
-                        .changed()
-                    {
-                        self.measure.clear();
-                    }
-                    ui.checkbox(&mut self.show_section, "Section…");
-                    ui.checkbox(&mut self.select_inside, "Click selects inside blocks")
-                        .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Ctrl+click does the other.");
                     ui.checkbox(&mut self.dark, "Dark background  Ctrl+T");
                     ui.separator();
                     if ui.button("Full screen  F11").clicked() {
@@ -2035,6 +2010,38 @@ impl App {
                 }
             });
         });
+        // The tools: their own strip under the menus.
+        if self.doc.is_some() {
+            egui::TopBottomPanel::top("tools").show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            self.selected.is_some() || self.isolated,
+                            egui::Button::new(if self.isolated {
+                                "Show everything  I"
+                            } else {
+                                "Isolate  I"
+                            }),
+                        )
+                        .on_hover_text("Hides everything except the selection and the INSERT it belongs to. Temporary: press I again to show everything.")
+                        .clicked()
+                    {
+                        self.toggle_isolate();
+                    }
+                    if ui
+                        .toggle_value(&mut self.measuring, "Measure  M")
+                        .on_hover_text("Click two points: the distance, the change across and up, and the angle. Measured on the screen's plane: use the Top view for true distances.")
+                        .changed()
+                    {
+                        self.measure.clear();
+                    }
+                    ui.toggle_value(&mut self.show_section, "Section…")
+                        .on_hover_text("Cut away what lies beyond a plane (X, Y or Z)");
+                    ui.toggle_value(&mut self.select_inside, "Select inside blocks")
+                        .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Ctrl+click does the other.");
+                });
+            });
+        }
     }
 
     fn status_bar(&mut self, ctx: &egui::Context) {
