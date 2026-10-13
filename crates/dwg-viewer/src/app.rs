@@ -23,6 +23,18 @@ struct Loaded {
 }
 
 /// The axis a Shift-drag is held to: across (horizontal) or up and down.
+/// Where the view is: the layout, the angle, and the centre and scale on it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct ViewState {
+    layout: usize,
+    angle: (f64, f64),
+    center: P,
+    scale: f64,
+}
+
+/// How long a view must stay as it is before the change is recorded for undo.
+const VIEW_SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
+
 /// A comparison of the open drawing with another file.
 struct CompareView {
     name: String,
@@ -646,6 +658,13 @@ pub struct App {
     select_inside: bool,
     /// Isolating the selection: only it (and what goes with it) is drawn.
     isolated: bool,
+    /// The view history: the views to go back to, and to go forward to again.
+    view_back: Vec<ViewState>,
+    view_forward: Vec<ViewState>,
+    /// The view as it last settled (what undo returns to), and the view last
+    /// seen with when it changed.
+    view_committed: Option<ViewState>,
+    view_seen: Option<(ViewState, std::time::Instant)>,
     /// The last comparison with another file, and its window.
     compare: Option<CompareView>,
     show_compare: bool,
@@ -784,6 +803,10 @@ impl App {
             isolated: false,
             measuring: false,
             compare: None,
+            view_back: Vec::new(),
+            view_forward: Vec::new(),
+            view_committed: None,
+            view_seen: None,
             show_compare: false,
             measure: Vec::new(),
             cube_drag_face: None,
@@ -1111,6 +1134,10 @@ impl App {
                 self.extents_in_background(ctx, &doc, start);
                 self.isolated = false;
                 self.section = None;
+                self.view_back.clear();
+                self.view_forward.clear();
+                self.view_committed = None;
+                self.view_seen = None;
                 self.doc = Some(doc);
                 self.tree = None;
                 self.tree_open.clear();
@@ -1716,6 +1743,96 @@ impl App {
 
     /// The section plane in drawing coordinates: its normal and offset (what
     /// lies beyond, `normal · p > offset`, is cut away).
+    /// The view as it is now.
+    fn view_state(&self) -> ViewState {
+        ViewState {
+            layout: self.layout,
+            angle: self.view_angle,
+            center: self.view.center,
+            scale: self.view.scale,
+        }
+    }
+
+    /// Records a view change for undo once the view has settled (and not while
+    /// the drawing eases in or a file is loading).
+    fn record_view(&mut self, ctx: &egui::Context) {
+        // Not while a file loads, eases in, or is still being fitted to its
+        // extents: that first view is the starting point, not a change.
+        if self.doc.is_none()
+            || self.progress.is_some()
+            || self.intro.is_some()
+            || self.fit_all
+            || self.fit_pending.is_some()
+        {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let cur = self.view_state();
+        match self.view_seen {
+            Some((seen, _)) if seen == cur => {}
+            _ => self.view_seen = Some((cur, now)),
+        }
+        let Some(committed) = self.view_committed else {
+            // The first view of the file is the starting point, not a change.
+            self.view_committed = Some(cur);
+            return;
+        };
+        let (seen, since) = self.view_seen.unwrap();
+        if seen != committed && now.duration_since(since) >= VIEW_SETTLE {
+            self.view_back.push(committed);
+            if self.view_back.len() > 100 {
+                self.view_back.remove(0);
+            }
+            self.view_forward.clear();
+            self.view_committed = Some(seen);
+        } else {
+            ctx.request_repaint_after(VIEW_SETTLE);
+        }
+    }
+
+    /// Goes back to the previous view.
+    fn view_undo(&mut self) {
+        if let Some(to) = self.view_back.pop() {
+            if let Some(now) = self.view_committed {
+                self.view_forward.push(now);
+            }
+            self.view_restore(to);
+        }
+    }
+
+    /// Goes forward again, after an undo.
+    fn view_redo(&mut self) {
+        if let Some(to) = self.view_forward.pop() {
+            if let Some(now) = self.view_committed {
+                self.view_back.push(now);
+            }
+            self.view_restore(to);
+        }
+    }
+
+    /// Shows a recorded view: its layout, angle, centre and scale.
+    fn view_restore(&mut self, to: ViewState) {
+        if to.layout != self.layout {
+            self.layout = to.layout;
+            self.selected = None;
+            self.rebuild();
+        }
+        if to.angle != self.view_angle {
+            self.set_view_angle(to.angle);
+        }
+        self.view.center = to.center;
+        self.view.scale = to.scale;
+        self.goal = Goal {
+            scale: to.scale,
+            center: to.center,
+            anchor: None,
+        };
+        self.fit_pending = None;
+        self.fit_all = false;
+        self.view_committed = Some(to);
+        self.view_seen = Some((to, std::time::Instant::now()));
+    }
+
     /// When a file opens, the drawing eases in: from a little zoomed out to the
     /// fitted view, over 0.3 s. Any press or scroll ends it early.
     fn opening_animation(&mut self, ctx: &egui::Context) {
@@ -2264,6 +2381,21 @@ impl App {
         if self.doc.is_some() {
             egui::TopBottomPanel::top("tools").show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!self.view_back.is_empty(), egui::Button::new("Back"))
+                        .on_hover_text("Back to the previous view (Ctrl+Z)")
+                        .clicked()
+                    {
+                        self.view_undo();
+                    }
+                    if ui
+                        .add_enabled(!self.view_forward.is_empty(), egui::Button::new("Forward"))
+                        .on_hover_text("Forward again (Ctrl+Shift+Z or Ctrl+Y)")
+                        .clicked()
+                    {
+                        self.view_redo();
+                    }
+                    ui.separator();
                     let can_isolate = self.selected.is_some() || self.isolated;
                     let label = if self.isolated { "Show all" } else { "Isolate" };
                     if tool_button(ui, ToolIcon::Isolate, label, self.isolated, can_isolate)
@@ -3049,6 +3181,18 @@ impl App {
                 .collect()
         });
         for (k, ctrl, shift, alt) in presses {
+            // Undo and redo of view changes.
+            match (k, ctrl, shift) {
+                (Key::Z, true, false) => {
+                    self.view_undo();
+                    continue;
+                }
+                (Key::Z, true, true) | (Key::Y, true, _) => {
+                    self.view_redo();
+                    continue;
+                }
+                _ => {}
+            }
             match (k, ctrl, alt) {
                 // File.
                 (Key::O, true, _) => self.pick_file(ctx),
@@ -5250,6 +5394,7 @@ impl eframe::App for App {
         }
         self.screenshot_step(ctx);
         self.opening_animation(ctx);
+        self.record_view(ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         if let Some(p) = dropped.into_iter().find_map(|f| f.path) {
             self.load(ctx, p);
