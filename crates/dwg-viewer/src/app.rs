@@ -20,14 +20,14 @@ struct Loaded {
     doc: Document,
     /// The first layout, built.
     geom: Geometry,
-    /// What is drawn in each layout (the first few; `None` where not built).
-    extents: Vec<Option<[f64; 4]>>,
 }
 
 enum Msg {
     Loaded(PathBuf, Box<Result<Loaded, String>>),
     /// A message for the status bar (a screenshot saved, or why not).
     Note(String),
+    /// The extents of the layouts other than the first (for the statistics).
+    Extents(Vec<Option<[f64; 4]>>),
 }
 
 /// World ↔ screen mapping: `scale` pixels per drawing unit, `center` the
@@ -627,6 +627,23 @@ impl App {
         });
     }
 
+    /// The extents of the other layouts (for the statistics), built on worker
+    /// threads after the drawing is shown: a layout's model is built again for
+    /// each paper layout, so this is the slow part of opening a file.
+    fn extents_in_background(&self, ctx: &egui::Context, doc: &Arc<Document>, start: usize) {
+        let (doc, tx, ctx) = (doc.clone(), self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            use rayon::prelude::*;
+            // Not a file with dozens of layouts: those are built when shown.
+            let extents: Vec<Option<[f64; 4]>> = (0..doc.layouts.len().min(8))
+                .into_par_iter()
+                .map(|i| if i == start { None } else { doc.build(i).bounds })
+                .collect();
+            let _ = tx.send(Msg::Extents(extents));
+            ctx.request_repaint();
+        });
+    }
+
     fn install(&mut self, ctx: &egui::Context, path: PathBuf, r: Result<Loaded, String>) {
         self.loading = None;
         self.progress = None;
@@ -635,13 +652,15 @@ impl App {
             Err(e) => {
                 self.load_error = Some(format!("{}: {e}", path.display()));
             }
-            Ok(Loaded { doc, geom, extents }) => {
+            Ok(Loaded { doc, geom }) => {
                 self.load_error = None;
-                self.layout_extents = extents;
+                self.layout_extents = Vec::new();
                 self.layer_visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
                 let saved = doc.default_view_angle();
                 let start = doc.default_layout();
-                self.doc = Some(Arc::new(doc));
+                let doc = Arc::new(doc);
+                self.extents_in_background(ctx, &doc, start);
+                self.doc = Some(doc);
                 self.tree = None;
                 self.tree_open.clear();
                 self.layout = start;
@@ -4002,14 +4021,8 @@ fn load_file(
     if std::env::var_os("DWGVIEW_PROFILE").is_some() {
         eprintln!("load: open {t_open:?} geometry {t_geom:?}");
     }
-    // The other layouts' extents, for the statistics (not for a file with
-    // dozens of layouts: those are built when shown).
-    let mut extents: Vec<Option<[f64; 4]>> = Vec::new();
-    for i in 0..doc.layouts.len().min(8) {
-        extents.push(if i == start { geom.bounds } else { doc.build(i).bounds });
-    }
     progress.set(LoadStep::Done, 1, 1);
-    Ok(Loaded { doc, geom, extents })
+    Ok(Loaded { doc, geom })
 }
 
 impl eframe::App for App {
@@ -4036,6 +4049,20 @@ impl eframe::App for App {
                     ctx.request_repaint();
                 }
                 Msg::Note(text) => self.note = Some((text, std::time::Instant::now())),
+                Msg::Extents(extents) => {
+                    // The current layout's own extents are already known.
+                    if self.layout_extents.len() < extents.len() {
+                        self.layout_extents.resize(extents.len(), None);
+                    }
+                    for (i, e) in extents.into_iter().enumerate() {
+                        if self.layout_extents[i].is_none() && i != self.layout {
+                            self.layout_extents[i] = e;
+                        }
+                    }
+                    self.tree = None;
+                    // Those layouts' fonts are known now: their notes too.
+                    self.fonts_dirty = true;
+                }
             }
         }
         if let Some((path, r)) = self.finishing.take() {

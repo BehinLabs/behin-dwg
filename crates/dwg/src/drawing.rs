@@ -10,6 +10,10 @@ use crate::objects::Object;
 use crate::sections::{Classes, Header, ObjectMap};
 use crate::text::Codepage;
 use crate::version::Version;
+use rayon::prelude::*;
+
+/// Objects decoded between two progress reports (and in parallel at a time).
+const OBJECT_BATCH: usize = 2048;
 
 /// The stages of loading a drawing, reported by
 /// [`Drawing::from_bytes_with_progress`].
@@ -70,15 +74,13 @@ impl Drawing {
             .with_codepage(Codepage(info.codepage))
             .with_t_nul(header.t_nul);
         let total = object_map.entries.len();
-        let step = (total / 200).max(1);
         let mut objects = Vec::with_capacity(total);
         let mut errors = Vec::new();
         let mut raw_errors = HashMap::new();
-        let mut index = HashMap::with_capacity(object_map.entries.len());
-        for (n, &(handle, loc)) in object_map.entries.iter().enumerate() {
-            if n % step == 0 {
-                progress(LoadStage::Objects, n, total);
-            }
+        let mut index = HashMap::with_capacity(total);
+        // Objects decode independently of each other, so each batch is decoded
+        // in parallel and then filed in the map's order.
+        let decode = |&(handle, loc): &(Handle, u64)| {
             let bytes = usize::try_from(loc)
                 .ok()
                 .and_then(|l| sections.objects.get(l..))
@@ -86,19 +88,32 @@ impl Drawing {
                     Error::invalid("object map", format!("location {loc} outside objects"))
                 });
             match bytes.and_then(|b| Object::decode(b, ctx, &classes)) {
-                Ok(obj) => {
-                    index.insert(handle.0, objects.len());
-                    objects.push(obj);
-                }
+                Ok(obj) => (handle, Ok(obj)),
                 Err(e) => {
-                    if let Some(raw) = usize::try_from(loc)
+                    let raw = usize::try_from(loc)
                         .ok()
                         .and_then(|l| sections.objects.get(l..))
                         .and_then(|b| object_bytes(b, version))
-                    {
-                        raw_errors.insert(handle.0, raw.to_vec());
+                        .map(|r| r.to_vec());
+                    (handle, Err((e, raw)))
+                }
+            }
+        };
+        for (b, batch) in object_map.entries.chunks(OBJECT_BATCH).enumerate() {
+            progress(LoadStage::Objects, b * OBJECT_BATCH, total);
+            let decoded: Vec<_> = batch.par_iter().map(decode).collect();
+            for (handle, result) in decoded {
+                match result {
+                    Ok(obj) => {
+                        index.insert(handle.0, objects.len());
+                        objects.push(obj);
                     }
-                    errors.push((handle, e));
+                    Err((e, raw)) => {
+                        if let Some(raw) = raw {
+                            raw_errors.insert(handle.0, raw);
+                        }
+                        errors.push((handle, e));
+                    }
                 }
             }
         }

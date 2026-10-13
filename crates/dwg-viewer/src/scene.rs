@@ -31,6 +31,8 @@ pub const NO_LAYER: u32 = u32::MAX;
 /// Cap on emitted primitives, so a pathological nesting of blocks cannot
 /// exhaust memory.
 const MAX_PRIMS: usize = 4_000_000;
+/// Top-level blocks at least this long are built in parallel.
+const PARALLEL_MIN: usize = 512;
 const MAX_DEPTH: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -634,6 +636,9 @@ pub struct Document {
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
     world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
+    /// The model space's primitives (and their diagnostics), built once for
+    /// every paper layout's viewports.
+    model_cache: std::sync::OnceLock<(Arc<Vec<Prim>>, Vec<Diagnostic>)>,
     /// The edges of each solid (by handle).
     wire_cache: std::sync::Mutex<HashMap<u64, Arc<Wires>>>,
     layer_by_handle: HashMap<u64, usize>,
@@ -1126,6 +1131,7 @@ impl Document {
             tess_cache: Default::default(),
             wire_cache: Default::default(),
             world_cache: Default::default(),
+            model_cache: Default::default(),
             layer_by_handle,
             by_owner,
             block_by_handle,
@@ -2100,6 +2106,16 @@ impl Document {
     /// `viewports`: show model space through the layout's viewports (off
     /// when building the model itself, which is what they show).
     #[allow(clippy::too_many_arguments)]
+    /// The model space's primitives, built on the first call (the slow part of
+    /// a paper layout's load, which reports its progress).
+    fn model_prims(&self, progress: Option<&LoadProgress>) -> &(Arc<Vec<Prim>>, Vec<Diagnostic>) {
+        self.model_cache.get_or_init(|| {
+            let m = self.build_inner(0, false, progress, &Affine::IDENTITY, false, false, false);
+            (Arc::new(m.prims), m.diagnostics)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn build_inner(
         &self,
         layout: usize,
@@ -2153,7 +2169,8 @@ impl Document {
             degenerate: 0,
             viewports,
             model: None,
-            vp_warned: false,
+            vp_warning: None,
+            uses_model: false,
             dims_without_block: Vec::new(),
             progress: None,
             top_block: block,
@@ -2228,7 +2245,8 @@ impl Document {
             degenerate: 0,
             viewports,
             model: None,
-            vp_warned: false,
+            vp_warning: None,
+            uses_model: false,
             dims_without_block: Vec::new(),
             progress,
             top_block: block,
@@ -2248,6 +2266,9 @@ impl Document {
         let t0 = std::time::Instant::now();
         b.block_entities(block, view, &top);
         let t1 = t0.elapsed();
+        if b.uses_model {
+            b.g.diagnostics.extend(self.model_prims(None).1.iter().cloned());
+        }
         let g = b.finish();
         if std::env::var_os("DWGVIEW_PROFILE").is_some() {
             eprintln!("  entities {:?}, finish {:?}", t1, t0.elapsed() - t1);
@@ -2545,8 +2566,11 @@ struct Builder<'a> {
     /// Show model space through VIEWPORT entities.
     viewports: bool,
     /// The model's primitives, built on the first viewport.
-    model: Option<Vec<Prim>>,
-    vp_warned: bool,
+    model: Option<Arc<Vec<Prim>>>,
+    /// The warning about a viewport seen from a 3D direction (once per build).
+    vp_warning: Option<Diagnostic>,
+    /// Whether a viewport showed the model (its diagnostics are added once).
+    uses_model: bool,
     /// Dimensions with no stored geometry (drawn by AutoCAD from the style).
     dims_without_block: Vec<u64>,
     /// Told how far through the top-level block the build is.
@@ -2595,7 +2619,7 @@ impl Look<'_> {
     }
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
     /// Cut the parts of 3D lines that lie behind a surface.
     fn hide_covered_lines(&mut self, depth: &crate::shade::Depth) {
         let lines = std::mem::take(&mut self.line_z);
@@ -2709,6 +2733,9 @@ impl Builder<'_> {
     }
 
     fn finish(mut self) -> Geometry {
+        if let Some(d) = self.vp_warning.take() {
+            self.g.diagnostics.push(d);
+        }
         // Shaded triangles, far to near (the painter's algorithm).
         let tt = std::time::Instant::now();
         let mut tris = std::mem::take(&mut self.tris);
@@ -2870,10 +2897,140 @@ impl Builder<'_> {
         self.g
     }
 
+    /// A builder for a part of the top-level entities: the same settings, and
+    /// nothing built yet.
+    fn fork(&self) -> Builder<'a> {
+        Builder {
+            doc: self.doc,
+            view: self.view,
+            reuse: self.reuse.clone(),
+            capture: Vec::new(),
+            capturing: self.capturing,
+            capture_lines: Vec::new(),
+            fast: self.fast,
+            gpu: self.gpu,
+            viewports: self.viewports,
+            model: None,
+            vp_warning: None,
+            uses_model: false,
+            dims_without_block: Vec::new(),
+            progress: self.progress,
+            top_block: self.top_block,
+            shaded: self.shaded,
+            tris: Vec::new(),
+            line_z: Vec::new(),
+            cur_material: self.cur_material,
+            g: Geometry {
+                layer_counts: vec![0; self.g.layer_counts.len()],
+                ..Default::default()
+            },
+            unsupported: BTreeMap::new(),
+            missing_layer: 0,
+            missing_block: HashSet::new(),
+            stack: self.stack.clone(),
+            truncated: false,
+            degenerate: 0,
+        }
+    }
+
+    /// Takes a part built by [`Builder::fork`] after the parts before it:
+    /// its primitives come after theirs, so the drawing order is unchanged.
+    fn absorb(&mut self, mut part: Builder<'a>) {
+        let base = self.g.prims.len();
+        self.g.prims.append(&mut part.g.prims);
+        self.tris.append(&mut part.tris);
+        self.line_z
+            .extend(part.line_z.drain(..).map(|(i, z)| (i + base, z)));
+        self.capture.append(&mut part.capture);
+        self.capture_lines.append(&mut part.capture_lines);
+        self.dims_without_block.append(&mut part.dims_without_block);
+        self.g.diagnostics.append(&mut part.g.diagnostics);
+        if self.g.layer_counts.len() < part.g.layer_counts.len() {
+            self.g.layer_counts.resize(part.g.layer_counts.len(), 0);
+        }
+        for (n, k) in part.g.layer_counts.iter().enumerate() {
+            self.g.layer_counts[n] += k;
+        }
+        if let Some(b) = part.g.bounds {
+            self.g.bounds = Some(match self.g.bounds {
+                None => b,
+                Some(a) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
+            });
+        }
+        if let Some(d) = part.g.depth {
+            self.note_depth(d[0]);
+            self.note_depth(d[1]);
+        }
+        for (k, v) in part.unsupported {
+            *self.unsupported.entry(k).or_insert(0) += v;
+        }
+        self.missing_layer += part.missing_layer;
+        self.missing_block.extend(part.missing_block);
+        self.degenerate += part.degenerate;
+        self.truncated |= part.truncated;
+        self.vp_warning = self.vp_warning.take().or(part.vp_warning);
+        self.uses_model |= part.uses_model;
+        if self.g.prims.len() > MAX_PRIMS {
+            // The parts each stop at the cap; the drawing stops at it too.
+            self.g.prims.truncate(MAX_PRIMS);
+            self.line_z.retain(|(i, _)| *i < MAX_PRIMS);
+            self.truncated = true;
+        }
+    }
+
+    /// The top-level entities, in parallel: each part is built on its own
+    /// and the parts are joined in order.
+    fn entities_in_parallel(&mut self, list: &[usize], xf: &Affine, ctx: &Ctx) {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let doc = self.doc;
+        let total = list.len();
+        let done = AtomicUsize::new(0);
+        let chunk = (total / (rayon::current_num_threads() * 8)).max(64);
+        let this = &*self;
+        let parts: Vec<Builder<'a>> = list
+            .par_chunks(chunk)
+            .map(|part| {
+                let mut b = this.fork();
+                for &i in part {
+                    let n = done.fetch_add(1, Relaxed);
+                    if let Some(p) = this.progress
+                        && n.is_multiple_of(256)
+                    {
+                        p.set(LoadStep::Geometry, n, total);
+                    }
+                    if b.g.prims.len() > MAX_PRIMS {
+                        b.truncated = true;
+                        break;
+                    }
+                    let o = &doc.drawing.objects[i];
+                    let mut c = ctx.clone();
+                    if ctx.depth == 0 {
+                        c.top = o.handle.value;
+                    }
+                    b.entity(o, xf, &c);
+                }
+                b
+            })
+            .collect();
+        for part in parts {
+            self.absorb(part);
+        }
+        if let Some(p) = self.progress {
+            p.set(LoadStep::Geometry, total, total);
+        }
+    }
+
     fn block_entities(&mut self, block: u64, xf: &Affine, ctx: &Ctx) {
-        let Some(list) = self.doc.by_owner.get(&block) else {
+        let doc = self.doc;
+        let Some(list) = doc.by_owner.get(&block) else {
             return;
         };
+        // A large top-level block is built in parallel (nested blocks are
+        // small, and walked where they are used).
+        if block == self.top_block && ctx.depth == 0 && list.len() >= PARALLEL_MIN {
+            self.entities_in_parallel(list, xf, ctx);
+            return;
+        }
         for (n, &i) in list.iter().enumerate() {
             // Every entity (a store is cheap): the count must not wait for a
             // slow first chunk of entities.
@@ -3705,29 +3862,22 @@ impl Builder<'_> {
             return;
         }
         let d = v.view_direction;
-        if (d.x.abs() > 1e-6 || d.y.abs() > 1e-6 || d.z < 0.0) && !self.vp_warned {
-            {
-                self.vp_warned = true;
-                self.g.diagnostics.push(
-                    Diagnostic::new(
-                        Severity::Warning,
-                        format!(
-                            "viewport {own:X} looks at the model from a 3D direction; shown in plan"
-                        ),
-                    )
-                    .at(own),
-                );
-            }
+        if (d.x.abs() > 1e-6 || d.y.abs() > 1e-6 || d.z < 0.0) && self.vp_warning.is_none() {
+            self.vp_warning = Some(
+                Diagnostic::new(
+                    Severity::Warning,
+                    format!("viewport {own:X} looks at the model from a 3D direction; shown in plan"),
+                )
+                .at(own),
+            );
         }
         if self.model.is_none() {
             if self.doc.layouts.first().is_none_or(|l| l.name != "Model") {
                 return;
             }
-            // The model's entities are the slow part of a paper layout's
-            // load: they report progress too.
-            let m = self.doc.build_inner(0, false, self.progress, &Affine::IDENTITY, false, false, false);
-            self.g.diagnostics.extend(m.diagnostics);
-            self.model = Some(m.prims);
+            let (prims, _) = self.doc.model_prims(self.progress);
+            self.model = Some(prims.clone());
+            self.uses_model = true;
         }
         let model = self.model.take().unwrap_or_default();
 
@@ -3748,7 +3898,7 @@ impl Builder<'_> {
             .filter_map(|h| self.doc.layer_by_handle.get(&h.0))
             .map(|&i| i as u32)
             .collect();
-        for p in &model {
+        for p in model.iter() {
             if frozen.contains(&p.layer) || matches!(p.shape, Shape::Ray { .. }) {
                 continue;
             }
