@@ -633,7 +633,7 @@ pub struct Document {
     tess_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<crate::shade::Tri>>>>,
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
-    world_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<WorldTri>>>>,
+    world_cache: std::sync::Mutex<HashMap<u64, Arc<WorldScene>>>,
     /// Meshes whose faces are in `world_cache`.
     mesh_surfaces: std::sync::Mutex<HashSet<u64>>,
     /// The edges of each solid (by handle).
@@ -672,12 +672,20 @@ pub struct Geometry {
     /// Per triangle from `tri_start`, the clip-space depth of its three
     /// corners (-1 near, 1 far).
     pub tri_z: Vec<f32>,
+    /// The surfaces and 3D lines, drawn by the GPU from [`WorldScene`] (not
+    /// among `prims`).
+    pub world: Option<WorldView>,
     /// Entities drawn per layer (index = layer index).
     pub layer_counts: Vec<usize>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Geometry {
+    /// The primitives drawn, including the GPU's surfaces and lines.
+    pub fn primitive_count(&self) -> usize {
+        self.prims.len() + self.world.as_ref().map_or(0, |w| w.count())
+    }
+
     /// Whether the drawing has depth: its points do not all lie in one plane
     /// parallel to the view's ground (a 3D solid, a mesh, a tilted block).
     pub fn is_3d(&self) -> bool {
@@ -2114,7 +2122,7 @@ impl Document {
 
     /// The surfaces of a block as triangles in drawing coordinates, built on
     /// the first call and kept: turning the view only projects them again.
-    fn world_tris(&self, block: u64, viewports: bool) -> Arc<Vec<WorldTri>> {
+    fn world_scene(&self, block: u64, viewports: bool) -> Arc<WorldScene> {
         if let Some(w) = self
             .world_cache
             .lock()
@@ -2127,6 +2135,8 @@ impl Document {
             view: Affine::IDENTITY,
             reuse: None,
             capture: Vec::new(),
+            capturing: true,
+            capture_lines: Vec::new(),
             fast: false,
             gpu: false,
             doc: self,
@@ -2157,12 +2167,14 @@ impl Document {
             material: None,
         };
         b.block_entities(block, &Affine::IDENTITY, &top);
-        let tris = std::mem::take(&mut b.capture);
-        let w = Arc::new(tris);
+        let scene = Arc::new(WorldScene::new(
+            std::mem::take(&mut b.capture),
+            std::mem::take(&mut b.capture_lines),
+        ));
         if let Ok(mut m) = self.world_cache.lock() {
-            m.insert(block, w.clone());
+            m.insert(block, scene.clone());
         }
-        w
+        scene
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2179,12 +2191,12 @@ impl Document {
         // The surfaces in drawing coordinates, made once. Without a depth
         // buffer the long ones are cut, so that what is hidden can be told.
         let reuse = if shaded {
-            let w = self.world_tris(block, viewports);
+            let w = self.world_scene(block, viewports);
             Some(if gpu {
                 w
             } else {
                 let mut cut = (*w).clone();
-                split_long(&mut cut);
+                split_long(&mut cut.tris);
                 Arc::new(cut)
             })
         } else {
@@ -2198,6 +2210,8 @@ impl Document {
             view: *view,
             reuse,
             capture: Vec::new(),
+            capturing: false,
+            capture_lines: Vec::new(),
             fast,
             gpu,
             doc: self,
@@ -2263,14 +2277,155 @@ struct Ctx {
 /// and lit.
 #[derive(Clone)]
 pub(crate) struct WorldTri {
-    p: [[f64; 3]; 3],
+    pub(crate) p: [[f64; 3]; 3],
     /// The surface normal (not necessarily of unit length).
-    n: [f64; 3],
+    pub(crate) n: [f64; 3],
     /// The colour before shading, 0xRRGGBB.
-    base: u32,
-    layer: u32,
-    top: u64,
-    source: u64,
+    pub(crate) base: u32,
+    pub(crate) layer: u32,
+    pub(crate) top: u64,
+    pub(crate) source: u64,
+    /// Indices into [`WorldScene::ids`] of `top` and `source`.
+    pub(crate) ent: [u32; 2],
+}
+
+/// A straight piece of a 3D line of the shaded view, in drawing coordinates.
+#[derive(Clone)]
+pub(crate) struct WorldLine {
+    pub(crate) a: [f64; 3],
+    pub(crate) b: [f64; 3],
+    pub(crate) color: u32,
+    pub(crate) layer: u32,
+    pub(crate) top: u64,
+    pub(crate) source: u64,
+    pub(crate) dashing: Option<Dashing>,
+    pub(crate) ent: [u32; 2],
+}
+
+static NEXT_WORLD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The surfaces and 3D lines of a layout's shaded view. They do not depend
+/// on the view angle: they are built once, and the view is applied to them
+/// (on the CPU, or on the GPU, see [`WorldView`]).
+#[derive(Clone)]
+pub struct WorldScene {
+    /// Identifies this scene (for the GPU's buffers).
+    pub id: u64,
+    pub(crate) tris: Vec<WorldTri>,
+    pub(crate) lines: Vec<WorldLine>,
+    /// The top-level entities drawn, each once.
+    pub tops: Vec<u64>,
+    /// Every handle the selection can name (tops and sources).
+    pub(crate) ids: Vec<u64>,
+    /// `[min x, min y, min z, max x, max y, max z]`.
+    pub bbox: [f64; 6],
+}
+
+impl WorldScene {
+    fn new(mut tris: Vec<WorldTri>, mut lines: Vec<WorldLine>) -> WorldScene {
+        fn slot(h: u64, ids: &mut Vec<u64>, index: &mut HashMap<u64, u32>) -> u32 {
+            *index.entry(h).or_insert_with(|| {
+                ids.push(h);
+                (ids.len() - 1) as u32
+            })
+        }
+        let mut ids = Vec::new();
+        let mut index = HashMap::new();
+        let mut tops = Vec::new();
+        let mut seen = HashSet::new();
+        let mut bbox = [f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for t in &mut tris {
+            t.ent = [slot(t.top, &mut ids, &mut index), slot(t.source, &mut ids, &mut index)];
+            if seen.insert(t.top) {
+                tops.push(t.top);
+            }
+            for p in &t.p {
+                for k in 0..3 {
+                    bbox[k] = bbox[k].min(p[k]);
+                    bbox[k + 3] = bbox[k + 3].max(p[k]);
+                }
+            }
+        }
+        for l in &mut lines {
+            l.ent = [slot(l.top, &mut ids, &mut index), slot(l.source, &mut ids, &mut index)];
+            if seen.insert(l.top) {
+                tops.push(l.top);
+            }
+            for p in [l.a, l.b] {
+                for k in 0..3 {
+                    bbox[k] = bbox[k].min(p[k]);
+                    bbox[k + 3] = bbox[k + 3].max(p[k]);
+                }
+            }
+        }
+        if !bbox.iter().all(|v| v.is_finite()) {
+            bbox = [0.0; 6];
+        }
+        WorldScene {
+            id: NEXT_WORLD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            tris,
+            lines,
+            tops,
+            ids,
+            bbox,
+        }
+    }
+
+    /// The middle of the bounding box: the origin the GPU works relative to.
+    pub fn centre(&self) -> [f64; 3] {
+        let b = self.bbox;
+        std::array::from_fn(|k| (b[k] + b[k + 3]) / 2.0)
+    }
+}
+
+/// A [`WorldScene`] seen through one view. The GPU takes the view as a
+/// rotation and an offset: a point `p` lands at `rot * (p - origin) + k`
+/// (less the screen centre, see [`WorldView::offset`]).
+#[derive(Clone)]
+pub struct WorldView {
+    pub scene: Arc<WorldScene>,
+    /// The view's linear part (rows), applied to a point relative to the centre.
+    pub rot: [[f64; 3]; 3],
+    /// Where the scene's centre lands in the view.
+    pub k: [f64; 3],
+    /// Depth (toward the viewer) range of the scene in this view.
+    pub depth: [f64; 2],
+    /// Bounds of the scene in this view: `[min x, min y, max x, max y]`.
+    pub bounds: [f64; 4],
+}
+
+impl WorldView {
+    /// Triangles and line segments drawn by the GPU.
+    pub fn count(&self) -> usize {
+        self.scene.tris.len() + self.scene.lines.len()
+    }
+
+    pub fn new(scene: Arc<WorldScene>, v: &Affine) -> WorldView {
+        let origin = scene.centre();
+        let rot = [[v.a, v.c, v.g], [v.b, v.d, v.h], [v.i, v.j, v.k]];
+        let t = [v.e, v.f, v.l];
+        let k = std::array::from_fn(|r| (0..3).map(|c| rot[r][c] * origin[c]).sum::<f64>() + t[r]);
+        let b = scene.bbox;
+        let mut depth = [f64::INFINITY, f64::NEG_INFINITY];
+        let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for corner in 0..8usize {
+            let p = std::array::from_fn(|k| if corner >> k & 1 == 0 { b[k] } else { b[k + 3] });
+            let q = v.apply3(p);
+            depth = [depth[0].min(q[2]), depth[1].max(q[2])];
+            bounds = [bounds[0].min(q[0]), bounds[1].min(q[1]), bounds[2].max(q[0]), bounds[3].max(q[1])];
+        }
+        if !depth[0].is_finite() {
+            depth = [0.0, 0.0];
+            bounds = [0.0; 4];
+        }
+        WorldView { scene, rot, k, depth, bounds }
+    }
+
+    /// The offset the shader adds: where the origin lands, relative to the
+    /// centre of the screen (drawing units).
+    pub fn offset(&self, center: [f64; 2]) -> [f64; 3] {
+        [self.k[0] - center[0], self.k[1] - center[1], self.k[2]]
+    }
 }
 
 /// Cut the long triangles into pieces. A beam face thin and tall is partly
@@ -2337,9 +2492,12 @@ struct Builder<'a> {
     view: Affine,
     /// The surfaces already in drawing coordinates (the shaded build):
     /// entities that make them are not drawn again.
-    reuse: Option<Arc<Vec<WorldTri>>>,
-    /// Collects the surfaces' triangles when making that list.
+    reuse: Option<Arc<WorldScene>>,
+    /// Collects the surfaces' triangles and lines when making the world
+    /// scene (`capturing`).
     capture: Vec<WorldTri>,
+    capturing: bool,
+    capture_lines: Vec<WorldLine>,
     /// Hidden surfaces judged coarsely, for speed.
     fast: bool,
     /// Surfaces are drawn with a depth buffer: none are culled here.
@@ -2485,15 +2643,58 @@ impl Builder<'_> {
         self.g.prims.retain(|_| !it.next().unwrap_or(false));
     }
 
+    /// The world's lines seen through the view, as polylines of the CPU
+    /// path (their depths kept, for the hidden-line pass).
+    fn project_world_lines(&mut self, w: &WorldScene) {
+        let v = self.view;
+        for l in &w.lines {
+            let (p, q) = (v.apply3(l.a), v.apply3(l.b));
+            self.note_depth(p[2]);
+            self.note_depth(q[2]);
+            let pts = vec![[p[0], p[1]], [q[0], q[1]]];
+            let look = Look {
+                layer: l.layer,
+                color: l.color,
+                top: l.top,
+                source: l.source,
+                xf: &Affine::IDENTITY,
+                dashing: l.dashing.clone(),
+            };
+            let at = self.g.prims.len();
+            self.push(Shape::Poly { pts: pts.clone(), closed: false }, &pts, &look);
+            if self.g.prims.len() > at {
+                self.line_z.push((at, vec![p[2], q[2]]));
+            }
+        }
+    }
+
     fn finish(mut self) -> Geometry {
         // Shaded triangles, far to near (the painter's algorithm).
         let tt = std::time::Instant::now();
         let mut tris = std::mem::take(&mut self.tris);
         if let Some(w) = self.reuse.take() {
-            // Each triangle is projected and lit on its own: in parallel.
-            let v = self.view;
-            let proj: Vec<ShadedTri> = w.par_iter().map(|t| project_tri(t, &v)).collect();
-            tris.extend(proj);
+            if self.gpu {
+                // The GPU draws the scene from its own buffers, through this
+                // view: nothing is projected here.
+                let wv = WorldView::new(w, &self.view);
+                self.g.depth = Some(wv.depth);
+                self.g.bounds = Some(match self.g.bounds {
+                    None => wv.bounds,
+                    Some(b) => [
+                        b[0].min(wv.bounds[0]),
+                        b[1].min(wv.bounds[1]),
+                        b[2].max(wv.bounds[2]),
+                        b[3].max(wv.bounds[3]),
+                    ],
+                });
+                self.g.world = Some(wv);
+            } else {
+                self.project_world_lines(&w);
+                // Each triangle is projected and lit on its own: in parallel.
+                let v = self.view;
+                let proj: Vec<ShadedTri> = w.tris.par_iter().map(|t| project_tri(t, &v)).collect();
+                tris.extend(proj);
+            }
             // The depth range of what is drawn, over the finite depths.
             let (lo, hi) = tris
                 .par_iter()
@@ -3112,6 +3313,7 @@ impl Builder<'_> {
             layer: look.layer,
             top: look.top,
             source: look.source,
+            ent: [0, 0],
         });
     }
 
@@ -4157,6 +4359,22 @@ impl Builder<'_> {
         if pts.is_empty() {
             return;
         }
+        if self.shaded {
+            // The lines of the shaded view live in the world scene.
+            if self.reuse.is_some() {
+                return;
+            }
+            if self.capturing {
+                let q: Vec<[f64; 3]> = pts.iter().map(|&p| look.xf.apply3(p)).collect();
+                for w in q.windows(2) {
+                    self.push_world_line(w[0], w[1], look);
+                }
+                if closed && q.len() > 2 {
+                    self.push_world_line(q[q.len() - 1], q[0], look);
+                }
+                return;
+            }
+        }
         let mut zs = Vec::with_capacity(pts.len());
         let pts: Vec<P> = pts
             .iter()
@@ -4179,6 +4397,20 @@ impl Builder<'_> {
         if self.shaded && self.g.prims.len() > at && zs.iter().all(|z| z.is_finite()) {
             self.line_z.push((at, zs));
         }
+    }
+
+    /// One segment of a 3D line, in drawing coordinates, for the world scene.
+    fn push_world_line(&mut self, a: [f64; 3], b: [f64; 3], look: &Look) {
+        self.capture_lines.push(WorldLine {
+            a,
+            b,
+            color: look.color,
+            layer: look.layer,
+            top: look.top,
+            source: look.source,
+            dashing: look.dashing.clone(),
+            ent: [0, 0],
+        });
     }
 
     /// A polyline of OCS points at elevation `z`, placed in 3D (so a

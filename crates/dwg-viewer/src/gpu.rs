@@ -27,7 +27,7 @@ use eframe::egui_glow::{self, glow};
 use glow::HasContext as _;
 use rayon::prelude::*;
 
-use crate::scene::{NO_LAYER, Prim, Shape};
+use crate::scene::{NO_LAYER, Prim, Shape, WorldScene};
 
 /// A vertex of the fill pass, and a point of a polyline in the line pass.
 /// 20 bytes: position relative to the scene origin, premultiplied colour,
@@ -319,6 +319,86 @@ pub fn build(
     }
     tile_lines(prims, &mut index, &mut data, &prim_line_off);
     (index, data)
+}
+
+/// A vertex of the shaded view's surfaces, or one line segment of its 3D
+/// lines (`pos` to `aux`), in drawing coordinates relative to the scene's
+/// centre. 40 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct WVtx {
+    /// A surface vertex, or the start of a segment.
+    pos: [f32; 3],
+    /// The surface normal, or the end of a segment.
+    aux: [f32; 3],
+    /// The drawing colour (before the light) or the line's colour.
+    color: [u8; 4],
+    layer: u32,
+    /// Indices of the entity (top-level, and the source) in the selection table.
+    ent: [u32; 2],
+}
+
+/// The buffers of a [`WorldScene`], ready to upload.
+pub struct WorldGpu {
+    /// Identifies what the buffers hold (scene and colour mode).
+    pub version: u64,
+    tris: Vec<WVtx>,
+    lines: Vec<WVtx>,
+}
+
+/// The layer id the shaders look up (see [`build`]): hidden layers and
+/// entities without one map to the "always visible" id.
+pub fn layer_index(l: u32, n_layers: usize) -> u32 {
+    if l == NO_LAYER || l as usize >= n_layers || l >= MAX_LAYER as u32 {
+        n_layers.min(MAX_LAYER as usize) as u32
+    } else {
+        l
+    }
+}
+
+/// The buffers of a scene's surfaces and lines. `color(rgb, fill)` maps a
+/// drawing colour to the screen colour, as for [`build`].
+pub fn build_world(
+    scene: &WorldScene,
+    n_layers: usize,
+    version: u64,
+    color: &(dyn Fn(u32, bool) -> Color32 + Sync),
+) -> WorldGpu {
+    let o = scene.centre();
+    let rel = move |p: [f64; 3]| -> [f32; 3] {
+        std::array::from_fn(|k| (p[k] - o[k]) as f32)
+    };
+    let tris: Vec<WVtx> = scene
+        .tris
+        .par_iter()
+        .flat_map_iter(|t| {
+            let col = rgba(color(t.base, true));
+            let layer = layer_index(t.layer, n_layers);
+            (0..3).map(move |k| WVtx {
+                pos: rel(t.p[k]),
+                aux: [t.n[0] as f32, t.n[1] as f32, t.n[2] as f32],
+                color: col,
+                layer,
+                ent: t.ent,
+            })
+        })
+        .collect();
+    let lines: Vec<WVtx> = scene
+        .lines
+        .par_iter()
+        .map(|l| WVtx {
+            pos: rel(l.a),
+            aux: rel(l.b),
+            color: rgba(color(l.color, false)),
+            layer: layer_index(l.layer, n_layers),
+            ent: l.ent,
+        })
+        .collect();
+    WorldGpu {
+        version,
+        tris,
+        lines,
+    }
 }
 
 /// Tiles per side of the grid the line buffers are sorted by.
@@ -698,6 +778,136 @@ void main() {
 }
 "#;
 
+/// The shaded view's surfaces: the view is applied here, so turning it costs
+/// only new uniforms. Lit as the CPU path lights them; depth tested.
+const WORLD_VS: &str = r#"#version 330 core
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in vec4 a_color;
+layout(location = 3) in uint a_layer;
+layout(location = 4) in uvec2 a_ent;
+uniform mat3 u_rot;
+uniform vec3 u_off;
+uniform vec2 u_depth;
+uniform float u_scale;
+uniform vec2 u_half;
+uniform sampler2D u_layers;
+uniform sampler2D u_sel;
+out vec4 v_color;
+bool hidden(uint layer) {
+    int l = int(layer);
+    return texelFetch(u_layers, ivec2(l & 1023, l >> 10), 0).r < 0.5;
+}
+float selected(uint e) {
+    return texelFetch(u_sel, ivec2(int(e & 1023u), int(e >> 10u)), 0).r;
+}
+void main() {
+    vec3 v = u_rot * a_pos + u_off;
+    vec3 nv = u_rot * a_normal;
+    float l = length(nv);
+    float lambert = l > 1e-12 ? abs(dot(nv, vec3(-0.37, 0.46, 0.81))) / l : 0.6;
+    float f = 0.30 + 0.70 * lambert;
+    vec3 base = a_color.rgb;
+    if (max(selected(a_ent.x), selected(a_ent.y)) > 0.5) {
+        base = vec3(1.0, 0.627, 0.0);
+    }
+    v_color = vec4(base * f, 1.0);
+    float t = clamp((v.z - u_depth.x) / max(u_depth.y, 1e-12), 0.0, 1.0);
+    if (hidden(a_layer)) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    gl_Position = vec4((v.xy * u_scale) / u_half, 0.99 - 1.98 * t, 1.0);
+}
+"#;
+
+/// The shaded view's 3D lines: a quad per segment, as the 2D lines are, but
+/// between two points of the scene. Pulled slightly toward the viewer so a
+/// line on a surface shows.
+const WLINE_VS: &str = r#"#version 330 core
+layout(location = 0) in vec3 a_pa;
+layout(location = 1) in vec3 a_pb;
+layout(location = 2) in vec4 a_color;
+layout(location = 3) in uint a_layer;
+layout(location = 4) in uvec2 a_ent;
+uniform mat3 u_rot;
+uniform vec3 u_off;
+uniform vec2 u_depth;
+uniform float u_scale;
+uniform vec2 u_half;
+uniform float u_ppp;
+uniform sampler2D u_layers;
+uniform sampler2D u_sel;
+out vec4 v_color;
+out float v_d;
+bool hidden(uint layer) {
+    int l = int(layer);
+    return texelFetch(u_layers, ivec2(l & 1023, l >> 10), 0).r < 0.5;
+}
+float selected(uint e) {
+    return texelFetch(u_sel, ivec2(int(e & 1023u), int(e >> 10u)), 0).r;
+}
+void main() {
+    vec3 va = u_rot * a_pa + u_off;
+    vec3 vb = u_rot * a_pb + u_off;
+    vec2 pa = va.xy * u_scale;
+    vec2 pb = vb.xy * u_scale;
+    vec2 d = pb - pa;
+    float len = length(d);
+    vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
+    if (len < 1.0) {
+        pb = pa + dir;
+    }
+    vec2 n = vec2(-dir.y, dir.x);
+    float side = float((gl_VertexID & 1) * 2 - 1);
+    bool at_b = (gl_VertexID >> 1) != 0;
+    vec2 p = (at_b ? pb : pa) + n * (side * u_ppp);
+    float z = at_b ? vb.z : va.z;
+    float t = clamp((z - u_depth.x) / max(u_depth.y, 1e-12), 0.0, 1.0);
+    vec3 col = a_color.rgb;
+    if (max(selected(a_ent.x), selected(a_ent.y)) > 0.5) {
+        col = vec3(1.0, 0.627, 0.0);
+    }
+    v_color = vec4(col, 1.0);
+    v_d = side;
+    if (hidden(a_layer)) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        v_d = 0.0;
+        return;
+    }
+    gl_Position = vec4(p / u_half, 0.99 - 1.98 * t - 0.002, 1.0);
+}
+"#;
+
+/// A program of the shaded view, with its uniforms.
+struct WProgram {
+    id: glow::Program,
+    rot: Option<glow::UniformLocation>,
+    off: Option<glow::UniformLocation>,
+    depth: Option<glow::UniformLocation>,
+    scale: Option<glow::UniformLocation>,
+    half: Option<glow::UniformLocation>,
+    ppp: Option<glow::UniformLocation>,
+    layers: Option<glow::UniformLocation>,
+    sel: Option<glow::UniformLocation>,
+}
+
+fn compile_world(gl: &glow::Context, vs: &str, fs: &str) -> Result<WProgram, String> {
+    let p = compile(gl, vs, fs)?;
+    let u = |n: &str| unsafe { gl.get_uniform_location(p.id, n) };
+    Ok(WProgram {
+        id: p.id,
+        rot: u("u_rot"),
+        off: u("u_off"),
+        depth: u("u_depth"),
+        scale: u("u_scale"),
+        half: u("u_half"),
+        ppp: u("u_ppp"),
+        layers: u("u_layers"),
+        sel: u("u_sel"),
+    })
+}
+
 struct Program {
     id: glow::Program,
     center: Option<glow::UniformLocation>,
@@ -710,6 +920,17 @@ struct Program {
 struct Resources {
     fill: Program,
     line: Program,
+    wtri: WProgram,
+    wline: WProgram,
+    vao_wtri: glow::VertexArray,
+    vao_wline: glow::VertexArray,
+    vbo_wtri: glow::Buffer,
+    vbo_wline: glow::Buffer,
+    sel_tex: glow::Texture,
+    wtri_count: i32,
+    wline_count: i32,
+    world_uploaded: u64,
+    sel_gen: u64,
     vao: glow::VertexArray,
     vbo_fill: glow::Buffer,
     ibo_fill: glow::Buffer,
@@ -760,9 +981,13 @@ pub struct GlShared {
 
 struct Inner {
     pending: Option<GpuData>,
+    pending_world: Option<WorldGpu>,
     res: Option<Resources>,
     layers: Arc<Vec<u8>>,
     layer_hash: u64,
+    /// Per entity (see `WVtx::ent`): 1 if selected.
+    selection: Arc<Vec<u8>>,
+    selection_gen: u64,
 }
 
 impl GlShared {
@@ -784,9 +1009,27 @@ impl GlShared {
                 vbo_line.push(gl.create_buffer().ok()?);
             }
             let layer_tex = gl.create_texture().ok()?;
+            let wtri = compile_world(gl, WORLD_VS, FS).ok()?;
+            let wline = compile_world(gl, WLINE_VS, LINE_FS).ok()?;
+            let vao_wtri = gl.create_vertex_array().ok()?;
+            let vao_wline = gl.create_vertex_array().ok()?;
+            let vbo_wtri = gl.create_buffer().ok()?;
+            let vbo_wline = gl.create_buffer().ok()?;
+            let sel_tex = gl.create_texture().ok()?;
             Resources {
                 fill,
                 line,
+                wtri,
+                wline,
+                vao_wtri,
+                vao_wline,
+                vbo_wtri,
+                vbo_wline,
+                sel_tex,
+                wtri_count: 0,
+                wline_count: 0,
+                world_uploaded: u64::MAX,
+                sel_gen: u64::MAX,
                 vao,
                 vbo_fill,
                 ibo_fill,
@@ -799,9 +1042,12 @@ impl GlShared {
         Some(Arc::new(GlShared {
             inner: Mutex::new(Inner {
                 pending: None,
+                pending_world: None,
                 res: Some(res),
                 layers: Arc::new(Vec::new()),
                 layer_hash: 0,
+                selection: Arc::new(Vec::new()),
+                selection_gen: 0,
             }),
         }))
     }
@@ -813,6 +1059,22 @@ impl GlShared {
         }
     }
 
+    /// The shaded view's buffers, uploaded by the next world callback.
+    pub fn set_world(&self, data: WorldGpu) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.pending_world = Some(data);
+        }
+    }
+
+    /// Which entities are selected (one byte each, by `WVtx::ent`); `generation`
+    /// changes with the selection.
+    pub fn set_selection(&self, flags: Arc<Vec<u8>>, generation: u64) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.selection = flags;
+            g.selection_gen = generation;
+        }
+    }
+
     /// Layer visibility for the next callbacks (one byte a layer, then the
     /// "always" texel).
     pub fn set_layers(&self, visible: Arc<Vec<u8>>, hash: u64) {
@@ -821,6 +1083,23 @@ impl GlShared {
             g.layer_hash = hash;
         }
     }
+}
+
+/// One view of the shaded view's buffers.
+#[derive(Clone, Copy)]
+pub struct WorldDraw {
+    /// The [`WorldGpu::version`] to draw (nothing is drawn if it is not uploaded).
+    pub version: u64,
+    /// Clear the depth buffer first (the first thing drawn in a frame).
+    pub clear: bool,
+    /// The view's rotation, column-major (GLSL's `mat3`).
+    pub rot: [f32; 9],
+    /// The offset (see `WorldView::offset`), drawing units.
+    pub off: [f32; 3],
+    /// The depth range (`lo`, `span`) of the scene in this view.
+    pub depth: [f32; 2],
+    /// Pixels per drawing unit, without the pixels-per-point factor.
+    pub scale: f32,
 }
 
 /// What a callback draws. Each holds several ranges, drawn one after the
@@ -847,6 +1126,52 @@ pub struct ViewParams {
     pub scale: f32,
 }
 
+/// The shaded view's surfaces and 3D lines, depth tested in one callback.
+pub fn world_callback(shared: Arc<GlShared>, draw: WorldDraw, rect: egui::Rect) -> egui::Shape {
+    let cb = egui_glow::CallbackFn::new(move |info, painter| {
+        let gl = painter.gl();
+        let Ok(mut g) = shared.inner.lock() else {
+            return;
+        };
+        let Inner {
+            pending_world,
+            res,
+            layers,
+            layer_hash,
+            selection,
+            selection_gen,
+            ..
+        } = &mut *g;
+        let Some(res) = res.as_mut() else {
+            return;
+        };
+        unsafe {
+            if let Some(data) = pending_world.take() {
+                upload_world(gl, res, &data);
+            }
+            if res.world_uploaded != draw.version {
+                return;
+            }
+            if res.layer_hash != *layer_hash {
+                upload_layers(gl, res, layers);
+                res.layer_hash = *layer_hash;
+            }
+            if res.sel_gen != *selection_gen {
+                upload_selection(gl, res, selection);
+                res.sel_gen = *selection_gen;
+            }
+            let vp = info.viewport_in_pixels();
+            let ppp = info.pixels_per_point;
+            let half = [vp.width_px as f32 / 2.0, vp.height_px as f32 / 2.0];
+            draw_world(gl, res, &draw, half, ppp);
+        }
+    });
+    egui::Shape::Callback(egui::PaintCallback {
+        rect,
+        callback: Arc::new(cb),
+    })
+}
+
 pub fn callback(
     shared: Arc<GlShared>,
     version: u64,
@@ -859,12 +1184,7 @@ pub fn callback(
         let Ok(mut g) = shared.inner.lock() else {
             return;
         };
-        let Inner {
-            pending,
-            res,
-            layers,
-            layer_hash,
-        } = &mut *g;
+        let Inner { pending, res, layers, layer_hash, .. } = &mut *g;
         let Some(res) = res.as_mut() else {
             return;
         };
@@ -984,6 +1304,130 @@ unsafe fn upload(gl: &glow::Context, res: &mut Resources, data: &GpuData) {
         );
         gl.bind_vertex_array(None);
         res.uploaded = data.version;
+    }
+}
+
+/// The attributes of a [`WVtx`] buffer, in the vertex array bound now.
+unsafe fn world_attribs(gl: &glow::Context, vbo: glow::Buffer, divisor: u32) {
+    unsafe {
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+        let stride = std::mem::size_of::<WVtx>() as i32;
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
+        gl.enable_vertex_attrib_array(1);
+        gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 12);
+        gl.enable_vertex_attrib_array(2);
+        gl.vertex_attrib_pointer_f32(2, 4, glow::UNSIGNED_BYTE, true, stride, 24);
+        gl.enable_vertex_attrib_array(3);
+        gl.vertex_attrib_pointer_i32(3, 1, glow::UNSIGNED_INT, stride, 28);
+        gl.enable_vertex_attrib_array(4);
+        gl.vertex_attrib_pointer_i32(4, 2, glow::UNSIGNED_INT, stride, 32);
+        for l in 0..5 {
+            gl.vertex_attrib_divisor(l, divisor);
+        }
+    }
+}
+
+unsafe fn upload_world(gl: &glow::Context, res: &mut Resources, d: &WorldGpu) {
+    unsafe {
+        gl.bind_vertex_array(Some(res.vao_wtri));
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(res.vbo_wtri));
+        gl.buffer_data_u8_slice(
+            glow::ARRAY_BUFFER,
+            bytemuck::cast_slice(&d.tris),
+            glow::STATIC_DRAW,
+        );
+        world_attribs(gl, res.vbo_wtri, 0);
+        gl.bind_vertex_array(Some(res.vao_wline));
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(res.vbo_wline));
+        gl.buffer_data_u8_slice(
+            glow::ARRAY_BUFFER,
+            bytemuck::cast_slice(&d.lines),
+            glow::STATIC_DRAW,
+        );
+        world_attribs(gl, res.vbo_wline, 1);
+        gl.bind_vertex_array(None);
+        gl.bind_buffer(glow::ARRAY_BUFFER, None);
+        res.wtri_count = d.tris.len() as i32;
+        res.wline_count = d.lines.len() as i32;
+        res.world_uploaded = d.version;
+    }
+}
+
+/// The selected entities as a texture (one texel each, 1024 to a row).
+unsafe fn upload_selection(gl: &glow::Context, res: &Resources, flags: &[u8]) {
+    unsafe {
+        const W: usize = 1024;
+        let h = flags.len().div_ceil(W).max(1);
+        // Normalised texels: a flag of 1 must read as 1.0.
+        let mut texels = vec![0u8; W * h];
+        for (t, &f) in texels.iter_mut().zip(flags) {
+            *t = if f != 0 { 255 } else { 0 };
+        }
+        gl.bind_texture(glow::TEXTURE_2D, Some(res.sel_tex));
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::R8 as i32,
+            W as i32,
+            h as i32,
+            0,
+            glow::RED,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(&texels)),
+        );
+        for (p, v) in [
+            (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+        }
+    }
+}
+
+unsafe fn set_world_uniforms(gl: &glow::Context, p: &WProgram, d: &WorldDraw, half: [f32; 2], ppp: f32) {
+    unsafe {
+        gl.use_program(Some(p.id));
+        gl.uniform_matrix_3_f32_slice(p.rot.as_ref(), false, &d.rot);
+        gl.uniform_3_f32(p.off.as_ref(), d.off[0], d.off[1], d.off[2]);
+        gl.uniform_2_f32(p.depth.as_ref(), d.depth[0], d.depth[1]);
+        gl.uniform_1_f32(p.scale.as_ref(), d.scale * ppp);
+        gl.uniform_2_f32(p.half.as_ref(), half[0], half[1]);
+        gl.uniform_1_f32(p.ppp.as_ref(), ppp);
+        gl.uniform_1_i32(p.layers.as_ref(), 1);
+        gl.uniform_1_i32(p.sel.as_ref(), 2);
+    }
+}
+
+unsafe fn draw_world(gl: &glow::Context, res: &Resources, d: &WorldDraw, half: [f32; 2], ppp: f32) {
+    unsafe {
+        gl.depth_mask(true);
+        if d.clear {
+            gl.clear_depth_f32(1.0);
+            gl.clear(glow::DEPTH_BUFFER_BIT);
+        }
+        gl.enable(glow::DEPTH_TEST);
+        gl.depth_func(glow::LEQUAL);
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
+        gl.active_texture(glow::TEXTURE2);
+        gl.bind_texture(glow::TEXTURE_2D, Some(res.sel_tex));
+        if res.wtri_count > 0 {
+            set_world_uniforms(gl, &res.wtri, d, half, ppp);
+            gl.bind_vertex_array(Some(res.vao_wtri));
+            gl.draw_arrays(glow::TRIANGLES, 0, res.wtri_count);
+        }
+        if res.wline_count > 0 {
+            set_world_uniforms(gl, &res.wline, d, half, ppp);
+            gl.bind_vertex_array(Some(res.vao_wline));
+            gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, res.wline_count);
+        }
+        gl.bind_vertex_array(None);
+        gl.disable(glow::DEPTH_TEST);
+        gl.active_texture(glow::TEXTURE0);
     }
 }
 

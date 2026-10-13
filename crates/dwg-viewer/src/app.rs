@@ -121,6 +121,9 @@ fn restore_button(ui: &mut egui::Ui, hover: &str, glyph: &str) -> bool {
 /// of a selected block, the geometry version.
 type SelKey = (Option<u64>, (Option<u64>, u64), u64);
 
+/// What the CPU build of the view was made for: layout, view angle, shading.
+type CpuKey = (usize, (f64, f64), bool);
+
 struct GpuState {
     shared: Arc<crate::gpu::GlShared>,
     index: Option<Arc<crate::gpu::GpuIndex>>,
@@ -130,10 +133,17 @@ struct GpuState {
     layers_hash: u64,
     /// The selected primitives (indices), for the key they were found with.
     sel: Option<(SelKey, Vec<u32>)>,
+    /// The shaded view's buffers: what they were built for (scene and dark mode).
+    world_for: Option<(u64, bool)>,
+    /// The selection flags of the shaded view, and what they were made for.
+    world_sel: Option<(Option<u64>, u64, u64)>,
+    world_sel_gen: u64,
 }
 
 #[derive(Default)]
 struct Prof {
+    /// The view angle a spin starts from (`DWGVIEW_SPIN`).
+    spin: Option<(f64, f64)>,
     frame: u32,
     last: Option<std::time::Instant>,
     frame_ms: Vec<f64>,
@@ -224,6 +234,9 @@ pub struct App {
     /// one selection and view.
     sel_users: std::collections::HashSet<u64>,
     sel_users_key: (Option<u64>, u64),
+    /// The CPU build of the current view (for picking and fitting), when the
+    /// drawing's surfaces are on the GPU. Keyed by layout, view and shading.
+    cpu_cache: std::cell::RefCell<Option<(CpuKey, Geometry)>>,
     /// The object tree (built when first shown), which rows are open, and
     /// the search text.
     tree: Option<Arc<crate::scene::Tree>>,
@@ -332,6 +345,7 @@ impl App {
             shown: std::collections::HashSet::new(),
             sel_users: std::collections::HashSet::new(),
             sel_users_key: (None, u64::MAX),
+            cpu_cache: std::cell::RefCell::new(None),
             tree: None,
             tree_open: std::collections::HashSet::new(),
             tree_filter: String::new(),
@@ -355,6 +369,9 @@ impl App {
                     version: 0,
                     layers_hash: u64::MAX,
                     sel: None,
+                    world_for: None,
+                    world_sel: None,
+                    world_sel_gen: 0,
                 }),
             geom_version: 0,
             scene_version: 0,
@@ -430,7 +447,7 @@ impl App {
     fn profile_step(&mut self, ctx: &egui::Context) {
         if let Some((path, frame)) = self.auto_shot.take() {
             ctx.request_repaint();
-            let ready = !self.geom.prims.is_empty() && self.progress.is_none();
+            let ready = self.has_geometry() && self.progress.is_none();
             let mut frame = frame;
             if ready {
                 frame += 1;
@@ -484,7 +501,7 @@ impl App {
             return;
         };
         ctx.request_repaint();
-        let ready = !self.geom.prims.is_empty() && self.progress.is_none();
+        let ready = self.has_geometry() && self.progress.is_none();
         if ready {
             let now = std::time::Instant::now();
             if let Some(l) = p.last {
@@ -493,7 +510,19 @@ impl App {
             p.last = Some(now);
             p.frame += 1;
             // Let the fit glide finish first.
-            if p.frame > 40 {
+            if p.frame > 40 && std::env::var_os("DWGVIEW_SPIN").is_some() {
+                // DWGVIEW_SPIN: turn the view 2 degrees a frame for 120 frames.
+                let k = p.frame - 40;
+                if k <= 120 {
+                    let (az, el) = *p.spin.get_or_insert(self.view_angle);
+                    self.turn_to((az + 2.0 * k as f64, el));
+                    p.update_ms.push(0.0);
+                } else {
+                    p.report("frame (spin)", &p.frame_ms[40..]);
+                    p.report("update()", &p.update_ms);
+                    std::process::exit(0);
+                }
+            } else if p.frame > 40 {
                 let (c0, s0) = *p.base.get_or_insert((self.view.center, self.view.scale));
                 let k = p.frame - 40;
                 let w = 800.0 / s0;
@@ -636,6 +665,10 @@ impl App {
                 // saved view is of model space: a paper layout fits its sheet.
                 self.fit_all = false;
                 self.want_saved = start == 0;
+                // Debug: DWGVIEW_SELECT=handle (hex) selects that object.
+                if let Ok(v) = std::env::var("DWGVIEW_SELECT") {
+                    self.selected = u64::from_str_radix(v.trim(), 16).ok();
+                }
                 // Debug: DWGVIEW_ANGLE=azimuth,elevation starts at that angle.
                 if let Ok(v) = std::env::var("DWGVIEW_ANGLE") {
                     let n: Vec<f64> = v.split(',').filter_map(|t| t.parse().ok()).collect();
@@ -760,7 +793,11 @@ impl App {
         }
         self.layout_extents[self.layout] = geom.bounds;
         self.geom = geom;
+        *self.cpu_cache.borrow_mut() = None;
         self.top_entities = self.geom.prims.iter().map(|p| p.entity).collect();
+        if let Some(w) = &self.geom.world {
+            self.top_entities.extend(w.scene.tops.iter().copied());
+        }
         self.shown = self.top_entities.clone();
         self.shown.extend(self.geom.prims.iter().map(|p| p.source));
         if let Some(doc) = &self.doc {
@@ -993,6 +1030,42 @@ impl App {
         })
     }
 
+    /// Whether anything is built to draw (surfaces on the GPU count).
+    fn has_geometry(&self) -> bool {
+        !self.geom.prims.is_empty() || self.geom.world.is_some()
+    }
+
+    /// The geometry as the CPU draws it for the current view. With the
+    /// shaded surfaces on the GPU, that is built (once per view) here.
+    fn with_cpu_geom<R>(&self, f: impl FnOnce(&Geometry) -> R) -> R {
+        if self.geom.world.is_none() {
+            return f(&self.geom);
+        }
+        let key = (self.layout, self.view_angle, self.shaded);
+        {
+            let mut cache = self.cpu_cache.borrow_mut();
+            if cache.as_ref().is_none_or(|(k, _)| *k != key) {
+                let (az, el) = if self.layout == 0 { self.view_angle } else { PLAN_VIEW };
+                let geom = match &self.doc {
+                    Some(d) => d.build_view(
+                        self.layout,
+                        &crate::scene::Affine::view(az, el),
+                        self.shaded,
+                        false,
+                        false,
+                    ),
+                    None => Geometry::default(),
+                };
+                *cache = Some((key, geom));
+            }
+        }
+        let cache = self.cpu_cache.borrow();
+        f(match cache.as_ref() {
+            Some(c) => &c.1,
+            None => &self.geom,
+        })
+    }
+
     /// Where an object is drawn in this view: the entity itself, what was
     /// made from it (all the instances of an entity in a block definition),
     /// or every INSERT of a block.
@@ -1001,8 +1074,9 @@ impl App {
             Some(d) if self.is_block(h) => d.block_users(h, &self.top_entities),
             _ => std::collections::HashSet::new(),
         };
-        self.geom
-            .bounds_matching(|p| p.entity == h || p.source == h || users.contains(&p.entity))
+        self.with_cpu_geom(|g| {
+            g.bounds_matching(|p| p.entity == h || p.source == h || users.contains(&p.entity))
+        })
     }
 
     /// Whether a primitive belongs to the selection.
@@ -1029,8 +1103,11 @@ impl App {
     /// away): the box holding the middle 99% of the primitives, widened by
     /// half its size, decides which primitives are near enough to count.
     fn visible_bounds(&self) -> Option<[f64; 4]> {
-        let shown: Vec<&crate::scene::Prim> = self
-            .geom
+        self.with_cpu_geom(|g| self.visible_bounds_of(g))
+    }
+
+    fn visible_bounds_of(&self, geom: &Geometry) -> Option<[f64; 4]> {
+        let shown: Vec<&crate::scene::Prim> = geom
             .prims
             .iter()
             .filter(|p| self.layer_shown(p.layer))
@@ -1292,7 +1369,7 @@ impl App {
                     ui.label(text);
                     ui.separator();
                 }
-                ui.label(format!("{} primitives", self.geom.prims.len()));
+                ui.label(format!("{} primitives", self.geom.primitive_count()));
                 ui.separator();
                 ui.label(format!("scale {:.4} px/unit", self.view.scale));
                 if let Some(p) = &self.path {
@@ -1782,7 +1859,7 @@ impl App {
                         ui.label(format!(
                             "{} entities, {} primitives",
                             self.top_entities.len(),
-                            self.geom.prims.len()
+                            self.geom.primitive_count()
                         ));
                         ui.end_row();
                         if let Some(b) = self.geom.bounds {
@@ -2486,7 +2563,7 @@ impl App {
                 {
                     let w = self.view.to_world(rect, h);
                     let tol = 6.0 / self.view.scale;
-                    self.selected = self.geom.pick(w, tol, |l| self.layer_shown(l));
+                    self.selected = self.with_cpu_geom(|g| g.pick(w, tol, |l| self.layer_shown(l)));
                     // Double click: go to what is there (nothing: stay).
                     if resp.double_clicked_by(PointerButton::Primary) {
                         let b = self.selection_bounds();
@@ -2615,6 +2692,35 @@ impl App {
         let Some(g) = self.gpu.as_mut() else {
             return;
         };
+        // The shaded view's surfaces: built once per scene and colour mode,
+        // whatever the view.
+        if let Some(wv) = &self.geom.world {
+            let want = (wv.scene.id, self.dark);
+            if g.world_for != Some(want) {
+                let dark = self.dark;
+                let data = crate::gpu::build_world(
+                    &wv.scene,
+                    self.layer_visible.len(),
+                    wv.scene.id * 2 + dark as u64,
+                    &|rgb, fill| screen_color_for(dark, rgb, fill),
+                );
+                g.shared.set_world(data);
+                g.world_for = Some(want);
+                g.world_sel = None;
+            }
+            let key = (self.selected, self.geom_version, wv.scene.id);
+            if g.world_sel.as_ref().map(|k| (k.0, k.1, k.2)) != Some(key) {
+                let flags: Vec<u8> = wv
+                    .scene
+                    .ids
+                    .iter()
+                    .map(|&h| (self.selected == Some(h) || self.sel_users.contains(&h)) as u8)
+                    .collect();
+                g.world_sel_gen += 1;
+                g.shared.set_selection(Arc::new(flags), g.world_sel_gen);
+                g.world_sel = Some(key);
+            }
+        }
         let want = (self.scene_version, self.dark);
         if g.built_for != Some(want) {
             let t = std::time::Instant::now();
@@ -2858,6 +2964,25 @@ impl App {
         let atlas = painter.ctx().fonts(|f| f.font_image_size());
         let norm = Vec2::new(1.0 / atlas[0] as f32, 1.0 / atlas[1] as f32);
         let mut all = Vec::new();
+        if let Some(wv) = &self.geom.world {
+            let rot = wv.rot;
+            // Column-major, as GLSL reads a mat3.
+            let rot: [f32; 9] = std::array::from_fn(|i| rot[i % 3][i / 3] as f32);
+            let off = wv.offset(cx.view.center);
+            let (lo, hi) = (wv.depth[0], wv.depth[1]);
+            all.push(crate::gpu::world_callback(
+                g.shared.clone(),
+                crate::gpu::WorldDraw {
+                    version: wv.scene.id * 2 + self.dark as u64,
+                    clear: true,
+                    rot,
+                    off: [off[0] as f32, off[1] as f32, off[2] as f32],
+                    depth: [lo as f32, (hi - lo).max(1e-9) as f32],
+                    scale: cx.view.scale as f32,
+                },
+                rect,
+            ));
+        }
         if !self.geom.tri_z.is_empty() {
             let m = 2.0 / cx.view.scale;
             let runs = index.visible_runs(
