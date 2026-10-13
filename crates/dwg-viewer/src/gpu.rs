@@ -875,7 +875,7 @@ void main() {
         v_d = 0.0;
         return;
     }
-    gl_Position = vec4(p / u_half, 0.99 - 1.98 * t - 0.002, 1.0);
+    gl_Position = vec4(p / u_half, 0.99 - 1.98 * t - 0.0002, 1.0);
 }
 "#;
 

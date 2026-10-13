@@ -628,6 +628,24 @@ impl App {
                         self.fit_pending = None;
                     }
                 }
+                if frame == 40 && std::env::var_os("DWGVIEW_SHADE").is_some() {
+                    // Through the Shaded button's path (which rebuilds the drawing).
+                    self.set_shaded(true);
+                }
+                if frame == 40
+                    && let Ok(at) = std::env::var("DWGVIEW_AT")
+                {
+                    // "x,y,scale": centre on a drawing point at that many pixels a unit.
+                    let v: Vec<f64> = at.split(',').filter_map(|t| t.parse().ok()).collect();
+                    if let [x, y, s] = v[..] {
+                        self.view.center = [x, y];
+                        self.view.scale = s;
+                        self.goal.center = self.view.center;
+                        self.goal.scale = self.view.scale;
+                        self.goal.anchor = None;
+                        self.fit_pending = None;
+                    }
+                }
                 if frame == 90 {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
                         egui::UserData::default(),
