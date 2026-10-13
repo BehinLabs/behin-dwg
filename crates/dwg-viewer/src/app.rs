@@ -149,6 +149,107 @@ fn find_hint_job(text: egui::Color32, filter: egui::Color32) -> egui::text::Layo
     job
 }
 
+/// The icons of the tools strip, drawn with lines (no icon font needed).
+#[derive(Clone, Copy)]
+enum ToolIcon {
+    /// A frame around a dot: one thing alone.
+    Isolate,
+    /// A line between two ticks.
+    Measure,
+    /// A box cut by a plane.
+    Section,
+    /// A frame around a smaller solid square: a part inside a group.
+    Inside,
+}
+
+/// A toolbar button with an icon and a label. `on` shows it pressed; `enabled`
+/// false greys it out.
+fn tool_button(
+    ui: &mut egui::Ui,
+    icon: ToolIcon,
+    text: &str,
+    on: bool,
+    enabled: bool,
+) -> egui::Response {
+    let font = egui::FontId::proportional(13.0);
+    let text_width = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER)
+        .size()
+        .x;
+    let size = egui::vec2(6.0 + 16.0 + 6.0 + text_width + 8.0, 22.0);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let visuals = ui.visuals().clone();
+    let (fill, ink) = if !enabled {
+        (Color32::TRANSPARENT, visuals.weak_text_color())
+    } else if on {
+        (visuals.selection.bg_fill, Color32::WHITE)
+    } else if resp.hovered() {
+        (visuals.widgets.hovered.weak_bg_fill, visuals.text_color())
+    } else {
+        (Color32::TRANSPARENT, visuals.text_color())
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 4.0, fill);
+    let icon_rect = egui::Rect::from_min_size(
+        rect.left_center() + egui::vec2(6.0, -8.0),
+        egui::vec2(16.0, 16.0),
+    );
+    draw_tool_icon(painter, icon_rect, icon, ink);
+    painter.text(
+        rect.left_center() + egui::vec2(28.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font,
+        ink,
+    );
+    resp
+}
+
+/// Draws one tool icon in `r` (16 by 16) with `ink`.
+fn draw_tool_icon(painter: &egui::Painter, r: egui::Rect, icon: ToolIcon, ink: Color32) {
+    let stroke = egui::Stroke::new(1.4_f32, ink);
+    let (l, t, rr, b) = (r.left(), r.top(), r.right(), r.bottom());
+    let c = r.center();
+    match icon {
+        ToolIcon::Isolate => {
+            painter.rect_stroke(r.shrink(1.0), 2.0, stroke, egui::StrokeKind::Middle);
+            painter.circle_filled(c, 2.6, ink);
+        }
+        ToolIcon::Measure => {
+            let (a, z) = (egui::pos2(l + 1.0, b - 1.0), egui::pos2(rr - 1.0, t + 1.0));
+            painter.line_segment([a, z], stroke);
+            // Ticks at the ends, across the line.
+            let d = egui::vec2(0.7, 0.7) * 3.0;
+            for p in [a, z] {
+                painter.line_segment([p - d, p + d], stroke);
+            }
+        }
+        ToolIcon::Section => {
+            painter.rect_stroke(r.shrink(1.0), 2.0, stroke, egui::StrokeKind::Middle);
+            // The cutting plane: a dashed line across the middle.
+            let y = c.y;
+            for k in 0..4 {
+                let x0 = l + 3.0 + k as f32 * 2.9;
+                painter.line_segment([egui::pos2(x0, y), egui::pos2(x0 + 1.8, y)], stroke);
+            }
+        }
+        ToolIcon::Inside => {
+            painter.rect_stroke(r.shrink(1.0), 2.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_filled(
+                egui::Rect::from_center_size(c, egui::vec2(6.0, 6.0)),
+                1.0,
+                ink,
+            );
+        }
+    }
+}
+
 /// The width of the find hint's box.
 const FIND_HINT_WIDTH: f32 = 200.0;
 
@@ -2014,31 +2115,33 @@ impl App {
         if self.doc.is_some() {
             egui::TopBottomPanel::top("tools").show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            self.selected.is_some() || self.isolated,
-                            egui::Button::new(if self.isolated {
-                                "Show everything  I"
-                            } else {
-                                "Isolate  I"
-                            }),
-                        )
-                        .on_hover_text("Hides everything except the selection and the INSERT it belongs to. Temporary: press I again to show everything.")
+                    let can_isolate = self.selected.is_some() || self.isolated;
+                    let label = if self.isolated { "Show all" } else { "Isolate" };
+                    if tool_button(ui, ToolIcon::Isolate, label, self.isolated, can_isolate)
+                        .on_hover_text("Hides everything except the selection and the INSERT it belongs to. Temporary: press I (or click again) to show everything.")
                         .clicked()
                     {
                         self.toggle_isolate();
                     }
-                    if ui
-                        .toggle_value(&mut self.measuring, "Measure  M")
-                        .on_hover_text("Click two points: the distance, the change across and up, and the angle. Measured on the screen's plane: use the Top view for true distances.")
-                        .changed()
+                    if tool_button(ui, ToolIcon::Measure, "Measure", self.measuring, true)
+                        .on_hover_text("Click two points: the distance, the change across and up, and the angle. Measured on the screen's plane: use the Top view for true distances. Shortcut: M.")
+                        .clicked()
                     {
+                        self.measuring = !self.measuring;
                         self.measure.clear();
                     }
-                    ui.toggle_value(&mut self.show_section, "Section…")
-                        .on_hover_text("Cut away what lies beyond a plane (X, Y or Z)");
-                    ui.toggle_value(&mut self.select_inside, "Select inside blocks")
-                        .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Ctrl+click does the other.");
+                    if tool_button(ui, ToolIcon::Section, "Section", self.show_section, true)
+                        .on_hover_text("Cut away what lies beyond a plane (X, Y or Z)")
+                        .clicked()
+                    {
+                        self.show_section = !self.show_section;
+                    }
+                    if tool_button(ui, ToolIcon::Inside, "Select inside", self.select_inside, true)
+                        .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Ctrl+click does the other.")
+                        .clicked()
+                    {
+                        self.select_inside = !self.select_inside;
+                    }
                 });
             });
         }
