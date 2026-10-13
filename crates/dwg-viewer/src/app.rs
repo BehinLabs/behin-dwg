@@ -2186,18 +2186,24 @@ impl App {
         if self.min_view {
             return;
         }
-        // Applied when a slider is let go, since each change builds the
-        // drawing again.
+        // The drawing turns as a slider moves; the final angle is applied
+        // when it is let go (and a click on a slider's track applies at once).
+        let mut live = false;
         egui::Grid::new("angle").num_columns(2).show(ui, |ui| {
             ui.label("Azimuth");
             let r = ui.add(egui::Slider::new(&mut angle.0, 0.0..=360.0).suffix("°"));
+            live |= r.changed();
             apply |= r.drag_stopped() || (r.changed() && !r.dragged());
             ui.end_row();
             ui.label("Elevation");
             let r = ui.add(egui::Slider::new(&mut angle.1, -90.0..=90.0).suffix("°"));
+            live |= r.changed();
             apply |= r.drag_stopped() || (r.changed() && !r.dragged());
             ui.end_row();
         });
+        if live && !apply {
+            self.turn_live(angle);
+        }
         ui.horizontal_wrapped(|ui| {
             for (name, a) in VIEW_PRESETS {
                 if ui
@@ -2216,6 +2222,19 @@ impl App {
         ui.weak("Drag with the middle or right button to orbit.");
         if apply {
             self.angle_draft = None;
+            self.set_view_angle(angle);
+        } else {
+            self.angle_draft = (angle != self.view_angle).then_some(angle);
+        }
+    }
+
+    /// Look from `angle` while a slider moves. With the surfaces on the GPU
+    /// the turn is cheap and happens at once; otherwise at most every 60 ms,
+    /// and the latest angle is shown meanwhile (`angle_draft`).
+    fn turn_live(&mut self, angle: (f64, f64)) {
+        let cheap = self.geom.world.is_some() && self.gpu.is_some();
+        if cheap || self.orbit_built.elapsed() >= std::time::Duration::from_millis(60) {
+            self.orbit_built = std::time::Instant::now();
             self.set_view_angle(angle);
         } else {
             self.angle_draft = (angle != self.view_angle).then_some(angle);
