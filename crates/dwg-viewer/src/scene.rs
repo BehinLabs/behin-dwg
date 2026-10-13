@@ -348,7 +348,13 @@ impl HatchData {
     /// pattern lines.
     pub fn clip_to(&mut self, rect: [f64; 4]) {
         let mut out = Vec::with_capacity(self.tris.len());
+        let inside = |p: &P| p[0] >= rect[0] && p[0] <= rect[2] && p[1] >= rect[1] && p[1] <= rect[3];
         for t in &self.tris {
+            // Most triangles lie wholly inside the window: they need no cutting.
+            if t.iter().all(inside) {
+                out.push(*t);
+                continue;
+            }
             let c = clip_polygon(t, rect);
             for k in 1..c.len().saturating_sub(1) {
                 out.push([c[0], c[k], c[k + 1]]);
@@ -2154,6 +2160,7 @@ impl Document {
         let mut b = Builder {
             view: Affine::IDENTITY,
             reuse: None,
+            skip_world: false,
             capture: Vec::new(),
             capturing: true,
             capture_lines: Vec::new(),
@@ -2209,52 +2216,10 @@ impl Document {
         fast: bool,
         gpu: bool,
     ) -> Geometry {
-        // The surfaces in drawing coordinates, made once. Without a depth
-        // buffer the long ones are cut, so that what is hidden can be told.
-        let reuse = if gpu || shaded {
-            let w = self.world_scene(block, viewports, shaded);
-            Some(if gpu {
-                w
-            } else {
-                let mut cut = (*w).clone();
-                split_long(&mut cut.tris);
-                Arc::new(cut)
-            })
-        } else {
-            None
-        };
-        let g = Geometry {
-            layer_counts: vec![0; self.layers.len()],
-            ..Default::default()
-        };
-        let mut b = Builder {
-            view: *view,
-            reuse,
-            capture: Vec::new(),
-            capturing: false,
-            capture_lines: Vec::new(),
-            fast,
-            gpu,
-            doc: self,
-            g,
-            unsupported: BTreeMap::new(),
-            missing_layer: 0,
-            missing_block: HashSet::new(),
-            stack: Vec::new(),
-            truncated: false,
-            degenerate: 0,
-            viewports,
-            model: None,
-            vp_warning: None,
-            uses_model: false,
-            dims_without_block: Vec::new(),
-            progress,
-            top_block: block,
-            shaded,
-            tris: Vec::new(),
-            line_z: Vec::new(),
-            cur_material: None,
-        };
+        // The surfaces in drawing coordinates, made once (alongside this walk,
+        // which draws the rest). Without a depth buffer the long ones are cut,
+        // so that what is hidden can be told.
+        let need_world = gpu || shaded;
         let top = Ctx {
             layer: NO_LAYER,
             color: FOREGROUND,
@@ -2263,8 +2228,56 @@ impl Document {
             dashing: None,
             material: None,
         };
+        let walk = || {
+            let mut b = Builder {
+                view: *view,
+                reuse: None,
+                skip_world: need_world,
+                capture: Vec::new(),
+                capturing: false,
+                capture_lines: Vec::new(),
+                fast,
+                gpu,
+                doc: self,
+                g: Geometry {
+                    layer_counts: vec![0; self.layers.len()],
+                    ..Default::default()
+                },
+                unsupported: BTreeMap::new(),
+                missing_layer: 0,
+                missing_block: HashSet::new(),
+                stack: Vec::new(),
+                truncated: false,
+                degenerate: 0,
+                viewports,
+                model: None,
+                vp_warning: None,
+                uses_model: false,
+                dims_without_block: Vec::new(),
+                progress,
+                top_block: block,
+                shaded,
+                tris: Vec::new(),
+                line_z: Vec::new(),
+                cur_material: None,
+            };
+            b.block_entities(block, view, &top);
+            b
+        };
         let t0 = std::time::Instant::now();
-        b.block_entities(block, view, &top);
+        let (world, mut b) = rayon::join(
+            || need_world.then(|| self.world_scene(block, viewports, shaded)),
+            walk,
+        );
+        if let Some(w) = world {
+            b.reuse = Some(if gpu {
+                w
+            } else {
+                let mut cut = (*w).clone();
+                split_long(&mut cut.tris);
+                Arc::new(cut)
+            });
+        }
         let t1 = t0.elapsed();
         if b.uses_model {
             b.g.diagnostics.extend(self.model_prims(None).1.iter().cloned());
@@ -2554,6 +2567,9 @@ struct Builder<'a> {
     /// The surfaces already in drawing coordinates (the shaded build):
     /// entities that make them are not drawn again.
     reuse: Option<Arc<WorldScene>>,
+    /// The surfaces and 3D lines are drawn from the world scene (built with
+    /// this walk, or alongside it): they are not built here.
+    skip_world: bool,
     /// Collects the surfaces' triangles and lines when making the world
     /// scene (`capturing`).
     capture: Vec<WorldTri>,
@@ -2904,6 +2920,7 @@ impl<'a> Builder<'a> {
             doc: self.doc,
             view: self.view,
             reuse: self.reuse.clone(),
+            skip_world: self.skip_world,
             capture: Vec::new(),
             capturing: self.capturing,
             capture_lines: Vec::new(),
@@ -2980,7 +2997,7 @@ impl<'a> Builder<'a> {
 
     /// The top-level entities, in parallel: each part is built on its own
     /// and the parts are joined in order.
-    fn entities_in_parallel(&mut self, list: &[usize], xf: &Affine, ctx: &Ctx) {
+    fn entities_in_parallel(&mut self, list: &[usize], xf: &Affine, ctx: &Ctx, report: bool) {
         use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
         let doc = self.doc;
         let total = list.len();
@@ -2994,6 +3011,7 @@ impl<'a> Builder<'a> {
                 for &i in part {
                     let n = done.fetch_add(1, Relaxed);
                     if let Some(p) = this.progress
+                        && report
                         && n.is_multiple_of(256)
                     {
                         p.set(LoadStep::Geometry, n, total);
@@ -3015,7 +3033,9 @@ impl<'a> Builder<'a> {
         for part in parts {
             self.absorb(part);
         }
-        if let Some(p) = self.progress {
+        if let Some(p) = self.progress
+            && report
+        {
             p.set(LoadStep::Geometry, total, total);
         }
     }
@@ -3025,10 +3045,11 @@ impl<'a> Builder<'a> {
         let Some(list) = doc.by_owner.get(&block) else {
             return;
         };
-        // A large top-level block is built in parallel (nested blocks are
-        // small, and walked where they are used).
-        if block == self.top_block && ctx.depth == 0 && list.len() >= PARALLEL_MIN {
-            self.entities_in_parallel(list, xf, ctx);
+        // A large block (a layout's, or an insert's) is built in parallel:
+        // one insert with many entities would otherwise hold up its chunk.
+        if list.len() >= PARALLEL_MIN {
+            let report = block == self.top_block && ctx.depth == 0;
+            self.entities_in_parallel(list, xf, ctx, report);
             return;
         }
         for (n, &i) in list.iter().enumerate() {
@@ -3492,7 +3513,7 @@ impl<'a> Builder<'a> {
     /// A triangle of a surface, shaded by its normal (in the entity's
     /// coordinates) against a fixed light, for the sorted fill pass.
     fn shade_tri(&mut self, p: [[f64; 3]; 3], n: [f64; 3], look: &Look) {
-        if self.reuse.is_some() {
+        if self.skip_world {
             return;
         }
         let xf = look.xf;
@@ -3531,7 +3552,7 @@ impl<'a> Builder<'a> {
 
     /// A planar polygon, triangulated (concave ones too) and shaded.
     fn shade_polygon(&mut self, pts: &[[f64; 3]], look: &Look) {
-        if self.reuse.is_some() {
+        if self.skip_world {
             return;
         }
         let mut tris = Vec::new();
@@ -3545,7 +3566,7 @@ impl<'a> Builder<'a> {
     /// graphics, which show the subdivided surface, when it has them).
     fn mesh(&mut self, o: &Object, look: &Look) {
         // Its faces and edges are in the world scene.
-        if self.reuse.is_some() {
+        if self.skip_world {
             return;
         }
         let ctx = dwg::bits::Ctx::new(self.doc.drawing.version);
@@ -3571,7 +3592,7 @@ impl<'a> Builder<'a> {
         if self.shaded
             && let Some(m) = &mesh
         {
-            if self.reuse.is_some() {
+            if self.skip_world {
                 return;
             }
             let verts: Vec<[f64; 3]> = m.vertices.iter().map(|p| [p.x, p.y, p.z]).collect();
@@ -3629,7 +3650,7 @@ impl<'a> Builder<'a> {
         if self.shaded {
             let tris = self.doc.solid_tris(o);
             if !tris.is_empty() {
-                if self.reuse.is_some() {
+                if self.skip_world {
                     return;
                 }
                 for t in tris.iter() {
@@ -3661,7 +3682,7 @@ impl<'a> Builder<'a> {
     fn proxy_graphics(&mut self, g: &[u8], look: &Look) -> bool {
         // Its lines and faces are in the world scene, drawn from there: the
         // proxy is not decoded again for each view.
-        if self.reuse.is_some() {
+        if self.skip_world {
             return true;
         }
         use dwg::graphics::Primitive;
@@ -4561,7 +4582,7 @@ impl<'a> Builder<'a> {
             return;
         }
         // The 3D lines live in the world scene (on the GPU), drawn from there.
-        if self.reuse.is_some() {
+        if self.skip_world {
             return;
         }
         if self.capturing {
@@ -5451,19 +5472,31 @@ fn slab_fill(rings: &[&Vec<P>], out: &mut Vec<[P; 3]>) {
     }
     let eps = ((hi[0] - lo[0]).max(hi[1] - lo[1])).max(1e-9) * 1e-6;
     let mut per_ring: Vec<Vec<(f64, i32, usize)>> = vec![Vec::new(); rings.len()];
+    // The edges that cross each slab, found by a sweep up the slabs (the
+    // edges by their lower end): a slab only looks at the edges it crosses.
+    let mut by_low: Vec<usize> = (0..edges.len()).collect();
+    by_low.sort_by(|&a, &b| edges[a][1].total_cmp(&edges[b][1]));
+    let mut entered = 0;
+    let mut active: Vec<usize> = Vec::new();
     for w in ys.windows(2) {
         let (ya, yb) = (w[0], w[1]);
         let ym = (ya + yb) / 2.0;
         if yb.is_nan() || ya.is_nan() || ym <= ya || ym >= yb {
             continue;
         }
+        while entered < by_low.len() && edges[by_low[entered]][1] <= ym {
+            active.push(by_low[entered]);
+            entered += 1;
+        }
+        active.retain(|&i| ym < edges[i][3]);
+        // In edge order, as before: the spans' order must not depend on the sweep.
+        active.sort_unstable();
         for c in per_ring.iter_mut() {
             c.clear();
         }
-        for (i, e) in edges.iter().enumerate() {
-            if e[1] <= ym && ym < e[3] {
-                per_ring[ring_of[i]].push((at(e, ym), e[4] as i32, i));
-            }
+        for &i in &active {
+            let e = &edges[i];
+            per_ring[ring_of[i]].push((at(e, ym), e[4] as i32, i));
         }
         let mut spans = parity_spans(&mut per_ring[0], eps);
         for hole in per_ring.iter_mut().skip(1) {
