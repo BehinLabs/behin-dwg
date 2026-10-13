@@ -3646,13 +3646,25 @@ impl App {
                             "Open a .dwg or .dxf file (File ▸ Open, Ctrl+O, or drop it here)".into()
                         }
                     };
-                    painter.text(
-                        rect.center() - Vec2::new(0.0, 40.0),
-                        Align2::CENTER_CENTER,
-                        msg,
-                        FontId::proportional(16.0),
-                        ui.visuals().weak_text_color(),
+                    // Wrapped and centred in a box the width of the canvas (less a
+                    // margin), so a long error stays in view.
+                    let wrap = (rect.width() - 48.0).clamp(120.0, 640.0);
+                    let area = egui::Rect::from_min_size(
+                        egui::pos2(rect.center().x - wrap / 2.0, rect.center().y - 60.0),
+                        Vec2::new(wrap, 200.0),
                     );
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(msg)
+                                        .size(16.0)
+                                        .color(ui.visuals().weak_text_color()),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    });
                     self.progress_overlay(ui, rect);
                     return;
                 }
