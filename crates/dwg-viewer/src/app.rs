@@ -609,10 +609,11 @@ impl App {
                 self.layout_extents = extents;
                 self.layer_visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
                 let saved = doc.default_view_angle();
+                let start = doc.default_layout();
                 self.doc = Some(Arc::new(doc));
                 self.tree = None;
                 self.tree_open.clear();
-                self.layout = 0;
+                self.layout = start;
                 self.selected = None;
                 self.view_angle = PLAN_VIEW;
                 self.angle_draft = None;
@@ -623,9 +624,10 @@ impl App {
                 }
                 self.saved_view = self.doc.as_ref().and_then(|d| d.saved_view());
                 self.saved_angle = saved.unwrap_or(PLAN_VIEW);
-                // Open at the saved view (the extents if it shows nothing).
+                // Open at the saved view (the extents if it shows nothing). The
+                // saved view is of model space: a paper layout fits its sheet.
                 self.fit_all = false;
-                self.want_saved = true;
+                self.want_saved = start == 0;
                 // Debug: DWGVIEW_ANGLE=azimuth,elevation starts at that angle.
                 if let Ok(v) = std::env::var("DWGVIEW_ANGLE") {
                     let n: Vec<f64> = v.split(',').filter_map(|t| t.parse().ok()).collect();
@@ -3788,12 +3790,13 @@ fn load_file(
 ) -> Result<Loaded, String> {
     let doc = Document::open(path, dirs, Some(progress))?;
     progress.set(LoadStep::Geometry, 0, 1);
-    let geom = doc.build_with_progress(0, progress);
+    let start = doc.default_layout();
+    let geom = doc.build_with_progress(start, progress);
     // The other layouts' extents, for the statistics (not for a file with
     // dozens of layouts: those are built when shown).
-    let mut extents: Vec<Option<[f64; 4]>> = vec![geom.bounds];
-    for i in 1..doc.layouts.len().min(8) {
-        extents.push(doc.build(i).bounds);
+    let mut extents: Vec<Option<[f64; 4]>> = Vec::new();
+    for i in 0..doc.layouts.len().min(8) {
+        extents.push(if i == start { geom.bounds } else { doc.build(i).bounds });
     }
     progress.set(LoadStep::Done, 1, 1);
     Ok(Loaded { doc, geom, extents })

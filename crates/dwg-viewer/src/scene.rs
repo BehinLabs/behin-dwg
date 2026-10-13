@@ -1933,6 +1933,19 @@ impl Document {
     /// viewport (VPORT `*Active`), as (azimuth, elevation) in degrees for
     /// [`Affine::view`]. `None` when there is none or it looks straight
     /// down (the plan view).
+    /// The layout a file opens on. A drawing saved with TILEMODE off was
+    /// last worked on in paper space, so it opens on its first layout (by
+    /// tab order); otherwise on Model. The file does not record which layout
+    /// was current, so this is the best the format says.
+    pub fn default_layout(&self) -> usize {
+        let paper_mode = self.drawing.header.int("TILEMODE") == Some(0);
+        if paper_mode && self.layouts.len() > 1 {
+            1
+        } else {
+            0
+        }
+    }
+
     pub fn default_view_angle(&self) -> Option<(f64, f64)> {
         let v = self.drawing.objects.iter().find_map(|o| match &o.data {
             ObjectData::Vport(v) if v.entry.name.eq_ignore_ascii_case("*Active") => Some(v),
@@ -2053,8 +2066,8 @@ impl Document {
         self.build_inner(layout, true, None, view, shaded, fast, gpu)
     }
 
-    /// [`Document::build`], reporting how many of the layout's entities are
-    /// done to `progress`.
+    /// [`Document::build`] of layout `layout`, reporting how many of its
+    /// entities are done to `progress`.
     pub fn build_with_progress(&self, layout: usize, progress: &LoadProgress) -> Geometry {
         self.build_inner(layout, true, Some(progress), &Affine::IDENTITY, false, false, false)
     }
