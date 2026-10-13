@@ -634,6 +634,8 @@ pub struct Document {
     pub diagnostics: Vec<Diagnostic>,
     /// Diffuse colours (0xRRGGBB) of the MATERIAL objects that set one.
     materials: HashMap<u64, u32>,
+    /// The names of the materials (by handle), for the tree's search.
+    material_names: HashMap<u64, String>,
     /// The AcDs section (R2013+: the modeller data of solids), read on
     /// first use.
     data_storage: std::sync::OnceLock<Option<dwg::sections::datastorage::DataStorage>>,
@@ -724,6 +726,20 @@ fn cm_rgb(c: &CmColor) -> u32 {
                 FOREGROUND
             }
         }
+    }
+}
+
+/// Whether an entity's colour is the one `v` names (see [`Document::has_property`]).
+fn colour_is(c: &dwg::objects::EntityColor, v: &str) -> bool {
+    let raw = c.raw as u16;
+    if let Some(hex) = v.strip_prefix('#') {
+        return raw & dwg::objects::EntityColor::HAS_RGB != 0
+            && u32::from_str_radix(hex, 16).is_ok_and(|x| x == c.rgb);
+    }
+    match v {
+        "bylayer" => c.raw == 256,
+        "byblock" => c.raw == 0,
+        _ => v.parse::<i16>().is_ok_and(|n| n > 0 && c.raw == n && raw < 256),
     }
 }
 
@@ -1115,17 +1131,17 @@ impl Document {
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(1.0);
         let psltscale = drawing.header.int("PSLTSCALE").is_none_or(|v| v != 0);
-        let materials: HashMap<u64, u32> = {
+        let (materials, material_names): (HashMap<u64, u32>, HashMap<u64, String>) = {
             let ctx = dwg::bits::Ctx::new(drawing.version);
-            drawing
+            let read: Vec<(u64, ent::Material)> = drawing
                 .objects
                 .iter()
                 .filter(|o| o.type_name == "MATERIAL")
-                .filter_map(|o| {
-                    let m = ent::Material::from_rest(&o.rest, ctx)?;
-                    Some((o.handle.value, m.diffuse?))
-                })
-                .collect()
+                .filter_map(|o| Some((o.handle.value, ent::Material::from_rest(&o.rest, ctx)?)))
+                .collect();
+            let colours = read.iter().filter_map(|(h, m)| Some((*h, m.diffuse?))).collect();
+            let names = read.into_iter().map(|(h, m)| (h, m.name)).collect();
+            (colours, names)
         };
         Document {
             drawing,
@@ -1135,6 +1151,7 @@ impl Document {
             layouts,
             diagnostics,
             materials,
+            material_names,
             data_storage: std::sync::OnceLock::new(),
             tess_cache: Default::default(),
             wire_cache: Default::default(),
@@ -1208,6 +1225,35 @@ impl Document {
     /// The fonts used so far, by id (see [`TextStyle::font`]).
     pub fn font_specs(&self) -> Vec<FontSpec> {
         self.fonts.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whether the object `handle` has a property that contains `value` (case
+    /// insensitive). Keys: `type`, `layer`, `color` (`#rrggbb`, an ACI number,
+    /// `bylayer` or `byblock`) and `material`. `None` for an unknown key or an
+    /// object that is not there.
+    pub fn has_property(&self, handle: u64, key: &str, value: &str) -> Option<bool> {
+        let o = self.object(handle)?;
+        let v = value.to_lowercase();
+        match key {
+            "type" => Some(o.type_name.to_lowercase().contains(&v)),
+            "layer" | "color" | "material" => {
+                let Common::Entity(e) = &o.common else {
+                    return Some(false);
+                };
+                Some(match key {
+                    "layer" => self
+                        .layer_index(e, handle)
+                        .is_some_and(|i| self.layers[i].name.to_lowercase().contains(&v)),
+                    "color" => colour_is(&e.color, &v),
+                    _ => e.material.and_then(|m| m.resolve(Handle(handle))).is_some_and(|m| {
+                        self.material_names
+                            .get(&m.0)
+                            .is_some_and(|n| n.to_lowercase().contains(&v))
+                    }),
+                })
+            }
+            _ => None,
+        }
     }
 
     pub fn object(&self, handle: u64) -> Option<&Object> {

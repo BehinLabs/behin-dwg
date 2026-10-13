@@ -117,6 +117,23 @@ const VIEW_PRESETS: &[(&str, (f64, f64))] = &[
     ("NW isometric", (225.0, 35.264)),
 ];
 
+/// Splits a find query into its `key:value` property terms (for the keys the
+/// tree knows) and the rest, as text.
+fn split_query(query: &str) -> (Vec<(String, String)>, String) {
+    const KEYS: [&str; 4] = ["type", "layer", "color", "material"];
+    let mut props = Vec::new();
+    let mut text = Vec::new();
+    for word in query.split_whitespace() {
+        match word.split_once(':') {
+            Some((k, v)) if KEYS.contains(&k) && !v.is_empty() => {
+                props.push((k.to_string(), v.to_string()))
+            }
+            _ => text.push(word),
+        }
+    }
+    (props, text.join(" "))
+}
+
 /// The point of `points` nearest `p`, if it is within `reach`.
 fn nearest_within(points: impl IntoIterator<Item = P>, p: P, reach: f64) -> Option<P> {
     points
@@ -2139,7 +2156,7 @@ impl App {
             let find = ui.add(
                 egui::TextEdit::singleline(&mut self.tree_filter)
                     .id_salt("tree_find")
-                    .hint_text("find (type, handle, name)  Ctrl+F")
+                    .hint_text("find: text, or type:LINE layer:0 color:#ff0000 material:gold  Ctrl+F")
                     .desired_width(w),
             );
             if std::mem::take(&mut self.focus_find) {
@@ -2163,9 +2180,14 @@ impl App {
                 }
             }
         } else {
+            // `key:value` words test an object's properties; the rest is text.
+            let (props, text) = split_query(&filter);
             for (i, n) in tree.nodes.iter().enumerate() {
                 if (n.handle.is_some() || n.children.is_empty())
-                    && n.label.to_lowercase().contains(&filter)
+                    && n.label.to_lowercase().contains(&text)
+                    && props.iter().all(|(k, v)| {
+                        n.handle.is_some_and(|h| doc.has_property(h, k, v) == Some(true))
+                    })
                 {
                     if rows.len() >= 5000 {
                         truncated = true;
@@ -4970,6 +4992,25 @@ mod snap_tests {
         assert_eq!(nearest_within(pts, [9.5, 0.4], 1.0), Some([10.0, 0.0]));
         assert_eq!(nearest_within(pts, [5.0, 5.0], 1.0), None);
         assert_eq!(nearest_within(Vec::new(), [0.0, 0.0], 1.0), None);
+    }
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    #[test]
+    fn property_words_are_split_from_the_text() {
+        let (props, text) = split_query("layer:0 wheel type:line");
+        assert_eq!(
+            props,
+            vec![("layer".into(), "0".into()), ("type".into(), "line".into())]
+        );
+        assert_eq!(text, "wheel");
+        // A word with a colon that is no known key is text.
+        let (props, text) = split_query("note:x");
+        assert!(props.is_empty());
+        assert_eq!(text, "note:x");
     }
 }
 
