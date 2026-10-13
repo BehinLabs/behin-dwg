@@ -1308,7 +1308,8 @@ impl App {
     fn select_at(&mut self, w: [f64; 2], inside: bool) {
         let tol = 6.0 / self.view.scale;
         let wire = if self.shaded {
-            self.geom.world.as_ref().and_then(|wv| wv.pick_line(w, tol, |l| self.layer_shown(l)))
+            // Wires are a pixel wide: they are picked from a wider reach than surfaces.
+            self.geom.world.as_ref().and_then(|wv| wv.pick_line(w, tol * 1.5, |l| self.layer_shown(l)))
         } else {
             None
         };
