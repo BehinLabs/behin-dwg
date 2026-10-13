@@ -2137,6 +2137,8 @@ impl App {
                     });
                     ui.add_space(8.0);
                     ui.weak("Click an object in the drawing to see its properties.");
+                    // The other way of picking, for a part inside an INSERT.
+                    ui.weak("Ctrl+click picks the part inside an INSERT.");
                     return;
                 };
                 match doc.describe(handle) {
@@ -2737,7 +2739,8 @@ impl App {
             ("Drag", "Pan"),
             ("Middle or right drag", "Orbit: change the viewing angle (model space)"),
             ("Right click", "Menu: copy coordinates, save screenshot"),
-            ("Click", "Select an object"),
+            ("Click", "Select an object (an INSERT as a whole)"),
+            ("Ctrl+click", "Select the part under the pointer, inside an INSERT"),
             ("Double-click", "Zoom to the object"),
             ("PageUp / PageDown", "Previous / next layout"),
             ("Ctrl+F", "Find in the object tree"),
