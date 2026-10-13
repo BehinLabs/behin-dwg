@@ -3412,10 +3412,26 @@ impl Builder<'_> {
                 return;
             }
             let verts: Vec<[f64; 3]> = m.vertices.iter().map(|p| [p.x, p.y, p.z]).collect();
-            for f in &m.faces {
-                let pts: Vec<[f64; 3]> = f.iter().map(|&i| verts[i as usize]).collect();
+            // A face's own material (its override) paints it over the mesh's.
+            let own: HashMap<u32, u64> = m
+                .overrides
+                .iter()
+                .filter_map(|ov| match ov.props.first() {
+                    Some(dwg::objects::entities::OverrideProp::Material(h))
+                        if self.doc.materials.contains_key(&h.value) =>
+                    {
+                        Some((ov.face, h.value))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let entity_material = self.cur_material;
+            for (i, f) in m.faces.iter().enumerate() {
+                let pts: Vec<[f64; 3]> = f.iter().map(|&k| verts[k as usize]).collect();
+                self.cur_material = own.get(&(i as u32)).copied().or(entity_material);
                 self.shade_polygon(&pts, look);
             }
+            self.cur_material = entity_material;
             return;
         }
         let drawn = match &o.graphics {
