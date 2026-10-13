@@ -677,6 +677,21 @@ pub struct Geometry {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+impl Geometry {
+    /// Whether the drawing has depth: its points do not all lie in one plane
+    /// parallel to the view's ground (a 3D solid, a mesh, a tilted block).
+    pub fn is_3d(&self) -> bool {
+        let Some([lo, hi]) = self.depth else {
+            return false;
+        };
+        let extent = self
+            .bounds
+            .map_or(1.0, |b| (b[2] - b[0]).abs().max((b[3] - b[1]).abs()))
+            .max(1.0);
+        hi - lo > 1e-6 * extent
+    }
+}
+
 fn cm_rgb(c: &CmColor) -> u32 {
     match c.rgb >> 24 {
         0xC2 => c.rgb & 0xFF_FFFF,

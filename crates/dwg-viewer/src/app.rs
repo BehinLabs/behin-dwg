@@ -619,7 +619,13 @@ impl App {
                 self.selected = None;
                 self.view_angle = PLAN_VIEW;
                 self.angle_draft = None;
+                let is_3d = geom.is_3d();
                 self.set_geometry(geom);
+                // A 3D drawing opens shaded (surfaces are what it is made of).
+                if is_3d && !self.shaded {
+                    self.shaded = true;
+                    self.rebuild();
+                }
                 // The view the file was saved with (model space only).
                 if let Some(angle) = saved {
                     self.set_view_angle(angle);
@@ -716,7 +722,7 @@ impl App {
         if self.view_angle == angle {
             return;
         }
-        self.selected = None;
+        // The selection stays: it is an entity, not a place on the screen.
         self.turn_to(angle);
     }
 
