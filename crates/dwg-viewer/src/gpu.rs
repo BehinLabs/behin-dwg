@@ -823,16 +823,19 @@ impl GlShared {
     }
 }
 
-/// What a callback draws.
+/// What a callback draws. Each holds several ranges, drawn one after the
+/// other in a single callback: egui calls back into us once per shape, and
+/// with hundreds of shapes per frame that set-up dominates the frame.
 #[derive(Clone)]
 pub enum Pass {
-    /// Indices of the fill buffer.
-    Fill(Range<u32>),
-    /// Indices of surface triangles, drawn with the depth buffer (cleared
+    /// Index ranges of the fill buffer.
+    Fill(Vec<Range<u32>>),
+    /// Index ranges of surface triangles, drawn with the depth buffer (cleared
     /// first when the flag is set).
-    Surface(Range<u32>, bool),
-    /// Points of a level's line buffer (segments between consecutive ones).
-    Line(usize, Range<u32>),
+    Surface(Vec<Range<u32>>, bool),
+    /// Point ranges of a level's line buffer (segments between consecutive
+    /// ones).
+    Line(usize, Vec<Range<u32>>),
 }
 
 /// The view, as the shaders need it.
@@ -896,39 +899,43 @@ pub fn callback(
             gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
             gl.bind_vertex_array(Some(res.vao));
             match &pass {
-                Pass::Fill(r) => {
-                    if r.end > r.start {
+                Pass::Fill(rs) => {
+                    if rs.iter().any(|r| r.end > r.start) {
                         bind_fill(gl, res);
-                        gl.draw_elements(
-                            glow::TRIANGLES,
-                            (r.end - r.start) as i32,
-                            glow::UNSIGNED_INT,
-                            (r.start as i32) * 4,
-                        );
+                        for r in rs.iter().filter(|r| r.end > r.start) {
+                            gl.draw_elements(
+                                glow::TRIANGLES,
+                                (r.end - r.start) as i32,
+                                glow::UNSIGNED_INT,
+                                (r.start as i32) * 4,
+                            );
+                        }
                     }
                 }
-                Pass::Surface(r, clear) => {
+                Pass::Surface(rs, clear) => {
                     gl.depth_mask(true);
                     if *clear {
                         gl.clear_depth_f32(1.0);
                         gl.clear(glow::DEPTH_BUFFER_BIT);
                     }
-                    if r.end > r.start {
+                    if rs.iter().any(|r| r.end > r.start) {
                         gl.enable(glow::DEPTH_TEST);
                         gl.depth_func(glow::LEQUAL);
                         bind_fill(gl, res);
-                        gl.draw_elements(
-                            glow::TRIANGLES,
-                            (r.end - r.start) as i32,
-                            glow::UNSIGNED_INT,
-                            (r.start as i32) * 4,
-                        );
+                        for r in rs.iter().filter(|r| r.end > r.start) {
+                            gl.draw_elements(
+                                glow::TRIANGLES,
+                                (r.end - r.start) as i32,
+                                glow::UNSIGNED_INT,
+                                (r.start as i32) * 4,
+                            );
+                        }
                         gl.disable_vertex_attrib_array(5);
                         gl.disable(glow::DEPTH_TEST);
                     }
                 }
-                Pass::Line(level, r) => {
-                    if r.end > r.start + 1 {
+                Pass::Line(level, rs) => {
+                    for r in rs.iter().filter(|r| r.end > r.start + 1) {
                         bind_lines(gl, res, *level, r.start);
                         gl.draw_arrays_instanced(
                             glow::TRIANGLE_STRIP,

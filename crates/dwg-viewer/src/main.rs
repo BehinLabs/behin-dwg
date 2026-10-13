@@ -25,6 +25,10 @@ fn main() -> eframe::Result {
             .with_drag_and_drop(true),
         // The shaded view's surfaces are depth tested.
         depth_buffer: 24,
+        // Without vsync, frames are not held to the display's refresh. On an
+        // NVIDIA GPU offloaded to the desktop (prime-run) waiting for vblank
+        // made every frame take four refreshes; DWGVIEW_VSYNC=1 restores it.
+        vsync: std::env::var_os("DWGVIEW_VSYNC").is_some(),
         ..Default::default()
     };
     eframe::run_native(

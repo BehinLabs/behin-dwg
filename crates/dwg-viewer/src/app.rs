@@ -1,6 +1,7 @@
 //! The egui application: canvas, layer list, details and diagnostics panels.
 
 use std::path::PathBuf;
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -539,9 +540,10 @@ impl App {
                             }
                         }
                         eprintln!(
-                            "prims={} shapes_in_last_frame={}",
+                            "prims={} shapes_in_last_frame={} callbacks={}",
                             self.geom.prims.len(),
-                            self.paint_cache.as_ref().map_or(0, |c| c.1.len())
+                            self.paint_cache.as_ref().map_or(0, |c| c.1.len()),
+                            self.paint_cache.as_ref().map_or(0, |c| c.1.iter().filter(|s| matches!(s, egui::Shape::Callback(_))).count()),
                         );
                         std::process::exit(0);
                     }
@@ -2857,12 +2859,16 @@ impl App {
                 self.geom.prims.len(),
                 [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m],
             );
-            for (i, r) in runs.iter().enumerate() {
-                let (f0, f1) = (index.fill_off[r.start], index.fill_off[r.end]);
+            // The depth buffer is cleared once, with the first range.
+            let fills: Vec<Range<u32>> = runs
+                .iter()
+                .map(|r| index.fill_off[r.start]..index.fill_off[r.end])
+                .collect();
+            if !fills.is_empty() {
                 all.push(callback(
                     g.shared.clone(),
                     index.version,
-                    Pass::Surface(f0..f1, i == 0),
+                    Pass::Surface(fills, true),
                     view,
                     rect,
                 ));
@@ -2879,17 +2885,21 @@ impl App {
                 to,
                 [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m],
             );
-            for r in &runs {
-                let (f0, f1) = (index.fill_off[r.start], index.fill_off[r.end]);
-                all.push(callback(g.shared.clone(), index.version, Pass::Fill(f0..f1), view, rect));
+            let fills: Vec<Range<u32>> = runs
+                .iter()
+                .map(|r| index.fill_off[r.start]..index.fill_off[r.end])
+                .collect();
+            if !fills.is_empty() {
+                all.push(callback(g.shared.clone(), index.version, Pass::Fill(fills), view, rect));
             }
             all.extend(c.fills);
             let view_box = [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m];
-            for r in index.line_ranges(level, from, to, view_box) {
+            let lines = index.line_ranges(level, from, to, view_box);
+            if !lines.is_empty() {
                 all.push(callback(
                     g.shared.clone(),
                     index.version,
-                    Pass::Line(level, r),
+                    Pass::Line(level, lines),
                     view,
                     rect,
                 ));
