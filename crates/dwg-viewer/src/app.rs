@@ -23,6 +23,15 @@ struct Loaded {
 }
 
 /// The axis a Shift-drag is held to: across (horizontal) or up and down.
+/// A section plane: the axis (0 X, 1 Y, 2 Z), its offset along it, and whether
+/// the other side is kept.
+#[derive(Clone, Copy, PartialEq)]
+struct Section {
+    axis: usize,
+    at: f64,
+    flip: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DragLock {
     Horizontal,
@@ -472,6 +481,9 @@ pub struct App {
     min_details: bool,
     min_diagnostics: bool,
     show_about: bool,
+    /// The section plane (axis, offset, flipped), if one is set, and its window.
+    section: Option<Section>,
+    show_section: bool,
     /// Where the drawing is looked at from: azimuth and elevation in
     /// degrees (see `Affine::view`). The default is the plan view.
     view_angle: (f64, f64),
@@ -594,6 +606,8 @@ impl App {
             min_details: false,
             min_diagnostics: false,
             show_about: false,
+            section: None,
+            show_section: false,
             view_angle: PLAN_VIEW,
             show_view: true,
             shaded: false,
@@ -679,6 +693,19 @@ impl App {
                     if let [x1, y1, x2, y2] = v[..] {
                         self.measuring = true;
                         self.measure = vec![[x1, y1], [x2, y2]];
+                    }
+                }
+                if frame == 80
+                    && let Ok(s) = std::env::var("DWGVIEW_SECTION")
+                {
+                    // "axis,fraction,flip": 0/1/2 for X/Y/Z, the offset as a fraction of the extent.
+                    let v: Vec<f64> = s.split(',').filter_map(|t| t.parse().ok()).collect();
+                    if let [k, f, flip] = v[..]
+                        && let Some(wv) = &self.geom.world
+                    {
+                        let k = k as usize;
+                        let b = wv.scene.bbox;
+                        self.section = Some(Section { axis: k, at: b[k] + f * (b[k + 3] - b[k]), flip: flip != 0.0 });
                     }
                 }
                 if frame == 42 && std::env::var_os("DWGVIEW_ISOLATE").is_some() {
@@ -895,6 +922,7 @@ impl App {
                 let doc = Arc::new(doc);
                 self.extents_in_background(ctx, &doc, start);
                 self.isolated = false;
+                self.section = None;
                 self.doc = Some(doc);
                 self.tree = None;
                 self.tree_open.clear();
@@ -1379,6 +1407,79 @@ impl App {
         }
     }
 
+    /// The section plane in drawing coordinates: its normal and offset (what
+    /// lies beyond, `normal · p > offset`, is cut away).
+    fn section_plane(&self) -> Option<([f64; 3], f64)> {
+        let s = self.section?;
+        let mut n = [0.0; 3];
+        n[s.axis] = 1.0;
+        let d = s.at;
+        Some(if s.flip {
+            ([-n[0], -n[1], -n[2]], -d)
+        } else {
+            (n, d)
+        })
+    }
+
+    /// The section plane as the shader takes it: the normal, and the offset
+    /// from the scene's centre (the vertices are relative to it).
+    fn section_clip(&self, wv: &crate::scene::WorldView) -> [f32; 4] {
+        match self.section_plane() {
+            Some((n, d)) => {
+                let c = wv.scene.centre();
+                let off = d - (n[0] * c[0] + n[1] * c[1] + n[2] * c[2]);
+                [n[0] as f32, n[1] as f32, n[2] as f32, off as f32]
+            }
+            None => [0.0, 0.0, 0.0, 1e30],
+        }
+    }
+
+    /// The section window: an axis, a position along it, and which side to keep.
+    fn section_window(&mut self, ctx: &egui::Context) {
+        if !self.show_section {
+            return;
+        }
+        // The range of the drawing along each axis.
+        let b = self
+            .geom
+            .world
+            .as_ref()
+            .map(|wv| wv.scene.bbox)
+            .unwrap_or([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        let mut open = true;
+        egui::Window::new("Section")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for (k, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+                        let on = self.section.is_some_and(|s| s.axis == k);
+                        if ui.selectable_label(on, name).clicked() {
+                            let at = (b[k] + b[k + 3]) / 2.0;
+                            let flip = self.section.is_some_and(|s| s.flip);
+                            self.section = Some(Section { axis: k, at, flip });
+                        }
+                    }
+                    if ui.button("Off").clicked() {
+                        self.section = None;
+                    }
+                });
+                if let Some(mut s) = self.section {
+                    let before = s;
+                    ui.add(
+                        egui::Slider::new(&mut s.at, b[s.axis]..=b[s.axis + 3])
+                            .text(["X", "Y", "Z"][s.axis]),
+                    );
+                    ui.checkbox(&mut s.flip, "Keep the other side");
+                    if s != before {
+                        self.section = Some(s);
+                    }
+                }
+                ui.weak("Cuts the shaded and wire 3D drawing beyond the plane.");
+            });
+        self.show_section = open;
+    }
+
     /// The nearest vertex or endpoint within 10 pixels of `p` (in the view):
     /// the 2D shapes' vertices, and the ends of the 3D lines in the shaded view.
     fn snap_point(&self, p: P) -> Option<P> {
@@ -1461,7 +1562,8 @@ impl App {
             // Wires are a pixel wide: they are picked from a wider reach than surfaces.
             // What the GPU shows first is what is picked (a surface is judged by its
             // depth there, not by the CPU's).
-            self.geom.world.as_ref().and_then(|wv| wv.pick_world(w, tol * 1.5, |l| self.layer_shown(l)))
+            let section = self.section_plane();
+            self.geom.world.as_ref().and_then(|wv| wv.pick_world(w, tol * 1.5, |l| self.layer_shown(l), section))
         } else {
             None
         };
@@ -1709,6 +1811,7 @@ impl App {
                     {
                         self.measure.clear();
                     }
+                    ui.checkbox(&mut self.show_section, "Section…");
                     ui.checkbox(&mut self.select_inside, "Click selects inside blocks")
                         .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Ctrl+click does the other.");
                     ui.checkbox(&mut self.dark, "Dark background  Ctrl+T");
@@ -3358,6 +3461,7 @@ impl App {
             layers: std::hash::Hasher::finish(&hasher),
             geom: self.geom_version,
             atlas: painter.ctx().fonts(|f| f.font_image_size()),
+            section: self.section.map(|s| (s.axis, s.at.to_bits(), s.flip)),
         };
         let shapes = match self.paint_cache.take() {
             Some((k, shapes)) if k == key => shapes,
@@ -3685,6 +3789,7 @@ impl App {
                     off: [off[0] as f32, off[1] as f32, off[2] as f32],
                     depth: [lo as f32, (hi - lo).max(1e-9) as f32],
                     scale: cx.view.scale as f32,
+                    clip: self.section_clip(wv),
                 },
                 rect,
             ));
@@ -4299,6 +4404,8 @@ struct PaintKey {
     geom: u64,
     /// Text meshes carry atlas coordinates, valid for one atlas size.
     atlas: [usize; 2],
+    /// The section plane: the drawing's callback carries it.
+    section: Option<(usize, u64, bool)>,
 }
 
 /// Meshes that roll over before their vertex count gets large.
@@ -4729,6 +4836,7 @@ impl eframe::App for App {
         self.canvas(ctx);
         self.help_window(ctx);
         self.about_window(ctx);
+        self.section_window(ctx);
         if let Some(p) = self.prof.as_mut()
             && p.frame > 40
         {

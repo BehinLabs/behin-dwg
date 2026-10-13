@@ -770,6 +770,33 @@ void main() {
 }
 "#;
 
+/// The fragment stages of the shaded view's surfaces and lines: what is beyond
+/// the section plane is discarded.
+const WORLD_FS: &str = r#"#version 330 core
+in vec4 v_color;
+in float v_cut;
+out vec4 f_color;
+void main() {
+    if (v_cut > 0.0) {
+        discard;
+    }
+    f_color = v_color;
+}
+"#;
+
+const WLINE_FS: &str = r#"#version 330 core
+in vec4 v_color;
+in float v_d;
+in float v_cut;
+out vec4 f_color;
+void main() {
+    if (v_cut > 0.0) {
+        discard;
+    }
+    f_color = v_color * (1.0 - abs(v_d));
+}
+"#;
+
 const FS: &str = r#"#version 330 core
 in vec4 v_color;
 out vec4 f_color;
@@ -793,7 +820,9 @@ uniform float u_scale;
 uniform vec2 u_half;
 uniform sampler2D u_layers;
 uniform sampler2D u_sel;
+uniform vec4 u_clip;
 out vec4 v_color;
+out float v_cut;
 bool hidden(uint layer) {
     int l = int(layer);
     return texelFetch(u_layers, ivec2(l & 1023, l >> 10), 0).r < 0.5;
@@ -812,6 +841,8 @@ void main() {
         base = vec3(1.0, 0.627, 0.0);
     }
     v_color = vec4(base * f, 1.0);
+    // Beyond the section plane (xyz: its normal, w: its offset from the scene's centre).
+    v_cut = u_clip.w < 1e29 ? dot(u_clip.xyz, a_pos) - u_clip.w : -1.0;
     float t = clamp((v.z - u_depth.x) / max(u_depth.y, 1e-12), 0.0, 1.0);
     if (hidden(a_layer)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -838,8 +869,10 @@ uniform vec2 u_half;
 uniform float u_ppp;
 uniform sampler2D u_layers;
 uniform sampler2D u_sel;
+uniform vec4 u_clip;
 out vec4 v_color;
 out float v_d;
+out float v_cut;
 bool hidden(uint layer) {
     int l = int(layer);
     return texelFetch(u_layers, ivec2(l & 1023, l >> 10), 0).r < 0.5;
@@ -869,6 +902,8 @@ void main() {
         col = vec3(1.0, 0.627, 0.0);
     }
     v_color = vec4(col, 1.0);
+    vec3 end = at_b ? a_pb : a_pa;
+    v_cut = u_clip.w < 1e29 ? dot(u_clip.xyz, end) - u_clip.w : -1.0;
     v_d = side;
     if (hidden(a_layer)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -890,6 +925,7 @@ struct WProgram {
     ppp: Option<glow::UniformLocation>,
     layers: Option<glow::UniformLocation>,
     sel: Option<glow::UniformLocation>,
+    clip: Option<glow::UniformLocation>,
 }
 
 fn compile_world(gl: &glow::Context, vs: &str, fs: &str) -> Result<WProgram, String> {
@@ -905,6 +941,7 @@ fn compile_world(gl: &glow::Context, vs: &str, fs: &str) -> Result<WProgram, Str
         ppp: u("u_ppp"),
         layers: u("u_layers"),
         sel: u("u_sel"),
+        clip: u("u_clip"),
     })
 }
 
@@ -1009,8 +1046,8 @@ impl GlShared {
                 vbo_line.push(gl.create_buffer().ok()?);
             }
             let layer_tex = gl.create_texture().ok()?;
-            let wtri = compile_world(gl, WORLD_VS, FS).ok()?;
-            let wline = compile_world(gl, WLINE_VS, LINE_FS).ok()?;
+            let wtri = compile_world(gl, WORLD_VS, WORLD_FS).ok()?;
+            let wline = compile_world(gl, WLINE_VS, WLINE_FS).ok()?;
             let vao_wtri = gl.create_vertex_array().ok()?;
             let vao_wline = gl.create_vertex_array().ok()?;
             let vbo_wtri = gl.create_buffer().ok()?;
@@ -1103,6 +1140,9 @@ pub struct WorldDraw {
     pub depth: [f32; 2],
     /// Pixels per drawing unit, without the pixels-per-point factor.
     pub scale: f32,
+    /// The section plane: the normal (xyz) and the offset from the scene's
+    /// centre (w); what lies beyond it is cut away. `w` of 1e30: no section.
+    pub clip: [f32; 4],
 }
 
 /// What a callback draws. Each holds several ranges, drawn one after the
@@ -1402,6 +1442,7 @@ unsafe fn set_world_uniforms(gl: &glow::Context, p: &WProgram, d: &WorldDraw, ha
         gl.uniform_1_f32(p.ppp.as_ref(), ppp);
         gl.uniform_1_i32(p.layers.as_ref(), 1);
         gl.uniform_1_i32(p.sel.as_ref(), 2);
+        gl.uniform_4_f32(p.clip.as_ref(), d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
     }
 }
 

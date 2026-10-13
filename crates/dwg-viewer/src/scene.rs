@@ -2497,7 +2497,16 @@ impl WorldView {
     /// viewer, as its `(top, source)` handles. Judged on the same surfaces the
     /// GPU draws, so what is seen is what is picked. `None` when nothing is
     /// there.
-    pub fn pick_world(&self, p: P, tol: f64, visible: impl Fn(u32) -> bool) -> Option<(u64, u64)> {
+    /// `section`: a plane (normal and offset, drawing coordinates) beyond which
+    /// nothing is drawn, so nothing there is picked either.
+    pub fn pick_world(
+        &self,
+        p: P,
+        tol: f64,
+        visible: impl Fn(u32) -> bool,
+        section: Option<([f64; 3], f64)>,
+    ) -> Option<(u64, u64)> {
+        let beyond = |q: [f64; 3]| section.is_some_and(|(n, d)| n[0] * q[0] + n[1] * q[1] + n[2] * q[2] > d);
         let origin = self.scene.centre();
         let to_view = |q: [f64; 3]| -> [f64; 3] {
             std::array::from_fn(|r| {
@@ -2507,7 +2516,7 @@ impl WorldView {
         // The nearest line within reach (larger view depth is nearer the viewer).
         let mut line: Option<(f64, (u64, u64))> = None;
         for l in &self.scene.lines {
-            if !visible(l.layer) {
+            if !visible(l.layer) || beyond(l.a) && beyond(l.b) {
                 continue;
             }
             let (a, b) = (to_view(l.a), to_view(l.b));
@@ -2530,7 +2539,7 @@ impl WorldView {
         // The nearest surface under `p`.
         let mut surface: Option<(f64, (u64, u64))> = None;
         for t in &self.scene.tris {
-            if !visible(t.layer) {
+            if !visible(t.layer) || beyond(t.p[0]) && beyond(t.p[1]) && beyond(t.p[2]) {
                 continue;
             }
             let v: [[f64; 3]; 3] = std::array::from_fn(|k| to_view(t.p[k]));
