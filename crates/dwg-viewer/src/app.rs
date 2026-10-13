@@ -118,7 +118,13 @@ const VIEW_PRESETS: &[(&str, (f64, f64))] = &[
 ];
 
 /// The find box's syntax, in short.
-const FIND_HELP: &str = "Text, or key:value: type:LINE  layer:0  color:#ff0000 | 7 | bylayer  material:gold";
+/// The width of the find syntax popup.
+const FIND_HINT_WIDTH: f32 = 232.0;
+
+const FIND_HELP: [&str; 2] = [
+    "Find: text, or key:value terms",
+    "type:LINE  layer:0  material:gold  color:#ff0000 | 7 | bylayer",
+];
 
 /// Splits a find query into its `key:value` property terms (for the keys the
 /// tree knows) and the rest, as text.
@@ -437,6 +443,8 @@ pub struct App {
     tree_filter: String,
     /// The find syntax is shown (toggled by the "?" button).
     find_help: bool,
+    /// Where the find syntax popup goes (under the find box), once it is drawn.
+    find_anchor: Option<egui::Pos2>,
 
     view: View,
     goal: Goal,
@@ -569,6 +577,7 @@ impl App {
             tree_open: std::collections::HashSet::new(),
             tree_filter: String::new(),
             find_help: false,
+            find_anchor: None,
             view: View {
                 center: [0.0, 0.0],
                 scale: 1.0,
@@ -2185,10 +2194,11 @@ impl App {
                     .desired_width(w),
             );
             find_has_focus = find.has_focus();
+            self.find_anchor = Some(find.rect.left_bottom() + egui::vec2(0.0, 4.0));
             if std::mem::take(&mut self.focus_find) {
                 find.request_focus();
             }
-            if ui.small_button("?").on_hover_text(FIND_HELP).clicked() {
+            if ui.small_button("?").on_hover_text(FIND_HELP.join("\n")).clicked() {
                 self.find_help = !self.find_help;
             }
             if ui.small_button("Collapse").clicked() {
@@ -2196,8 +2206,30 @@ impl App {
             }
         });
         // The syntax, while the box is in use (or opened with "?").
-        if find_has_focus || self.find_help {
-            ui.weak(FIND_HELP);
+        // The syntax: a popup under the box, fading in while the box is in use
+        // (or opened with "?"). A popup takes no room in the panel, so the panel
+        // cannot grow with it.
+        if let Some(anchor) = self.find_anchor {
+            let show = find_has_focus || self.find_help;
+            let fade = ui
+                .ctx()
+                .animate_bool_with_time(egui::Id::new("find_hint"), show, 0.2);
+            if fade > 0.0 {
+                egui::Area::new(egui::Id::new("find_hint_popup"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(anchor)
+                    .show(ui.ctx(), |ui| {
+                        ui.set_max_width(FIND_HINT_WIDTH);
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            let colour = ui.visuals().strong_text_color().linear_multiply(fade);
+                            for line in FIND_HELP {
+                                ui.add(egui::Label::new(
+                                    egui::RichText::new(line).size(13.0).color(colour),
+                                ).wrap());
+                            }
+                        });
+                    });
+            }
         }
         // The rows to show: the open part of the tree, or, while searching,
         // every matching object.
