@@ -4,6 +4,7 @@
 //! the tests exercise the same code. The view is a plan view: Z is dropped
 //! after OCS → WCS conversion.
 
+use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -2474,41 +2475,20 @@ impl Builder<'_> {
         let tt = std::time::Instant::now();
         let mut tris = std::mem::take(&mut self.tris);
         if let Some(w) = self.reuse.take() {
+            // Each triangle is projected and lit on its own: in parallel.
             let v = self.view;
-            tris.reserve(w.len());
-            for t in w.iter() {
-                let q: [[f64; 3]; 3] = std::array::from_fn(|k| v.apply3(t.p[k]));
-                for p in &q {
-                    self.note_depth(p[2]);
-                }
-                // The normal in view space (the linear part of the view).
-                let n = t.n;
-                let nv = [
-                    v.a * n[0] + v.c * n[1] + v.g * n[2],
-                    v.b * n[0] + v.d * n[1] + v.h * n[2],
-                    v.i * n[0] + v.j * n[1] + v.k * n[2],
-                ];
-                let l = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
-                let lambert = if l > 1e-12 {
-                    // Light from the upper left, in front.
-                    const L: [f64; 3] = [-0.37, 0.46, 0.81];
-                    ((nv[0] * L[0] + nv[1] * L[1] + nv[2] * L[2]) / l).abs()
-                } else {
-                    0.6
-                };
-                let f = 0.30 + 0.70 * lambert;
-                let ch = |sh: u32| {
-                    (((t.base >> sh) & 0xFF) as f64 * f).round().min(255.0) as u32
-                };
-                tris.push(ShadedTri {
-                    depth: (q[0][2] + q[1][2] + q[2][2]) / 3.0,
-                    z: [q[0][2], q[1][2], q[2][2]],
-                    pts: [[q[0][0], q[0][1]], [q[1][0], q[1][1]], [q[2][0], q[2][1]]],
-                    rgb: (ch(16) << 16) | (ch(8) << 8) | ch(0),
-                    layer: t.layer,
-                    top: t.top,
-                    source: t.source,
-                });
+            let proj: Vec<ShadedTri> = w.par_iter().map(|t| project_tri(t, &v)).collect();
+            tris.extend(proj);
+            // The depth range of what is drawn, over the finite depths.
+            let (lo, hi) = tris
+                .par_iter()
+                .flat_map_iter(|t| t.z.into_iter())
+                .filter(|z| z.is_finite())
+                .fold(|| (f64::INFINITY, f64::NEG_INFINITY), |m, z| (m.0.min(z), m.1.max(z)))
+                .reduce(|| (f64::INFINITY, f64::NEG_INFINITY), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+            if lo <= hi {
+                self.note_depth(lo);
+                self.note_depth(hi);
             }
         }
         let t_split = tt.elapsed();
@@ -2530,22 +2510,34 @@ impl Builder<'_> {
             let (lo, hi) = self.g.depth.map_or((0.0, 1.0), |d| (d[0], d[1]));
             let span = (hi - lo).max(1e-12);
             self.g.tri_start = self.g.prims.len();
-            self.g.tri_z.reserve(tris.len() * 3);
-            for t in tris {
-                for k in 0..3 {
-                    // Near (large depth) maps to -0.99, far to 0.99.
-                    let f = ((t.z[k] - lo) / span).clamp(0.0, 1.0);
-                    self.g.tri_z.push((0.99 - 1.98 * f) as f32);
+            // Near (large depth) maps to -0.99, far to 0.99.
+            let zs: Vec<[f32; 3]> = tris
+                .par_iter()
+                .map(|t| {
+                    std::array::from_fn(|k| {
+                        let f = ((t.z[k] - lo) / span).clamp(0.0, 1.0);
+                        (0.99 - 1.98 * f) as f32
+                    })
+                })
+                .collect();
+            self.g.tri_z.extend(zs.iter().flatten());
+            let prims: Vec<Option<Prim>> = tris.par_iter().map(fill_prim).collect();
+            for p in prims {
+                match p {
+                    Some(p) => {
+                        self.g.bounds = Some(match self.g.bounds {
+                            None => p.bbox,
+                            Some(b) => [
+                                b[0].min(p.bbox[0]),
+                                b[1].min(p.bbox[1]),
+                                b[2].max(p.bbox[2]),
+                                b[3].max(p.bbox[3]),
+                            ],
+                        });
+                        self.g.prims.push(p);
+                    }
+                    None => self.degenerate += 1,
                 }
-                let look = Look {
-                    layer: t.layer,
-                    color: t.rgb,
-                    top: t.top,
-                    source: t.source,
-                    xf: &Affine::IDENTITY,
-                    dashing: None,
-                };
-                self.push(Shape::Fill(t.pts.to_vec()), &t.pts, &look);
             }
         } else {
             // Hidden surfaces (the insides of solids behind their skin) go.
@@ -4253,6 +4245,62 @@ impl Builder<'_> {
             dashing: look.dashing.clone(),
         });
     }
+}
+
+/// A surface triangle in view coordinates: its corners, depths and the
+/// lit colour. A pure function of the triangle and the view, so triangles
+/// are projected in parallel.
+fn project_tri(t: &WorldTri, v: &Affine) -> ShadedTri {
+    let q: [[f64; 3]; 3] = std::array::from_fn(|k| v.apply3(t.p[k]));
+    // The normal in view space (the linear part of the view).
+    let n = t.n;
+    let nv = [
+        v.a * n[0] + v.c * n[1] + v.g * n[2],
+        v.b * n[0] + v.d * n[1] + v.h * n[2],
+        v.i * n[0] + v.j * n[1] + v.k * n[2],
+    ];
+    let l = (nv[0] * nv[0] + nv[1] * nv[1] + nv[2] * nv[2]).sqrt();
+    let lambert = if l > 1e-12 {
+        // Light from the upper left, in front.
+        const L: [f64; 3] = [-0.37, 0.46, 0.81];
+        ((nv[0] * L[0] + nv[1] * L[1] + nv[2] * L[2]) / l).abs()
+    } else {
+        0.6
+    };
+    let f = 0.30 + 0.70 * lambert;
+    let ch = |sh: u32| (((t.base >> sh) & 0xFF) as f64 * f).round().min(255.0) as u32;
+    ShadedTri {
+        depth: (q[0][2] + q[1][2] + q[2][2]) / 3.0,
+        z: [q[0][2], q[1][2], q[2][2]],
+        pts: [[q[0][0], q[0][1]], [q[1][0], q[1][1]], [q[2][0], q[2][1]]],
+        rgb: (ch(16) << 16) | (ch(8) << 8) | ch(0),
+        layer: t.layer,
+        top: t.top,
+        source: t.source,
+    }
+}
+
+/// The filled primitive of a projected surface triangle (`None` if its
+/// corners are not finite).
+fn fill_prim(t: &ShadedTri) -> Option<Prim> {
+    let bbox = [
+        t.pts[0][0].min(t.pts[1][0]).min(t.pts[2][0]),
+        t.pts[0][1].min(t.pts[1][1]).min(t.pts[2][1]),
+        t.pts[0][0].max(t.pts[1][0]).max(t.pts[2][0]),
+        t.pts[0][1].max(t.pts[1][1]).max(t.pts[2][1]),
+    ];
+    if !bbox.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    Some(Prim {
+        shape: Shape::Fill(t.pts.to_vec()),
+        layer: t.layer,
+        color: t.rgb,
+        entity: t.top,
+        source: t.source,
+        bbox,
+        dashing: None,
+    })
 }
 
 const TAU: f64 = std::f64::consts::TAU;

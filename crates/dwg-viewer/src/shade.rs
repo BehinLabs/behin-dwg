@@ -9,6 +9,7 @@
 //! treated as flat, which is only right for gentle ones.
 
 use dwg::acis::{Face, Surface, V3};
+use rayon::prelude::*;
 
 /// Which of `tris` (each three view-space points: x, y and depth toward the
 /// viewer) can be seen: the triangles are rasterised into a depth buffer and
@@ -55,7 +56,7 @@ pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> (Vec<bool>, Depth) {
         dy: [f64; 3],
     }
     let setups: Vec<Setup> = tris
-        .iter()
+        .par_iter()
         .enumerate()
         .filter_map(|(id, t)| {
             let (a, b, c) = (to_px(&t[0]), to_px(&t[1]), to_px(&t[2]));
@@ -100,7 +101,6 @@ pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> (Vec<bool>, Depth) {
         }
     }
     {
-        use rayon::prelude::*;
         zbuf.par_chunks_mut(BAND * nx)
             .zip(ids.par_chunks_mut(BAND * nx))
             .enumerate()
@@ -144,37 +144,42 @@ pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> (Vec<bool>, Depth) {
         }
     }
     // Triangles that own no pixel: kept when their middle is in front of (or
-    // within a hair of) what the buffer holds there.
+    // within a hair of) what the buffer holds there. Read-only on the buffer,
+    // so the triangles are judged in parallel.
     let eps = ((hi[2] - lo[2]) * 1e-4).max(1e-9) as f32;
-    for (id, t) in tris.iter().enumerate() {
-        if seen[id] {
-            continue;
-        }
-        // Not owning a pixel does not make it hidden (a long sliver owns
-        // none at this resolution): it is hidden when points across it are
-        // all behind what the buffer holds.
-        let m = [
-            (t[0][0] + t[1][0] + t[2][0]) / 3.0,
-            (t[0][1] + t[1][1] + t[2][1]) / 3.0,
-            (t[0][2] + t[1][2] + t[2][2]) / 3.0,
-        ];
-        let mut samples: Vec<[f64; 3]> = vec![m];
-        for k in 0..3 {
-            for w in [0.85, 0.5] {
-                samples.push(std::array::from_fn(|j| m[j] * (1.0 - w) + t[k][j] * w));
+    let seen: Vec<bool> = tris
+        .par_iter()
+        .enumerate()
+        .map(|(id, t)| {
+            if seen[id] {
+                return true;
             }
-            let nk = (k + 1) % 3;
-            samples.push(std::array::from_fn(|j| (t[k][j] + t[nk][j]) / 2.0 * 0.8 + m[j] * 0.2));
-        }
-        seen[id] = samples.iter().any(|s: &[f64; 3]| {
-            let p = to_px(s);
-            let (x, y) = (
-                (p[0].floor().max(0.0) as usize).min(nx - 1),
-                (p[1].floor().max(0.0) as usize).min(ny - 1),
-            );
-            s[2] as f32 >= zbuf[y * nx + x] - eps
-        });
-    }
+            // Not owning a pixel does not make it hidden (a long sliver owns
+            // none at this resolution): it is hidden when points across it
+            // are all behind what the buffer holds.
+            let m = [
+                (t[0][0] + t[1][0] + t[2][0]) / 3.0,
+                (t[0][1] + t[1][1] + t[2][1]) / 3.0,
+                (t[0][2] + t[1][2] + t[2][2]) / 3.0,
+            ];
+            let mut samples: Vec<[f64; 3]> = vec![m];
+            for k in 0..3 {
+                for w in [0.85, 0.5] {
+                    samples.push(std::array::from_fn(|j| m[j] * (1.0 - w) + t[k][j] * w));
+                }
+                let nk = (k + 1) % 3;
+                samples.push(std::array::from_fn(|j| (t[k][j] + t[nk][j]) / 2.0 * 0.8 + m[j] * 0.2));
+            }
+            samples.iter().any(|s: &[f64; 3]| {
+                let p = to_px(s);
+                let (x, y) = (
+                    (p[0].floor().max(0.0) as usize).min(nx - 1),
+                    (p[1].floor().max(0.0) as usize).min(ny - 1),
+                );
+                s[2] as f32 >= zbuf[y * nx + x] - eps
+            })
+        })
+        .collect();
     let depth = Depth {
         lo: [lo[0], lo[1]],
         s,
