@@ -117,6 +117,9 @@ const VIEW_PRESETS: &[(&str, (f64, f64))] = &[
     ("NW isometric", (225.0, 35.264)),
 ];
 
+/// The find box's syntax, in short.
+const FIND_HELP: &str = "Text, or key:value: type:LINE  layer:0  color:#ff0000 | 7 | bylayer  material:gold";
+
 /// Splits a find query into its `key:value` property terms (for the keys the
 /// tree knows) and the rest, as text.
 fn split_query(query: &str) -> (Vec<(String, String)>, String) {
@@ -432,6 +435,8 @@ pub struct App {
     tree: Option<Arc<crate::scene::Tree>>,
     tree_open: std::collections::HashSet<usize>,
     tree_filter: String,
+    /// The find syntax is shown (toggled by the "?" button).
+    find_help: bool,
 
     view: View,
     goal: Goal,
@@ -563,6 +568,7 @@ impl App {
             tree: None,
             tree_open: std::collections::HashSet::new(),
             tree_filter: String::new(),
+            find_help: false,
             view: View {
                 center: [0.0, 0.0],
                 scale: 1.0,
@@ -2169,21 +2175,30 @@ impl App {
                 t
             }
         };
+        let mut find_has_focus = false;
         ui.horizontal(|ui| {
             let w = (ui.available_width() - 92.0).max(40.0);
             let find = ui.add(
                 egui::TextEdit::singleline(&mut self.tree_filter)
                     .id_salt("tree_find")
-                    .hint_text("find: text, or type:LINE layer:0 color:#ff0000 material:gold  Ctrl+F")
+                    .hint_text("find…")
                     .desired_width(w),
             );
+            find_has_focus = find.has_focus();
             if std::mem::take(&mut self.focus_find) {
                 find.request_focus();
+            }
+            if ui.small_button("?").on_hover_text(FIND_HELP).clicked() {
+                self.find_help = !self.find_help;
             }
             if ui.small_button("Collapse").clicked() {
                 self.tree_open.clear();
             }
         });
+        // The syntax, while the box is in use (or opened with "?").
+        if find_has_focus || self.find_help {
+            ui.weak(FIND_HELP);
+        }
         // The rows to show: the open part of the tree, or, while searching,
         // every matching object.
         let filter = self.tree_filter.trim().to_lowercase();
