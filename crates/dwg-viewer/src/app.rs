@@ -289,6 +289,9 @@ pub struct App {
     show_layers: bool,
     show_details: bool,
     show_diagnostics: bool,
+    /// A plain click selects what is inside an INSERT (its part) rather than
+    /// the INSERT; Ctrl+click does the other.
+    select_inside: bool,
     /// Panes collapsed to a thin strip with a restore button.
     min_layers: bool,
     min_details: bool,
@@ -402,6 +405,7 @@ impl App {
             show_layers: true,
             show_details: true,
             show_diagnostics: true,
+            select_inside: false,
             min_layers: false,
             min_details: false,
             min_diagnostics: false,
@@ -1283,6 +1287,8 @@ impl App {
                     ui.checkbox(&mut self.show_view, "View angle panel");
                     ui.checkbox(&mut self.show_diagnostics, "Diagnostics panel  Ctrl+J");
                     ui.separator();
+                    ui.checkbox(&mut self.select_inside, "Click selects inside blocks")
+                        .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Ctrl+click does the other.");
                     ui.checkbox(&mut self.dark, "Dark background  Ctrl+T");
                     ui.separator();
                     if ui.button("Full screen  F11").clicked() {
@@ -2643,7 +2649,13 @@ impl App {
                 {
                     let w = self.view.to_world(rect, h);
                     let tol = 6.0 / self.view.scale;
-                    self.selected = self.with_cpu_geom(|g| g.pick(w, tol, |l| self.layer_shown(l)));
+                    // Both ways of picking are one key apart: the menu option
+                    // is the plain click, Ctrl+click the other.
+                    let inside = self.select_inside != ctx.input(|i| i.modifiers.command);
+                    let picked = self.with_cpu_geom(|g| g.pick_both(w, tol, |l| self.layer_shown(l)));
+                    self.selected = picked.map(|(entity, source)| {
+                        if inside && source != 0 { source } else { entity }
+                    });
                     // Double click: go to what is there (nothing: stay).
                     if resp.double_clicked_by(PointerButton::Primary) {
                         let b = self.selection_bounds();

@@ -6099,12 +6099,25 @@ pub fn strip_mtext(s: &str) -> String {
 impl Geometry {
     /// The nearest top-level entity within `tol` world units of `p`, among
     /// primitives whose layer `visible` accepts.
+    /// The top-level entity under `p` (an INSERT's parts give the INSERT).
+    #[cfg(test)]
     pub fn pick(&self, p: P, tol: f64, visible: impl Fn(u32) -> bool) -> Option<u64> {
-        // The best of the rest: its distance, entity, and whether it is an
-        // area (a fill or hatch, which a surface in front of it hides).
-        let mut best: Option<(f64, u64, bool)> = None;
-        // The shaded surface nearest the viewer under `p`: depth, entity.
-        let mut surface: Option<(f32, u64)> = None;
+        self.pick_both(p, tol, visible).map(|(entity, _)| entity)
+    }
+
+    /// The entity under `p` and the object it was made from (inside an
+    /// INSERT, the part's own object in the block).
+    pub fn pick_both(
+        &self,
+        p: P,
+        tol: f64,
+        visible: impl Fn(u32) -> bool,
+    ) -> Option<(u64, u64)> {
+        // The best of the rest: its distance, entity and source, and whether
+        // it is an area (a fill or hatch, which a surface in front of it hides).
+        let mut best: Option<(f64, (u64, u64), bool)> = None;
+        // The shaded surface nearest the viewer under `p`: depth, entity, source.
+        let mut surface: Option<(f32, (u64, u64))> = None;
         let n = self.tri_start.min(self.prims.len());
         for (i, pr) in self.prims.iter().enumerate() {
             // (A text's box is not its bbox: it is turned.)
@@ -6126,7 +6139,7 @@ impl Geometry {
                 if let Some(d) = tri_depth(p, pts, z)
                     && surface.is_none_or(|(sd, _)| d < sd)
                 {
-                    surface = Some((d, pr.entity));
+                    surface = Some((d, (pr.entity, pr.source)));
                 }
                 continue;
             }
@@ -6146,7 +6159,7 @@ impl Geometry {
             };
             if d <= tol && best.is_none_or(|(bd, _, _)| d < bd) {
                 let area = matches!(pr.shape, Shape::Fill(_) | Shape::Hatch(_));
-                best = Some((d, pr.entity, area));
+                best = Some((d, (pr.entity, pr.source), area));
             }
         }
         match (best, surface) {
@@ -6505,6 +6518,29 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(g.pick([2.0, 2.0], 0.1, |_| true), Some(2));
+    }
+
+    #[test]
+    fn picking_gives_the_insert_and_the_part() {
+        let part = Prim {
+            shape: Shape::Poly {
+                pts: vec![[0.0, 0.0], [10.0, 0.0]],
+                closed: false,
+            },
+            layer: 0,
+            color: 0,
+            entity: 10,
+            source: 20,
+            bbox: [0.0, 0.0, 10.0, 0.0],
+            dashing: None,
+        };
+        let g = Geometry {
+            prims: vec![part],
+            tri_start: 1,
+            ..Default::default()
+        };
+        assert_eq!(g.pick_both([5.0, 0.0], 0.5, |_| true), Some((10, 20)));
+        assert_eq!(g.pick([5.0, 0.0], 0.5, |_| true), Some(10));
     }
 
     #[test]
