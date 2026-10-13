@@ -118,12 +118,50 @@ const VIEW_PRESETS: &[(&str, (f64, f64))] = &[
 ];
 
 /// The find box's syntax, in short.
-/// The width of the find syntax popup.
-const FIND_HINT_WIDTH: f32 = 232.0;
-
 const FIND_HELP: [&str; 2] = [
     "Find: text, or key:value terms",
     "type:LINE  layer:0  material:gold  color:#ff0000 | 7 | bylayer",
+];
+
+/// The find hint as styled text: its prose in `text`, and each filter term in
+/// `filter` (blue), so the terms stand out from the words around them.
+fn find_hint_job(text: egui::Color32, filter: egui::Color32) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let font = egui::FontId::proportional(12.5);
+    let mut job = LayoutJob::default();
+    let plain = TextFormat::simple(font.clone(), text);
+    let blue = TextFormat::simple(font, filter);
+    job.append("Find: text, or key:value filters\n", 0.0, plain.clone());
+    let mut terms = FIND_TERMS.iter().peekable();
+    while let Some(term) = terms.next() {
+        // Only the key (before the colon) is blue; the value stays plain.
+        match term.split_once(':') {
+            Some((key, value)) => {
+                job.append(key, 0.0, blue.clone());
+                job.append(&format!(":{value}"), 0.0, plain.clone());
+            }
+            None => job.append(term, 0.0, plain.clone()),
+        }
+        if terms.peek().is_some() {
+            job.append("  ", 0.0, plain.clone());
+        }
+    }
+    job
+}
+
+/// The width of the find hint's box.
+const FIND_HINT_WIDTH: f32 = 200.0;
+
+/// The filter terms shown in the find hint.
+const FIND_TERMS: [&str; 8] = [
+    "type:LINE",
+    "layer:0",
+    "material:gold",
+    "color:#ff0000",
+    "color:7",
+    "color:bylayer",
+    "color:byblock",
+    "...",
 ];
 
 /// Splits a find query into its `key:value` property terms (for the keys the
@@ -443,8 +481,6 @@ pub struct App {
     tree_filter: String,
     /// The find syntax is shown (toggled by the "?" button).
     find_help: bool,
-    /// Where the find syntax popup goes (under the find box), once it is drawn.
-    find_anchor: Option<egui::Pos2>,
 
     view: View,
     goal: Goal,
@@ -577,7 +613,6 @@ impl App {
             tree_open: std::collections::HashSet::new(),
             tree_filter: String::new(),
             find_help: false,
-            find_anchor: None,
             view: View {
                 center: [0.0, 0.0],
                 scale: 1.0,
@@ -2194,7 +2229,6 @@ impl App {
                     .desired_width(w),
             );
             find_has_focus = find.has_focus();
-            self.find_anchor = Some(find.rect.left_bottom() + egui::vec2(0.0, 4.0));
             if std::mem::take(&mut self.focus_find) {
                 find.request_focus();
             }
@@ -2206,30 +2240,22 @@ impl App {
             }
         });
         // The syntax, while the box is in use (or opened with "?").
-        // The syntax: a popup under the box, fading in while the box is in use
-        // (or opened with "?"). A popup takes no room in the panel, so the panel
-        // cannot grow with it.
-        if let Some(anchor) = self.find_anchor {
-            let show = find_has_focus || self.find_help;
-            let fade = ui
-                .ctx()
-                .animate_bool_with_time(egui::Id::new("find_hint"), show, 0.2);
-            if fade > 0.0 {
-                egui::Area::new(egui::Id::new("find_hint_popup"))
-                    .order(egui::Order::Foreground)
-                    .fixed_pos(anchor)
-                    .show(ui.ctx(), |ui| {
-                        ui.set_max_width(FIND_HINT_WIDTH);
-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
-                            let colour = ui.visuals().strong_text_color().linear_multiply(fade);
-                            for line in FIND_HELP {
-                                ui.add(egui::Label::new(
-                                    egui::RichText::new(line).size(13.0).color(colour),
-                                ).wrap());
-                            }
-                        });
-                    });
-            }
+        // The syntax, under the find row, fading in while the box is in use (or
+        // opened with "?"). Its filters are in blue. It is wrapped to the panel's
+        // width, which it is bounded by, so the panel does not grow with it.
+        let show = find_has_focus || self.find_help;
+        let fade = ui
+            .ctx()
+            .animate_bool_with_time(egui::Id::new("find_hint"), show, 0.2);
+        if fade > 0.0 {
+            // A box of a fixed width: the text wraps inside it, so the panel is
+            // never asked for more room than the box.
+            ui.scope(|ui| {
+                ui.set_width(FIND_HINT_WIDTH);
+                let text = ui.visuals().strong_text_color().linear_multiply(fade);
+                let filter = egui::Color32::from_rgb(90, 160, 255).linear_multiply(fade);
+                ui.add(egui::Label::new(find_hint_job(text, filter)).wrap());
+            });
         }
         // The rows to show: the open part of the tree, or, while searching,
         // every matching object.
@@ -2382,7 +2408,7 @@ impl App {
             .default_width(230.0)
             .show(ctx, |ui| {
                 // The body scrolls, so a long object never runs into the pane below.
-                egui::ScrollArea::vertical()
+                egui::ScrollArea::both()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                     let Some(doc) = self.doc.clone() else {
