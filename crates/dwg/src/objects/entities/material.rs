@@ -118,6 +118,7 @@ impl Material {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bits::BitWriter;
     use crate::version::Version;
 
     #[test]
