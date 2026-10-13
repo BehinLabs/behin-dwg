@@ -633,9 +633,7 @@ pub struct Document {
     tess_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<crate::shade::Tri>>>>,
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
-    world_cache: std::sync::Mutex<HashMap<u64, Arc<WorldScene>>>,
-    /// Meshes whose faces are in `world_cache`.
-    mesh_surfaces: std::sync::Mutex<HashSet<u64>>,
+    world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
     /// The edges of each solid (by handle).
     wire_cache: std::sync::Mutex<HashMap<u64, Arc<Wires>>>,
     layer_by_handle: HashMap<u64, usize>,
@@ -1127,7 +1125,6 @@ impl Document {
             data_storage: std::sync::OnceLock::new(),
             tess_cache: Default::default(),
             wire_cache: Default::default(),
-            mesh_surfaces: Default::default(),
             world_cache: Default::default(),
             layer_by_handle,
             by_owner,
@@ -2126,12 +2123,15 @@ impl Document {
 
     /// The surfaces of a block as triangles in drawing coordinates, built on
     /// the first call and kept: turning the view only projects them again.
-    fn world_scene(&self, block: u64, viewports: bool) -> Arc<WorldScene> {
+    /// The scene of a layout's 3D content: its surfaces (when `shaded`) and
+    /// its lines (always; and then a wireframe's edges, which are not drawn
+    /// shaded).
+    fn world_scene(&self, block: u64, viewports: bool, shaded: bool) -> Arc<WorldScene> {
         if let Some(w) = self
             .world_cache
             .lock()
             .ok()
-            .and_then(|m| m.get(&block).cloned())
+            .and_then(|m| m.get(&(block, shaded)).cloned())
         {
             return w;
         }
@@ -2157,7 +2157,7 @@ impl Document {
             dims_without_block: Vec::new(),
             progress: None,
             top_block: block,
-            shaded: true,
+            shaded,
             tris: Vec::new(),
             line_z: Vec::new(),
             cur_material: None,
@@ -2176,7 +2176,7 @@ impl Document {
             std::mem::take(&mut b.capture_lines),
         ));
         if let Ok(mut m) = self.world_cache.lock() {
-            m.insert(block, scene.clone());
+            m.insert((block, shaded), scene.clone());
         }
         scene
     }
@@ -2194,8 +2194,8 @@ impl Document {
     ) -> Geometry {
         // The surfaces in drawing coordinates, made once. Without a depth
         // buffer the long ones are cut, so that what is hidden can be told.
-        let reuse = if shaded {
-            let w = self.world_scene(block, viewports);
+        let reuse = if gpu || shaded {
+            let w = self.world_scene(block, viewports, shaded);
             Some(if gpu {
                 w
             } else {
@@ -2423,6 +2423,42 @@ impl WorldView {
             bounds = [0.0; 4];
         }
         WorldView { scene, rot, k, depth, bounds }
+    }
+
+    /// The bounds, in this view, of the surfaces and lines whose entity (top
+    /// or source handle) `f` accepts: `[min x, min y, max x, max y]`.
+    pub fn bounds_matching(&self, f: impl Fn(u64) -> bool) -> Option<[f64; 4]> {
+        let flags: Vec<bool> = self.scene.ids.iter().map(|&h| f(h)).collect();
+        let o = self.scene.centre();
+        let rot = self.rot;
+        let k = self.k;
+        let view = move |p: [f64; 3]| -> [f64; 2] {
+            let q: [f64; 3] = std::array::from_fn(|r| {
+                (0..3).map(|c| rot[r][c] * (p[c] - o[c])).sum::<f64>() + k[r]
+            });
+            [q[0], q[1]]
+        };
+        let mut out: Option<[f64; 4]> = None;
+        let mut add = |q: [f64; 2]| {
+            out = Some(match out {
+                None => [q[0], q[1], q[0], q[1]],
+                Some(b) => [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])],
+            })
+        };
+        for t in &self.scene.tris {
+            if flags[t.ent[0] as usize] || flags[t.ent[1] as usize] {
+                for p in &t.p {
+                    add(view(*p));
+                }
+            }
+        }
+        for l in &self.scene.lines {
+            if flags[l.ent[0] as usize] || flags[l.ent[1] as usize] {
+                add(view(l.a));
+                add(view(l.b));
+            }
+        }
+        out
     }
 
     /// The offset the shader adds: where the origin lands, relative to the
@@ -3345,15 +3381,8 @@ impl Builder<'_> {
     /// A subdivision mesh: its faces shaded, or as edges (from its proxy
     /// graphics, which show the subdivided surface, when it has them).
     fn mesh(&mut self, o: &Object, look: &Look) {
-        // Its faces are already in the surface list.
-        if self.shaded
-            && self.reuse.is_some()
-            && self
-                .doc
-                .mesh_surfaces
-                .lock()
-                .is_ok_and(|s| s.contains(&o.handle.value))
-        {
+        // Its faces and edges are in the world scene.
+        if self.reuse.is_some() {
             return;
         }
         let ctx = dwg::bits::Ctx::new(self.doc.drawing.version);
@@ -3374,7 +3403,6 @@ impl Builder<'_> {
                 })
             && self.proxy_graphics(g, look)
         {
-            self.note_mesh_surface(o);
             return;
         }
         if self.shaded
@@ -3388,7 +3416,6 @@ impl Builder<'_> {
                 let pts: Vec<[f64; 3]> = f.iter().map(|&i| verts[i as usize]).collect();
                 self.shade_polygon(&pts, look);
             }
-            self.note_mesh_surface(o);
             return;
         }
         let drawn = match &o.graphics {
@@ -3414,15 +3441,6 @@ impl Builder<'_> {
             None => {
                 *self.unsupported.entry(o.type_name.clone()).or_default() += 1;
             }
-        }
-    }
-
-    /// Remember that a mesh's faces went into the surface list.
-    fn note_mesh_surface(&self, o: &Object) {
-        if self.reuse.is_none()
-            && let Ok(mut s) = self.doc.mesh_surfaces.lock()
-        {
-            s.insert(o.handle.value);
         }
     }
 
@@ -3462,6 +3480,11 @@ impl Builder<'_> {
     /// and arcs, and the edges of meshes and shells, all seen from above.
     /// Returns whether anything was drawn.
     fn proxy_graphics(&mut self, g: &[u8], look: &Look) -> bool {
+        // Its lines and faces are in the world scene, drawn from there: the
+        // proxy is not decoded again for each view.
+        if self.reuse.is_some() {
+            return true;
+        }
         use dwg::graphics::Primitive;
         let cp = dwg::text::Codepage(self.doc.drawing.info.codepage);
         let Ok(pg) = dwg::graphics::decode(g, cp) else {
@@ -4363,21 +4386,19 @@ impl Builder<'_> {
         if pts.is_empty() {
             return;
         }
-        if self.shaded {
-            // The lines of the shaded view live in the world scene.
-            if self.reuse.is_some() {
-                return;
+        // The 3D lines live in the world scene (on the GPU), drawn from there.
+        if self.reuse.is_some() {
+            return;
+        }
+        if self.capturing {
+            let q: Vec<[f64; 3]> = pts.iter().map(|&p| look.xf.apply3(p)).collect();
+            for w in q.windows(2) {
+                self.push_world_line(w[0], w[1], look);
             }
-            if self.capturing {
-                let q: Vec<[f64; 3]> = pts.iter().map(|&p| look.xf.apply3(p)).collect();
-                for w in q.windows(2) {
-                    self.push_world_line(w[0], w[1], look);
-                }
-                if closed && q.len() > 2 {
-                    self.push_world_line(q[q.len() - 1], q[0], look);
-                }
-                return;
+            if closed && q.len() > 2 {
+                self.push_world_line(q[q.len() - 1], q[0], look);
             }
+            return;
         }
         let mut zs = Vec::with_capacity(pts.len());
         let pts: Vec<P> = pts

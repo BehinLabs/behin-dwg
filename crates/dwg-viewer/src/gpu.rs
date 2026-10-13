@@ -1092,6 +1092,9 @@ pub struct WorldDraw {
     pub version: u64,
     /// Clear the depth buffer first (the first thing drawn in a frame).
     pub clear: bool,
+    /// Draw the surfaces, depth tested (shaded). Otherwise only the lines,
+    /// with no hidden-line removal (wireframe).
+    pub surfaces: bool,
     /// The view's rotation, column-major (GLSL's `mat3`).
     pub rot: [f32; 9],
     /// The offset (see `WorldView::offset`), drawing units.
@@ -1404,18 +1407,20 @@ unsafe fn set_world_uniforms(gl: &glow::Context, p: &WProgram, d: &WorldDraw, ha
 
 unsafe fn draw_world(gl: &glow::Context, res: &Resources, d: &WorldDraw, half: [f32; 2], ppp: f32) {
     unsafe {
-        gl.depth_mask(true);
-        if d.clear {
-            gl.clear_depth_f32(1.0);
-            gl.clear(glow::DEPTH_BUFFER_BIT);
+        if d.surfaces {
+            gl.depth_mask(true);
+            if d.clear {
+                gl.clear_depth_f32(1.0);
+                gl.clear(glow::DEPTH_BUFFER_BIT);
+            }
+            gl.enable(glow::DEPTH_TEST);
+            gl.depth_func(glow::LEQUAL);
         }
-        gl.enable(glow::DEPTH_TEST);
-        gl.depth_func(glow::LEQUAL);
         gl.active_texture(glow::TEXTURE1);
         gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
         gl.active_texture(glow::TEXTURE2);
         gl.bind_texture(glow::TEXTURE_2D, Some(res.sel_tex));
-        if res.wtri_count > 0 {
+        if d.surfaces && res.wtri_count > 0 {
             set_world_uniforms(gl, &res.wtri, d, half, ppp);
             gl.bind_vertex_array(Some(res.vao_wtri));
             gl.draw_arrays(glow::TRIANGLES, 0, res.wtri_count);

@@ -651,7 +651,8 @@ impl App {
                 let is_3d = geom.is_3d();
                 self.set_geometry(geom);
                 // A 3D drawing opens shaded (surfaces are what it is made of).
-                if is_3d && !self.shaded {
+                // (DWGVIEW_WIREFRAME=1, for testing, keeps a 3D file as wireframe.)
+                if is_3d && !self.shaded && std::env::var_os("DWGVIEW_WIREFRAME").is_none() {
                     self.shaded = true;
                     self.rebuild();
                 }
@@ -1074,9 +1075,20 @@ impl App {
             Some(d) if self.is_block(h) => d.block_users(h, &self.top_entities),
             _ => std::collections::HashSet::new(),
         };
-        self.with_cpu_geom(|g| {
-            g.bounds_matching(|p| p.entity == h || p.source == h || users.contains(&p.entity))
-        })
+        // The prims as drawn now, and the world's surfaces and lines projected
+        // through this view: no CPU build of the whole drawing.
+        let prims = self
+            .geom
+            .bounds_matching(|p| p.entity == h || p.source == h || users.contains(&p.entity));
+        let world = self
+            .geom
+            .world
+            .as_ref()
+            .and_then(|w| w.bounds_matching(|id| id == h || users.contains(&id)));
+        match (prims, world) {
+            (Some(a), Some(b)) => Some([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Whether a primitive belongs to the selection.
@@ -3019,6 +3031,7 @@ impl App {
                 crate::gpu::WorldDraw {
                     version: wv.scene.id * 2 + self.dark as u64,
                     clear: true,
+                    surfaces: self.shaded,
                     rot,
                     off: [off[0] as f32, off[1] as f32, off[2] as f32],
                     depth: [lo as f32, (hi - lo).max(1e-9) as f32],
