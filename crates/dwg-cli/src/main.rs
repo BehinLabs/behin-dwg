@@ -11,7 +11,9 @@ const USAGE: &str = "usage:
       MESH objects: the cage, edges, creases and per-face overrides (all
       MESHes when no handle is given; a summary per mesh).
   dwgdump materials <file.dwg>
-      MATERIAL objects: handle, name, diffuse and ambient colour.";
+      MATERIAL objects: handle, name, diffuse and ambient colour.
+  dwgdump bits <file.dwg> <handle-hex>
+      An object's unparsed data, string and handle streams, as bits.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,6 +33,7 @@ fn main() -> ExitCode {
         [cmd, path, handle] if cmd == "trace" => trace(path, handle),
         [cmd, path] if cmd == "mesh" => mesh(path, None),
         [cmd, path] if cmd == "materials" => materials(path),
+        [cmd, path, handle] if cmd == "bits" => bits(path, handle),
         [cmd, path, handle] if cmd == "mesh" => mesh(path, Some(handle)),
         [cmd, path] if cmd == "errors" => errors(path),
         _ => {
@@ -427,3 +430,33 @@ fn errors(path: &str) -> dwg::Result<()> {
     Ok(())
 }
 
+
+/// Print an object's unparsed streams as bit strings (data, strings, handles),
+/// grouped by bytes.
+fn bits(path: &str, handle: &str) -> dwg::Result<()> {
+    use dwg::bits::Handle;
+    let d = dwg::Drawing::open(path)?;
+    let want = u64::from_str_radix(handle.trim_start_matches("0x"), 16)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+    let o = d
+        .object(Handle(want))
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no such handle"))?;
+    let show = |name: &str, w: &dwg::bits::BitWriter| {
+        let n = w.bit_len();
+        println!("{name}: {n} bits");
+        let bytes = w.as_bytes();
+        let mut s = String::new();
+        for i in 0..n {
+            let b = (bytes[(i / 8) as usize] >> (7 - (i % 8))) & 1;
+            s.push(if b == 1 { '1' } else { '0' });
+            if (i + 1) % 8 == 0 {
+                s.push(' ');
+            }
+        }
+        println!("{s}");
+    };
+    show("data", &o.rest.data);
+    show("strings", &o.rest.strings);
+    show("handles", &o.rest.handles);
+    Ok(())
+}

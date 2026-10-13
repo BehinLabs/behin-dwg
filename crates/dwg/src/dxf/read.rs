@@ -726,9 +726,10 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
         } else {
             ObjectData::for_name(&type_name)
         };
-        // (A MESH is kept below, from its tags.)
+        // (A MESH or MATERIAL is kept below, from its tags.)
         let mesh_entity = r.dxf == "MESH" && version >= Version::R2010;
-        if matches!(data, ObjectData::Unknown) && proxied.is_none() && !mesh_entity {
+        let material = r.dxf == "MATERIAL" && version >= Version::R2007;
+        if matches!(data, ObjectData::Unknown) && proxied.is_none() && !mesh_entity && !material {
             *skipped.entry(r.dxf.clone()).or_default() += 1;
             continue;
         }
@@ -756,6 +757,29 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
             None if is_entity => read_graphics(body_tags),
             None => None,
         };
+        // A MATERIAL is kept as its DWG body, encoded from the DXF tags.
+        if proxied.is_none()
+            && material
+            && let Some(m) = material_from_tags(body_tags)
+        {
+            objects.push(Object {
+                type_code,
+                type_name: "MATERIAL".into(),
+                handle: HandleRef::new(0, r.handle),
+                eed,
+                graphics,
+                common,
+                data: ObjectData::Unknown,
+                rest: m.to_rest(
+                    crate::bits::Ctx::new(version)
+                        .with_codepage(codepage)
+                        .with_t_nul(false),
+                ),
+                t_nul: None,
+                t_styles: Vec::new(),
+            });
+            continue;
+        }
         // A MESH is kept as its DWG body, encoded from the DXF tags.
         if proxied.is_none()
             && mesh_entity
@@ -1811,5 +1835,25 @@ fn mesh_from_tags(tags: &[Tag]) -> Option<Mesh> {
         overrides,
         complete: true,
         unread_bits: 0,
+    })
+}
+
+/// The name and colours of a MATERIAL entity's tags (the inverse of the DXF
+/// writer): group 1 is the name; group 90 with group 71 = 1 is the ambient
+/// colour override, and group 91 the diffuse one. `None` without a name.
+fn material_from_tags(tags: &[Tag]) -> Option<crate::objects::entities::Material> {
+    use crate::objects::entities::Material;
+    let name = tags.iter().find(|t| t.code == 1)?.value.as_str()?.to_string();
+    let find = |code: i16| tags.iter().find(|t| t.code == code).and_then(|t| t.value.as_i64());
+    let ambient = match (find(71), find(90)) {
+        (Some(1), Some(v)) => Some((v as u32) & 0xFF_FFFF),
+        _ => None,
+    };
+    let diffuse = find(91).map(|v| (v as u32) & 0xFF_FFFF);
+    Some(Material {
+        name,
+        ambient,
+        diffuse,
+        factors: [1.0, 1.0],
     })
 }
