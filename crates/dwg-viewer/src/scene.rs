@@ -3945,11 +3945,13 @@ impl<'a> Builder<'a> {
                 let k = if self.doc.psltscale { *k } else { k * scale };
                 (pat.clone(), k)
             });
+            // The model's own entities keep their identity: selecting one
+            // inside the viewport picks it, not the viewport.
             let l = Look {
                 layer: p.layer,
                 color: p.color,
-                top: look.top,
-                source: look.source,
+                top: p.entity,
+                source: p.source,
                 xf: &Affine::IDENTITY,
                 dashing,
             };
