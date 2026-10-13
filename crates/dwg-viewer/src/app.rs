@@ -2356,7 +2356,8 @@ impl App {
         let mut faces: Vec<CubeFace> = Vec::new();
         for (n, name, view) in CUBE_FACES {
             let facing = dot3(n, d);
-            if facing <= 0.0 {
+            // Edge-on faces are slivers: drawn, they only leave lines behind.
+            if facing <= 0.05 {
                 continue;
             }
             let k = (0..3).find(|&k| n[k] != 0.0).unwrap_or(0);
@@ -2417,9 +2418,21 @@ impl App {
             if hovered == Some(idx) {
                 fill = mix_colour(fill, accent, 0.55);
             }
-            let stroke = egui::Stroke::new(1.0_f32, if hovered == Some(idx) { accent } else { edge });
             let points = rounded_face(&f.quad, 0.92, 0.2);
-            painter.add(egui::Shape::convex_polygon(points, fill, stroke));
+            // The outline is drawn as separate segments: a stroked polygon's
+            // corners (miters) spike on the tight curves of a rounded tile.
+            painter.add(egui::Shape::convex_polygon(
+                points.clone(),
+                fill,
+                egui::Stroke::NONE,
+            ));
+            let outline = if hovered == Some(idx) { accent } else { edge };
+            for k in 0..points.len() {
+                painter.line_segment(
+                    [points[k], points[(k + 1) % points.len()]],
+                    egui::Stroke::new(1.0_f32, outline),
+                );
+            }
             let text = if hovered == Some(idx) {
                 Color32::WHITE
             } else if dark {
