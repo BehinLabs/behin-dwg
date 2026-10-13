@@ -1850,10 +1850,31 @@ fn material_from_tags(tags: &[Tag]) -> Option<crate::objects::entities::Material
         _ => None,
     };
     let diffuse = find(91).map(|v| (v as u32) & 0xFF_FFFF);
+    let blend = tags
+        .iter()
+        .find(|t| t.code == 42)
+        .and_then(|t| t.value.as_f64())
+        .unwrap_or(0.0);
+    let map = (find(72) == Some(1))
+        .then(|| {
+            tags.iter()
+                .find(|t| t.code == 3)
+                .and_then(|t| t.value.as_str())
+                .map(str::to_string)
+        })
+        .flatten();
     Some(Material {
         name,
         ambient,
         diffuse,
         factors: [1.0, 1.0],
+        diffuse_blend: blend,
+        diffuse_map: map,
+        flag_175: find(175).is_none(),
+        opacity: tags
+            .iter()
+            .find(|t| t.code == 140)
+            .and_then(|t| t.value.as_f64())
+            .unwrap_or(1.0),
     })
 }

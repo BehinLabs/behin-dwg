@@ -1,16 +1,26 @@
-//! MATERIAL (R2007+): its name and colours, decoded from the object's
-//! unparsed streams, and encoded back.
+//! MATERIAL (R2007+): its name, colours, diffuse map, opacity and the group-175
+//! flag, decoded from the object's unparsed streams and encoded back.
 //!
-//! The data stream starts with the ambient and then the diffuse colour, each
-//! `RC method, BD factor`, and a `BL` colour (`0xC2RRGGBB`) when the method is
-//! 1 (an override). The name leads the strings stream.
+//! Layout of a standard material's data (bits, counted from the start):
 //!
-//! What follows the colours is not decoded yet. For the standard materials of
-//! a drawing it is the same bits in every one, and the built-in ByLayer,
-//! ByBlock and Global materials have their own; an encoded material carries
-//! those bits as AutoCAD writes them. Textured and translucent materials
-//! (their maps and opacity are in the bits after the colours) are written with
-//! the standard bits, so they lose their maps and transparency.
+//! - 0: ambient colour and 2-10: its factor, then the `BL` colour when the
+//!   method is 1 (an override, `0xC2RRGGBB`); diffuse colour follows (44 bits
+//!   for each colour that is overridden)
+//! - 88: diffuse map blend, a `BD` (ODA group 42)
+//! - 146: diffuse map flag, an `RC` (ODA group 72)
+//! - 332: opacity, a `BD` (ODA group 140; 1.0 when opaque)
+//! - 399 (after any opacity literal): the group-175 flag
+//!
+//! The rest is the same bits in every standard material of a drawing, and the
+//! built-in ByLayer, ByBlock and Global materials have their own; those bits
+//! are carried as AutoCAD writes them. Their meaning is not decoded yet (ODA
+//! writes some of them as groups 44, 73, 75, 76, 77, 78, 172, 176, 270, 274
+//! and 94), and an encoded material keeps them as they are.
+//!
+//! The strings stream holds the name, then (for a standard material with the
+//! group-175 flag) an empty description, then the diffuse map's file when the
+//! map flag is set; a six-bit tail ends it. The built-in ones have no
+//! description and a twelve-bit tail.
 
 use crate::bits::{BitIo, BitReader, Ctx, Decoder, Encoder, Rest};
 
@@ -23,7 +33,24 @@ pub struct Material {
     pub diffuse: Option<u32>,
     /// The colour methods' factors (ambient, diffuse), as stored.
     pub factors: [f64; 2],
+    /// The diffuse map's blend factor (0 for a material without a map).
+    pub diffuse_blend: f64,
+    /// The diffuse map's file, when the material has one.
+    pub diffuse_map: Option<String>,
+    /// A flag ODA writes as group 175 (0) when it is set; not yet named.
+    pub flag_175: bool,
+    /// The opacity (ODA group 140): 1 for an opaque material.
+    pub opacity: f64,
 }
+
+/// Where the standard layout holds the diffuse blend (a `BD`, bit 88) and the
+/// diffuse-map flag (an `RC`, bit 146), counted from the start of the data.
+const BLEND_AT: u64 = 88;
+const MAP_FLAG_AT: u64 = 146;
+/// The bit of the group-175 flag (set when the group is absent), and the bit
+/// where the opacity (a `BD`, 1.0 when opaque) starts.
+const FLAG_175_AT: u64 = 399;
+const OPACITY_AT: u64 = 332;
 
 /// The data bits after the colours, for the standard materials (`TAIL_STD`),
 /// and for the three built-in ones, which have no colour overrides (ByLayer,
@@ -77,11 +104,49 @@ impl Material {
         };
         let (ambient, factor_a) = colour(&mut d)?;
         let (diffuse, factor_d) = colour(&mut d)?;
+        let standard = tail_of(&name).0 == TAIL_STD.0 && bits > FLAG_175_AT;
+        let (mut diffuse_blend, mut map_flag, mut flag_175, mut opacity) =
+            (0.0, false, true, 1.0);
+        if standard {
+            d.data.set_position(BLEND_AT).ok()?;
+            d.bd(&mut diffuse_blend).ok()?;
+            d.data.set_position(MAP_FLAG_AT).ok()?;
+            let mut flag = 0u8;
+            d.rc(&mut flag).ok()?;
+            map_flag = flag == 1;
+            // The opacity is a BD; a literal one (64 bits) moves what follows.
+            d.data.set_position(OPACITY_AT).ok()?;
+            d.bd(&mut opacity).ok()?;
+            let shift = d.data.position() - (OPACITY_AT + 2);
+            d.data.set_position(FLAG_175_AT + shift).ok()?;
+            let mut bit = false;
+            d.b(&mut bit).ok()?;
+            flag_175 = bit;
+        }
+        // The strings after the name: an empty description, then the map's
+        // file when there is one (the tail is six bits).
+        let mut diffuse_map = None;
+        if d.strings.is_some() && standard {
+            // The empty description is there when the flag is set.
+            if flag_175 {
+                let mut description = String::new();
+                d.tu(&mut description).ok()?;
+            }
+            if map_flag && d.strings.as_ref().is_some_and(|s| s.remaining_bits() > 6) {
+                let mut path = String::new();
+                d.tu(&mut path).ok()?;
+                diffuse_map = Some(path);
+            }
+        }
         Some(Material {
             name,
             ambient,
             diffuse,
             factors: [factor_a, factor_d],
+            diffuse_blend,
+            diffuse_map,
+            flag_175,
+            opacity,
         })
     }
 
@@ -98,14 +163,54 @@ impl Material {
         colour(&mut e, self.ambient, self.factors[0]);
         colour(&mut e, self.diffuse, self.factors[1]);
         let (bits, tail) = tail_of(&self.name);
-        for i in 0..bits {
-            e.data.b((tail[i / 8] >> (7 - i % 8)) & 1 == 1);
+        let standard = bits == TAIL_STD.0;
+        let map = self.diffuse_map.is_some();
+        if standard {
+            // The standard tail with its blend, map flag, opacity and group-175
+            // flag filled in; the template's own values are spliced out.
+            let bit = |i: usize| (tail[i / 8] >> (7 - i % 8)) & 1 == 1;
+            let at = |abs: u64| (abs - BLEND_AT) as usize;
+            e.data.bd(self.diffuse_blend);
+            for i in at(BLEND_AT) + 2..at(MAP_FLAG_AT) {
+                e.data.b(bit(i));
+            }
+            e.data.rc(map as u8);
+            for i in at(MAP_FLAG_AT) + 8..at(OPACITY_AT) {
+                e.data.b(bit(i));
+            }
+            e.data.bd(self.opacity);
+            for i in at(OPACITY_AT) + 2..at(FLAG_175_AT) {
+                e.data.b(bit(i));
+            }
+            // The group-175 bit is set when the group is absent.
+            e.data.b(self.flag_175);
+            for i in at(FLAG_175_AT) + 1..bits {
+                e.data.b(bit(i));
+            }
+        } else {
+            for i in 0..bits {
+                e.data.b((tail[i / 8] >> (7 - i % 8)) & 1 == 1);
+            }
         }
-        // The strings: the name, then the marker AutoCAD writes after it.
+        // The strings: the name, an empty description, the map's file (if
+        // any), then the six-bit tail.
         let mut name = self.name.clone();
         let _ = e.tu(&mut name);
-        if let Some(s) = e.strings.as_mut() {
-            s.bits(0b1010_1010, 8);
+        if standard {
+            if self.flag_175 {
+                let mut description = String::new();
+                let _ = e.tu(&mut description);
+            }
+            if let Some(path) = &self.diffuse_map {
+                let mut path = path.clone();
+                let _ = e.tu(&mut path);
+            }
+            if let Some(s) = e.strings.as_mut() {
+                s.bits(0b10_1010, 6);
+            }
+        } else if let Some(s) = e.strings.as_mut() {
+            // The built-in materials: no description, a twelve-bit tail.
+            s.bits(0b1010_1010_1010, 12);
         }
         Rest {
             data: e.data,
@@ -168,6 +273,10 @@ mod tests {
             ambient: Some(0),
             diffuse: Some(0xFF0005),
             factors: [1.0, 1.0],
+            diffuse_blend: 0.0,
+            diffuse_map: None,
+            flag_175: true,
+            opacity: 1.0,
         };
         let ctx = Ctx::new(Version::R2018);
         let back = Material::from_rest(&m.to_rest(ctx), ctx).unwrap();

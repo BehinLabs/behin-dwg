@@ -893,8 +893,8 @@ fn proxy(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
     w.push(94, Value::Long(0));
 }
 
-/// The AcDbMaterial part of a MATERIAL: its name, and the ambient and diffuse
-/// colours where they are overridden (an override is written as ODA writes it:
+/// The AcDbMaterial part of a MATERIAL: its name, the ambient and diffuse
+/// colours where they are overridden, the diffuse blend and map (an override is written as ODA writes it:
 /// the colour as `0xC2RRGGBB`, the ambient method as 1).
 fn material_object(w: &mut DxfWriter, m: &crate::objects::entities::Material) {
     w.push_str(100, "AcDbMaterial");
@@ -905,6 +905,17 @@ fn material_object(w: &mut DxfWriter, m: &crate::objects::entities::Material) {
     }
     if let Some(rgb) = m.diffuse {
         w.push(91, Value::Long((0xC200_0000u32 | rgb) as i32));
+    }
+    w.push(42, Value::Real(m.diffuse_blend));
+    if let Some(path) = &m.diffuse_map {
+        w.push(72, Value::Short(1));
+        w.push_str(3, path);
+    }
+    if !m.flag_175 {
+        w.push(175, Value::Short(0));
+    }
+    if m.opacity != 1.0 {
+        w.push(140, Value::Real(m.opacity));
     }
 }
 
