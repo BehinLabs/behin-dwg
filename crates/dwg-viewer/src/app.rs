@@ -22,6 +22,13 @@ struct Loaded {
     geom: Geometry,
 }
 
+/// The axis a Shift-drag is held to: across (horizontal) or up and down.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragLock {
+    Horizontal,
+    Vertical,
+}
+
 enum Msg {
     Loaded(PathBuf, Box<Result<Loaded, String>>),
     /// A message for the status bar (a screenshot saved, or why not).
@@ -467,6 +474,9 @@ pub struct App {
     /// An orbit in progress: the angle to build next, and when one was last built.
     orbit_pending: Option<(f64, f64)>,
     orbit_built: std::time::Instant,
+    /// The drag so far (while Shift is held), and the axis it is locked to.
+    drag_travel: egui::Vec2,
+    drag_lock: Option<DragLock>,
     /// The sliders' value while one is being dragged.
     angle_draft: Option<(f64, f64)>,
     sev_filter: [bool; 3],
@@ -575,6 +585,8 @@ impl App {
             min_view: false,
             orbit_pending: None,
             orbit_built: std::time::Instant::now(),
+            drag_travel: egui::Vec2::ZERO,
+            drag_lock: None,
             angle_draft: None,
             sev_filter: [true; 3],
         };
@@ -1298,6 +1310,35 @@ impl App {
         match (prims, world) {
             (Some(a), Some(b)) => Some([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
             (a, b) => a.or(b),
+        }
+    }
+
+    /// A drag's movement this frame. With Shift held it is locked to the axis
+    /// it moves along first (once it has gone a few pixels): a pan then goes
+    /// only across or only up and down, and an orbit turns only the azimuth or
+    /// only the elevation. Without Shift the drag is as it is.
+    fn locked_drag(&mut self, resp: &egui::Response, shift: bool) -> egui::Vec2 {
+        if resp.drag_started() {
+            self.drag_travel = egui::Vec2::ZERO;
+            self.drag_lock = None;
+        }
+        let d = resp.drag_delta();
+        if !shift {
+            self.drag_lock = None;
+            return d;
+        }
+        self.drag_travel += d;
+        if self.drag_lock.is_none() && self.drag_travel.length() >= 4.0 {
+            self.drag_lock = Some(if self.drag_travel.x.abs() >= self.drag_travel.y.abs() {
+                DragLock::Horizontal
+            } else {
+                DragLock::Vertical
+            });
+        }
+        match self.drag_lock {
+            Some(DragLock::Horizontal) => egui::vec2(d.x, 0.0),
+            Some(DragLock::Vertical) => egui::vec2(0.0, d.y),
+            None => egui::Vec2::ZERO,
         }
     }
 
@@ -2737,6 +2778,7 @@ impl App {
             ("Mouse wheel, + / -", "Zoom about the cursor"),
             ("Arrow keys (Shift: faster)", "Pan"),
             ("Drag", "Pan"),
+            ("Shift + drag", "Lock the pan (or the orbit) to across or up and down"),
             ("Middle or right drag", "Orbit: change the viewing angle (model space)"),
             ("Right click", "Menu: copy coordinates, save screenshot"),
             ("Click", "Select an object (an INSERT as a whole)"),
@@ -2953,13 +2995,16 @@ impl App {
                 // Input.
                 let hover = resp.hover_pos();
                 self.cursor = hover.map(|p| self.view.to_world(rect, p));
+                // Shift held during a drag locks it to the axis it starts along.
+                let shift = ctx.input(|i| i.modifiers.shift);
+                let drag = self.locked_drag(&resp, shift);
                 // Middle or right drag: orbit (model space), built at most
                 // every 60 ms and once more when the button is let go.
                 if self.layout == 0
                     && (resp.dragged_by(PointerButton::Middle)
                         || resp.dragged_by(PointerButton::Secondary))
                 {
-                    let d = resp.drag_delta();
+                    let d = drag;
                     let (az, el) = self.orbit_pending.unwrap_or(self.view_angle);
                     self.orbit_pending = Some((
                         (az - d.x as f64 * 0.4).rem_euclid(360.0),
@@ -2985,7 +3030,7 @@ impl App {
                 }
                 if resp.dragged_by(PointerButton::Primary) {
                     // Panning takes over from any zoom in flight.
-                    let d = resp.drag_delta();
+                    let d = drag;
                     self.view.center[0] -= d.x as f64 / self.view.scale;
                     self.view.center[1] += d.y as f64 / self.view.scale;
                     self.goal = Goal {
