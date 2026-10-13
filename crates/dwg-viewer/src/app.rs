@@ -101,8 +101,50 @@ const VIEW_PRESETS: &[(&str, (f64, f64))] = &[
     ("NW isometric", (225.0, 35.264)),
 ];
 
-/// A visible cube face: its corners, its centre, its name and its view.
-type CubeFace = ([egui::Pos2; 4], egui::Pos2, &'static str, (f64, f64));
+/// A visible cube face: its corners, its centre, its name, its brightness
+/// and the view it goes to.
+struct CubeFace {
+    quad: [egui::Pos2; 4],
+    mid: egui::Pos2,
+    name: &'static str,
+    lit: f32,
+    view: (f64, f64),
+}
+
+/// A face as a rounded, slightly shrunk tile: each corner is replaced by a
+/// curve of `round` (a fraction of the edges) and the tile is `shrink` of its size.
+fn rounded_face(quad: &[egui::Pos2; 4], shrink: f32, round: f32) -> Vec<egui::Pos2> {
+    let g = egui::pos2(
+        quad.iter().map(|p| p.x).sum::<f32>() / 4.0,
+        quad.iter().map(|p| p.y).sum::<f32>() / 4.0,
+    );
+    let q: Vec<egui::Pos2> = quad.iter().map(|p| g + (*p - g) * shrink).collect();
+    let mut out = Vec::with_capacity(4 * 5);
+    for k in 0..4 {
+        let (prev, c, next) = (q[(k + 3) % 4], q[k], q[(k + 1) % 4]);
+        let a = c + (prev - c) * round;
+        let b = c + (next - c) * round;
+        for s in 0..=4 {
+            let t = s as f32 / 4.0;
+            let m = 1.0 - t;
+            out.push(egui::pos2(
+                m * m * a.x + 2.0 * m * t * c.x + t * t * b.x,
+                m * m * a.y + 2.0 * m * t * c.y + t * t * b.y,
+            ));
+        }
+    }
+    out
+}
+
+fn scale_colour(c: Color32, f: f32) -> Color32 {
+    let s = |v: u8, f: f32| (v as f32 * f).clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(s(c.r(), f), s(c.g(), f), s(c.b(), f))
+}
+
+fn mix_colour(a: Color32, b: Color32, t: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
 
 /// Where the cube's faces point (their normal) and the view each one shows.
 /// The top and bottom views carry an azimuth of `f64::MAX`: the current one.
@@ -2295,57 +2337,28 @@ impl App {
             apply |= r.drag_stopped() || (r.changed() && !r.dragged());
             ui.end_row();
         });
-        // A dial showing the view: the angle around the centre is the azimuth
-        // (0° up, turning clockwise), and the distance from the centre the
-        // elevation: top view at the centre, bottom view at the rim.
-        // Dragging turns it (see below).
-        let side = ui.available_width().clamp(80.0, 200.0);
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
+        // The view cube: it shows the current view. Drag to turn it (as the
+        // canvas orbit does); click a visible face to go to that view.
+        let side = ui.available_width().clamp(120.0, 170.0);
+        let (rect, mut cresp) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), side), egui::Sense::click_and_drag());
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
-        let centre = rect.center();
-        let radius = side * 0.5 - 6.0;
-        let at = |a: f64, e: f64| {
-            let r = ((90.0 - e) / 180.0) as f32 * radius;
-            let t = a.to_radians() as f32;
-            egui::pos2(centre.x + r * t.sin(), centre.y - r * t.cos())
-        };
-        painter.circle_filled(centre, radius + 4.0, visuals.extreme_bg_color);
-        painter.circle_stroke(centre, radius, visuals.widgets.noninteractive.bg_stroke);
-        // The horizon (elevation 0) as a ring.
-        painter.circle_stroke(centre, radius * 0.5, visuals.widgets.noninteractive.bg_stroke);
-        // Relative, like the canvas orbit: the dial turns with the pointer,
-        // wherever it was grabbed, at the same speed and in the same sense.
-        if resp.dragged() {
-            let d = resp.drag_delta();
-            angle = orbit_step(angle, d.x as f64, d.y as f64);
-            live = true;
-        }
-        apply |= resp.drag_stopped();
-        painter.circle_filled(at(angle.0, angle.1), 5.0, visuals.selection.bg_fill);
-        resp.on_hover_text("Drag around for the azimuth; toward the centre for a view from above");
-        // A temporary cube, to compare with the dial: drag to turn it, click a
-        // visible face to go to that view.
-        let cube_side = ui.available_width().clamp(90.0, 160.0);
-        let (crect, cresp) =
-            ui.allocate_exact_size(egui::vec2(cube_side, cube_side), egui::Sense::click_and_drag());
-        let cvisuals = ui.visuals().clone();
-        let cpainter = ui.painter_at(crect);
+        let center = rect.center();
+        let half = side * 0.5 / 1.85;
         let (r, u, d) = view_axes(angle.0, angle.1);
-        let half = cube_side * 0.5 / 1.8;
-        let center = crect.center();
         let project = |p: [f64; 3]| {
             let x = dot3(r, p) as f32;
             let y = dot3(u, p) as f32;
             egui::pos2(center.x + half * x, center.y - half * y)
         };
-        // Visible faces (facing the viewer), with their corners and centre.
+        // The visible faces (facing the viewer): corners, centre, shade, name, view.
         let mut faces: Vec<CubeFace> = Vec::new();
         for (n, name, view) in CUBE_FACES {
-            if dot3(n, d) <= 0.0 {
+            let facing = dot3(n, d);
+            if facing <= 0.0 {
                 continue;
             }
-            // The two axes across the face, in turn.
             let k = (0..3).find(|&k| n[k] != 0.0).unwrap_or(0);
             let (i, j) = ((k + 1) % 3, (k + 2) % 3);
             let corner = |a: f64, b: f64| {
@@ -2356,47 +2369,84 @@ impl App {
                 project(p)
             };
             let quad = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
-            let mid = project(n);
-            // A top or bottom view keeps the azimuth the dial shows.
+            // Faces that look straight at the viewer are the brightest; the top
+            // is lit a little more than the sides.
+            let lit = (0.55 + 0.45 * facing as f32) * if name == "Top" { 1.12 } else { 1.0 };
             let view = if view.0 == f64::MAX { (angle.0, view.1) } else { view };
-            faces.push((quad, mid, name, view));
+            faces.push(CubeFace {
+                quad,
+                mid: project(n),
+                name,
+                lit,
+                view,
+            });
         }
-        let hovered = cresp.hover_pos().and_then(|p| {
-            faces.iter().position(|(q, _, _, _)| in_quad(p, q))
-        });
-        for (idx, (quad, mid, name, _)) in faces.iter().enumerate() {
-            let fill = if hovered == Some(idx) {
-                cvisuals.selection.bg_fill
+        let hovered = cresp
+            .hover_pos()
+            .and_then(|p| faces.iter().position(|f| in_quad(p, &f.quad)));
+        cresp = if hovered.is_some() {
+            cresp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            cresp.on_hover_cursor(egui::CursorIcon::Grab)
+        };
+        // A soft backdrop and shadow under the cube.
+        let dark = visuals.dark_mode;
+        painter.rect_filled(
+            rect,
+            10.0,
+            if dark { Color32::from_black_alpha(40) } else { Color32::from_black_alpha(14) },
+        );
+        painter.add(egui::Shape::ellipse_filled(
+            egui::pos2(center.x, center.y + half * 1.45),
+            egui::vec2(half * 0.95, half * 0.18),
+            Color32::from_black_alpha(if dark { 70 } else { 35 }),
+        ));
+        let base = if dark {
+            Color32::from_rgb(78, 88, 108)
+        } else {
+            Color32::from_rgb(196, 204, 218)
+        };
+        let accent = visuals.selection.bg_fill;
+        let edge = if dark {
+            Color32::from_white_alpha(38)
+        } else {
+            Color32::from_black_alpha(34)
+        };
+        for (idx, f) in faces.iter().enumerate() {
+            let mut fill = scale_colour(base, f.lit);
+            if hovered == Some(idx) {
+                fill = mix_colour(fill, accent, 0.55);
+            }
+            let stroke = egui::Stroke::new(1.0_f32, if hovered == Some(idx) { accent } else { edge });
+            let points = rounded_face(&f.quad, 0.92, 0.2);
+            painter.add(egui::Shape::convex_polygon(points, fill, stroke));
+            let text = if hovered == Some(idx) {
+                Color32::WHITE
+            } else if dark {
+                Color32::from_rgb(226, 232, 242)
             } else {
-                cvisuals.widgets.inactive.bg_fill
+                Color32::from_rgb(40, 46, 60)
             };
-            cpainter.add(egui::Shape::convex_polygon(
-                quad.to_vec(),
-                fill,
-                cvisuals.widgets.noninteractive.bg_stroke,
-            ));
-            cpainter.text(
-                *mid,
+            painter.text(
+                f.mid,
                 egui::Align2::CENTER_CENTER,
-                *name,
-                egui::FontId::proportional(11.0),
-                cvisuals.text_color(),
+                f.name.to_uppercase(),
+                egui::FontId::proportional(10.5),
+                text,
             );
         }
         if cresp.dragged() {
             let dd = cresp.drag_delta();
             angle = orbit_step(angle, dd.x as f64, dd.y as f64);
             live = true;
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if cresp.clicked()
             && let Some(idx) = hovered
         {
-            angle = faces[idx].3;
+            angle = faces[idx].view;
             apply = true;
         }
         apply |= cresp.drag_stopped();
-        if live && !apply {
-            self.turn_live(angle);
-        }
         ui.horizontal_wrapped(|ui| {
             for (name, a) in VIEW_PRESETS {
                 if ui
