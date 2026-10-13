@@ -892,6 +892,54 @@ fn proxy(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
     w.push(94, Value::Long(0));
 }
 
+/// The AcDbSubDMesh part of a MESH: the cage (vertices, faces, edges and
+/// creases), then the face overrides (each marker with its properties; a
+/// material is a handle to a MATERIAL object).
+fn mesh_entity(w: &mut DxfWriter, m: &crate::objects::entities::Mesh) {
+    use crate::objects::entities::OverrideProp;
+    w.push_str(100, "AcDbSubDMesh");
+    w.push(71, Value::Long(2));
+    w.push(72, Value::Long(m.blend_crease as i32));
+    w.push(91, Value::Long(m.subdivision_level));
+    w.push(92, Value::Long(m.vertices.len() as i32));
+    for v in &m.vertices {
+        w.push(10, Value::Real(v.x));
+        w.push(20, Value::Real(v.y));
+        w.push(30, Value::Real(v.z));
+    }
+    // The face list: each face is its count, then its indices.
+    let list: usize = m.faces.iter().map(|f| f.len() + 1).sum();
+    w.push(93, Value::Long(list as i32));
+    for f in &m.faces {
+        w.push(90, Value::Long(f.len() as i32));
+        for &i in f {
+            w.push(90, Value::Long(i as i32));
+        }
+    }
+    w.push(94, Value::Long(m.edges.len() as i32));
+    for e in &m.edges {
+        w.push(90, Value::Long(e[0] as i32));
+        w.push(90, Value::Long(e[1] as i32));
+    }
+    w.push(95, Value::Long(m.creases.len() as i32));
+    for &c in &m.creases {
+        w.push(140, Value::Real(c));
+    }
+    w.push(90, Value::Long(m.overrides.len() as i32));
+    for ov in &m.overrides {
+        w.push(91, Value::Long(ov.marker as i32));
+        w.push(92, Value::Long(ov.props.len() as i32));
+        for p in &ov.props {
+            let (kind, h) = match *p {
+                OverrideProp::Material(h) => (1, h),
+                OverrideProp::MaterialMapper(h) => (3, h),
+            };
+            w.push(90, Value::Long(kind));
+            w.push(330, Value::Handle(h.value));
+        }
+    }
+}
+
 /// Write one object or entity (without its children). Returns false if its
 /// type has no mapping.
 fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
@@ -905,6 +953,19 @@ fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
     object_start(cx, &mut w, o);
     if let Common::Entity(e) = &o.common {
         entity_common(cx, &mut w, o, e);
+    }
+    // A MESH (R2010+) is written as a MESH entity from its decoded body.
+    if o.type_name == "MESH" && cx.v >= Version::R2010 {
+        let ctx = crate::bits::Ctx::new(cx.d.version)
+            .with_codepage(crate::text::Codepage(cx.d.info.codepage))
+            .with_t_nul(cx.d.header.t_nul);
+        if let Some(m) = crate::objects::entities::Mesh::from_rest(&o.rest, ctx) {
+            mesh_entity(&mut w, &m);
+            eed(cx, &mut w, o);
+            out.extend(w.tags);
+            cx.written.insert(o.handle.value);
+            return Ok(true);
+        }
     }
     // ACIS data: SAT text inline (DXF before R2013) or SAB in ACDSDATA.
     let mut sab: Option<Vec<u8>> = None;

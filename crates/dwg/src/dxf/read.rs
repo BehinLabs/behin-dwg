@@ -18,6 +18,7 @@ use crate::bits::{CmColor, Handle, HandleRef, Point3};
 use crate::container::new::{self, NewFile};
 use crate::drawing::Drawing;
 use crate::error::{Error, Result};
+use crate::objects::entities::Mesh;
 use crate::objects::nonentities::Control;
 use crate::objects::{
     Common, Eed, EntityColor, EntityCommon, Object, ObjectCommon, ObjectData, types,
@@ -725,7 +726,9 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
         } else {
             ObjectData::for_name(&type_name)
         };
-        if matches!(data, ObjectData::Unknown) && proxied.is_none() {
+        // (A MESH is kept below, from its tags.)
+        let mesh_entity = r.dxf == "MESH" && version >= Version::R2010;
+        if matches!(data, ObjectData::Unknown) && proxied.is_none() && !mesh_entity {
             *skipped.entry(r.dxf.clone()).or_default() += 1;
             continue;
         }
@@ -753,6 +756,25 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
             None if is_entity => read_graphics(body_tags),
             None => None,
         };
+        // A MESH is kept as its DWG body, encoded from the DXF tags.
+        if proxied.is_none()
+            && mesh_entity
+            && let Some(m) = mesh_from_tags(body_tags)
+        {
+            objects.push(Object {
+                type_code,
+                type_name: "MESH".into(),
+                handle: HandleRef::new(0, r.handle),
+                eed,
+                graphics,
+                common,
+                data: ObjectData::Unknown,
+                rest: m.to_rest(),
+                t_nul: None,
+                t_styles: Vec::new(),
+            });
+            continue;
+        }
         if let Some(p) = proxied {
             objects.push(Object {
                 type_code,
@@ -1681,4 +1703,113 @@ impl Drawing {
     pub fn has(&self, h: u64) -> bool {
         self.object(Handle(h)).is_some()
     }
+}
+
+/// A cursor over a MESH entity's tags: each read checks the group code.
+struct MeshTags<'a> {
+    t: &'a [Tag],
+    i: usize,
+}
+
+impl MeshTags<'_> {
+    fn next(&mut self, code: i16) -> Option<&Value> {
+        let x = self.t.get(self.i)?;
+        if x.code != code {
+            return None;
+        }
+        self.i += 1;
+        Some(&x.value)
+    }
+
+    fn int(&mut self, code: i16) -> Option<i64> {
+        self.next(code)?.as_i64()
+    }
+
+    fn real(&mut self, code: i16) -> Option<f64> {
+        self.next(code)?.as_f64()
+    }
+
+    fn handle(&mut self, code: i16) -> Option<u64> {
+        self.next(code)?.as_handle()
+    }
+}
+
+/// The AcDbSubDMesh tags of a MESH entity, read back into a [`Mesh`] (the
+/// inverse of the DXF writer). `None` if they are missing or out of order.
+fn mesh_from_tags(tags: &[Tag]) -> Option<Mesh> {
+    use crate::objects::entities::{FaceOverride, OverrideProp};
+    let start = tags.iter().position(|t| t.is(100, "AcDbSubDMesh"))? + 1;
+    let mut t = MeshTags {
+        t: &tags[start..],
+        i: 0,
+    };
+    let version = t.int(71)?;
+    let blend = t.int(72)?;
+    let level = t.int(91)?;
+    let nv = t.int(92)?;
+    let mut vertices = Vec::new();
+    for _ in 0..nv {
+        vertices.push(Point3 {
+            x: t.real(10)?,
+            y: t.real(20)?,
+            z: t.real(30)?,
+        });
+    }
+    let list_len = t.int(93)?;
+    let mut faces = Vec::new();
+    let mut used = 0i64;
+    while used < list_len {
+        let n = t.int(90)?;
+        let mut f = Vec::new();
+        for _ in 0..n {
+            f.push(u32::try_from(t.int(90)?).ok()?);
+        }
+        used += 1 + n;
+        faces.push(f);
+    }
+    let ne = t.int(94)?;
+    let mut edges = Vec::new();
+    for _ in 0..ne {
+        let a = u32::try_from(t.int(90)?).ok()?;
+        let b = u32::try_from(t.int(90)?).ok()?;
+        edges.push([a, b]);
+    }
+    let nc = t.int(95)?;
+    let mut creases = Vec::new();
+    for _ in 0..nc {
+        creases.push(t.real(140)?);
+    }
+    let no = t.int(90)?;
+    let mut overrides = Vec::new();
+    for _ in 0..no {
+        let marker = t.int(91)?;
+        let count = t.int(92)?;
+        let mut props = Vec::new();
+        for _ in 0..count {
+            let kind = t.int(90)?;
+            let h = HandleRef::new(HandleRef::HARD_POINTER, t.handle(330)?);
+            props.push(match kind {
+                1 => OverrideProp::Material(h),
+                3 => OverrideProp::MaterialMapper(h),
+                _ => return None,
+            });
+        }
+        overrides.push(FaceOverride {
+            face: ((marker - 1) / 8) as u32,
+            marker: marker as u32,
+            props,
+        });
+    }
+    Some(Mesh {
+        version: version as i16,
+        blend_crease: blend != 0,
+        subdivision_level: level as i32,
+        vertices,
+        faces,
+        edges,
+        creases,
+        overrides,
+        complete: true,
+        unread_bits: 0,
+    })
 }

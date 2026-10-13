@@ -20,7 +20,7 @@
 //!
 //! [`ObjectData`]: crate::objects::ObjectData
 
-use crate::bits::{BitIo, BitReader, Ctx, Decoder, HandleRef, Point3, Rest};
+use crate::bits::{BitIo, BitReader, BitWriter, Ctx, Decoder, HandleRef, Point3, Rest};
 
 /// A subdivision mesh: its cage (vertices, faces and edges), its crease
 /// values and the per-face data that follows them.
@@ -211,4 +211,100 @@ fn read_rest(d: &mut Decoder, m: &mut Mesh) -> Option<()> {
         });
     }
     Some(())
+}
+
+impl Mesh {
+    /// The mesh body as DWG data: the inverse of [`Mesh::from_rest`]. Material
+    /// and mapper handles go to the handle stream.
+    pub fn to_rest(&self) -> Rest {
+        let mut w = BitWriter::new();
+        let mut h = BitWriter::new();
+        w.bs(self.version);
+        w.b(self.blend_crease);
+        w.bl(self.subdivision_level);
+        w.bl(self.vertices.len() as i32);
+        for &v in &self.vertices {
+            w.bd3(v);
+        }
+        let list: usize = self.faces.iter().map(|f| f.len() + 1).sum();
+        w.bl(list as i32);
+        for f in &self.faces {
+            w.bl(f.len() as i32);
+            for &i in f {
+                w.bl(i as i32);
+            }
+        }
+        w.bl(self.edges.len() as i32);
+        for e in &self.edges {
+            w.bl(e[0] as i32);
+            w.bl(e[1] as i32);
+        }
+        w.bl(self.creases.len() as i32);
+        for &c in &self.creases {
+            w.bd(c);
+        }
+        w.bl(self.overrides.len() as i32);
+        for ov in &self.overrides {
+            w.bl(ov.marker as i32);
+            w.bl(ov.props.len() as i32);
+            for p in &ov.props {
+                match *p {
+                    OverrideProp::Material(hr) => {
+                        w.bl(1);
+                        h.handle(hr);
+                    }
+                    OverrideProp::MaterialMapper(hr) => {
+                        w.bl(3);
+                        h.handle(hr);
+                    }
+                }
+            }
+        }
+        Rest {
+            data: w,
+            handles: h,
+            ..Rest::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::version::Version;
+
+    /// A quad with one material override on its face 0, encoded and decoded
+    /// again: the same mesh.
+    #[test]
+    fn a_mesh_survives_encoding_and_decoding() {
+        let m = Mesh {
+            version: 2,
+            blend_crease: true,
+            subdivision_level: 1,
+            vertices: vec![
+                Point3 { x: 0.0, y: 0.0, z: 0.0 },
+                Point3 { x: 1.0, y: 0.0, z: 0.5 },
+                Point3 { x: 1.0, y: 1.0, z: 0.0 },
+                Point3 { x: 0.0, y: 1.0, z: 0.25 },
+            ],
+            faces: vec![vec![0, 1, 2, 3]],
+            edges: vec![[0, 1], [1, 2], [2, 3], [3, 0]],
+            creases: vec![0.0, 1.5, 0.0, 0.0],
+            overrides: vec![FaceOverride {
+                face: 0,
+                marker: 1,
+                props: vec![OverrideProp::Material(HandleRef::new(5, 0x7F9))],
+            }],
+            complete: true,
+            unread_bits: 0,
+        };
+        let back = Mesh::from_rest(&m.to_rest(), Ctx::new(Version::R2018)).unwrap();
+        assert_eq!(back.vertices, m.vertices);
+        assert_eq!(back.faces, m.faces);
+        assert_eq!(back.edges, m.edges);
+        assert_eq!(back.creases, m.creases);
+        assert_eq!(back.overrides, m.overrides);
+        assert!(back.complete);
+        assert_eq!(back.unread_bits, 0);
+    }
 }
