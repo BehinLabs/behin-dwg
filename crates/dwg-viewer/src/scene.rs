@@ -2459,11 +2459,12 @@ impl WorldView {
         WorldView { scene, rot, k, depth, bounds }
     }
 
-    /// The 3D line under `p` (a point of the view) that lies in front of the
-    /// surfaces there, as its `(top, source)` handles. The lines are judged
-    /// against the same surfaces the GPU draws, so what is seen is what is
-    /// picked. `None` when a surface is nearer, or nothing is under `p`.
-    pub fn pick_line(&self, p: P, tol: f64, visible: impl Fn(u32) -> bool) -> Option<(u64, u64)> {
+    /// What is seen under `p` (a point of the view): the nearest 3D line
+    /// within reach or the nearest surface under it, whichever is nearer the
+    /// viewer, as its `(top, source)` handles. Judged on the same surfaces the
+    /// GPU draws, so what is seen is what is picked. `None` when nothing is
+    /// there.
+    pub fn pick_world(&self, p: P, tol: f64, visible: impl Fn(u32) -> bool) -> Option<(u64, u64)> {
         let origin = self.scene.centre();
         let to_view = |q: [f64; 3]| -> [f64; 3] {
             std::array::from_fn(|r| {
@@ -2493,9 +2494,8 @@ impl WorldView {
                 line = Some((z, (l.top, l.source)));
             }
         }
-        let (zl, handles) = line?;
         // The nearest surface under `p`.
-        let mut surface: Option<f64> = None;
+        let mut surface: Option<(f64, (u64, u64))> = None;
         for t in &self.scene.tris {
             if !visible(t.layer) {
                 continue;
@@ -2513,16 +2513,18 @@ impl WorldView {
                 continue;
             }
             let z = l1 * a[2] + l2 * b[2] + l3 * c[2];
-            if surface.is_none_or(|sz| z > sz) {
-                surface = Some(z);
+            if surface.is_none_or(|(sz, _)| z > sz) {
+                surface = Some((z, (t.top, t.source)));
             }
         }
         // A tolerance of a thousandth of the depth range: a line lying on a
         // surface still counts.
         let eps = (self.depth[1] - self.depth[0]).abs() * 1e-3;
-        match surface {
-            Some(sz) if zl < sz - eps => None,
-            _ => Some(handles),
+        match (line, surface) {
+            (Some((zl, h)), Some((sz, _))) if zl >= sz - eps => Some(h),
+            (Some((_, h)), None) => Some(h),
+            (_, Some((_, h))) => Some(h),
+            (None, None) => None,
         }
     }
 
@@ -6612,13 +6614,13 @@ mod tests {
         let view = |s: Arc<WorldScene>| WorldView::new(s, &Affine::IDENTITY);
         // In front of the surface (larger z is nearer the viewer): picked.
         let v = view(scene_of(vec![wire(5.0, 7)]));
-        assert_eq!(v.pick_line([5.0, 2.0], 0.5, |_| true), Some((7, 7)));
-        // Behind it: the surface decides, so no wire.
+        assert_eq!(v.pick_world([5.0, 2.0], 0.5, |_| true), Some((7, 7)));
+        // Behind it: the surface decides, so the surface (its own handles).
         let v = view(scene_of(vec![wire(-5.0, 7)]));
-        assert_eq!(v.pick_line([5.0, 2.0], 0.5, |_| true), None);
+        assert_eq!(v.pick_world([5.0, 2.0], 0.5, |_| true), Some((1, 1)));
         // Nothing under the pointer.
         let v = view(scene_of(vec![wire(5.0, 7)]));
-        assert_eq!(v.pick_line([5.0, 9.0], 0.5, |_| true), None);
+        assert_eq!(v.pick_world([5.0, 9.0], 0.5, |_| true), None);
     }
 
     #[test]

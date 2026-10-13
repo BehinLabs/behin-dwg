@@ -1309,7 +1309,9 @@ impl App {
         let tol = 6.0 / self.view.scale;
         let wire = if self.shaded {
             // Wires are a pixel wide: they are picked from a wider reach than surfaces.
-            self.geom.world.as_ref().and_then(|wv| wv.pick_line(w, tol * 1.5, |l| self.layer_shown(l)))
+            // What the GPU shows first is what is picked (a surface is judged by its
+            // depth there, not by the CPU's).
+            self.geom.world.as_ref().and_then(|wv| wv.pick_world(w, tol * 1.5, |l| self.layer_shown(l)))
         } else {
             None
         };
