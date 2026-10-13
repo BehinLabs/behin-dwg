@@ -6669,13 +6669,13 @@ mod tests {
         let view = |s: Arc<WorldScene>| WorldView::new(s, &Affine::IDENTITY);
         // In front of the surface (larger z is nearer the viewer): picked.
         let v = view(scene_of(vec![wire(5.0, 7)]));
-        assert_eq!(v.pick_world([5.0, 2.0], 0.5, |_| true), Some((7, 7)));
+        assert_eq!(v.pick_world([5.0, 2.0], 0.5, |_| true, None), Some((7, 7)));
         // Behind it: the surface decides, so the surface (its own handles).
         let v = view(scene_of(vec![wire(-5.0, 7)]));
-        assert_eq!(v.pick_world([5.0, 2.0], 0.5, |_| true), Some((1, 1)));
+        assert_eq!(v.pick_world([5.0, 2.0], 0.5, |_| true, None), Some((1, 1)));
         // Nothing under the pointer.
         let v = view(scene_of(vec![wire(5.0, 7)]));
-        assert_eq!(v.pick_world([5.0, 9.0], 0.5, |_| true), None);
+        assert_eq!(v.pick_world([5.0, 9.0], 0.5, |_| true, None), None);
     }
 
     #[test]
