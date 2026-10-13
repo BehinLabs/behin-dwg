@@ -2589,16 +2589,19 @@ impl App {
         });
         ui.horizontal_top(|ui| {
             self.cube(ui, &mut angle, &mut live, &mut apply);
+            // The presets wrap in the space beside the cube.
             ui.vertical(|ui| {
-                for (name, a) in VIEW_PRESETS {
-                    if ui
-                        .selectable_label(self.view_angle == *a, *name)
-                        .clicked()
-                    {
-                        angle = *a;
-                        apply = true;
+                ui.horizontal_wrapped(|ui| {
+                    for (name, a) in VIEW_PRESETS {
+                        if ui
+                            .selectable_label(self.view_angle == *a, *name)
+                            .clicked()
+                        {
+                            angle = *a;
+                            apply = true;
+                        }
                     }
-                }
+                });
             });
         });
         let mut shaded = self.shaded;
