@@ -10,6 +10,7 @@
 mod app;
 mod fonts;
 mod gpu;
+mod label;
 mod scene;
 mod shade;
 mod shaping;

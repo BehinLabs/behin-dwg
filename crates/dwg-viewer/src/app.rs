@@ -107,8 +107,59 @@ struct CubeFace {
     quad: [egui::Pos2; 4],
     mid: egui::Pos2,
     name: &'static str,
+    /// Its index in `CUBE_FACES`.
+    index: usize,
     lit: f32,
     view: (f64, f64),
+}
+
+/// The directions a face's text runs in (right, and up): seen from outside
+/// the cube, the text reads normally, so right × up is the face's normal.
+fn face_text_axes(name: &str) -> ([f64; 3], [f64; 3]) {
+    match name {
+        "Top" => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        "Bottom" => ([1.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+        "Front" => ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        "Back" => ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        "Right" => ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        _ => ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]),
+    }
+}
+
+/// Draws a label flat on a face: its triangles placed on the face (at the
+/// face's distance of 1 from the centre) and projected like the cube.
+fn draw_face_label(
+    painter: &egui::Painter,
+    lab: &crate::label::Label,
+    n: [f64; 3],
+    r: [f64; 3],
+    u: [f64; 3],
+    color: Color32,
+    project: &dyn Fn([f64; 3]) -> egui::Pos2,
+) {
+    if lab.height <= 0.0 || lab.width <= 0.0 {
+        return;
+    }
+    // Centred, and as large as fits the face (about a third of its height,
+    // and not wider than most of it).
+    let (cx, cy) = (lab.width / 2.0, lab.height / 2.0);
+    let k = (0.36 / lab.height).min(1.5 / lab.width) as f64;
+    let mut mesh = egui::Mesh::default();
+    for t in &lab.tris {
+        let base = mesh.vertices.len() as u32;
+        for p in t {
+            let x = (p[0] - cx) as f64 * k;
+            let y = (p[1] - cy) as f64 * k;
+            let q = [
+                n[0] + x * r[0] + y * u[0],
+                n[1] + x * r[1] + y * u[1],
+                n[2] + x * r[2] + y * u[2],
+            ];
+            mesh.colored_vertex(project(q), color);
+        }
+        mesh.add_triangle(base, base + 1, base + 2);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// A face as a rounded, slightly shrunk tile: each corner is replaced by a
@@ -388,6 +439,10 @@ pub struct App {
     select_inside: bool,
     /// The cube face a drag began on: it stays lit while the drag lasts.
     cube_drag_face: Option<&'static str>,
+    /// The cube's labels as triangles (empty until the font is known, or if
+    /// there is none: the labels are then drawn as text).
+    cube_glyphs: Vec<(&'static str, crate::label::Label)>,
+    cube_glyphs_done: bool,
     /// Panes collapsed to a thin strip with a restore button.
     min_layers: bool,
     min_details: bool,
@@ -503,6 +558,8 @@ impl App {
             show_diagnostics: true,
             select_inside: false,
             cube_drag_face: None,
+            cube_glyphs: Vec::new(),
+            cube_glyphs_done: false,
             min_layers: false,
             min_details: false,
             min_diagnostics: false,
@@ -2340,6 +2397,23 @@ impl App {
             apply |= r.drag_stopped() || (r.changed() && !r.dragged());
             ui.end_row();
         });
+        // The labels, once the font is known: they are laid flat on the faces.
+        if !self.cube_glyphs_done && crate::fonts::ready() {
+            self.cube_glyphs_done = true;
+            let spec = crate::scene::FontSpec {
+                name: "Arial".into(),
+                bold: false,
+                italic: false,
+            };
+            if let Some(found) = crate::fonts::resolve(&spec)
+                && let Ok(face) = ttf_parser::Face::parse(&found.data, found.index)
+            {
+                self.cube_glyphs = CUBE_FACES
+                    .iter()
+                    .map(|(_, name, _)| (*name, crate::label::label(&face, &name.to_uppercase())))
+                    .collect();
+            }
+        }
         // The view cube: it shows the current view. Drag to turn it (as the
         // canvas orbit does); click a visible face to go to that view.
         let side = ui.available_width().clamp(120.0, 170.0);
@@ -2381,6 +2455,7 @@ impl App {
                 quad,
                 mid: project(n),
                 name,
+                index: CUBE_FACES.iter().position(|(_, nm, _)| *nm == name).unwrap_or(0),
                 lit,
                 view,
             });
@@ -2457,13 +2532,22 @@ impl App {
             } else {
                 Color32::from_rgb(40, 46, 60)
             };
-            painter.text(
-                f.mid,
-                egui::Align2::CENTER_CENTER,
-                f.name.to_uppercase(),
-                egui::FontId::proportional(10.5),
-                text,
-            );
+            match self.cube_glyphs.iter().find(|(n, _)| *n == f.name) {
+                Some((_, lab)) => {
+                    let (r, u) = face_text_axes(f.name);
+                    let n = CUBE_FACES[f.index].0;
+                    draw_face_label(&painter, lab, n, r, u, text, &project);
+                }
+                None => {
+                    painter.text(
+                        f.mid,
+                        egui::Align2::CENTER_CENTER,
+                        f.name.to_uppercase(),
+                        egui::FontId::proportional(10.5),
+                        text,
+                    );
+                }
+            }
         }
         if cresp.dragged() {
             let dd = cresp.drag_delta();
