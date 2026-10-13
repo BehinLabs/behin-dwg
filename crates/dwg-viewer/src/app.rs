@@ -1554,6 +1554,42 @@ impl App {
         }
     }
 
+    /// Saves the open drawing in the other format (DXF if it is a DWG, DWG if
+    /// it is a DXF), through a save dialog on a worker thread. The result is
+    /// shown as a note.
+    fn save_as(&mut self, ctx: &egui::Context, doc: &Document, to_dxf: bool) {
+        let stem = self
+            .path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map_or("drawing".to_string(), |s| s.to_string_lossy().into_owned());
+        let drawing = doc.drawing.clone();
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let (ext, name) = if to_dxf { ("dxf", "DXF") } else { ("dwg", "DWG") };
+            let Some(path) = rfd::FileDialog::new()
+                .set_file_name(format!("{stem}.{ext}"))
+                .add_filter(name, &[ext])
+                .save_file()
+            else {
+                return;
+            };
+            let bytes = if to_dxf {
+                dwg::dxf::write::write(&drawing, &dwg::dxf::write::WriteOptions { binary: false, version: None })
+                    .map(|(b, _)| b)
+                    .map_err(|e| e.to_string())
+            } else {
+                drawing.to_bytes().map_err(|e| e.to_string())
+            };
+            let note = match bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+                Ok(()) => format!("Saved {}", path.display()),
+                Err(e) => format!("Could not save {}: {e}", path.display()),
+            };
+            let _ = tx.send(Msg::Note(note));
+            ctx.request_repaint();
+        });
+    }
+
     /// A drag's movement this frame. With Shift held it is locked to the axis
     /// it moves along first (once it has gone a few pixels): a pan then goes
     /// only across or only up and down, and an orbit turns only the azimuth or
@@ -1926,6 +1962,18 @@ impl App {
                     if ui.button("Open…  Ctrl+O").clicked() {
                         ui.close();
                         self.pick_file(ctx);
+                    }
+                    // The other format of the open drawing (DWG ↔ DXF).
+                    if let Some(doc) = self.doc.clone() {
+                        let (label, to_dxf) = if doc.format == "DWG" {
+                            ("Save as DXF…", true)
+                        } else {
+                            ("Save as DWG…", false)
+                        };
+                        if ui.button(label).clicked() {
+                            ui.close();
+                            self.save_as(ctx, &doc, to_dxf);
+                        }
                     }
                     if ui
                         .add_enabled(self.path.is_some(), egui::Button::new("Reload  Ctrl+R"))
