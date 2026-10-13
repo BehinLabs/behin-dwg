@@ -1770,7 +1770,7 @@ impl App {
 
     /// The section window: an axis, a position along it, and which side to keep.
     fn section_window(&mut self, ctx: &egui::Context) {
-        if !self.show_section {
+        if !self.show_section || !self.geom.is_3d() {
             return;
         }
         // The range of the drawing along each axis.
@@ -2279,8 +2279,15 @@ impl App {
                         self.measuring = !self.measuring;
                         self.measure.clear();
                     }
-                    if tool_button(ui, ToolIcon::Section, "Section", self.show_section, true)
-                        .on_hover_text("Cut away what lies beyond a plane (X, Y or Z)")
+                    // A plane cuts depth, so it is for 3D drawings only.
+                    let has_3d = self.geom.is_3d();
+                    let section_hint = if has_3d {
+                        "Cut away what lies beyond a plane (X, Y or Z)"
+                    } else {
+                        "Only for 3D drawings: this one has no depth to cut"
+                    };
+                    if tool_button(ui, ToolIcon::Section, "Section", self.show_section && has_3d, has_3d)
+                        .on_hover_text(section_hint)
                         .clicked()
                     {
                         self.show_section = !self.show_section;
@@ -2825,6 +2832,10 @@ impl App {
                         ui.end_row();
                         ui.label("Objects");
                         ui.label(doc.drawing.objects.len().to_string());
+                        ui.end_row();
+                        ui.label("Dimensions");
+                        ui.label(if self.geom.is_3d() { "3D" } else { "2D" })
+                            .on_hover_text("3D when the drawing has depth (solids, meshes, tilted blocks), otherwise 2D.");
                         ui.end_row();
                         ui.label("Layers");
                         ui.label(doc.layers.len().to_string());
