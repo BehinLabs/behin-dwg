@@ -2201,6 +2201,31 @@ impl App {
             apply |= r.drag_stopped() || (r.changed() && !r.dragged());
             ui.end_row();
         });
+        // A pad: across is the azimuth, up is the elevation, so one drag
+        // sets both.
+        let pad_w = ui.available_width().clamp(80.0, 200.0);
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(pad_w, pad_w * 0.5), egui::Sense::click_and_drag());
+        let visuals = ui.visuals().clone();
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 4.0, visuals.extreme_bg_color);
+        painter.rect_stroke(rect, 4.0, visuals.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+        let at = |a: f64, e: f64| {
+            egui::pos2(
+                rect.left() + (a / 360.0) as f32 * rect.width(),
+                rect.top() + ((90.0 - e) / 180.0) as f32 * rect.height(),
+            )
+        };
+        if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
+            let fx = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64;
+            let fy = ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0) as f64;
+            angle = (fx * 360.0, 90.0 - fy * 180.0);
+            live |= resp.dragged();
+            apply |= resp.clicked() || resp.drag_stopped();
+        }
+        apply |= resp.drag_stopped();
+        painter.circle_filled(at(angle.0, angle.1), 5.0, visuals.selection.bg_fill);
+        resp.on_hover_text("Drag to set azimuth (across) and elevation (up and down)");
         if live && !apply {
             self.turn_live(angle);
         }
