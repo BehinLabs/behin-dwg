@@ -1960,8 +1960,12 @@ impl Document {
     /// The layout a file opens on. A drawing saved with TILEMODE off was
     /// last worked on in paper space, so it opens on its first layout (by
     /// tab order); otherwise on Model. The file does not record which layout
-    /// was current, so this is the best the format says.
+    /// was current, so this is the best the format says. `DWGVIEW_MODEL=1`
+    /// (for testing) always opens on Model.
     pub fn default_layout(&self) -> usize {
+        if std::env::var_os("DWGVIEW_MODEL").is_some() {
+            return 0;
+        }
         let paper_mode = self.drawing.header.int("TILEMODE") == Some(0);
         if paper_mode && self.layouts.len() > 1 {
             1
