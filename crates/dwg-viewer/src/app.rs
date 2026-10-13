@@ -448,6 +448,9 @@ pub struct App {
     select_inside: bool,
     /// Isolating the selection: only it (and what goes with it) is drawn.
     isolated: bool,
+    /// The measure tool: on, and its points (two make a measurement).
+    measuring: bool,
+    measure: Vec<P>,
     /// The cube face a drag began on: it stays lit while the drag lasts.
     cube_drag_face: Option<&'static str>,
     /// The cube's labels as triangles (empty until the font is known, or if
@@ -572,6 +575,8 @@ impl App {
             show_diagnostics: true,
             select_inside: false,
             isolated: false,
+            measuring: false,
+            measure: Vec::new(),
             cube_drag_face: None,
             cube_glyphs: Vec::new(),
             cube_glyphs_done: false,
@@ -654,6 +659,16 @@ impl App {
                             let info = self.selected.and_then(|h| self.doc.as_ref().and_then(|d| d.object(h).map(|o| o.type_name.clone())));
                             eprintln!("CLICK inside={inside} selected {:X?} {:?}", self.selected, info);
                         }
+                    }
+                }
+                if frame == 42
+                    && let Ok(m) = std::env::var("DWGVIEW_MEASURE")
+                {
+                    // "x1,y1,x2,y2": measure between two points (in the view).
+                    let v: Vec<f64> = m.split(',').filter_map(|t| t.parse().ok()).collect();
+                    if let [x1, y1, x2, y2] = v[..] {
+                        self.measuring = true;
+                        self.measure = vec![[x1, y1], [x2, y2]];
                     }
                 }
                 if frame == 42 && std::env::var_os("DWGVIEW_ISOLATE").is_some() {
@@ -1349,6 +1364,45 @@ impl App {
         }
     }
 
+    /// The measure tool's points, the line between them, and what it measures:
+    /// the distance, the change across and up, and the angle (degrees from
+    /// across). The points are on the screen's plane, so a true distance is
+    /// read from the Top view.
+    fn measure_overlay(&self, painter: &egui::Painter, rect: Rect, hover: Option<Pos2>) {
+        if self.measure.is_empty() {
+            return;
+        }
+        let accent = Color32::from_rgb(255, 160, 0);
+        let at = |p: P| self.view.to_screen(rect, p);
+        let stroke = egui::Stroke::new(1.5_f32, accent);
+        for p in &self.measure {
+            painter.circle_stroke(at(*p), 4.0, stroke);
+        }
+        // Still choosing the second point: a line to the pointer.
+        let end = match (self.measure.len(), hover) {
+            (2, _) => Some(self.measure[1]),
+            (1, Some(h)) => Some(self.view.to_world(rect, h)),
+            _ => None,
+        };
+        let Some(end) = end else {
+            return;
+        };
+        let start = self.measure[0];
+        painter.line_segment([at(start), at(end)], stroke);
+        if self.measure.len() == 2 {
+            let (dx, dy) = (end[0] - start[0], end[1] - start[1]);
+            let d = dx.hypot(dy);
+            let angle = dy.atan2(dx).to_degrees();
+            let mid = at([(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0]);
+            let text = format!("{d:.3}   Δx {dx:.3}   Δy {dy:.3}   {angle:.1}°");
+            let font = egui::FontId::proportional(12.0);
+            let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
+            let bg = galley.rect.translate(mid.to_vec2() - galley.rect.center().to_vec2()).expand(4.0);
+            painter.rect_filled(bg, 4.0, Color32::from_black_alpha(190));
+            painter.galley(bg.min + egui::vec2(4.0, 4.0), galley, Color32::WHITE);
+        }
+    }
+
     /// Select what is under `w` (in the view). Shaded, a 3D line in front of
     /// the surfaces is picked from the GPU's scene (its own depth, which is
     /// what is seen); the rest as before. `inside` picks the part of an INSERT
@@ -1599,6 +1653,13 @@ impl App {
                     {
                         self.toggle_isolate();
                         ui.close();
+                    }
+                    if ui
+                        .checkbox(&mut self.measuring, "Measure  M")
+                        .on_hover_text("Click two points: the distance, the change across and up, and the angle. Measured on the screen's plane: use the Top view for true distances.")
+                        .changed()
+                    {
+                        self.measure.clear();
                     }
                     ui.checkbox(&mut self.select_inside, "Click selects inside blocks")
                         .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Ctrl+click does the other.");
@@ -2443,6 +2504,10 @@ impl App {
                 (Key::B, true, _) => self.show_layers = !self.show_layers,
                 (Key::I, true, _) => self.show_details = !self.show_details,
                 (Key::I, false, false) if !typing => self.toggle_isolate(),
+                (Key::M, false, false) if !typing => {
+                    self.measuring = !self.measuring;
+                    self.measure.clear();
+                }
                 (Key::J, true, _) => self.show_diagnostics = !self.show_diagnostics,
                 (Key::T, true, _) => self.dark = !self.dark,
                 // View.
@@ -2853,6 +2918,7 @@ impl App {
             ("Ctrl+1 / Ctrl+2", "Layers / Objects tab"),
             ("Ctrl+B", "Show or hide the left panel"),
             ("I", "Isolate the selection, or show everything again"),
+            ("M", "Measure: click two points"),
             ("Ctrl+I", "Show or hide the Details panel"),
             ("Ctrl+J", "Show or hide the Diagnostics panel"),
             ("Ctrl+T", "Dark / light background"),
@@ -3134,7 +3200,17 @@ impl App {
                 if resp.double_clicked_by(PointerButton::Middle) {
                     self.fit_all = true;
                 }
-                if (resp.clicked_by(PointerButton::Primary)
+                // Measuring: a click sets a point (two make a measurement).
+                if self.measuring
+                    && resp.clicked_by(PointerButton::Primary)
+                    && let Some(h) = hover
+                {
+                    let p = self.view.to_world(rect, h);
+                    if self.measure.len() == 2 {
+                        self.measure.clear();
+                    }
+                    self.measure.push(p);
+                } else if (resp.clicked_by(PointerButton::Primary)
                     || resp.double_clicked_by(PointerButton::Primary))
                     && let Some(h) = hover
                 {
@@ -3247,6 +3323,9 @@ impl App {
         };
         let t = std::time::Instant::now();
         painter.extend(shapes.iter().cloned());
+        // The measure tool is drawn over the drawing.
+        let hover = painter.ctx().input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+        self.measure_overlay(painter, rect, hover);
         if let Some(p) = self.prof.as_mut() {
             p.extend_ms.push(t.elapsed().as_secs_f64() * 1e3);
             let mut v = 0usize;
