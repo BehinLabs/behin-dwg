@@ -12,7 +12,7 @@
 //! (their maps and opacity are in the bits after the colours) are written with
 //! the standard bits, so they lose their maps and transparency.
 
-use crate::bits::{BitIo, BitReader, BitWriter, Ctx, Decoder, Encoder, Rest};
+use crate::bits::{BitIo, BitReader, Ctx, Decoder, Encoder, Rest};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Material {
