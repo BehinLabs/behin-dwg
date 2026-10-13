@@ -446,6 +446,8 @@ pub struct App {
     /// A plain click selects what is inside an INSERT (its part) rather than
     /// the INSERT; Ctrl+click does the other.
     select_inside: bool,
+    /// Isolating the selection: only it (and what goes with it) is drawn.
+    isolated: bool,
     /// The cube face a drag began on: it stays lit while the drag lasts.
     cube_drag_face: Option<&'static str>,
     /// The cube's labels as triangles (empty until the font is known, or if
@@ -569,6 +571,7 @@ impl App {
             show_details: true,
             show_diagnostics: true,
             select_inside: false,
+            isolated: false,
             cube_drag_face: None,
             cube_glyphs: Vec::new(),
             cube_glyphs_done: false,
@@ -652,6 +655,9 @@ impl App {
                             eprintln!("CLICK inside={inside} selected {:X?} {:?}", self.selected, info);
                         }
                     }
+                }
+                if frame == 42 && std::env::var_os("DWGVIEW_ISOLATE").is_some() {
+                    self.toggle_isolate();
                 }
                 if frame == 40 && std::env::var_os("DWGVIEW_SHADE").is_some() {
                     // Through the Shaded button's path (which rebuilds the drawing).
@@ -863,6 +869,7 @@ impl App {
                 let start = doc.default_layout();
                 let doc = Arc::new(doc);
                 self.extents_in_background(ctx, &doc, start);
+                self.isolated = false;
                 self.doc = Some(doc);
                 self.tree = None;
                 self.tree_open.clear();
@@ -1365,6 +1372,48 @@ impl App {
     }
 
     /// Whether a primitive belongs to the selection.
+    /// Hide everything but the selection (and the parts that go with it), or
+    /// show everything again. Temporary: the drawing is built again each time.
+    fn toggle_isolate(&mut self) {
+        let Some(doc) = self.doc.clone() else {
+            return;
+        };
+        if self.isolated {
+            doc.set_only(None);
+            self.isolated = false;
+        } else {
+            let Some(sel) = self.selected else {
+                self.note = Some(("Select something first, then isolate it".into(), std::time::Instant::now()));
+                return;
+            };
+            self.refresh_selection();
+            // The selection, the INSERTs whose parts it is, and the users of a block.
+            let mut keep: std::collections::HashSet<u64> = self.sel_users.clone();
+            keep.insert(sel);
+            for p in &self.geom.prims {
+                if p.source == sel || p.entity == sel {
+                    keep.insert(p.entity);
+                }
+            }
+            if let Some(wv) = &self.geom.world {
+                for t in &wv.scene.tris {
+                    if t.source == sel || t.top == sel {
+                        keep.insert(t.top);
+                    }
+                }
+                for l in &wv.scene.lines {
+                    if l.source == sel || l.top == sel {
+                        keep.insert(l.top);
+                    }
+                }
+            }
+            doc.set_only(Some(keep));
+            self.isolated = true;
+        }
+        self.rebuild();
+        self.fit_all = true;
+    }
+
     fn refresh_selection(&mut self) {
         let key = (self.selected, self.geom_version);
         if self.sel_users_key == key {
@@ -1537,6 +1586,20 @@ impl App {
                     ui.checkbox(&mut self.show_view, "View angle panel");
                     ui.checkbox(&mut self.show_diagnostics, "Diagnostics panel  Ctrl+J");
                     ui.separator();
+                    if ui
+                        .add_enabled(
+                            self.selected.is_some() || self.isolated,
+                            egui::Button::new(if self.isolated {
+                                "Show everything  I"
+                            } else {
+                                "Isolate the selection  I"
+                            }),
+                        )
+                        .clicked()
+                    {
+                        self.toggle_isolate();
+                        ui.close();
+                    }
                     ui.checkbox(&mut self.select_inside, "Click selects inside blocks")
                         .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Ctrl+click does the other.");
                     ui.checkbox(&mut self.dark, "Dark background  Ctrl+T");
@@ -2379,6 +2442,7 @@ impl App {
                 }
                 (Key::B, true, _) => self.show_layers = !self.show_layers,
                 (Key::I, true, _) => self.show_details = !self.show_details,
+                (Key::I, false, false) if !typing => self.toggle_isolate(),
                 (Key::J, true, _) => self.show_diagnostics = !self.show_diagnostics,
                 (Key::T, true, _) => self.dark = !self.dark,
                 // View.
@@ -2788,6 +2852,7 @@ impl App {
             ("Ctrl+F", "Find in the object tree"),
             ("Ctrl+1 / Ctrl+2", "Layers / Objects tab"),
             ("Ctrl+B", "Show or hide the left panel"),
+            ("I", "Isolate the selection, or show everything again"),
             ("Ctrl+I", "Show or hide the Details panel"),
             ("Ctrl+J", "Show or hide the Diagnostics panel"),
             ("Ctrl+T", "Dark / light background"),

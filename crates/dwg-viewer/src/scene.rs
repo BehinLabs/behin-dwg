@@ -642,6 +642,8 @@ pub struct Document {
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
     world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
+    /// The top-level entities to draw, when isolating (`None`: all of them).
+    only: std::sync::Mutex<Option<Arc<HashSet<u64>>>>,
     /// The model space's primitives (and their diagnostics), built once for
     /// every paper layout's viewports.
     model_cache: std::sync::OnceLock<(Arc<Vec<Prim>>, Vec<Diagnostic>)>,
@@ -1137,6 +1139,7 @@ impl Document {
             tess_cache: Default::default(),
             wire_cache: Default::default(),
             world_cache: Default::default(),
+            only: Default::default(),
             model_cache: Default::default(),
             layer_by_handle,
             by_owner,
@@ -2112,13 +2115,34 @@ impl Document {
     /// `viewports`: show model space through the layout's viewports (off
     /// when building the model itself, which is what they show).
     #[allow(clippy::too_many_arguments)]
+    /// Draw only these top-level entities (by handle), or all of them again
+    /// (`None`). The drawing built from it differs, so the cached scenes go.
+    pub fn set_only(&self, set: Option<HashSet<u64>>) {
+        if let Ok(mut o) = self.only.lock() {
+            *o = set.map(Arc::new);
+        }
+        if let Ok(mut m) = self.world_cache.lock() {
+            m.clear();
+        }
+    }
+
+    fn only(&self) -> Option<Arc<HashSet<u64>>> {
+        self.only.lock().ok().and_then(|o| o.clone())
+    }
+
     /// The model space's primitives, built on the first call (the slow part of
     /// a paper layout's load, which reports its progress).
-    fn model_prims(&self, progress: Option<&LoadProgress>) -> &(Arc<Vec<Prim>>, Vec<Diagnostic>) {
-        self.model_cache.get_or_init(|| {
+    fn model_prims(&self, progress: Option<&LoadProgress>) -> (Arc<Vec<Prim>>, Vec<Diagnostic>) {
+        let build = || {
             let m = self.build_inner(0, false, progress, &Affine::IDENTITY, false, false, false);
             (Arc::new(m.prims), m.diagnostics)
-        })
+        };
+        // Isolating: the model is built as it is now, not kept.
+        if self.only().is_some() {
+            return build();
+        }
+        let (p, d) = self.model_cache.get_or_init(build);
+        (p.clone(), d.clone())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2280,7 +2304,7 @@ impl Document {
         }
         let t1 = t0.elapsed();
         if b.uses_model {
-            b.g.diagnostics.extend(self.model_prims(None).1.iter().cloned());
+            b.g.diagnostics.extend(self.model_prims(None).1);
         }
         let g = b.finish();
         if std::env::var_os("DWGVIEW_PROFILE").is_some() {
@@ -3111,9 +3135,22 @@ impl<'a> Builder<'a> {
 
     fn block_entities(&mut self, block: u64, xf: &Affine, ctx: &Ctx) {
         let doc = self.doc;
-        let Some(list) = doc.by_owner.get(&block) else {
+        let Some(all) = doc.by_owner.get(&block) else {
             return;
         };
+        // Isolating: only the chosen top-level entities are walked.
+        let only = (block == self.top_block && ctx.depth == 0)
+            .then(|| doc.only())
+            .flatten();
+        let kept: Vec<usize> = match &only {
+            Some(set) => all
+                .iter()
+                .copied()
+                .filter(|&i| set.contains(&doc.drawing.objects[i].handle.value))
+                .collect(),
+            None => Vec::new(),
+        };
+        let list: &[usize] = if only.is_some() { &kept } else { all };
         // A large block (a layout's, or an insert's) is built in parallel:
         // one insert with many entities would otherwise hold up its chunk.
         if list.len() >= PARALLEL_MIN {
