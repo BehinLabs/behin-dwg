@@ -23,6 +23,12 @@ struct Loaded {
 }
 
 /// The axis a Shift-drag is held to: across (horizontal) or up and down.
+/// A comparison of the open drawing with another file.
+struct CompareView {
+    name: String,
+    diff: crate::compare::Diff,
+}
+
 /// A section plane: the axis (0 X, 1 Y, 2 Z), its offset along it, and whether
 /// the other side is kept.
 #[derive(Clone, Copy, PartialEq)]
@@ -42,6 +48,8 @@ enum Msg {
     Loaded(PathBuf, Box<Result<Loaded, String>>),
     /// A message for the status bar (a screenshot saved, or why not).
     Note(String),
+    /// A comparison with another file: its name, and the differences (or why not).
+    Compared(Box<Result<(String, crate::compare::Diff), String>>),
     /// The extents of the layouts other than the first (for the statistics).
     Extents(Vec<Option<[f64; 4]>>),
 }
@@ -638,6 +646,9 @@ pub struct App {
     select_inside: bool,
     /// Isolating the selection: only it (and what goes with it) is drawn.
     isolated: bool,
+    /// The last comparison with another file, and its window.
+    compare: Option<CompareView>,
+    show_compare: bool,
     /// The measure tool: on, and its points (two make a measurement).
     measuring: bool,
     measure: Vec<P>,
@@ -772,6 +783,8 @@ impl App {
             select_inside: false,
             isolated: false,
             measuring: false,
+            compare: None,
+            show_compare: false,
             measure: Vec::new(),
             cube_drag_face: None,
             cube_glyphs: Vec::new(),
@@ -1554,6 +1567,88 @@ impl App {
         }
     }
 
+    /// Picks a second file and compares it with the open drawing, on a worker
+    /// thread. The result opens the Compare window.
+    fn pick_compare(&mut self, ctx: &egui::Context, open: Arc<dwg::Drawing>) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        self.loading = Some("…".into());
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .add_filter("CAD drawings", &["dwg", "dxf", "DWG", "DXF"])
+                .pick_file();
+            if let Some(path) = picked {
+                let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                let result = crate::compare::open(&path).map(|other| {
+                    (name, crate::compare::diff(&open, &other))
+                });
+                let _ = tx.send(Msg::Compared(Box::new(result)));
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// The Compare window: the objects added, removed and changed between the
+    /// open drawing and the other file. Removed and changed ones can be clicked
+    /// to select them in the open drawing.
+    fn compare_window(&mut self, ctx: &egui::Context) {
+        if !self.show_compare {
+            return;
+        }
+        let Some(view) = self.compare.as_ref() else {
+            return;
+        };
+        let mut open = true;
+        let mut pick: Option<u64> = None;
+        egui::Window::new("Compare")
+            .open(&mut open)
+            .default_width(360.0)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Open drawing against {}",
+                    view.name
+                ));
+                ui.label(format!(
+                    "Added {}   Removed {}   Changed {}",
+                    view.diff.added.len(),
+                    view.diff.removed.len(),
+                    view.diff.changed.len()
+                ));
+                ui.weak("Added objects are only in the other file. Click a removed or changed one to select it.");
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    let sections = [
+                        ("Added", &view.diff.added, false),
+                        ("Removed", &view.diff.removed, true),
+                        ("Changed", &view.diff.changed, true),
+                    ];
+                    for (title, list, clickable) in sections {
+                        egui::CollapsingHeader::new(format!("{title} ({})", list.len()))
+                            .default_open(!list.is_empty() && list.len() <= 200)
+                            .show(ui, |ui| {
+                                for e in list.iter().take(2000) {
+                                    let text = format!("{}  {:X}", e.type_name, e.handle);
+                                    if clickable {
+                                        if ui.selectable_label(false, text).clicked() {
+                                            pick = Some(e.handle);
+                                        }
+                                    } else {
+                                        ui.weak(text);
+                                    }
+                                }
+                                if list.len() > 2000 {
+                                    ui.weak(format!("… and {} more", list.len() - 2000));
+                                }
+                            });
+                    }
+                });
+            });
+        self.show_compare = open;
+        if let Some(h) = pick {
+            self.selected = Some(h);
+            let b = self.selection_bounds();
+            self.zoom_to(b);
+        }
+    }
+
     /// Saves the open drawing in the other format (DXF if it is a DWG, DWG if
     /// it is a DXF), through a save dialog on a worker thread. The result is
     /// shown as a note.
@@ -1962,6 +2057,12 @@ impl App {
                     if ui.button("Open…  Ctrl+O").clicked() {
                         ui.close();
                         self.pick_file(ctx);
+                    }
+                    if let Some(doc) = self.doc.clone()
+                        && ui.button("Compare with…").clicked()
+                    {
+                        ui.close();
+                        self.pick_compare(ctx, doc.drawing.clone());
                     }
                     // The other format of the open drawing (DWG ↔ DXF).
                     if let Some(doc) = self.doc.clone() {
@@ -5103,6 +5204,13 @@ impl eframe::App for App {
                     ctx.request_repaint();
                 }
                 Msg::Note(text) => self.note = Some((text, std::time::Instant::now())),
+                Msg::Compared(r) => match *r {
+                    Ok((name, diff)) => {
+                        self.compare = Some(CompareView { name, diff });
+                        self.show_compare = true;
+                    }
+                    Err(e) => self.note = Some((e, std::time::Instant::now())),
+                },
                 Msg::Extents(extents) => {
                     // The current layout's own extents are already known.
                     if self.layout_extents.len() < extents.len() {
@@ -5160,6 +5268,7 @@ impl eframe::App for App {
         self.help_window(ctx);
         self.about_window(ctx);
         self.section_window(ctx);
+        self.compare_window(ctx);
         if let Some(p) = self.prof.as_mut()
             && p.frame > 40
         {
