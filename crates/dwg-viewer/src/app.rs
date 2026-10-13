@@ -26,7 +26,7 @@ struct Loaded {
 /// A comparison of the open drawing with another file.
 struct CompareView {
     name: String,
-    diff: crate::compare::Diff,
+    diff: dwg::compare::Diff,
 }
 
 /// A section plane: the axis (0 X, 1 Y, 2 Z), its offset along it, and whether
@@ -49,7 +49,7 @@ enum Msg {
     /// A message for the status bar (a screenshot saved, or why not).
     Note(String),
     /// A comparison with another file: its name, and the differences (or why not).
-    Compared(Box<Result<(String, crate::compare::Diff), String>>),
+    Compared(Box<Result<(String, dwg::compare::Diff), String>>),
     /// The extents of the layouts other than the first (for the statistics).
     Extents(Vec<Option<[f64; 4]>>),
 }
@@ -1578,8 +1578,8 @@ impl App {
                 .pick_file();
             if let Some(path) = picked {
                 let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                let result = crate::compare::open(&path).map(|other| {
-                    (name, crate::compare::diff(&open, &other))
+                let result = dwg::compare::open_drawing(&path).map_err(|e| e.to_string()).map(|other| {
+                    (name, dwg::compare::diff(&open, &other))
                 });
                 let _ = tx.send(Msg::Compared(Box::new(result)));
             }

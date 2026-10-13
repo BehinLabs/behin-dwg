@@ -10,6 +10,10 @@ const USAGE: &str = "usage:
   dwgdump mesh <file.dwg> [handle-hex]
       MESH objects: the cage, edges, creases and per-face overrides (all
       MESHes when no handle is given; a summary per mesh).
+  dwgdump compare <a.dwg|dxf> <b.dwg|dxf> [--list]
+      The objects added, removed and changed from a to b, matched by handle.
+      Counts by type; --list prints each object's type and handle.
+      A DWG and its DXF export differ in encoding, so compare like with like.
   dwgdump materials <file.dwg>
       MATERIAL objects: handle, name, diffuse and ambient colour.
   dwgdump bits <file.dwg> <handle-hex>
@@ -34,6 +38,9 @@ fn main() -> ExitCode {
         [cmd, path] if cmd == "mesh" => mesh(path, None),
         [cmd, path] if cmd == "materials" => materials(path),
         [cmd, path, handle] if cmd == "bits" => bits(path, handle),
+        [cmd, a, b, rest @ ..] if cmd == "compare" => {
+            compare(a, b, rest.iter().any(|r| r == "--list"))
+        }
         [cmd, path, handle] if cmd == "mesh" => mesh(path, Some(handle)),
         [cmd, path] if cmd == "errors" => errors(path),
         _ => {
@@ -343,6 +350,37 @@ fn mesh(path: &str, handle: Option<&String>) -> dwg::Result<()> {
 }
 
 /// List the MATERIAL objects: handle, name, diffuse and ambient colour.
+fn compare(a: &str, b: &str, list: bool) -> dwg::Result<()> {
+    use dwg::compare::{diff, open_drawing, Diff, Entry};
+    use std::collections::BTreeMap;
+    let (da, db) = (open_drawing(a.as_ref())?, open_drawing(b.as_ref())?);
+    println!("a: {a} ({} objects)", da.objects.len());
+    println!("b: {b} ({} objects)", db.objects.len());
+    let d: Diff = diff(&da, &db);
+    // Counts by type, most first, for one section.
+    let section = |title: &str, list_of: &[Entry]| {
+        println!("{title}: {}", list_of.len());
+        let mut by_type: BTreeMap<&str, usize> = BTreeMap::new();
+        for e in list_of {
+            *by_type.entry(e.type_name.as_str()).or_default() += 1;
+        }
+        let mut rows: Vec<(&str, usize)> = by_type.into_iter().collect();
+        rows.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(y.0)));
+        for (t, n) in rows {
+            println!("  {t:<28} {n}");
+        }
+        if list {
+            for e in list_of {
+                println!("    {} {:X}", e.type_name, e.handle);
+            }
+        }
+    };
+    section("added", &d.added);
+    section("removed", &d.removed);
+    section("changed", &d.changed);
+    Ok(())
+}
+
 fn materials(path: &str) -> dwg::Result<()> {
     use dwg::bits::Ctx;
     use dwg::objects::entities::Material;

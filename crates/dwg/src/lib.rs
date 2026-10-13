@@ -8,6 +8,7 @@
 pub mod acis;
 pub mod bits;
 pub mod checksum;
+pub mod compare;
 pub mod compress;
 pub mod container;
 pub mod drawing;

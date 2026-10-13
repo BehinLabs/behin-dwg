@@ -3,9 +3,10 @@
 //! from one save to the next.
 
 use std::collections::HashMap;
+use std::path::Path;
 
-use dwg::objects::Object;
-use dwg::Drawing;
+use crate::objects::Object;
+use crate::{Drawing, Result};
 
 /// One object in a comparison: its handle and type, for listing.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,14 +55,12 @@ pub fn diff(a: &Drawing, b: &Drawing) -> Diff {
 }
 
 /// Reads a DWG or DXF file into a drawing (no geometry is built).
-pub fn open(path: &std::path::Path) -> Result<Drawing, String> {
-    let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+pub fn open_drawing(path: &Path) -> Result<Drawing> {
+    let data = std::fs::read(path)?;
     if data.starts_with(b"AC10") {
-        Drawing::from_bytes(&data).map_err(|e| format!("{}: {e}", path.display()))
+        Drawing::from_bytes(&data)
     } else {
-        dwg::dxf::read::read(&data, &dwg::dxf::read::ReadOptions::default())
-            .map(|(d, _)| d)
-            .map_err(|e| format!("{}: {e}", path.display()))
+        crate::dxf::read::read(&data, &crate::dxf::read::ReadOptions::default()).map(|(d, _)| d)
     }
 }
 
@@ -72,7 +71,7 @@ mod tests {
     #[test]
     fn a_drawing_compared_with_itself_has_no_differences() {
         let dxf = b"0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
-        let (d, _) = dwg::dxf::read::read(dxf, &dwg::dxf::read::ReadOptions::default())
+        let (d, _) = crate::dxf::read::read(dxf, &crate::dxf::read::ReadOptions::default())
             .expect("a minimal DXF reads");
         assert_eq!(diff(&d, &d), Diff::default());
     }
