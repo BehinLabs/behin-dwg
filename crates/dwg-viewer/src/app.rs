@@ -983,6 +983,7 @@ impl App {
         }
         if self.view_angle != self.saved_angle {
             self.view_angle = self.saved_angle;
+            self.measure.clear();
             changed = true;
         }
         if changed {
@@ -1012,6 +1013,10 @@ impl App {
         let old = Affine::view(self.view_angle.0, self.view_angle.1);
         let mid = self.geom.depth.map_or(0.0, |d| (d[0] + d[1]) / 2.0);
         let world = old.unproject(self.view.center, mid);
+        // A measurement is of the view it was made in.
+        if angle != self.view_angle {
+            self.measure.clear();
+        }
         self.view_angle = angle;
         self.angle_draft = None;
         self.rebuild();
