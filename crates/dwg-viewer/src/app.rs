@@ -2243,31 +2243,37 @@ impl App {
             apply |= r.drag_stopped() || (r.changed() && !r.dragged());
             ui.end_row();
         });
-        // A pad: across is the azimuth, up is the elevation, so one drag
+        // A dial: the angle around the centre is the azimuth (0° up, turning
+        // clockwise), and the distance from the centre is the elevation: top
+        // view (90°) at the centre, bottom view (-90°) at the rim. So one drag
         // sets both.
-        let pad_w = ui.available_width().clamp(80.0, 200.0);
-        let (rect, resp) =
-            ui.allocate_exact_size(egui::vec2(pad_w, pad_w * 0.5), egui::Sense::click_and_drag());
+        let side = ui.available_width().clamp(80.0, 200.0);
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 4.0, visuals.extreme_bg_color);
-        painter.rect_stroke(rect, 4.0, visuals.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+        let centre = rect.center();
+        let radius = side * 0.5 - 6.0;
         let at = |a: f64, e: f64| {
-            egui::pos2(
-                rect.left() + (a / 360.0) as f32 * rect.width(),
-                rect.top() + ((90.0 - e) / 180.0) as f32 * rect.height(),
-            )
+            let r = ((90.0 - e) / 180.0) as f32 * radius;
+            let t = a.to_radians() as f32;
+            egui::pos2(centre.x + r * t.sin(), centre.y - r * t.cos())
         };
+        painter.circle_filled(centre, radius + 4.0, visuals.extreme_bg_color);
+        painter.circle_stroke(centre, radius, visuals.widgets.noninteractive.bg_stroke);
+        // The horizon (elevation 0) as a ring.
+        painter.circle_stroke(centre, radius * 0.5, visuals.widgets.noninteractive.bg_stroke);
         if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
-            let fx = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64;
-            let fy = ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0) as f64;
-            angle = (fx * 360.0, 90.0 - fy * 180.0);
+            let (dx, dy) = ((p.x - centre.x) as f64, (p.y - centre.y) as f64);
+            let r = (dx.hypot(dy) / radius as f64).min(1.0);
+            let e = 90.0 - r * 180.0;
+            let a = dx.atan2(-dy).to_degrees().rem_euclid(360.0);
+            angle = (a, e);
             live |= resp.dragged();
             apply |= resp.clicked() || resp.drag_stopped();
         }
         apply |= resp.drag_stopped();
         painter.circle_filled(at(angle.0, angle.1), 5.0, visuals.selection.bg_fill);
-        resp.on_hover_text("Drag to set azimuth (across) and elevation (up and down)");
+        resp.on_hover_text("Drag around for the azimuth; toward the centre for a view from above");
         if live && !apply {
             self.turn_live(angle);
         }
