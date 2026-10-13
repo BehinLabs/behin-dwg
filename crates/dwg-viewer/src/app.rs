@@ -2995,7 +2995,16 @@ impl App {
                     // Both ways of picking are one key apart: the menu option
                     // is the plain click, Ctrl+click the other.
                     let inside = self.select_inside != ctx.input(|i| i.modifiers.command);
-                    let picked = self.with_cpu_geom(|g| g.pick_both(w, tol, |l| self.layer_shown(l)));
+                    // Shaded, a 3D line in front of the surfaces is picked from the GPU's
+                    // scene (its own depth, which is what is seen); the rest as before.
+                    let wire = if self.shaded {
+                        self.geom.world.as_ref().and_then(|wv| wv.pick_line(w, tol, |l| self.layer_shown(l)))
+                    } else {
+                        None
+                    };
+                    let picked = wire.or_else(|| {
+                        self.with_cpu_geom(|g| g.pick_both(w, tol, |l| self.layer_shown(l)))
+                    });
                     self.selected = picked.map(|(entity, source)| {
                         if inside && source != 0 { source } else { entity }
                     });

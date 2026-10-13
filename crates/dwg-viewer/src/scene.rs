@@ -2459,6 +2459,73 @@ impl WorldView {
         WorldView { scene, rot, k, depth, bounds }
     }
 
+    /// The 3D line under `p` (a point of the view) that lies in front of the
+    /// surfaces there, as its `(top, source)` handles. The lines are judged
+    /// against the same surfaces the GPU draws, so what is seen is what is
+    /// picked. `None` when a surface is nearer, or nothing is under `p`.
+    pub fn pick_line(&self, p: P, tol: f64, visible: impl Fn(u32) -> bool) -> Option<(u64, u64)> {
+        let origin = self.scene.centre();
+        let to_view = |q: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|r| {
+                (0..3).map(|c| self.rot[r][c] * (q[c] - origin[c])).sum::<f64>() + self.k[r]
+            })
+        };
+        // The nearest line within reach (larger view depth is nearer the viewer).
+        let mut line: Option<(f64, (u64, u64))> = None;
+        for l in &self.scene.lines {
+            if !visible(l.layer) {
+                continue;
+            }
+            let (a, b) = (to_view(l.a), to_view(l.b));
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0.0 {
+                (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let (qx, qy) = (a[0] + t * dx, a[1] + t * dy);
+            if ((qx - p[0]).powi(2) + (qy - p[1]).powi(2)).sqrt() > tol {
+                continue;
+            }
+            let z = a[2] + (b[2] - a[2]) * t;
+            if line.is_none_or(|(lz, _)| z > lz) {
+                line = Some((z, (l.top, l.source)));
+            }
+        }
+        let (zl, handles) = line?;
+        // The nearest surface under `p`.
+        let mut surface: Option<f64> = None;
+        for t in &self.scene.tris {
+            if !visible(t.layer) {
+                continue;
+            }
+            let v: [[f64; 3]; 3] = std::array::from_fn(|k| to_view(t.p[k]));
+            let (a, b, c) = (v[0], v[1], v[2]);
+            let den = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+            if den.abs() < 1e-12 {
+                continue;
+            }
+            let l1 = ((b[1] - c[1]) * (p[0] - c[0]) + (c[0] - b[0]) * (p[1] - c[1])) / den;
+            let l2 = ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[1] - c[1])) / den;
+            let l3 = 1.0 - l1 - l2;
+            if l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9 {
+                continue;
+            }
+            let z = l1 * a[2] + l2 * b[2] + l3 * c[2];
+            if surface.is_none_or(|sz| z > sz) {
+                surface = Some(z);
+            }
+        }
+        // A tolerance of a thousandth of the depth range: a line lying on a
+        // surface still counts.
+        let eps = (self.depth[1] - self.depth[0]).abs() * 1e-3;
+        match surface {
+            Some(sz) if zl < sz - eps => None,
+            _ => Some(handles),
+        }
+    }
+
     /// The bounds, in this view, of the surfaces and lines whose entity (top
     /// or source handle) `f` accepts: `[min x, min y, max x, max y]`.
     pub fn bounds_matching(&self, f: impl Fn(u64) -> bool) -> Option<[f64; 4]> {
@@ -6518,6 +6585,40 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(g.pick([2.0, 2.0], 0.1, |_| true), Some(2));
+    }
+
+    #[test]
+    fn a_wire_in_front_of_a_surface_is_picked_and_one_behind_is_not() {
+        let tri = WorldTri {
+            p: [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
+            n: [0.0, 0.0, 1.0],
+            base: 0,
+            layer: 0,
+            top: 1,
+            source: 1,
+            ent: [0, 0],
+        };
+        let wire = |z: f64, top: u64| WorldLine {
+            a: [4.0, 2.0, z],
+            b: [6.0, 2.0, z],
+            color: 0,
+            layer: 0,
+            top,
+            source: top,
+            dashing: None,
+            ent: [0, 0],
+        };
+        let scene_of = |lines: Vec<WorldLine>| Arc::new(WorldScene::new(vec![tri.clone()], lines));
+        let view = |s: Arc<WorldScene>| WorldView::new(s, &Affine::IDENTITY);
+        // In front of the surface (larger z is nearer the viewer): picked.
+        let v = view(scene_of(vec![wire(5.0, 7)]));
+        assert_eq!(v.pick_line([5.0, 2.0], 0.5, |_| true), Some((7, 7)));
+        // Behind it: the surface decides, so no wire.
+        let v = view(scene_of(vec![wire(-5.0, 7)]));
+        assert_eq!(v.pick_line([5.0, 2.0], 0.5, |_| true), None);
+        // Nothing under the pointer.
+        let v = view(scene_of(vec![wire(5.0, 7)]));
+        assert_eq!(v.pick_line([5.0, 9.0], 0.5, |_| true), None);
     }
 
     #[test]
