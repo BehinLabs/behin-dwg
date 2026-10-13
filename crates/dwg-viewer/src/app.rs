@@ -1527,6 +1527,9 @@ impl App {
                         self.section = Some(s);
                     }
                 }
+                if self.section.is_none() {
+                    ui.label("Pick an axis to start.");
+                }
                 ui.weak("Cuts the shaded and wire 3D drawing beyond the plane.");
             });
         self.show_section = open;
@@ -1567,6 +1570,20 @@ impl App {
     fn measure_overlay(&self, painter: &egui::Painter, rect: Rect, hover: Option<Pos2>) {
         if self.measure.is_empty() && !self.measuring {
             return;
+        }
+        if self.measuring {
+            let prompt = match self.measure.len() {
+                0 => "Measure: click the first point (Esc clears, M ends)",
+                1 => "Measure: click the second point (Esc clears, M ends)",
+                _ => "Measure: click a new first point (M ends)",
+            };
+            painter.text(
+                rect.left_top() + egui::vec2(12.0, 10.0),
+                egui::Align2::LEFT_TOP,
+                prompt,
+                egui::FontId::proportional(12.0),
+                Color32::from_white_alpha(200),
+            );
         }
         let accent = Color32::from_rgb(255, 160, 0);
         let at = |p: P| self.view.to_screen(rect, p);
@@ -1851,6 +1868,7 @@ impl App {
                                 "Isolate the selection  I"
                             }),
                         )
+                        .on_hover_text("Hides everything except the selection and the INSERT it belongs to. Temporary: press I again to show everything.")
                         .clicked()
                     {
                         self.toggle_isolate();
@@ -2512,6 +2530,8 @@ impl App {
                     ui.weak("Click an object in the drawing to see its properties.");
                     // The other way of picking, for a part inside an INSERT.
                     ui.weak("Ctrl+click picks the part inside an INSERT.");
+                    ui.weak("I isolates the selection. M measures between two clicks.");
+                    ui.weak("Shift + drag locks a pan or orbit to one axis.");
                     return;
                 };
                 match doc.describe(handle) {
@@ -2716,6 +2736,7 @@ impl App {
                     self.measuring = !self.measuring;
                     self.measure.clear();
                 }
+                (Key::Escape, false, false) if self.measuring => self.measure.clear(),
                 (Key::J, true, _) => self.show_diagnostics = !self.show_diagnostics,
                 (Key::T, true, _) => self.dark = !self.dark,
                 // View.
@@ -2880,6 +2901,7 @@ impl App {
         } else {
             cresp.on_hover_cursor(egui::CursorIcon::Grab)
         };
+        let cresp = cresp.on_hover_text("Drag to turn the view. Click a face to go to that view.");
         // A soft backdrop and shadow under the cube.
         let dark = visuals.dark_mode;
         painter.rect_filled(
@@ -3041,7 +3063,7 @@ impl App {
         if ui.checkbox(&mut shaded, "Shaded surfaces").changed() {
             self.set_shaded(shaded);
         }
-        ui.weak("Drag with the middle or right button to orbit.");
+        ui.weak("Drag with the middle or right button to orbit. Shift + drag locks to one axis.");
         if live && !apply {
             self.turn_live(angle);
         }
