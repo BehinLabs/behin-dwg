@@ -454,6 +454,10 @@ pub struct App {
     /// Apply the next fit at once instead of gliding (a new drawing).
     snap: bool,
     fit_pending: Option<[f64; 4]>,
+    /// The opening animation: waiting for the first fit, then running from
+    /// (start time, the fitted scale).
+    intro_pending: bool,
+    intro: Option<(std::time::Instant, f64)>,
     fit_all: bool,
     selected: Option<u64>,
     cursor: Option<P>,
@@ -588,6 +592,8 @@ impl App {
             },
             snap: false,
             fit_pending: None,
+            intro_pending: false,
+            intro: None,
             fit_all: false,
             selected: None,
             cursor: None,
@@ -721,6 +727,7 @@ impl App {
                     // "x,y,scale": centre on a drawing point at that many pixels a unit.
                     let v: Vec<f64> = at.split(',').filter_map(|t| t.parse().ok()).collect();
                     if let [x, y, s] = v[..] {
+                        self.intro = None;
                         self.view.center = [x, y];
                         self.view.scale = s;
                         self.goal.center = self.view.center;
@@ -961,6 +968,7 @@ impl App {
                 }
                 self.fit_all = true;
                 self.snap = true;
+                self.intro_pending = true;
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
                     "{} — DWG viewer",
@@ -1409,6 +1417,33 @@ impl App {
 
     /// The section plane in drawing coordinates: its normal and offset (what
     /// lies beyond, `normal · p > offset`, is cut away).
+    /// When a file opens, the drawing eases in: from a little zoomed out to the
+    /// fitted view, over half a second. Any press or scroll ends it early.
+    fn opening_animation(&mut self, ctx: &egui::Context) {
+        if self.intro_pending && !self.fit_all && self.fit_pending.is_none() && self.has_geometry() && self.progress.is_none() {
+            self.intro_pending = false;
+            if std::env::var_os("DWGVIEW_NOINTRO").is_none() {
+                self.intro = Some((std::time::Instant::now(), self.goal.scale));
+            }
+        }
+        let Some((t0, target)) = self.intro else {
+            return;
+        };
+        let interrupted = ctx.input(|i| i.pointer.any_pressed() || i.raw_scroll_delta != egui::Vec2::ZERO);
+        let t = (t0.elapsed().as_secs_f64() / 0.5).min(1.0);
+        if interrupted || t >= 1.0 {
+            self.intro = None;
+            self.view.scale = target;
+        } else {
+            // Ease out (fast at first, then settling).
+            let e = 1.0 - (1.0 - t).powi(3);
+            self.view.scale = target * (0.82 + 0.18 * e);
+            ctx.request_repaint();
+        }
+        self.goal.scale = self.view.scale;
+        self.goal.anchor = None;
+    }
+
     fn section_plane(&self) -> Option<([f64; 3], f64)> {
         let s = self.section?;
         let mut n = [0.0; 3];
@@ -4808,6 +4843,7 @@ impl eframe::App for App {
             }
         }
         self.screenshot_step(ctx);
+        self.opening_animation(ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         if let Some(p) = dropped.into_iter().find_map(|f| f.path) {
             self.load(ctx, p);
