@@ -302,12 +302,29 @@ fn dwg_type(r: &Raw, parent: Option<&str>) -> String {
 
 /// Convert DXF file bytes to a drawing.
 pub fn read(data: &[u8], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
-    let (tags, _) = super::tags::read(data)?;
+    read_with_progress(data, opts, &mut |_| {})
+}
+
+/// [`read`], reporting its progress as a fraction (0 to 1): the first half is
+/// reading the text, the second building the objects.
+pub fn read_with_progress(
+    data: &[u8],
+    opts: &ReadOptions,
+    progress: &mut dyn FnMut(f64),
+) -> Result<(Drawing, ReadReport)> {
+    // The fraction never goes back: the text may be read twice (when its
+    // encoding is not the first guess), and the bar must not start over.
+    let mut high = 0.0_f64;
+    let mut report = |f: f64| {
+        high = high.max(f);
+        progress(high);
+    };
+    let (tags, _) = super::tags::read_with_progress(data, &mut |f| report(f * 0.5))?;
     let (repaired, details) = super::tags::repairs();
-    let (drawing, mut report) = read_tags(&tags, opts)?;
+    let (drawing, mut read_report) = read_tags_with(&tags, opts, &mut |f| report(0.5 + 0.5 * f))?;
     if repaired > 0 {
         let shown = details.len().min(10);
-        report.warnings.push(format!(
+        read_report.warnings.push(format!(
             "{repaired} numeric value{} empty or malformed and read as defaults{}",
             if repaired == 1 { " was" } else { "s were" },
             if repaired > shown {
@@ -316,14 +333,23 @@ pub fn read(data: &[u8], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
                 ":".into()
             }
         ));
-        report
+        read_report
             .warnings
             .extend(details.iter().take(shown).map(|r| format!("  {r}")));
     }
-    Ok((drawing, report))
+    Ok((drawing, read_report))
 }
 
 pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
+    read_tags_with(tags, opts, &mut |_| {})
+}
+
+/// [`read_tags`], reporting the fraction of the object sections read.
+fn read_tags_with(
+    tags: &[Tag],
+    opts: &ReadOptions,
+    progress: &mut dyn FnMut(f64),
+) -> Result<(Drawing, ReadReport)> {
     let mut report = ReadReport::default();
     // Sections.
     let mut sections: HashMap<String, Vec<Tag>> = HashMap::new();
@@ -416,6 +442,13 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
     // Objects.
     let mut raws: Vec<Raw> = Vec::new();
     let mut hoisted = 0usize;
+    // Progress: the tags of the object sections, as they are read.
+    let object_total = ["TABLES", "BLOCKS", "ENTITIES", "OBJECTS"]
+        .iter()
+        .map(|n| sections.get(*n).map_or(0, |s| s.len()))
+        .sum::<usize>()
+        .max(1);
+    let mut object_done = 0usize;
     for (name, sec) in [
         ("TABLES", Sec::Tables),
         ("BLOCKS", Sec::Blocks),
@@ -424,6 +457,8 @@ pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadRepor
     ] {
         let mut table: Option<String> = None;
         for (kind, t) in groups(sections.get(name).unwrap_or(&empty)) {
+            object_done += t.len();
+            progress(object_done as f64 / object_total as f64);
             match kind.as_str() {
                 "ENDTAB" => {
                     table = None;
@@ -1877,4 +1912,28 @@ fn material_from_tags(tags: &[Tag]) -> Option<crate::objects::entities::Material
             .and_then(|t| t.value.as_f64())
             .unwrap_or(1.0),
     })
+}
+
+/// Whether `data` is a DXF file (ASCII or binary) rather than something else.
+/// An ASCII DXF starts with a group code (0, 9 or 999) on a line of its own.
+pub fn is_dxf(data: &[u8]) -> bool {
+    if data.starts_with(b"AutoCAD Binary DXF") {
+        return true;
+    }
+    let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
+    let mut lines = data.split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+    let first = lines.next().and_then(|l| std::str::from_utf8(l).ok()).map(str::trim);
+    let code_ok = first.and_then(|t| t.parse::<i16>().ok()).is_some_and(|c| matches!(c, 0 | 9 | 999));
+    code_ok && lines.next().is_some()
+}
+
+/// The message for a file that is neither a DWG nor a DXF: what it starts with,
+/// so the user can see what they opened.
+pub fn not_a_drawing(data: &[u8]) -> String {
+    let head: String = data
+        .iter()
+        .take(24)
+        .map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { '.' })
+        .collect();
+    format!("not a DWG or DXF file (it starts with \"{head}\")")
 }

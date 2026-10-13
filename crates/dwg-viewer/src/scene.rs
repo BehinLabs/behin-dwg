@@ -390,6 +390,8 @@ pub struct LoadProgress {
     stage: std::sync::atomic::AtomicUsize,
     done: std::sync::atomic::AtomicUsize,
     total: std::sync::atomic::AtomicUsize,
+    /// The step reports a fraction (no counts to show).
+    fraction: std::sync::atomic::AtomicBool,
 }
 
 /// The steps of loading, in order.
@@ -453,6 +455,16 @@ impl LoadProgress {
         self.stage.store(step as usize, Relaxed);
         self.done.store(done, Relaxed);
         self.total.store(total, Relaxed);
+        self.fraction.store(false, Relaxed);
+    }
+
+    /// Shows a step as a fraction (0 to 1), without counts.
+    pub fn set_fraction(&self, step: LoadStep, f: f64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        self.stage.store(step as usize, Relaxed);
+        self.done.store((f.clamp(0.0, 1.0) * 1_000_000.0) as usize, Relaxed);
+        self.total.store(1_000_000, Relaxed);
+        self.fraction.store(true, Relaxed);
     }
 
     /// What is being done, how far along the whole load is (0..=1), and
@@ -470,7 +482,8 @@ impl LoadProgress {
         } else {
             0.0
         };
-        let counts = (total > 1).then_some((done, total));
+        let fraction = self.fraction.load(Relaxed);
+        let counts = (total > 1 && !fraction).then_some((done, total));
         (step.label(), a + (b - a) * inner, counts)
     }
 }
@@ -794,10 +807,19 @@ impl Document {
             )
         } else {
             if let Some(p) = progress {
-                p.set(LoadStep::Converting, 0, 0);
+                p.set_fraction(LoadStep::Converting, 0.0);
+            }
+            if !dwg::dxf::read::is_dxf(data) {
+                return Err(dwg::dxf::read::not_a_drawing(data));
             }
             let opts = dwg::dxf::read::ReadOptions::default();
-            let (d, report) = dwg::dxf::read::read(data, &opts)
+            // The text is read, then the objects built: both report as they go.
+            let mut report_fraction = |f: f64| {
+                if let Some(p) = progress {
+                    p.set_fraction(LoadStep::Converting, f);
+                }
+            };
+            let (d, report) = dwg::dxf::read::read_with_progress(data, &opts, &mut report_fraction)
                 .map_err(|e| format!("not a readable DXF file: {e}"))?;
             for (ty, n) in &report.skipped {
                 diagnostics.push(Diagnostic::new(

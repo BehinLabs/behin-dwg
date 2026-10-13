@@ -135,6 +135,9 @@ fn convert_file(
     bar.set(at(0.0), &format!("reading {name_in}"));
     let data = std::fs::read(input).map_err(|e| format!("{input}: {e}"))?;
     let in_dwg = data.starts_with(b"AC10");
+    if !in_dwg && !dwg::dxf::read::is_dxf(&data) {
+        return Err(format!("{input}: {}", dwg::dxf::read::not_a_drawing(&data)));
+    }
     let out_dxf = std::path::Path::new(output)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dxf"));

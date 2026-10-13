@@ -315,30 +315,47 @@ fn lenient_real(t: &str) -> (f64, bool) {
 
 /// Read every tag of an ASCII or binary DXF file.
 pub fn read(data: &[u8]) -> Result<(Vec<Tag>, TextEncoding)> {
-    let parse = |enc| {
+    read_with_progress(data, &mut |_| {})
+}
+
+/// [`read`], reporting the fraction of the text read (0 to 1, as it goes).
+pub fn read_with_progress(
+    data: &[u8],
+    progress: &mut dyn FnMut(f64),
+) -> Result<(Vec<Tag>, TextEncoding)> {
+    let parse = |enc, progress: &mut dyn FnMut(f64)| {
         REPAIRS.with(|r| *r.borrow_mut() = (0, Vec::new()));
         if data.starts_with(BINARY_SENTINEL) {
             read_binary(data, enc)
         } else {
-            read_ascii(data, enc)
+            read_ascii(data, enc, progress)
         }
     };
     // Parse once to find the declared encoding, again if it is not the guess.
     let guess = TextEncoding::Codepage(Codepage::ANSI_1252);
-    let tags = parse(guess)?;
+    let tags = parse(guess, progress)?;
     let enc = declared_encoding(&tags);
-    let tags = if enc == guess { tags } else { parse(enc)? };
+    let tags = if enc == guess {
+        tags
+    } else {
+        parse(enc, progress)?
+    };
     Ok((tags, enc))
 }
 
-fn read_ascii(data: &[u8], enc: TextEncoding) -> Result<Vec<Tag>> {
+fn read_ascii(data: &[u8], enc: TextEncoding, progress: &mut dyn FnMut(f64)) -> Result<Vec<Tag>> {
     let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
     let mut lines = data
         .split(|&b| b == b'\n')
         .map(|l| l.strip_suffix(b"\r").unwrap_or(l));
     let mut tags = Vec::new();
     let mut n = 0usize;
+    let start = data.as_ptr() as usize;
     while let Some(code_line) = lines.next() {
+        if n.is_multiple_of(8192) && !data.is_empty() {
+            let at = (code_line.as_ptr() as usize).saturating_sub(start);
+            progress(at as f64 / data.len() as f64);
+        }
         n += 1;
         let code_text = String::from_utf8_lossy(code_line);
         let code_text = code_text.trim();
