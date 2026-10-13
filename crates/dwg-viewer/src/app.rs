@@ -628,6 +628,19 @@ impl App {
                         self.fit_pending = None;
                     }
                 }
+                if frame == 41
+                    && let Ok(at) = std::env::var("DWGVIEW_CLICK")
+                {
+                    // "x,y": select what is there (in the view), and say what it is.
+                    let v: Vec<f64> = at.split(',').filter_map(|t| t.parse().ok()).collect();
+                    if let [x, y] = v[..] {
+                        for inside in [false, true] {
+                            self.select_at([x, y], inside);
+                            let info = self.selected.and_then(|h| self.doc.as_ref().and_then(|d| d.object(h).map(|o| o.type_name.clone())));
+                            eprintln!("CLICK inside={inside} selected {:X?} {:?}", self.selected, info);
+                        }
+                    }
+                }
                 if frame == 40 && std::env::var_os("DWGVIEW_SHADE").is_some() {
                     // Through the Shaded button's path (which rebuilds the drawing).
                     self.set_shaded(true);
@@ -1286,6 +1299,25 @@ impl App {
             (Some(a), Some(b)) => Some([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
             (a, b) => a.or(b),
         }
+    }
+
+    /// Select what is under `w` (in the view). Shaded, a 3D line in front of
+    /// the surfaces is picked from the GPU's scene (its own depth, which is
+    /// what is seen); the rest as before. `inside` picks the part of an INSERT
+    /// rather than the INSERT.
+    fn select_at(&mut self, w: [f64; 2], inside: bool) {
+        let tol = 6.0 / self.view.scale;
+        let wire = if self.shaded {
+            self.geom.world.as_ref().and_then(|wv| wv.pick_line(w, tol, |l| self.layer_shown(l)))
+        } else {
+            None
+        };
+        let picked = wire.or_else(|| {
+            self.with_cpu_geom(|g| g.pick_both(w, tol, |l| self.layer_shown(l)))
+        });
+        self.selected = picked.map(|(entity, source)| {
+            if inside && source != 0 { source } else { entity }
+        });
     }
 
     /// Whether a primitive belongs to the selection.
@@ -2991,23 +3023,8 @@ impl App {
                     && let Some(h) = hover
                 {
                     let w = self.view.to_world(rect, h);
-                    let tol = 6.0 / self.view.scale;
-                    // Both ways of picking are one key apart: the menu option
-                    // is the plain click, Ctrl+click the other.
                     let inside = self.select_inside != ctx.input(|i| i.modifiers.command);
-                    // Shaded, a 3D line in front of the surfaces is picked from the GPU's
-                    // scene (its own depth, which is what is seen); the rest as before.
-                    let wire = if self.shaded {
-                        self.geom.world.as_ref().and_then(|wv| wv.pick_line(w, tol, |l| self.layer_shown(l)))
-                    } else {
-                        None
-                    };
-                    let picked = wire.or_else(|| {
-                        self.with_cpu_geom(|g| g.pick_both(w, tol, |l| self.layer_shown(l)))
-                    });
-                    self.selected = picked.map(|(entity, source)| {
-                        if inside && source != 0 { source } else { entity }
-                    });
+                    self.select_at(w, inside);
                     // Double click: go to what is there (nothing: stay).
                     if resp.double_clicked_by(PointerButton::Primary) {
                         let b = self.selection_bounds();
