@@ -1418,7 +1418,7 @@ impl App {
     /// The section plane in drawing coordinates: its normal and offset (what
     /// lies beyond, `normal · p > offset`, is cut away).
     /// When a file opens, the drawing eases in: from a little zoomed out to the
-    /// fitted view, over half a second. Any press or scroll ends it early.
+    /// fitted view, over 0.3 s. Any press or scroll ends it early.
     fn opening_animation(&mut self, ctx: &egui::Context) {
         if self.intro_pending && !self.fit_all && self.fit_pending.is_none() && self.has_geometry() && self.progress.is_none() {
             self.intro_pending = false;
@@ -1430,14 +1430,14 @@ impl App {
             return;
         };
         let interrupted = ctx.input(|i| i.pointer.any_pressed() || i.raw_scroll_delta != egui::Vec2::ZERO);
-        let t = (t0.elapsed().as_secs_f64() / 0.5).min(1.0);
+        let t = (t0.elapsed().as_secs_f64() / 0.3).min(1.0);
         if interrupted || t >= 1.0 {
             self.intro = None;
             self.view.scale = target;
         } else {
             // Ease out (fast at first, then settling).
             let e = 1.0 - (1.0 - t).powi(3);
-            self.view.scale = target * (0.82 + 0.18 * e);
+            self.view.scale = target * (0.92 + 0.08 * e);
             ctx.request_repaint();
         }
         self.goal.scale = self.view.scale;
