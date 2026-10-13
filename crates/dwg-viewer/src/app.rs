@@ -386,6 +386,8 @@ pub struct App {
     /// A plain click selects what is inside an INSERT (its part) rather than
     /// the INSERT; Ctrl+click does the other.
     select_inside: bool,
+    /// The cube face a drag began on: it stays lit while the drag lasts.
+    cube_drag_face: Option<&'static str>,
     /// Panes collapsed to a thin strip with a restore button.
     min_layers: bool,
     min_details: bool,
@@ -500,6 +502,7 @@ impl App {
             show_details: true,
             show_diagnostics: true,
             select_inside: false,
+            cube_drag_face: None,
             min_layers: false,
             min_details: false,
             min_diagnostics: false,
@@ -2382,9 +2385,23 @@ impl App {
                 view,
             });
         }
-        let hovered = cresp
-            .hover_pos()
-            .and_then(|p| faces.iter().position(|f| in_quad(p, &f.quad)));
+        let under = |p: Option<egui::Pos2>| {
+            p.and_then(|p| faces.iter().position(|f| in_quad(p, &f.quad)))
+        };
+        let hovered = under(cresp.hover_pos());
+        // The face a drag began on stays lit for the whole drag, even when the
+        // pointer moves over another face.
+        if cresp.drag_started() {
+            self.cube_drag_face = under(cresp.interact_pointer_pos()).map(|i| faces[i].name);
+        }
+        if cresp.drag_stopped() {
+            self.cube_drag_face = None;
+        }
+        let lit = if cresp.dragged() {
+            self.cube_drag_face.and_then(|n| faces.iter().position(|f| f.name == n))
+        } else {
+            hovered
+        };
         cresp = if hovered.is_some() {
             cresp.on_hover_cursor(egui::CursorIcon::PointingHand)
         } else {
@@ -2415,7 +2432,7 @@ impl App {
         };
         for (idx, f) in faces.iter().enumerate() {
             let mut fill = scale_colour(base, f.lit);
-            if hovered == Some(idx) {
+            if lit == Some(idx) {
                 fill = mix_colour(fill, accent, 0.55);
             }
             let points = rounded_face(&f.quad, 0.92, 0.2);
@@ -2426,14 +2443,14 @@ impl App {
                 fill,
                 egui::Stroke::NONE,
             ));
-            let outline = if hovered == Some(idx) { accent } else { edge };
+            let outline = if lit == Some(idx) { accent } else { edge };
             for k in 0..points.len() {
                 painter.line_segment(
                     [points[k], points[(k + 1) % points.len()]],
                     egui::Stroke::new(1.0_f32, outline),
                 );
             }
-            let text = if hovered == Some(idx) {
+            let text = if lit == Some(idx) {
                 Color32::WHITE
             } else if dark {
                 Color32::from_rgb(226, 232, 242)
