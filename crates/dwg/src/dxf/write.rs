@@ -893,6 +893,21 @@ fn proxy(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
     w.push(94, Value::Long(0));
 }
 
+/// The AcDbMaterial part of a MATERIAL: its name, and the ambient and diffuse
+/// colours where they are overridden (an override is written as ODA writes it:
+/// the colour as `0xC2RRGGBB`, the ambient method as 1).
+fn material_object(w: &mut DxfWriter, m: &crate::objects::entities::Material) {
+    w.push_str(100, "AcDbMaterial");
+    w.push_str(1, &m.name);
+    if let Some(rgb) = m.ambient {
+        w.push(90, Value::Long((0xC200_0000u32 | rgb) as i32));
+        w.push(71, Value::Short(1));
+    }
+    if let Some(rgb) = m.diffuse {
+        w.push(91, Value::Long((0xC200_0000u32 | rgb) as i32));
+    }
+}
+
 /// The AcDbSubDMesh part of a MESH: the cage (vertices, faces, edges and
 /// creases), then the face overrides (each marker with its properties; a
 /// material is a handle to a MATERIAL object).
@@ -954,6 +969,19 @@ fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
     object_start(cx, &mut w, o);
     if let Common::Entity(e) = &o.common {
         entity_common(cx, &mut w, o, e);
+    }
+    // A MATERIAL is written with its name and colours (decoded from its DWG data).
+    if o.type_name == "MATERIAL" && cx.v >= Version::R2010 {
+        let ctx = crate::bits::Ctx::new(cx.d.version)
+            .with_codepage(crate::text::Codepage(cx.d.info.codepage))
+            .with_t_nul(cx.d.header.t_nul);
+        if let Some(m) = crate::objects::entities::Material::from_rest(&o.rest, ctx) {
+            material_object(&mut w, &m);
+            eed(cx, &mut w, o);
+            out.extend(w.tags);
+            cx.written.insert(o.handle.value);
+            return Ok(true);
+        }
     }
     // A MESH (R2010+) is written as a MESH entity from its decoded body.
     if o.type_name == "MESH" && cx.v >= Version::R2010 {

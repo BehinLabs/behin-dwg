@@ -5,13 +5,15 @@
 
 use crate::bits::{BitIo, BitReader, Ctx, Decoder, Rest};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Material {
     /// The material's name (from the strings stream), if it reads.
     pub name: String,
     /// 0xRRGGBB, when the material sets it.
     pub ambient: Option<u32>,
     pub diffuse: Option<u32>,
+    /// The colour methods' factors (ambient, diffuse), as stored.
+    pub factors: [f64; 2],
 }
 
 impl Material {
@@ -29,24 +31,29 @@ impl Material {
         if d.strings.is_some() {
             let _ = d.tv(&mut name);
         }
-        let colour = |d: &mut Decoder| -> Option<Option<u32>> {
+        // One colour: its method, factor, and (for an override) its RGB.
+        let colour = |d: &mut Decoder| -> Option<(Option<u32>, f64)> {
             let (mut method, mut factor) = (0u8, 0f64);
             d.rc(&mut method).ok()?;
             d.bd(&mut factor).ok()?;
             if method != 1 {
-                return Some(None);
+                return Some((None, factor));
             }
             let mut rgb = 0i32;
             d.bl(&mut rgb).ok()?;
             // 0xC2 marks an RGB colour.
-            Some(((rgb as u32) >> 24 == 0xC2).then_some(rgb as u32 & 0xFF_FFFF))
+            Some((
+                ((rgb as u32) >> 24 == 0xC2).then_some(rgb as u32 & 0xFF_FFFF),
+                factor,
+            ))
         };
-        let ambient = colour(&mut d)?;
-        let diffuse = colour(&mut d)?;
+        let (ambient, factor_a) = colour(&mut d)?;
+        let (diffuse, factor_d) = colour(&mut d)?;
         Some(Material {
             name,
             ambient,
             diffuse,
+            factors: [factor_a, factor_d],
         })
     }
 }

@@ -350,11 +350,13 @@ fn materials(path: &str) -> dwg::Result<()> {
     for o in d.objects.iter().filter(|o| o.type_name == "MATERIAL") {
         match Material::from_rest(&o.rest, ctx) {
             Some(m) => println!(
-                "{:X}\t{:?}\tdiffuse {}\tambient {}",
+                "{:X}\t{:?}\tdiffuse {} factor {}\tambient {} factor {}",
                 o.handle.value,
                 m.name,
                 m.diffuse.map_or("-".into(), |v| format!("#{v:06X}")),
-                m.ambient.map_or("-".into(), |v| format!("#{v:06X}"))
+                m.factors[1],
+                m.ambient.map_or("-".into(), |v| format!("#{v:06X}")),
+                m.factors[0]
             ),
             None => println!("{:X}\tMATERIAL\tnot read", o.handle.value),
         }
