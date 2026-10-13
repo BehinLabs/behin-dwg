@@ -2875,8 +2875,9 @@ impl Builder<'_> {
             return;
         };
         for (n, &i) in list.iter().enumerate() {
-            if n % 256 == 0
-                && block == self.top_block
+            // Every entity (a store is cheap): the count must not wait for a
+            // slow first chunk of entities.
+            if block == self.top_block
                 && let Some(p) = self.progress
             {
                 p.set(LoadStep::Geometry, n, list.len());
@@ -2891,6 +2892,11 @@ impl Builder<'_> {
                 c.top = o.handle.value;
             }
             self.entity(o, xf, &c);
+        }
+        if block == self.top_block
+            && let Some(p) = self.progress
+        {
+            p.set(LoadStep::Geometry, list.len(), list.len());
         }
     }
 
@@ -3717,7 +3723,9 @@ impl Builder<'_> {
             if self.doc.layouts.first().is_none_or(|l| l.name != "Model") {
                 return;
             }
-            let m = self.doc.build_inner(0, false, None, &Affine::IDENTITY, false, false, false);
+            // The model's entities are the slow part of a paper layout's
+            // load: they report progress too.
+            let m = self.doc.build_inner(0, false, self.progress, &Affine::IDENTITY, false, false, false);
             self.g.diagnostics.extend(m.diagnostics);
             self.model = Some(m.prims);
         }

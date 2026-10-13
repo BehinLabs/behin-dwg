@@ -3991,10 +3991,17 @@ fn load_file(
     dirs: &[PathBuf],
     progress: &LoadProgress,
 ) -> Result<Loaded, String> {
+    let t0 = std::time::Instant::now();
     let doc = Document::open(path, dirs, Some(progress))?;
+    let t_open = t0.elapsed();
     progress.set(LoadStep::Geometry, 0, 1);
     let start = doc.default_layout();
+    let t1 = std::time::Instant::now();
     let geom = doc.build_with_progress(start, progress);
+    let t_geom = t1.elapsed();
+    if std::env::var_os("DWGVIEW_PROFILE").is_some() {
+        eprintln!("load: open {t_open:?} geometry {t_geom:?}");
+    }
     // The other layouts' extents, for the statistics (not for a file with
     // dozens of layouts: those are built when shown).
     let mut extents: Vec<Option<[f64; 4]>> = Vec::new();
