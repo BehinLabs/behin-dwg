@@ -716,8 +716,9 @@ fn entity_common(cx: &Ctx, w: &mut DxfWriter, o: &Object, e: &EntityCommon) {
     {
         w.push_str(6, &lt);
     }
+    // The material reference: explicit (3) or ByBlock (1), as ODA writes it.
     if v >= Version::R2007
-        && e.material_flags == 3
+        && matches!(e.material_flags, 1 | 3)
         && let Some(m) = e.material
     {
         w.push(347, Value::Handle(cx.abs(o, &m)));
