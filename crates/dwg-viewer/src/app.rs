@@ -1709,109 +1709,114 @@ impl App {
             .resizable(true)
             .default_width(230.0)
             .show(ctx, |ui| {
-                let Some(doc) = self.doc.clone() else {
+                // The body scrolls, so a long object never runs into the pane below.
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                    let Some(doc) = self.doc.clone() else {
+                        ui.horizontal(|ui| {
+                            ui.heading("Layers");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if minimize_button(ui, "Minimize the Layers panel") {
+                                    self.min_layers = true;
+                                }
+                            });
+                        });
+                        ui.label("Open a DWG or DXF file.");
+                        return;
+                    };
                     ui.horizontal(|ui| {
-                        ui.heading("Layers");
+                        ui.selectable_value(&mut self.left_tab, LeftTab::Layers, "Layers");
+                        ui.selectable_value(&mut self.left_tab, LeftTab::Objects, "Objects");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if minimize_button(ui, "Minimize the Layers panel") {
                                 self.min_layers = true;
                             }
                         });
                     });
-                    ui.label("Open a DWG or DXF file.");
-                    return;
-                };
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.left_tab, LeftTab::Layers, "Layers");
-                    ui.selectable_value(&mut self.left_tab, LeftTab::Objects, "Objects");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if minimize_button(ui, "Minimize the Layers panel") {
-                            self.min_layers = true;
+                    ui.separator();
+                    if self.left_tab == LeftTab::Objects {
+                        self.objects_tab(ui, &doc);
+                        return;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.heading(format!("Layers ({})", doc.layers.len()));
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.small_button("All").clicked() {
+                            self.layer_visible.iter_mut().for_each(|v| *v = true);
+                        }
+                        if ui.small_button("None").clicked() {
+                            self.layer_visible.iter_mut().for_each(|v| *v = false);
+                        }
+                        if ui.small_button("Invert").clicked() {
+                            self.layer_visible.iter_mut().for_each(|v| *v = !*v);
+                        }
+                        let w = ui.available_width();
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.layer_filter)
+                                .hint_text("filter")
+                                .desired_width(w),
+                        );
+                    });
+                    ui.separator();
+                    let filter = self.layer_filter.to_lowercase();
+                    let mut isolate = None;
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        for (i, l) in doc.layers.iter().enumerate() {
+                            if !filter.is_empty() && !l.name.to_lowercase().contains(&filter) {
+                                continue;
+                            }
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut self.layer_visible[i], "");
+                                let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+                                ui.painter().rect_filled(r, 2.0, self.screen_color(l.color, true));
+                                ui.painter().rect_stroke(
+                                    r,
+                                    2.0,
+                                    Stroke::new(1.0f32, ui.visuals().weak_text_color()),
+                                    egui::StrokeKind::Inside,
+                                );
+                                let mut text = egui::RichText::new(&l.name);
+                                if !l.on || l.frozen {
+                                    text = text.weak().strikethrough();
+                                }
+                                let resp = ui.label(text);
+                                let mut tags = String::new();
+                                if l.frozen {
+                                    tags.push_str(" frozen");
+                                } else if !l.on {
+                                    tags.push_str(" off");
+                                }
+                                if l.locked {
+                                    tags.push_str(" locked");
+                                }
+                                let n = self.geom.layer_counts.get(i).copied().unwrap_or(0);
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.weak(n.to_string());
+                                });
+                                resp.on_hover_text(format!(
+                                    "{}\nlinetype: {}{}\n{} objects in this layout\nright-click: isolate",
+                                    l.name,
+                                    if l.linetype.is_empty() { "?" } else { &l.linetype },
+                                    if tags.is_empty() { String::new() } else { format!("\n{}", tags.trim()) },
+                                    n
+                                ))
+                                .context_menu(|ui| {
+                                    if ui.button("Isolate").clicked() {
+                                        isolate = Some(i);
+                                        ui.close();
+                                    }
+                                });
+                            });
                         }
                     });
-                });
-                ui.separator();
-                if self.left_tab == LeftTab::Objects {
-                    self.objects_tab(ui, &doc);
-                    return;
-                }
-                ui.horizontal(|ui| {
-                    ui.heading(format!("Layers ({})", doc.layers.len()));
-                });
-                ui.horizontal(|ui| {
-                    if ui.small_button("All").clicked() {
-                        self.layer_visible.iter_mut().for_each(|v| *v = true);
-                    }
-                    if ui.small_button("None").clicked() {
-                        self.layer_visible.iter_mut().for_each(|v| *v = false);
-                    }
-                    if ui.small_button("Invert").clicked() {
-                        self.layer_visible.iter_mut().for_each(|v| *v = !*v);
-                    }
-                    let w = ui.available_width();
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.layer_filter)
-                            .hint_text("filter")
-                            .desired_width(w),
-                    );
-                });
-                ui.separator();
-                let filter = self.layer_filter.to_lowercase();
-                let mut isolate = None;
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    for (i, l) in doc.layers.iter().enumerate() {
-                        if !filter.is_empty() && !l.name.to_lowercase().contains(&filter) {
-                            continue;
+                    if let Some(i) = isolate {
+                        for (j, v) in self.layer_visible.iter_mut().enumerate() {
+                            *v = j == i;
                         }
-                        ui.horizontal(|ui| {
-                            ui.checkbox(&mut self.layer_visible[i], "");
-                            let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                            ui.painter().rect_filled(r, 2.0, self.screen_color(l.color, true));
-                            ui.painter().rect_stroke(
-                                r,
-                                2.0,
-                                Stroke::new(1.0f32, ui.visuals().weak_text_color()),
-                                egui::StrokeKind::Inside,
-                            );
-                            let mut text = egui::RichText::new(&l.name);
-                            if !l.on || l.frozen {
-                                text = text.weak().strikethrough();
-                            }
-                            let resp = ui.label(text);
-                            let mut tags = String::new();
-                            if l.frozen {
-                                tags.push_str(" frozen");
-                            } else if !l.on {
-                                tags.push_str(" off");
-                            }
-                            if l.locked {
-                                tags.push_str(" locked");
-                            }
-                            let n = self.geom.layer_counts.get(i).copied().unwrap_or(0);
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.weak(n.to_string());
-                            });
-                            resp.on_hover_text(format!(
-                                "{}\nlinetype: {}{}\n{} objects in this layout\nright-click: isolate",
-                                l.name,
-                                if l.linetype.is_empty() { "?" } else { &l.linetype },
-                                if tags.is_empty() { String::new() } else { format!("\n{}", tags.trim()) },
-                                n
-                            ))
-                            .context_menu(|ui| {
-                                if ui.button("Isolate").clicked() {
-                                    isolate = Some(i);
-                                    ui.close();
-                                }
-                            });
-                        });
                     }
-                });
-                if let Some(i) = isolate {
-                    for (j, v) in self.layer_visible.iter_mut().enumerate() {
-                        *v = j == i;
-                    }
-                }
+                    });
             });
     }
 
@@ -4057,9 +4062,11 @@ impl eframe::App for App {
         self.sync_fonts(ctx);
         self.top_bar(ctx);
         self.status_bar(ctx);
-        self.diagnostics_panel(ctx);
+        // The details panel is laid out before the diagnostics bar, so the
+        // side panels (and the View angle pane at their foot) reach down to it.
         self.layers_panel(ctx);
         self.details_panel(ctx);
+        self.diagnostics_panel(ctx);
         self.canvas(ctx);
         self.help_window(ctx);
         self.about_window(ctx);
