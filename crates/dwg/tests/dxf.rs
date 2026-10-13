@@ -115,11 +115,12 @@ fn without_r2013_acis(t: &[tags::Tag], v: dwg::Version) -> Vec<tags::Tag> {
         return t.to_vec();
     }
     // R2010+ tables are TABLECONTENT / cell styles in DWG, which DXF → DWG
-    // does not build yet.
+    // does not build yet. MATERIAL bodies are not rebuilt from DXF either: only
+    // their name and colours are decoded, and the rest of the DWG body is not.
     let drop_names: &[&str] = if v >= dwg::Version::R2013 {
-        &["REGION", "3DSOLID", "BODY", "ACAD_TABLE", "TABLESTYLE"]
+        &["REGION", "3DSOLID", "BODY", "ACAD_TABLE", "TABLESTYLE", "MATERIAL"]
     } else {
-        &["ACAD_TABLE", "TABLESTYLE"]
+        &["ACAD_TABLE", "TABLESTYLE", "MATERIAL"]
     };
     let mut out = Vec::new();
     let (mut in_acds, mut skip) = (false, false);

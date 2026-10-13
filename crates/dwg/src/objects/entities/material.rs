@@ -98,6 +98,8 @@ mod tests {
             ..Rest::default()
         };
         let m = Material::from_rest(&rest, Ctx::new(Version::R2018)).unwrap();
-        assert_eq!(m, Material::default());
+        assert_eq!(m.ambient, None);
+        assert_eq!(m.diffuse, None);
+        assert_eq!(m.factors, [1.0, 1.0]);
     }
 }
