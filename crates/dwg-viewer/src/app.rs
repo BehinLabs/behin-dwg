@@ -109,6 +109,8 @@ struct CubeFace {
     name: &'static str,
     /// Its index in `CUBE_FACES`.
     index: usize,
+    /// How much it faces the viewer (0 edge-on, 1 head-on).
+    facing: f64,
     lit: f32,
     view: (f64, f64),
 }
@@ -2356,47 +2358,9 @@ impl App {
     /// The View angle pane (under the Details): presets, and the azimuth and
     /// elevation as sliders. The angle can also be dragged in the drawing
     /// with the middle or right button.
-    fn view_pane(&mut self, ui: &mut egui::Ui) {
-        let mut angle = self.angle_draft.unwrap_or(self.view_angle);
-        let mut apply = false;
-        ui.horizontal(|ui| {
-            ui.heading("View angle");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (glyph, hover) = if self.min_view {
-                    ("+", "Show the View angle pane")
-                } else {
-                    ("–", "Minimize the View angle pane")
-                };
-                if ui.small_button(glyph).on_hover_text(hover).clicked() {
-                    self.min_view = !self.min_view;
-                }
-                if self.min_view {
-                    ui.label(view_name(self.view_angle));
-                }
-            });
-        });
-        if self.layout != 0 {
-            ui.label("Paper space is flat: the angle is for model space.");
-            return;
-        }
-        if self.min_view {
-            return;
-        }
-        // The drawing turns as a slider moves; the final angle is applied
-        // when it is let go (and a click on a slider's track applies at once).
-        let mut live = false;
-        egui::Grid::new("angle").num_columns(2).show(ui, |ui| {
-            ui.label("Azimuth");
-            let r = ui.add(egui::Slider::new(&mut angle.0, 0.0..=360.0).suffix("°"));
-            live |= r.changed();
-            apply |= r.drag_stopped() || (r.changed() && !r.dragged());
-            ui.end_row();
-            ui.label("Elevation");
-            let r = ui.add(egui::Slider::new(&mut angle.1, -90.0..=90.0).suffix("°"));
-            live |= r.changed();
-            apply |= r.drag_stopped() || (r.changed() && !r.dragged());
-            ui.end_row();
-        });
+    /// The view cube: the view as a cube; drag to turn it, click a visible
+    /// face to go to that view.
+    fn cube(&mut self, ui: &mut egui::Ui, angle: &mut (f64, f64), live: &mut bool, apply: &mut bool) {
         // The labels, once the font is known: they are laid flat on the faces.
         if !self.cube_glyphs_done && crate::fonts::ready() {
             self.cube_glyphs_done = true;
@@ -2416,9 +2380,9 @@ impl App {
         }
         // The view cube: it shows the current view. Drag to turn it (as the
         // canvas orbit does); click a visible face to go to that view.
-        let side = ui.available_width().clamp(120.0, 170.0);
+        let side = ui.available_width().clamp(100.0, 130.0);
         let (rect, mut cresp) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), side), egui::Sense::click_and_drag());
+            ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click_and_drag());
         let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
         let center = rect.center();
@@ -2456,6 +2420,7 @@ impl App {
                 mid: project(n),
                 name,
                 index: CUBE_FACES.iter().position(|(_, nm, _)| *nm == name).unwrap_or(0),
+                facing,
                 lit,
                 view,
             });
@@ -2532,45 +2497,109 @@ impl App {
             } else {
                 Color32::from_rgb(40, 46, 60)
             };
-            match self.cube_glyphs.iter().find(|(n, _)| *n == f.name) {
-                Some((_, lab)) => {
-                    let (r, u) = face_text_axes(f.name);
-                    let n = CUBE_FACES[f.index].0;
-                    draw_face_label(&painter, lab, n, r, u, text, &project);
-                }
-                None => {
-                    painter.text(
-                        f.mid,
-                        egui::Align2::CENTER_CENTER,
-                        f.name.to_uppercase(),
-                        egui::FontId::proportional(10.5),
-                        text,
-                    );
+            // A face turned too far from the viewer shows its label squeezed
+            // past reading, so it is left unlabelled.
+            if f.facing >= 0.3 {
+                match self.cube_glyphs.iter().find(|(n, _)| *n == f.name) {
+                    Some((_, lab)) => {
+                        let (r, u) = face_text_axes(f.name);
+                        let n = CUBE_FACES[f.index].0;
+                        draw_face_label(&painter, lab, n, r, u, text, &project);
+                    }
+                    None => {
+                        painter.text(
+                            f.mid,
+                            egui::Align2::CENTER_CENTER,
+                            f.name.to_uppercase(),
+                            egui::FontId::proportional(10.5),
+                            text,
+                        );
+                    }
                 }
             }
         }
         if cresp.dragged() {
             let dd = cresp.drag_delta();
-            angle = orbit_step(angle, dd.x as f64, dd.y as f64);
-            live = true;
+            *angle = orbit_step(*angle, dd.x as f64, dd.y as f64);
+            *live = true;
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if cresp.clicked()
             && let Some(idx) = hovered
         {
-            angle = faces[idx].view;
-            apply = true;
+            *angle = faces[idx].view;
+            *apply = true;
         }
-        apply |= cresp.drag_stopped();
-        ui.horizontal_wrapped(|ui| {
-            for (name, a) in VIEW_PRESETS {
-                if ui
-                    .selectable_label(self.view_angle == *a, *name)
-                    .clicked()
-                {
-                    angle = *a;
-                    apply = true;
+        *apply |= cresp.drag_stopped();
+    }
+
+    fn view_pane(&mut self, ui: &mut egui::Ui) {
+        let mut angle = self.angle_draft.unwrap_or(self.view_angle);
+        let mut apply = false;
+        ui.horizontal(|ui| {
+            ui.heading("View angle");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (glyph, hover) = if self.min_view {
+                    ("+", "Show the View angle pane")
+                } else {
+                    ("–", "Minimize the View angle pane")
+                };
+                if ui.small_button(glyph).on_hover_text(hover).clicked() {
+                    self.min_view = !self.min_view;
                 }
-            }
+                if self.min_view {
+                    ui.label(view_name(self.view_angle));
+                }
+            });
+        });
+        if self.layout != 0 {
+            ui.label("Paper space is flat: the angle is for model space.");
+            return;
+        }
+        if self.min_view {
+            return;
+        }
+        // The drawing turns as a slider moves; the final angle is applied
+        // when it is let go (and a click on a slider's track applies at once).
+        let mut live = false;
+        egui::Grid::new("angle").num_columns(2).show(ui, |ui| {
+            // The value is typed in its own field, of a fixed width, so the
+            // slider does not move as the digits change.
+            let field = |ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
+                ui.add_sized(
+                    [64.0, 20.0],
+                    egui::DragValue::new(value).range(range).speed(0.5).suffix("°").fixed_decimals(0),
+                )
+            };
+            ui.label("Azimuth");
+            let r = ui.add(egui::Slider::new(&mut angle.0, 0.0..=360.0).show_value(false));
+            live |= r.changed();
+            apply |= r.drag_stopped() || (r.changed() && !r.dragged());
+            let v = field(ui, &mut angle.0, 0.0..=360.0);
+            live |= v.changed();
+            apply |= v.lost_focus() || v.drag_stopped() || (v.changed() && !v.dragged());
+            ui.end_row();
+            ui.label("Elevation");
+            let r = ui.add(egui::Slider::new(&mut angle.1, -90.0..=90.0).show_value(false));
+            live |= r.changed();
+            apply |= r.drag_stopped() || (r.changed() && !r.dragged());
+            let v = field(ui, &mut angle.1, -90.0..=90.0);
+            live |= v.changed();
+            apply |= v.lost_focus() || v.drag_stopped() || (v.changed() && !v.dragged());
+            ui.end_row();
+        });
+        ui.horizontal_top(|ui| {
+            self.cube(ui, &mut angle, &mut live, &mut apply);
+            ui.vertical(|ui| {
+                for (name, a) in VIEW_PRESETS {
+                    if ui
+                        .selectable_label(self.view_angle == *a, *name)
+                        .clicked()
+                    {
+                        angle = *a;
+                        apply = true;
+                    }
+                }
+            });
         });
         let mut shaded = self.shaded;
         if ui.checkbox(&mut shaded, "Shaded surfaces").changed() {
