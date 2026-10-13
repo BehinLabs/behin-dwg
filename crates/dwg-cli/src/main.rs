@@ -108,7 +108,7 @@ fn convert(args: &[String]) -> Result<(), String> {
     };
     let mut bar = progress::Bar::new();
     let summary = convert_file(input, output, opts, &mut bar, 0.0, 1.0)?;
-    bar.clear();
+    bar.finish();
     eprintln!("{summary}");
     Ok(())
 }
@@ -281,7 +281,7 @@ fn batch(args: &[String]) -> Result<(), String> {
         }
     }
     bar.set(1.0, "done");
-    bar.clear();
+    bar.finish();
     eprintln!("converted {} of {n} to {to} in {out}", n - failed);
     if failed > 0 {
         return Err(format!("{failed} failed"));

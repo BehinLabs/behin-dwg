@@ -60,4 +60,15 @@ impl Bar {
             self.drawn = false;
         }
     }
+
+    /// Leaves the bar on screen as it is (its last fraction), and ends its
+    /// line, so the next message starts below it.
+    pub fn finish(&mut self) {
+        if self.on && self.drawn {
+            let mut err = std::io::stderr();
+            let _ = err.write_all(b"\n");
+            let _ = err.flush();
+            self.drawn = false;
+        }
+    }
 }
