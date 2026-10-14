@@ -209,7 +209,10 @@ fn parse_sab(data: &[u8]) -> Result<Vec<Rec>> {
 pub fn decode_sat_blocks(blocks: &[Vec<u8>]) -> Vec<u8> {
     let mut out = Vec::new();
     for b in blocks {
-        out.extend(b.iter().map(|&c| if c > 32 { 159u8.wrapping_sub(c) } else { c }));
+        out.extend(
+            b.iter()
+                .map(|&c| if c > 32 { 159u8.wrapping_sub(c) } else { c }),
+        );
     }
     out
 }
@@ -498,7 +501,8 @@ impl Nurbs {
                 hi[k] = hi[k].max(c[k]);
             }
         }
-        let size = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
+        let size =
+            ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
         let tol = 1e-4 * size;
         // Start with the control-point density, then bisect where the curve
         // strays from the chord at the middle of a span.
@@ -518,8 +522,15 @@ impl Nurbs {
                 let (a, b) = (w[0], w[1]);
                 let um = 0.5 * (a.0 + b.0);
                 let m = at(um);
-                let chord = [(a.1[0] + b.1[0]) / 2.0, (a.1[1] + b.1[1]) / 2.0, (a.1[2] + b.1[2]) / 2.0];
-                let dev = ((m[0] - chord[0]).powi(2) + (m[1] - chord[1]).powi(2) + (m[2] - chord[2]).powi(2)).sqrt();
+                let chord = [
+                    (a.1[0] + b.1[0]) / 2.0,
+                    (a.1[1] + b.1[1]) / 2.0,
+                    (a.1[2] + b.1[2]) / 2.0,
+                ];
+                let dev = ((m[0] - chord[0]).powi(2)
+                    + (m[1] - chord[1]).powi(2)
+                    + (m[2] - chord[2]).powi(2))
+                .sqrt();
                 if dev > tol && next.len() + out.len() < MAX_POINTS {
                     next.push((um, m));
                     split = true;
@@ -574,15 +585,20 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
             "ellipse-curve" => {
                 let r = c.reals();
                 if r.len() >= 10 {
-                    let (ctr, n, maj, ratio) =
-                        ([r[0], r[1], r[2]], [r[3], r[4], r[5]], [r[6], r[7], r[8]], r[9]);
+                    let (ctr, n, maj, ratio) = (
+                        [r[0], r[1], r[2]],
+                        [r[3], r[4], r[5]],
+                        [r[6], r[7], r[8]],
+                        r[9],
+                    );
                     let min = cross(n, maj);
                     let mut span = t1 - t0;
                     if span.abs() < 1e-12 {
                         span = std::f64::consts::TAU;
                     }
-                    let steps =
-                        ((span.abs() / std::f64::consts::TAU) * 64.0).ceil().max(2.0) as usize;
+                    let steps = ((span.abs() / std::f64::consts::TAU) * 64.0)
+                        .ceil()
+                        .max(2.0) as usize;
                     pts = (0..=steps)
                         .map(|i| {
                             let t = t0 + span * i as f64 / steps as f64;
@@ -641,7 +657,11 @@ pub fn wires(recs: &[Rec]) -> Vec<Vec<V3>> {
     if out.is_empty() {
         // A face with no boundary (a whole torus or sphere) has no edges:
         // show it the way AutoCAD does, by isolines.
-        out.extend(isolines(recs).into_iter().map(|l| l.into_iter().map(place).collect()));
+        out.extend(
+            isolines(recs)
+                .into_iter()
+                .map(|l| l.into_iter().map(place).collect()),
+        );
     }
     out
 }
@@ -803,7 +823,9 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
                         center: place(v3(0)),
                         axis: unit(dir(v3(3))),
                         major: r[6].abs() * scale,
-                        minor: r[7].abs() * scale,
+                        // Signed: a negative minor radius is the same surface
+                        // with the tube angle shifted by a half turn.
+                        minor: r[7] * scale,
                         uvec: if r.len() >= 11 {
                             unit(dir(v3(8)))
                         } else {
@@ -835,7 +857,11 @@ fn unit(v: V3) -> V3 {
 
 /// Any unit vector perpendicular to `n`.
 fn perpendicular(n: V3) -> V3 {
-    let a = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let a = if n[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
     unit(cross(n, a))
 }
 
@@ -869,8 +895,16 @@ fn isolines(recs: &[Rec]) -> Vec<Vec<V3>> {
                 for i in 0..4 {
                     // Around the ring at a fixed angle of the tube, and the
                     // tube's circle at a fixed place around the ring.
-                    out.push((0..=N).map(|k| at(std::f64::consts::TAU * k as f64 / N as f64, q * i as f64)).collect());
-                    out.push((0..=N).map(|k| at(q * i as f64, std::f64::consts::TAU * k as f64 / N as f64)).collect());
+                    out.push(
+                        (0..=N)
+                            .map(|k| at(std::f64::consts::TAU * k as f64 / N as f64, q * i as f64))
+                            .collect(),
+                    );
+                    out.push(
+                        (0..=N)
+                            .map(|k| at(q * i as f64, std::f64::consts::TAU * k as f64 / N as f64))
+                            .collect(),
+                    );
                 }
             }
             // center, radius, [reference direction, pole direction]
@@ -920,7 +954,8 @@ fn isolines(recs: &[Rec]) -> Vec<Vec<V3>> {
                             .map(|k| {
                                 let t = tau * k as f64 / N as f64;
                                 std::array::from_fn(|j| {
-                                    c[j] + rad * (cl * (t.cos() * e1[j] + t.sin() * e2[j]) + sl * pole[j])
+                                    c[j] + rad
+                                        * (cl * (t.cos() * e1[j] + t.sin() * e2[j]) + sl * pole[j])
                                 })
                             })
                             .collect(),
@@ -1007,7 +1042,9 @@ mod tests {
         let n = find_nurbs(&r).unwrap();
         assert_eq!(n.range(), (0.0, 1.0));
         let p = n.eval(0.5);
-        assert!((p[0] - 1.0).abs() < 1e-12 && (p[1] - 2.0).abs() < 1e-12 && (p[2] - 3.0).abs() < 1e-12);
+        assert!(
+            (p[0] - 1.0).abs() < 1e-12 && (p[1] - 2.0).abs() < 1e-12 && (p[2] - 3.0).abs() < 1e-12
+        );
     }
 
     #[test]

@@ -501,7 +501,7 @@ fn param_of(face: &Face) -> Option<Param> {
             minor,
             uvec,
         } => {
-            if minor <= 0.0 {
+            if minor == 0.0 {
                 return None;
             }
             let e1 = unit(sub(uvec, mul(axis, dot(uvec, axis))));
@@ -518,7 +518,8 @@ fn param_of(face: &Face) -> Option<Param> {
                     let (so, co) = lon.sin_cos();
                     let dir = add(mul(e1, co), mul(e2, so));
                     let w = sub(rel, mul(dir, major));
-                    [lon, dot(w, axis).atan2(dot(w, dir))]
+                    // Divided by the minor radius, so a negative one maps back.
+                    [lon, (dot(w, axis) / minor).atan2(dot(w, dir) / minor)]
                 }),
                 eval: Box::new(move |lon, lat| {
                     let (so, co) = lon.sin_cos();
@@ -533,7 +534,10 @@ fn param_of(face: &Face) -> Option<Param> {
                     let rel = sub(p, center);
                     let lon = dot(rel, e2).atan2(dot(rel, e1));
                     let (so, co) = lon.sin_cos();
-                    unit(sub(rel, mul(add(mul(e1, co), mul(e2, so)), major)))
+                    mul(
+                        unit(sub(rel, mul(add(mul(e1, co), mul(e2, so)), major))),
+                        minor.signum(),
+                    )
                 }),
                 periodic_v: true,
                 v_steps_per_turn: 48.0 / TAU,
@@ -695,6 +699,24 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
         du = TAU;
     }
     let patch = loops_uv.len() == 1 && du > 1e-9 && dv > 1e-12 && outer_area >= 0.9 * du * dv;
+    // A torus's two rings bound the arc of the tube that holds the tread
+    // (the outer equator, at half a turn for a negative minor radius).
+    let (lo, dv) = match face.surface {
+        Surface::Torus { minor, .. } if band && loops_uv.len() == 2 => {
+            let vout = if minor >= 0.0 {
+                0.0
+            } else {
+                std::f64::consts::PI
+            };
+            let (vl, vh) = (lo[1], hi[1]);
+            if vl <= vout && vout <= vh {
+                (lo, dv)
+            } else {
+                ([lo[0], vh], vl + TAU - vh)
+            }
+        }
+        _ => (lo, dv),
+    };
     if (band || patch) && du > 1e-9 {
         let nu = ((du / TAU * 48.0).ceil() as usize).clamp(1, 256);
         let nv = ((dv * prm.v_steps_per_turn).ceil() as usize).clamp(1, 128);
