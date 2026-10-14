@@ -754,7 +754,7 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
     // A trimmed patch: the parameter grid's cells whose centres lie inside
     // the boundary (an ear-clip of a long, thin boundary makes slivers).
     let mut tris = Vec::new();
-    trimmed_grid(&loops_uv, prm, lo, [du, dv], &mut tris);
+    trimmed_grid(&RingIndex::new(&loops_uv), prm, lo, [du, dv], &mut tris);
     if tris.is_empty() {
         earcut_rings(&loops_uv, &face.loops, [0.0, 0.0, 1.0], &mut tris);
     }
@@ -765,27 +765,78 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
     }
 }
 
-/// Whether `p` is inside the rings, by the even-odd rule (holes count).
-fn inside_rings(rings: &[Vec<[f64; 2]>], p: [f64; 2]) -> bool {
-    let mut inside = false;
-    for r in rings {
-        let n = r.len();
-        for i in 0..n {
-            let (a, b) = (r[i], r[(i + 1) % n]);
-            if (a[1] > p[1]) != (b[1] > p[1])
-                && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
-            {
+/// The edges of a set of rings, binned by their v range: the even-odd test
+/// of a point only reads the edges whose bin holds its v.
+struct RingIndex {
+    lo_v: f64,
+    hi_v: f64,
+    bin_h: f64,
+    bins: Vec<Vec<[f64; 4]>>,
+}
+
+impl RingIndex {
+    const BINS: usize = 256;
+
+    fn new(rings: &[Vec<[f64; 2]>]) -> RingIndex {
+        let (mut lo_v, mut hi_v) = (f64::MAX, f64::MIN);
+        for r in rings {
+            for p in r {
+                lo_v = lo_v.min(p[1]);
+                hi_v = hi_v.max(p[1]);
+            }
+        }
+        if lo_v > hi_v {
+            return RingIndex {
+                lo_v: 0.0,
+                hi_v: 0.0,
+                bin_h: 1.0,
+                bins: vec![Vec::new(); Self::BINS],
+            };
+        }
+        let bin_h = ((hi_v - lo_v) / Self::BINS as f64).max(1e-12);
+        let mut bins = vec![Vec::new(); Self::BINS];
+        let bin_of = |v: f64| (((v - lo_v) / bin_h) as usize).min(Self::BINS - 1);
+        for r in rings {
+            let n = r.len();
+            for i in 0..n {
+                let (a, b) = (r[i], r[(i + 1) % n]);
+                if a[1] == b[1] {
+                    continue;
+                }
+                let e = [a[0], a[1], b[0], b[1]];
+                for bin in &mut bins[bin_of(a[1].min(b[1]))..=bin_of(a[1].max(b[1]))] {
+                    bin.push(e);
+                }
+            }
+        }
+        RingIndex {
+            lo_v,
+            hi_v,
+            bin_h,
+            bins,
+        }
+    }
+
+    /// Whether `p` is inside the rings, by the even-odd rule (holes count).
+    fn inside(&self, p: [f64; 2]) -> bool {
+        if p[1] < self.lo_v || p[1] > self.hi_v {
+            return false;
+        }
+        let bin = (((p[1] - self.lo_v) / self.bin_h) as usize).min(Self::BINS - 1);
+        let mut inside = false;
+        for &[ax, ay, bx, by] in &self.bins[bin] {
+            if (ay > p[1]) != (by > p[1]) && p[0] < ax + (p[1] - ay) * (bx - ax) / (by - ay) {
                 inside = !inside;
             }
         }
+        inside
     }
-    inside
 }
 
 /// Triangles on a grid over the parameter rectangle `[lo, lo + size]`, kept
 /// where the cell's centre is inside the trimmed outline.
 fn trimmed_grid(
-    rings: &[Vec<[f64; 2]>],
+    rings: &RingIndex,
     prm: &Param,
     lo: [f64; 2],
     size: [f64; 2],
@@ -797,30 +848,58 @@ fn trimmed_grid(
     }
     let nu = ((du / TAU * 96.0).ceil() as usize).clamp(8, 256);
     let nv = 32;
-    let pt = |i: usize, j: usize| {
-        (prm.eval)(
-            lo[0] + du * i as f64 / nu as f64,
-            lo[1] + dv * j as f64 / nv as f64,
-        )
-    };
     for i in 0..nu {
         for j in 0..nv {
-            let c = [
-                lo[0] + du * (i as f64 + 0.5) / nu as f64,
-                lo[1] + dv * (j as f64 + 0.5) / nv as f64,
+            let cell = [
+                lo[0] + du * i as f64 / nu as f64,
+                lo[1] + dv * j as f64 / nv as f64,
             ];
-            if !inside_rings(rings, c) {
-                continue;
-            }
-            let (a, b, cc, d) = (pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1));
-            for p in [[a, b, cc], [a, cc, d]] {
-                let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
-                out.push(Tri {
-                    p,
-                    n: (prm.normal)(mid),
-                });
-            }
+            refine_cell(rings, prm, cell, [du / nu as f64, dv / nv as f64], 4, out);
         }
+    }
+}
+
+/// One grid cell at `cell` (its low corner) and `size`. A cell whose corners
+/// and centre are all in or all out is kept or dropped whole. A cell on the
+/// boundary is split in four, down to `depth` levels, so the boundary
+/// follows the loops to a fraction of a cell rather than in whole-cell steps.
+fn refine_cell(
+    rings: &RingIndex,
+    prm: &Param,
+    cell: [f64; 2],
+    size: [f64; 2],
+    depth: u32,
+    out: &mut Vec<Tri>,
+) {
+    let (u0, v0) = (cell[0], cell[1]);
+    let (u1, v1) = (u0 + size[0], v0 + size[1]);
+    let corners = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+    let centre = [(u0 + u1) / 2.0, (v0 + v1) / 2.0];
+    let inside_c = rings.inside(centre);
+    let mixed = corners.iter().any(|&p| rings.inside(p) != inside_c);
+    if mixed && depth > 0 {
+        let (hu, hv) = (size[0] / 2.0, size[1] / 2.0);
+        for k in 0..4 {
+            let sub = [u0 + hu * (k % 2) as f64, v0 + hv * (k / 2) as f64];
+            refine_cell(rings, prm, sub, [hu, hv], depth - 1, out);
+        }
+        return;
+    }
+    if !inside_c {
+        return;
+    }
+    let (a, b, cc, d) = (
+        (prm.eval)(u0, v0),
+        (prm.eval)(u1, v0),
+        (prm.eval)(u1, v1),
+        (prm.eval)(u0, v1),
+    );
+    for p in [[a, b, cc], [a, cc, d]] {
+        let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
+        out.push(Tri {
+            p,
+            n: (prm.normal)(mid),
+        });
     }
 }
 
