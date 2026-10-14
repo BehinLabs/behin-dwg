@@ -530,7 +530,7 @@ struct GpuState {
     /// The shaded view's buffers: what they were built for (scene and dark mode).
     world_for: Option<(u64, bool)>,
     /// The selection flags of the shaded view, and what they were made for.
-    world_sel: Option<(Option<u64>, u64, u64)>,
+    world_sel: Option<(Option<u64>, Option<u64>, u64, u64)>,
     world_sel_gen: u64,
 }
 
@@ -683,6 +683,10 @@ pub struct App {
     intro: Option<(std::time::Instant, f64)>,
     fit_all: bool,
     selected: Option<u64>,
+    /// The object under the pointer in the shaded view (highlighted), and the
+    /// pointer and view it was picked for (a pick only when either changes).
+    hovered: Option<u64>,
+    hover_pick: Option<(Pos2, [f64; 5])>,
     cursor: Option<P>,
 
     dark: bool,
@@ -830,6 +834,8 @@ impl App {
             intro: None,
             fit_all: false,
             selected: None,
+            hovered: None,
+            hover_pick: None,
             cursor: None,
             dark: true,
             show_layers: true,
@@ -2064,6 +2070,50 @@ impl App {
     /// the surfaces is picked from the GPU's scene (its own depth, which is
     /// what is seen); the rest as before. `inside` picks the part of an INSERT
     /// rather than the INSERT.
+    /// The object under the pointer, highlighted in the shaded view. Picked only
+    /// when the pointer has moved (2 pixels) or the view has changed, by the
+    /// rule a click uses; nothing is picked while dragging or measuring.
+    fn update_hover(&mut self, ctx: &egui::Context, rect: Rect, hover: Option<Pos2>, dragging: bool) {
+        let before = self.hovered;
+        let over = hover.filter(|_| self.shaded && !dragging && !self.measuring && self.geom.world.is_some());
+        match over {
+            Some(h) => {
+                let stamp = [
+                    self.view.center[0],
+                    self.view.center[1],
+                    self.view.scale,
+                    self.view_angle.0,
+                    self.view_angle.1,
+                ];
+                let stale = self
+                    .hover_pick
+                    .is_none_or(|(p, v)| p.distance(h) >= 2.0 || v != stamp);
+                if stale {
+                    let w = self.view.to_world(rect, h);
+                    let tol = 6.0 / self.view.scale;
+                    let inside = self.select_inside != ctx.input(|i| i.modifiers.command);
+                    let section = self.section_plane();
+                    let picked = self
+                        .geom
+                        .world
+                        .as_ref()
+                        .and_then(|wv| wv.pick_world(w, tol * 1.5, |l| self.layer_shown(l), section));
+                    self.hovered = picked.map(|(entity, source)| {
+                        if inside && source != 0 { source } else { entity }
+                    });
+                    self.hover_pick = Some((h, stamp));
+                }
+            }
+            None => {
+                self.hovered = None;
+                self.hover_pick = None;
+            }
+        }
+        if self.hovered != before {
+            ctx.request_repaint();
+        }
+    }
+
     fn select_at(&mut self, w: [f64; 2], inside: bool) {
         let tol = 6.0 / self.view.scale;
         let wire = if self.shaded {
@@ -3997,6 +4047,7 @@ impl App {
                         self.zoom_to(b);
                     }
                 }
+                self.update_hover(ctx, rect, hover, resp.dragged());
 
                 if self.doc.is_none() {
                     let msg = match (&self.loading, &self.load_error) {
@@ -4151,13 +4202,22 @@ impl App {
                 g.world_for = Some(want);
                 g.world_sel = None;
             }
-            let key = (self.selected, self.geom_version, wv.scene.id);
-            if g.world_sel.as_ref().map(|k| (k.0, k.1, k.2)) != Some(key) {
+            let key = (self.selected, self.hovered, self.geom_version, wv.scene.id);
+            if g.world_sel != Some(key) {
+                // Selected: 255 (orange); hovered: 128 (a lighter tint).
                 let flags: Vec<u8> = wv
                     .scene
                     .ids
                     .iter()
-                    .map(|&h| (self.selected == Some(h) || self.sel_users.contains(&h)) as u8)
+                    .map(|&h| {
+                        if self.selected == Some(h) || self.sel_users.contains(&h) {
+                            255
+                        } else if self.hovered == Some(h) {
+                            128
+                        } else {
+                            0
+                        }
+                    })
                     .collect();
                 g.world_sel_gen += 1;
                 g.shared.set_selection(Arc::new(flags), g.world_sel_gen);

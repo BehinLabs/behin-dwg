@@ -837,8 +837,11 @@ void main() {
     float lambert = l > 1e-12 ? abs(dot(nv, vec3(-0.37, 0.46, 0.81))) / l : 0.6;
     float f = 0.30 + 0.70 * lambert;
     vec3 base = a_color.rgb;
-    if (max(selected(a_ent.x), selected(a_ent.y)) > 0.5) {
+    float sel = max(selected(a_ent.x), selected(a_ent.y));
+    if (sel > 0.9) {
         base = vec3(1.0, 0.627, 0.0);
+    } else if (sel > 0.3) {
+        base = mix(base, vec3(0.35, 0.75, 1.0), 0.5);
     }
     v_color = vec4(base * f, 1.0);
     // Beyond the section plane (xyz: its normal, w: its offset from the scene's centre).
@@ -898,8 +901,11 @@ void main() {
     float z = at_b ? vb.z : va.z;
     float t = clamp((z - u_depth.x) / max(u_depth.y, 1e-12), 0.0, 1.0);
     vec3 col = a_color.rgb;
-    if (max(selected(a_ent.x), selected(a_ent.y)) > 0.5) {
+    float sel = max(selected(a_ent.x), selected(a_ent.y));
+    if (sel > 0.9) {
         col = vec3(1.0, 0.627, 0.0);
+    } else if (sel > 0.3) {
+        col = mix(col, vec3(0.35, 0.75, 1.0), 0.5);
     }
     v_color = vec4(col, 1.0);
     vec3 end = at_b ? a_pb : a_pa;
@@ -1402,11 +1408,9 @@ unsafe fn upload_selection(gl: &glow::Context, res: &Resources, flags: &[u8]) {
     unsafe {
         const W: usize = 1024;
         let h = flags.len().div_ceil(W).max(1);
-        // Normalised texels: a flag of 1 must read as 1.0.
+        // Each flag is a texel as it is: 255 selected (1.0), 128 hovered (0.5).
         let mut texels = vec![0u8; W * h];
-        for (t, &f) in texels.iter_mut().zip(flags) {
-            *t = if f != 0 { 255 } else { 0 };
-        }
+        texels[..flags.len()].copy_from_slice(flags);
         gl.bind_texture(glow::TEXTURE_2D, Some(res.sel_tex));
         gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
         gl.tex_image_2d(
