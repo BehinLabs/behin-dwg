@@ -916,7 +916,10 @@ void main() {
         v_d = 0.0;
         return;
     }
-    gl_Position = vec4(p / u_half, 0.99 - 1.98 * t - 0.0002, 1.0);
+    // A small push toward the viewer: a line on a surface still shows, one
+    // behind it does not. The depth range is the whole drawing's, so the
+    // push is kept to a few millionths of it.
+    gl_Position = vec4(p / u_half, 0.99 - 1.98 * t - 0.000002, 1.0);
 }
 "#;
 
