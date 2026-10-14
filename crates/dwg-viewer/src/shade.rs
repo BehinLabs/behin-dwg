@@ -670,17 +670,6 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
             p[0] += shift;
         }
     }
-    // Two loops that each go round the pole: a band between them.
-    if loops_uv.len() == 2
-        && band_between(
-            &loops_uv,
-            prm,
-            matches!(face.surface, Surface::Sphere { .. }),
-            out,
-        )
-    {
-        return;
-    }
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in loops_uv.iter().flatten() {
         for k in 0..2 {
@@ -727,6 +716,17 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
                 }
             }
         }
+        return;
+    }
+    // Two loops that each go round the pole: a band between them.
+    if loops_uv.len() == 2
+        && band_between(
+            &loops_uv,
+            prm,
+            matches!(face.surface, Surface::Sphere { .. }),
+            out,
+        )
+    {
         return;
     }
     // A trimmed patch: the parameter grid's cells whose centres lie inside
