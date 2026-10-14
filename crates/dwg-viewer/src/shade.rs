@@ -168,7 +168,9 @@ pub fn visible(tris: &[[[f64; 3]; 3]], budget: usize) -> (Vec<bool>, Depth) {
                     samples.push(std::array::from_fn(|j| m[j] * (1.0 - w) + t[k][j] * w));
                 }
                 let nk = (k + 1) % 3;
-                samples.push(std::array::from_fn(|j| (t[k][j] + t[nk][j]) / 2.0 * 0.8 + m[j] * 0.2));
+                samples.push(std::array::from_fn(|j| {
+                    (t[k][j] + t[nk][j]) / 2.0 * 0.8 + m[j] * 0.2
+                }));
             }
             samples.iter().any(|s: &[f64; 3]| {
                 let p = to_px(s);
@@ -301,11 +303,9 @@ fn area2(p: &[[f64; 2]]) -> f64 {
 /// points alongside; the triangles are pushed with the normal `n`.
 fn earcut_rings(rings2: &[Vec<[f64; 2]>], rings3: &[Vec<V3>], n: V3, out: &mut Vec<Tri>) {
     // The ring with the largest area is the outer one, first.
-    let Some(outer) = (0..rings2.len()).max_by(|&a, &b| {
-        area2(&rings2[a])
-            .abs()
-            .total_cmp(&area2(&rings2[b]).abs())
-    }) else {
+    let Some(outer) = (0..rings2.len())
+        .max_by(|&a, &b| area2(&rings2[a]).abs().total_cmp(&area2(&rings2[b]).abs()))
+    else {
         return;
     };
     let mut order = vec![outer];
@@ -444,20 +444,37 @@ fn param_of(face: &Face) -> Option<Param> {
             // A dome (a trimmed cap) is parametrised about its own crown, so
             // its outline does not run across the poles or the seam: the
             // crown is the direction from the centre to the rim's centre.
-            let rim: Vec<V3> = face.loops.iter().flatten().copied().collect();
+            // A single-loop dome (its rim the boundary) is parametrised about
+            // the rim's centre. A face with several loops (a dome cut by
+            // another body) keeps the stored pole: its loops are not circles.
             let mut pole = pole;
             let mut uvec = uvec;
-            if !rim.is_empty() {
-                let n = rim.len() as f64;
-                let mean = rim.iter().fold([0.0; 3], |a, p| add(a, *p));
-                let crown = unit(sub(mul(mean, 1.0 / n), center));
+            let far = (face.loops.len() == 1)
+                .then(|| {
+                    face.loops
+                        .iter()
+                        .filter(|l| !l.is_empty())
+                        .map(|l| {
+                            let n = l.len() as f64;
+                            let m = l.iter().fold([0.0; 3], |a, p| add(a, *p));
+                            sub(mul(m, 1.0 / n), center)
+                        })
+                        .max_by(|a, b| dot(*a, *a).total_cmp(&dot(*b, *b)))
+                })
+                .flatten();
+            if let Some(off) = far.filter(|o| dot(*o, *o) > 1e-18) {
+                let crown = unit(off);
                 if dot(crown, pole).abs() < 0.5 {
                     pole = crown;
                     uvec = perpendicular(crown);
                 }
             }
             let e1 = unit(sub(uvec, mul(pole, dot(uvec, pole))));
-            let e1 = if dot(e1, e1) > 0.5 { e1 } else { perpendicular(pole) };
+            let e1 = if dot(e1, e1) > 0.5 {
+                e1
+            } else {
+                perpendicular(pole)
+            };
             let e2 = cross(pole, e1);
             Some(Param {
                 uv: Box::new(move |p| {
@@ -471,10 +488,7 @@ fn param_of(face: &Face) -> Option<Param> {
                     add(
                         center,
                         mul(
-                            add(
-                                mul(add(mul(e1, co), mul(e2, so)), cl),
-                                mul(pole, sl),
-                            ),
+                            add(mul(add(mul(e1, co), mul(e2, so)), cl), mul(pole, sl)),
                             radius,
                         ),
                     )
@@ -495,7 +509,11 @@ fn param_of(face: &Face) -> Option<Param> {
                 return None;
             }
             let e1 = unit(sub(uvec, mul(axis, dot(uvec, axis))));
-            let e1 = if dot(e1, e1) > 0.5 { e1 } else { perpendicular(axis) };
+            let e1 = if dot(e1, e1) > 0.5 {
+                e1
+            } else {
+                perpendicular(axis)
+            };
             let e2 = cross(axis, e1);
             Some(Param {
                 uv: Box::new(move |p| {
@@ -626,7 +644,9 @@ fn inside_rings(rings: &[Vec<[f64; 2]>], p: [f64; 2]) -> bool {
         let n = r.len();
         for i in 0..n {
             let (a, b) = (r[i], r[(i + 1) % n]);
-            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) {
+            if (a[1] > p[1]) != (b[1] > p[1])
+                && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+            {
                 inside = !inside;
             }
         }
@@ -636,7 +656,13 @@ fn inside_rings(rings: &[Vec<[f64; 2]>], p: [f64; 2]) -> bool {
 
 /// Triangles on a grid over the parameter rectangle `[lo, lo + size]`, kept
 /// where the cell's centre is inside the trimmed outline.
-fn trimmed_grid(rings: &[Vec<[f64; 2]>], prm: &Param, lo: [f64; 2], size: [f64; 2], out: &mut Vec<Tri>) {
+fn trimmed_grid(
+    rings: &[Vec<[f64; 2]>],
+    prm: &Param,
+    lo: [f64; 2],
+    size: [f64; 2],
+    out: &mut Vec<Tri>,
+) {
     let (du, dv) = (size[0], size[1]);
     if du <= 1e-9 || dv <= 1e-12 {
         return;
@@ -644,7 +670,10 @@ fn trimmed_grid(rings: &[Vec<[f64; 2]>], prm: &Param, lo: [f64; 2], size: [f64; 
     let nu = ((du / TAU * 96.0).ceil() as usize).clamp(8, 256);
     let nv = 32;
     let pt = |i: usize, j: usize| {
-        (prm.eval)(lo[0] + du * i as f64 / nu as f64, lo[1] + dv * j as f64 / nv as f64)
+        (prm.eval)(
+            lo[0] + du * i as f64 / nu as f64,
+            lo[1] + dv * j as f64 / nv as f64,
+        )
     };
     for i in 0..nu {
         for j in 0..nv {
