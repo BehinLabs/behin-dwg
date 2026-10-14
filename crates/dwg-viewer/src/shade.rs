@@ -441,6 +441,21 @@ fn param_of(face: &Face) -> Option<Param> {
             if radius <= 0.0 {
                 return None;
             }
+            // A dome (a trimmed cap) is parametrised about its own crown, so
+            // its outline does not run across the poles or the seam: the
+            // crown is the direction from the centre to the rim's centre.
+            let rim: Vec<V3> = face.loops.iter().flatten().copied().collect();
+            let mut pole = pole;
+            let mut uvec = uvec;
+            if !rim.is_empty() {
+                let n = rim.len() as f64;
+                let mean = rim.iter().fold([0.0; 3], |a, p| add(a, *p));
+                let crown = unit(sub(mul(mean, 1.0 / n), center));
+                if dot(crown, pole).abs() < 0.5 {
+                    pole = crown;
+                    uvec = perpendicular(crown);
+                }
+            }
             let e1 = unit(sub(uvec, mul(pole, dot(uvec, pole))));
             let e1 = if dot(e1, e1) > 0.5 { e1 } else { perpendicular(pole) };
             let e2 = cross(pole, e1);
