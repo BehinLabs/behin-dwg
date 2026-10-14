@@ -547,8 +547,13 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
                     let (lo, hi) = nb.range();
                     // The edge's parameters when they lie inside the
                     // curve's range, else all of it.
-                    let (u0, u1) = if t0 >= lo - 1e-9 && t1 <= hi + 1e-9 && t1 > t0 {
+                    // Some edges carry the curve's parameters negated (their
+                    // range is the curve's, reversed): then the negated range.
+                    let inside = |a: f64, b: f64| a >= lo - 1e-9 && b <= hi + 1e-9 && b > a;
+                    let (u0, u1) = if inside(t0, t1) {
                         (t0, t1)
+                    } else if inside(-t1, -t0) {
+                        (-t1, -t0)
                     } else {
                         (lo, hi)
                     };
