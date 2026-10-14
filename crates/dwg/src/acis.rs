@@ -480,6 +480,60 @@ impl Nurbs {
     fn range(&self) -> (f64, f64) {
         (self.knots[self.degree], self.knots[self.ctrl.len()])
     }
+
+    /// Points along `[u0, u1]`, refined until the chord between neighbouring
+    /// points is within a small fraction of the control polygon's size (a
+    /// flat curve needs few points, a tight one many), and capped per curve.
+    fn sample(&self, u0: f64, u1: f64) -> Vec<V3> {
+        const MAX_POINTS: usize = 2048;
+        const MAX_DEPTH: u32 = 12;
+        let at = |u: f64| {
+            let p = self.eval(u);
+            [p[0], p[1], p[2]]
+        };
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for c in &self.ctrl {
+            for k in 0..3 {
+                lo[k] = lo[k].min(c[k]);
+                hi[k] = hi[k].max(c[k]);
+            }
+        }
+        let size = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
+        let tol = 1e-4 * size;
+        // Start with the control-point density, then bisect where the curve
+        // strays from the chord at the middle of a span.
+        let steps = 8 * (self.ctrl.len() - 1).clamp(2, 64);
+        let mut out: Vec<(f64, V3)> = (0..=steps)
+            .map(|i| {
+                let u = u0 + (u1 - u0) * i as f64 / steps as f64;
+                (u, at(u))
+            })
+            .collect();
+        let mut depth = 0;
+        while depth < MAX_DEPTH && out.len() < MAX_POINTS {
+            let mut next = Vec::with_capacity(out.len() * 2);
+            let mut split = false;
+            for w in out.windows(2) {
+                next.push(w[0]);
+                let (a, b) = (w[0], w[1]);
+                let um = 0.5 * (a.0 + b.0);
+                let m = at(um);
+                let chord = [(a.1[0] + b.1[0]) / 2.0, (a.1[1] + b.1[1]) / 2.0, (a.1[2] + b.1[2]) / 2.0];
+                let dev = ((m[0] - chord[0]).powi(2) + (m[1] - chord[1]).powi(2) + (m[2] - chord[2]).powi(2)).sqrt();
+                if dev > tol && next.len() + out.len() < MAX_POINTS {
+                    next.push((um, m));
+                    split = true;
+                }
+            }
+            next.push(*out.last().unwrap_or(&(u1, at(u1))));
+            out = next;
+            if !split {
+                break;
+            }
+            depth += 1;
+        }
+        out.into_iter().map(|(_, p)| p).collect()
+    }
 }
 
 fn body_transform(recs: &[Rec]) -> Option<Xf> {
@@ -557,10 +611,7 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
                     } else {
                         (lo, hi)
                     };
-                    let steps = 8 * (nb.ctrl.len() - 1).clamp(2, 64);
-                    pts = (0..=steps)
-                        .map(|i| nb.eval(u0 + (u1 - u0) * i as f64 / steps as f64))
-                        .collect();
+                    pts = nb.sample(u0, u1);
                 }
             }
             _ => {}

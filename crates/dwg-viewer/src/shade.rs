@@ -590,13 +590,65 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
         }
         return;
     }
-    // The boundary points only.
+    // A trimmed patch: the parameter grid's cells whose centres lie inside
+    // the boundary (an ear-clip of a long, thin boundary makes slivers).
     let mut tris = Vec::new();
-    earcut_rings(&loops_uv, &face.loops, [0.0, 0.0, 1.0], &mut tris);
+    trimmed_grid(&loops_uv, prm, lo, [du, dv], &mut tris);
+    if tris.is_empty() {
+        earcut_rings(&loops_uv, &face.loops, [0.0, 0.0, 1.0], &mut tris);
+    }
     for mut t in tris {
         let mid = mul(add(add(t.p[0], t.p[1]), t.p[2]), 1.0 / 3.0);
         t.n = (prm.normal)(mid);
         out.push(t);
+    }
+}
+
+/// Whether `p` is inside the rings, by the even-odd rule (holes count).
+fn inside_rings(rings: &[Vec<[f64; 2]>], p: [f64; 2]) -> bool {
+    let mut inside = false;
+    for r in rings {
+        let n = r.len();
+        for i in 0..n {
+            let (a, b) = (r[i], r[(i + 1) % n]);
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]) {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// Triangles on a grid over the parameter rectangle `[lo, lo + size]`, kept
+/// where the cell's centre is inside the trimmed outline.
+fn trimmed_grid(rings: &[Vec<[f64; 2]>], prm: &Param, lo: [f64; 2], size: [f64; 2], out: &mut Vec<Tri>) {
+    let (du, dv) = (size[0], size[1]);
+    if du <= 1e-9 || dv <= 1e-12 {
+        return;
+    }
+    let nu = ((du / TAU * 96.0).ceil() as usize).clamp(8, 256);
+    let nv = 32;
+    let pt = |i: usize, j: usize| {
+        (prm.eval)(lo[0] + du * i as f64 / nu as f64, lo[1] + dv * j as f64 / nv as f64)
+    };
+    for i in 0..nu {
+        for j in 0..nv {
+            let c = [
+                lo[0] + du * (i as f64 + 0.5) / nu as f64,
+                lo[1] + dv * (j as f64 + 0.5) / nv as f64,
+            ];
+            if !inside_rings(rings, c) {
+                continue;
+            }
+            let (a, b, cc, d) = (pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1));
+            for p in [[a, b, cc], [a, cc, d]] {
+                let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
+                out.push(Tri {
+                    p,
+                    n: (prm.normal)(mid),
+                });
+            }
+        }
     }
 }
 
