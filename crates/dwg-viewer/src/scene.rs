@@ -666,6 +666,9 @@ pub struct Document {
     wire_cache: std::sync::Mutex<HashMap<u64, Arc<Wires>>>,
     layer_by_handle: HashMap<u64, usize>,
     by_owner: HashMap<u64, Vec<usize>>,
+    /// LINEs that lie along an edge of a MESH in the same block: the shaded
+    /// view leaves them out (the surface already shows the edge).
+    mesh_lines: HashSet<u64>,
     block_by_handle: HashMap<u64, usize>,
     model_space: u64,
     paper_space: u64,
@@ -1165,6 +1168,7 @@ impl Document {
             let names = read.into_iter().map(|(h, m)| (h, m.name)).collect();
             (colours, names)
         };
+        let mesh_lines = mesh_duplicate_lines(&drawing, &by_owner);
         Document {
             drawing,
             format,
@@ -1181,6 +1185,7 @@ impl Document {
             only: Default::default(),
             model_cache: Default::default(),
             layer_by_handle,
+            mesh_lines,
             by_owner,
             block_by_handle,
             model_space,
@@ -3418,8 +3423,12 @@ impl<'a> Builder<'a> {
         let own = o.handle.value;
         match &o.data {
             ObjectData::Line(l) => {
+                // Shaded, a line along a mesh edge is the surface's own edge.
+                let hidden = self.shaded && self.doc.mesh_lines.contains(&own);
                 let p3 = |p: Point3| [p.x, p.y, p.z];
-                self.poly3(vec![p3(l.start), p3(l.end)], false, look);
+                if !hidden {
+                    self.poly3(vec![p3(l.start), p3(l.end)], false, look);
+                }
             }
             ObjectData::Circle(c) => {
                 let pts = arc_points(xy(c.center), c.radius, 0.0, TAU, 1.0);
@@ -5340,6 +5349,132 @@ fn is_z_axis(e: Point3) -> bool {
 }
 
 /// The OCS X and Y axes for an extrusion direction (arbitrary axis algorithm).
+/// The LINEs that lie along an edge of a MESH in the same block (both ends
+/// on the two ends of one mesh edge). Block by block: the mesh and the lines
+/// share the block's coordinates.
+fn mesh_duplicate_lines(drawing: &Drawing, by_owner: &HashMap<u64, Vec<usize>>) -> HashSet<u64> {
+    let ctx = dwg::bits::Ctx::new(drawing.version);
+    let mut out = HashSet::new();
+    for members in by_owner.values() {
+        let mut lines = Vec::new();
+        let mut meshes = Vec::new();
+        for &i in members {
+            let o = &drawing.objects[i];
+            match &o.data {
+                ObjectData::Line(l) => lines.push((
+                    o.handle.value,
+                    [l.start.x, l.start.y, l.start.z],
+                    [l.end.x, l.end.y, l.end.z],
+                )),
+                ObjectData::Unknown if o.type_name == "MESH" => {
+                    if let Some(m) = ent::Mesh::from_rest(&o.rest, ctx) {
+                        meshes.push(MeshEdges::new(&m));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if meshes.is_empty() {
+            continue;
+        }
+        out.extend(
+            lines
+                .into_iter()
+                .filter(|(_, a, b)| meshes.iter().any(|m| m.spans(*a, *b)))
+                .map(|(h, _, _)| h),
+        );
+    }
+    out
+}
+
+/// A mesh's vertices and edges, for finding the lines that lie along them.
+struct MeshEdges {
+    tol: f64,
+    verts: Vec<[f64; 3]>,
+    edges: HashSet<(u32, u32)>,
+    /// Vertex indices by grid cell (cell size `tol`).
+    grid: HashMap<[i64; 3], Vec<u32>>,
+}
+
+impl MeshEdges {
+    /// The tolerance is 1% of the mesh's bounding-box diagonal: the mesh's
+    /// vertices are single precision, so a line's ends are not exact.
+    fn new(m: &ent::Mesh) -> Self {
+        let verts: Vec<[f64; 3]> = m.vertices.iter().map(|p| [p.x, p.y, p.z]).collect();
+        let mut lo = [f64::MAX; 3];
+        let mut hi = [f64::MIN; 3];
+        for v in &verts {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v[k]);
+                hi[k] = hi[k].max(v[k]);
+            }
+        }
+        let diag = if verts.is_empty() {
+            0.0
+        } else {
+            (0..3).map(|k| (hi[k] - lo[k]).powi(2)).sum::<f64>().sqrt()
+        };
+        let tol = 0.01 * diag;
+        let mut grid: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
+        if tol.is_finite() && tol > 0.0 {
+            for (i, v) in verts.iter().enumerate() {
+                grid.entry(grid_cell(*v, tol)).or_default().push(i as u32);
+            }
+        }
+        let edges = m
+            .edges
+            .iter()
+            .map(|e| (e[0].min(e[1]), e[0].max(e[1])))
+            .collect();
+        MeshEdges {
+            tol,
+            verts,
+            edges,
+            grid,
+        }
+    }
+
+    /// The vertices within `tol` of `p`.
+    fn near(&self, p: [f64; 3]) -> Vec<u32> {
+        let c = grid_cell(p, self.tol);
+        let mut out = Vec::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let cell = [c[0] + dx, c[1] + dy, c[2] + dz];
+                    for &i in self.grid.get(&cell).into_iter().flatten() {
+                        let v = self.verts[i as usize];
+                        let d = (0..3).map(|k| (v[k] - p[k]).powi(2)).sum::<f64>().sqrt();
+                        if d <= self.tol {
+                            out.push(i);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether the segment `a`-`b` runs along one of the mesh's edges.
+    fn spans(&self, a: [f64; 3], b: [f64; 3]) -> bool {
+        if self.grid.is_empty() {
+            return false;
+        }
+        let ia = self.near(a);
+        if ia.is_empty() {
+            return false;
+        }
+        let ib = self.near(b);
+        ia.iter()
+            .any(|&i| ib.iter().any(|&j| self.edges.contains(&(i.min(j), i.max(j)))))
+    }
+}
+
+/// The grid cell of `p` for cells of size `tol`.
+fn grid_cell(p: [f64; 3], tol: f64) -> [i64; 3] {
+    std::array::from_fn(|k| (p[k] / tol).floor() as i64)
+}
+
 fn ocs_axes(e: Point3) -> ([f64; 3], [f64; 3]) {
     let n = (e.x * e.x + e.y * e.y + e.z * e.z).sqrt();
     let (nx, ny, nz) = if n > 0.0 {
