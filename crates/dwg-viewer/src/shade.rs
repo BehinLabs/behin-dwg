@@ -444,24 +444,20 @@ fn param_of(face: &Face) -> Option<Param> {
             // A dome (a trimmed cap) is parametrised about its own crown, so
             // its outline does not run across the poles or the seam: the
             // crown is the direction from the centre to the rim's centre.
-            // A single-loop dome (its rim the boundary) is parametrised about
-            // the rim's centre. A face with several loops (a dome cut by
-            // another body) keeps the stored pole: its loops are not circles.
+            // The dome is parametrised about its axis: the loop farthest from
+            // the centre (the rim, or a hole at the crown) gives it.
             let mut pole = pole;
             let mut uvec = uvec;
-            let far = (face.loops.len() == 1)
-                .then(|| {
-                    face.loops
-                        .iter()
-                        .filter(|l| !l.is_empty())
-                        .map(|l| {
-                            let n = l.len() as f64;
-                            let m = l.iter().fold([0.0; 3], |a, p| add(a, *p));
-                            sub(mul(m, 1.0 / n), center)
-                        })
-                        .max_by(|a, b| dot(*a, *a).total_cmp(&dot(*b, *b)))
+            let far = face
+                .loops
+                .iter()
+                .filter(|l| !l.is_empty())
+                .map(|l| {
+                    let n = l.len() as f64;
+                    let m = l.iter().fold([0.0; 3], |a, p| add(a, *p));
+                    sub(mul(m, 1.0 / n), center)
                 })
-                .flatten();
+                .max_by(|a, b| dot(*a, *a).total_cmp(&dot(*b, *b)));
             if let Some(off) = far.filter(|o| dot(*o, *o) > 1e-18) {
                 let crown = unit(off);
                 if dot(crown, pole).abs() < 0.5 {
@@ -555,6 +551,89 @@ fn unwrap_loop(uv: &mut [[f64; 2]], dim: usize) {
     }
 }
 
+/// A band between two loops that each wind once around the parameter's
+/// pole (a dome cut by a hole, or a cap with its rim): the columns of the
+/// longitude, each filled from the lower loop's latitude to the upper's.
+/// Returns false when the loops are not such curves.
+fn band_between(loops: &[Vec<[f64; 2]>], prm: &Param, out: &mut Vec<Tri>) -> bool {
+    const TWO_PI: f64 = std::f64::consts::TAU;
+    // Each loop as (longitude in [0, 2π), latitude) sorted by longitude.
+    let mut curves: Vec<Vec<[f64; 2]>> = Vec::new();
+    for l in loops {
+        let mut c: Vec<[f64; 2]> = l.iter().map(|p| [p[0].rem_euclid(TWO_PI), p[1]]).collect();
+        c.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        if c.len() < 3 {
+            return false;
+        }
+        // It must go all the way round (no gap in longitude).
+        let mut gap = c[0][0] + TWO_PI - c[c.len() - 1][0];
+        for w in c.windows(2) {
+            gap = gap.max(w[1][0] - w[0][0]);
+        }
+        if gap > 0.5 {
+            return false;
+        }
+        curves.push(c);
+    }
+    let lat_at = |c: &[[f64; 2]], t: f64| -> f64 {
+        let k = c.partition_point(|p| p[0] <= t);
+        // Before the first point or after the last, the span wraps.
+        let (a, b) = if k == 0 || k == c.len() {
+            (c[c.len() - 1], c[0])
+        } else {
+            (c[k - 1], c[k])
+        };
+        let span = if b[0] >= a[0] {
+            b[0] - a[0]
+        } else {
+            b[0] + TWO_PI - a[0]
+        };
+        if span <= 1e-12 {
+            return a[1];
+        }
+        let f = ((t - a[0]).rem_euclid(TWO_PI) / span).clamp(0.0, 1.0);
+        a[1] + (b[1] - a[1]) * f
+    };
+    let mean = |c: &[[f64; 2]]| c.iter().map(|p| p[1]).sum::<f64>() / c.len() as f64;
+    let (m0, m1) = (mean(&curves[0]), mean(&curves[1]));
+    let (lower, upper) = if m0 <= m1 {
+        (&curves[0], &curves[1])
+    } else {
+        (&curves[1], &curves[0])
+    };
+    let nu = 128;
+    let nv = 24;
+    let grid = |i: usize, j: usize| -> ([f64; 3], [f64; 3]) {
+        let t = TWO_PI * i as f64 / nu as f64;
+        let (lo, hi) = (lat_at(lower, t), lat_at(upper, t));
+        let v = lo + (hi - lo) * j as f64 / nv as f64;
+        ((prm.eval)(t, v), [0.0; 3])
+    };
+    let mut any = false;
+    for i in 0..nu {
+        for j in 0..nv {
+            let (a, _) = grid(i, j);
+            let (b, _) = grid(i + 1, j);
+            let (c, _) = grid(i + 1, j + 1);
+            let (d, _) = grid(i, j + 1);
+            if (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs() < 1e-12
+                && (c[0] - d[0]).abs() + (c[1] - d[1]).abs() + (c[2] - d[2]).abs() < 1e-12
+            {
+                continue;
+            }
+            for p in [[a, b, c], [a, c, d]] {
+                let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
+                out.push(Tri {
+                    p,
+                    n: (prm.normal)(mid),
+                });
+                any = true;
+            }
+        }
+    }
+    any
+}
+
 fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
     let mut loops_uv: Vec<Vec<[f64; 2]>> = face
         .loops
@@ -574,6 +653,9 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
         for p in l.iter_mut() {
             p[0] += shift;
         }
+    }
+    if loops_uv.len() == 2 && band_between(&loops_uv, prm, out) {
+        return;
     }
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in loops_uv.iter().flatten() {
