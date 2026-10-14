@@ -448,6 +448,42 @@ fn orbit_step(angle: (f64, f64), dx: f64, dy: f64) -> (f64, f64) {
     )
 }
 
+/// Moves `value` by the mouse wheel while `hovered` (over a slider or its
+/// field): a notch is `step`, a tenth of it with Shift. Returns whether it moved.
+fn wheel_nudge(
+    ui: &egui::Ui,
+    hovered: bool,
+    value: &mut f64,
+    step: f64,
+    range: std::ops::RangeInclusive<f64>,
+) -> bool {
+    let (scroll, shift) = ui.input(|i| (i.raw_scroll_delta, i.modifiers.shift));
+    // A sideways wheel (or Shift + wheel on some systems) comes in as x.
+    let raw = if scroll.x.abs() > scroll.y.abs() {
+        scroll.x
+    } else {
+        scroll.y
+    };
+    let notches = f64::from(raw) / 40.0;
+    if !hovered || notches == 0.0 {
+        return false;
+    }
+    let step = if shift { step / 10.0 } else { step };
+    let before = *value;
+    *value = (*value + notches * step).clamp(*range.start(), *range.end());
+    *value != before
+}
+
+/// The decimals a value over a range of `span` is shown with: down to a
+/// ten-thousandth of the span, so a slider's figure is as precise as its track.
+fn decimals_for(span: f64) -> usize {
+    if span > 0.0 {
+        (-(span / 10_000.0).log10()).ceil().clamp(0.0, 8.0) as usize
+    } else {
+        0
+    }
+}
+
 /// Whether `p` is inside a convex quadrilateral (either winding).
 fn in_quad(p: egui::Pos2, q: &[egui::Pos2; 4]) -> bool {
     let mut signs = [false; 2];
@@ -1917,10 +1953,14 @@ impl App {
                 });
                 if let Some(mut s) = self.section {
                     let before = s;
-                    ui.add(
-                        egui::Slider::new(&mut s.at, b[s.axis]..=b[s.axis + 3])
-                            .text(["X", "Y", "Z"][s.axis]),
+                    let (lo, hi) = (b[s.axis], b[s.axis + 3]);
+                    let r = ui.add(
+                        egui::Slider::new(&mut s.at, lo..=hi)
+                            .text(["X", "Y", "Z"][s.axis])
+                            .fixed_decimals(decimals_for(hi - lo)),
                     );
+                    // A notch is a two-hundredth of the drawing's extent.
+                    wheel_nudge(ui, r.hovered(), &mut s.at, (hi - lo) / 200.0, lo..=hi);
                     ui.checkbox(&mut s.flip, "Keep the other side");
                     if s != before {
                         self.section = Some(s);
@@ -3509,9 +3549,15 @@ impl App {
             let field = |ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
                 ui.add_sized(
                     [64.0, 20.0],
-                    egui::DragValue::new(value).range(range).speed(0.5).suffix("°").fixed_decimals(0),
+                    egui::DragValue::new(value)
+                        .range(range)
+                        .speed(0.1)
+                        .suffix("°")
+                        .fixed_decimals(1),
                 )
             };
+            // The wheel over a slider or its field turns it a degree a notch
+            // (a tenth of a degree with Shift), and applies at once.
             ui.label("Azimuth");
             let r = ui.add(egui::Slider::new(&mut angle.0, 0.0..=360.0).show_value(false));
             live |= r.changed();
@@ -3519,6 +3565,11 @@ impl App {
             let v = field(ui, &mut angle.0, 0.0..=360.0);
             live |= v.changed();
             apply |= v.lost_focus() || v.drag_stopped() || (v.changed() && !v.dragged());
+            let hover = r.hovered() || v.hovered();
+            if wheel_nudge(ui, hover, &mut angle.0, 1.0, 0.0..=360.0) {
+                live = true;
+                apply = true;
+            }
             ui.end_row();
             ui.label("Elevation");
             let r = ui.add(egui::Slider::new(&mut angle.1, -90.0..=90.0).show_value(false));
@@ -3527,6 +3578,11 @@ impl App {
             let v = field(ui, &mut angle.1, -90.0..=90.0);
             live |= v.changed();
             apply |= v.lost_focus() || v.drag_stopped() || (v.changed() && !v.dragged());
+            let hover = r.hovered() || v.hovered();
+            if wheel_nudge(ui, hover, &mut angle.1, 1.0, -90.0..=90.0) {
+                live = true;
+                apply = true;
+            }
             ui.end_row();
         });
         ui.horizontal_top(|ui| {
