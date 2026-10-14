@@ -555,7 +555,7 @@ fn unwrap_loop(uv: &mut [[f64; 2]], dim: usize) {
 /// pole (a dome cut by a hole, or a cap with its rim): the columns of the
 /// longitude, each filled from the lower loop's latitude to the upper's.
 /// Returns false when the loops are not such curves.
-fn band_between(loops: &[Vec<[f64; 2]>], prm: &Param, out: &mut Vec<Tri>) -> bool {
+fn band_between(loops: &[Vec<[f64; 2]>], prm: &Param, sphere: bool, out: &mut Vec<Tri>) -> bool {
     const TWO_PI: f64 = std::f64::consts::TAU;
     // Each loop as (longitude in [0, 2π), latitude) sorted by longitude.
     let mut curves: Vec<Vec<[f64; 2]>> = Vec::new();
@@ -601,8 +601,24 @@ fn band_between(loops: &[Vec<[f64; 2]>], prm: &Param, out: &mut Vec<Tri>) -> boo
     } else {
         (&curves[1], &curves[0])
     };
-    let nu = 128;
-    let nv = 24;
+    // The grid follows the loops: their longitude samples and their latitude
+    // span (a small rung gets a few cells, a dome gets many).
+    let points = curves.iter().map(|c| c.len()).max().unwrap_or(0);
+    let (vlo, vhi) = curves
+        .iter()
+        .flatten()
+        .fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p[1]), m.1.max(p[1])));
+    let (nu, nv) = if sphere {
+        (
+            (points / 4).clamp(8, 128),
+            ((vhi - vlo) * 12.0).ceil().clamp(2.0, 24.0) as usize,
+        )
+    } else {
+        (
+            (points / 8).clamp(8, 48),
+            ((vhi - vlo) * 4.0).ceil().clamp(2.0, 8.0) as usize,
+        )
+    };
     let grid = |i: usize, j: usize| -> ([f64; 3], [f64; 3]) {
         let t = TWO_PI * i as f64 / nu as f64;
         let (lo, hi) = (lat_at(lower, t), lat_at(upper, t));
@@ -654,7 +670,15 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
             p[0] += shift;
         }
     }
-    if loops_uv.len() == 2 && band_between(&loops_uv, prm, out) {
+    // Two loops that each go round the pole: a band between them.
+    if loops_uv.len() == 2
+        && band_between(
+            &loops_uv,
+            prm,
+            matches!(face.surface, Surface::Sphere { .. }),
+            out,
+        )
+    {
         return;
     }
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
