@@ -592,6 +592,34 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
                         r[9],
                     );
                     let min = cross(n, maj);
+                    let at = |t: f64| -> V3 {
+                        let (s, co) = t.sin_cos();
+                        std::array::from_fn(|k| ctr[k] + maj[k] * co + min[k] * ratio * s)
+                    };
+                    let d2 = |p: V3, q: V3| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>();
+                    // Some edges carry the parameters of the curve negated
+                    // (the curve is bounded by the negated range, or the
+                    // vertices are where the negated parameters put them).
+                    let (mut t0, mut t1) = (t0, t1);
+                    let (pa, pb) = (at(t0), at(t1));
+                    let (qa, qb) = (at(-t0), at(-t1));
+                    let err = |x: V3, y: V3| d2(x, a).min(d2(x, b)) + d2(y, a).min(d2(y, b));
+                    let inside = |lo: f64, hi: f64, x: f64, y: f64| {
+                        let (x, y) = (x.min(y), x.max(y));
+                        x >= lo - 1e-9 && y <= hi + 1e-9
+                    };
+                    let bounded = r.len() >= 12;
+                    let neg = if sv != ev {
+                        err(qa, qb) < err(pa, pb) * 0.25
+                    } else if bounded {
+                        let (lo, hi) = (r[10].min(r[11]), r[10].max(r[11]));
+                        !inside(lo, hi, t0, t1) && inside(lo, hi, -t0, -t1)
+                    } else {
+                        false
+                    };
+                    if neg {
+                        (t0, t1) = (-t0, -t1);
+                    }
                     let mut span = t1 - t0;
                     if span.abs() < 1e-12 {
                         span = std::f64::consts::TAU;
@@ -600,15 +628,7 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
                         .ceil()
                         .max(2.0) as usize;
                     pts = (0..=steps)
-                        .map(|i| {
-                            let t = t0 + span * i as f64 / steps as f64;
-                            let (s, co) = t.sin_cos();
-                            [
-                                ctr[0] + maj[0] * co + min[0] * ratio * s,
-                                ctr[1] + maj[1] * co + min[1] * ratio * s,
-                                ctr[2] + maj[2] * co + min[2] * ratio * s,
-                            ]
-                        })
+                        .map(|i| at(t0 + span * i as f64 / steps as f64))
                         .collect();
                 }
             }
@@ -637,9 +657,17 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
     let d = |p: V3, q: V3| (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2);
     if let (Some(&first), Some(&last)) = (pts.first(), pts.last())
         && pts.len() > 2
-        && d(first, a) > d(last, a)
     {
-        pts.reverse();
+        if sv == ev {
+            // A closed edge (a full circle): both ends are the one vertex, so
+            // the ends cannot say which way it runs. The edge's own sense
+            // says whether it runs with its curve or against it.
+            if sense_of(e) {
+                pts.reverse();
+            }
+        } else if d(first, a) > d(last, a) {
+            pts.reverse();
+        }
     }
     Some(pts)
 }
@@ -709,6 +737,12 @@ pub struct Face {
     pub loops: Vec<Vec<V3>>,
     pub surface: Surface,
     pub reversed: bool,
+    /// The outward normal of a planar face that shares an edge with the
+    /// first loop: the solid lies on its other side. It tells which side
+    /// of a ring a cap or a bend lies on.
+    pub rim_out: Option<V3>,
+    /// A point on the shared edge that `rim_out` belongs to.
+    pub rim_at: Option<V3>,
 }
 
 /// `true` for a SAB `true` or a SAT `reversed` (the first sense token).
@@ -739,6 +773,8 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
         }
         let (surf, first_loop) = (p[p.len() - 1], p[p.len() - 4]);
         let mut loops: Vec<Vec<V3>> = Vec::new();
+        let mut rim_out: Option<V3> = None;
+        let mut rim_at: Option<V3> = None;
         let mut l = first_loop;
         let mut guard = 0;
         while let Some(lr) = rec_at(recs, l)
@@ -764,10 +800,15 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
                     break;
                 }
                 let (next, edge) = (cp[cp.len() - 6], cp[cp.len() - 3]);
+                let wants_hint = loops.is_empty() && rim_out.is_none();
                 if let Some(er) = rec_at(recs, edge)
                     && er.name == "edge"
                     && let Some(mut e) = edge_points(recs, er)
                 {
+                    if wants_hint && let Some(n) = neighbour_normal(recs, cp[cp.len() - 4]) {
+                        rim_out = Some(dir(n));
+                        rim_at = Some(place(e[e.len() / 2]));
+                    }
                     if sense_of(cr) {
                         e.reverse();
                     }
@@ -792,9 +833,6 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
                 break;
             }
             l = next_loop;
-        }
-        if loops.is_empty() {
-            continue;
         }
         let surface = match rec_at(recs, surf) {
             Some(s) => {
@@ -837,13 +875,40 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
             }
             None => Surface::Other,
         };
+        // A face with no boundary is a whole sphere or torus; any other
+        // surface without a loop has nothing to draw.
+        if loops.is_empty() && !matches!(surface, Surface::Sphere { .. } | Surface::Torus { .. }) {
+            continue;
+        }
         out.push(Face {
             loops,
             surface,
             reversed: sense_of(f),
+            rim_out: rim_out.map(unit),
+            rim_at,
         });
     }
     out
+}
+
+/// The outward normal (in body coordinates) of the planar face that owns
+/// the coedge `partner`, if it is one.
+fn neighbour_normal(recs: &[Rec], partner: i64) -> Option<V3> {
+    let c = rec_at(recs, partner).filter(|c| c.name == "coedge")?;
+    let l = rec_at(recs, *c.ptrs().get(c.ptrs().len().checked_sub(2)?)?)
+        .filter(|l| l.name == "loop")?;
+    let f = rec_at(recs, *l.ptrs().last()?).filter(|f| f.name == "face")?;
+    let s = rec_at(recs, *f.ptrs().last()?).filter(|s| s.name == "plane-surface")?;
+    let r = s.reals();
+    if r.len() < 6 {
+        return None;
+    }
+    let n = [r[3], r[4], r[5]];
+    Some(if sense_of(f) {
+        [-n[0], -n[1], -n[2]]
+    } else {
+        n
+    })
 }
 
 fn unit(v: V3) -> V3 {
@@ -1052,6 +1117,52 @@ mod tests {
         // "body" mirrored: 159 - c.
         let enc: Vec<u8> = b"body".iter().map(|&c| 159 - c).collect();
         assert_eq!(decode_sat_blocks(&[enc]), b"body");
+    }
+
+    #[test]
+    fn a_closed_edge_runs_with_or_against_its_curve_by_its_sense() {
+        let sat = |sense: &str| {
+            format!(
+                "700 0 1 0\n@8 Acme CAD @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n\
+                1 9.9999999999999995e-07 1e-10\n\
+                -0 body $-1 -1 $-1 $-1 $-1 $-1 #\n\
+                -1 edge $-1 -1 $-1 $2 0 $2 6.283185307179586 $-1 $4 {sense} @7 unknown #\n\
+                -2 vertex $-1 -1 $-1 $1 $3 #\n\
+                -3 point $-1 -1 $-1 1 0 0 #\n\
+                -4 ellipse-curve $-1 -1 $-1 0 0 0 0 0 1 1 0 0 1 I I #\n\
+                End-of-ACIS-data\n"
+            )
+        };
+        let run = |sense: &str| -> f64 {
+            let recs = parse(sat(sense).as_bytes()).unwrap();
+            let e = recs.iter().find(|r| r.name == "edge").unwrap();
+            let p = edge_points(&recs, e).unwrap();
+            // The turn of the first step about the z axis.
+            p[0][0] * p[1][1] - p[0][1] * p[1][0]
+        };
+        assert!(run("forward") > 0.0);
+        assert!(run("reversed") < 0.0);
+    }
+
+    #[test]
+    fn an_arc_with_negated_parameters_ends_at_its_vertex() {
+        // Parameters 0 to a quarter turn, but the vertices are where the
+        // negated parameters put them: (1, 0, 0) and (0, -1, 0).
+        let sat = "700 0 1 0\n@8 Acme CAD @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n\
+            1 9.9999999999999995e-07 1e-10\n\
+            -0 body $-1 -1 $-1 $-1 $-1 $-1 #\n\
+            -1 edge $-1 -1 $-1 $2 0 $3 1.5707963267948966 $-1 $6 forward @7 unknown #\n\
+            -2 vertex $-1 -1 $-1 $1 $4 #\n\
+            -3 vertex $-1 -1 $-1 $1 $5 #\n\
+            -4 point $-1 -1 $-1 1 0 0 #\n\
+            -5 point $-1 -1 $-1 0 -1 0 #\n\
+            -6 ellipse-curve $-1 -1 $-1 0 0 0 0 0 1 1 0 0 1 I I #\n\
+            End-of-ACIS-data\n";
+        let recs = parse(sat.as_bytes()).unwrap();
+        let e = recs.iter().find(|r| r.name == "edge").unwrap();
+        let p = edge_points(&recs, e).unwrap();
+        let last = p[p.len() - 1];
+        assert!(last[0].abs() < 1e-9 && (last[1] + 1.0).abs() < 1e-9, "{last:?}");
     }
 
     #[test]

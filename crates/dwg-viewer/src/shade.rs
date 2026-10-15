@@ -240,6 +240,8 @@ impl Depth {
 pub struct Tri {
     pub p: [V3; 3],
     pub n: V3,
+    /// The surface normal at each corner, for smooth shading (`None`: flat).
+    pub vn: Option<[V3; 3]>,
 }
 
 const TAU: f64 = std::f64::consts::TAU;
@@ -330,6 +332,7 @@ fn earcut_rings(rings2: &[Vec<[f64; 2]>], rings3: &[Vec<V3>], n: V3, out: &mut V
             out.push(Tri {
                 p: [pts3[t[0]], pts3[t[1]], pts3[t[2]]],
                 n,
+                vn: None,
             });
         }
     }
@@ -366,6 +369,9 @@ struct Param {
     periodic_v: bool,
     /// Grid steps per radian of v (0: one step across).
     v_steps_per_turn: f64,
+    /// The v values where the surface closes to a point (a cone's apex, a
+    /// sphere's two poles).
+    poles: Vec<f64>,
 }
 
 fn param_of(face: &Face) -> Option<Param> {
@@ -375,7 +381,8 @@ fn param_of(face: &Face) -> Option<Param> {
             axis,
             major,
             ratio,
-            ..
+            sin,
+            cos,
         } => {
             let r0 = dot(major, major).sqrt();
             if r0 <= 0.0 {
@@ -402,12 +409,33 @@ fn param_of(face: &Face) -> Option<Param> {
                 shr += h * r;
             }
             let den = n * shh - sh * sh;
-            let (k, r_at0) = if den.abs() > 1e-9 * (1.0 + shh.abs()) {
+            let (mut k, mut r_at0) = if den.abs() > 1e-9 * (1.0 + shh.abs()) {
                 let k = (n * shr - sh * sr) / den;
                 (k, (sr - k * sh) / n)
             } else {
                 (0.0, sr / n)
             };
+            // The record gives the radius at the centre (the major axis)
+            // and the slope (sin / cos of the half angle): used when the
+            // boundary agrees, which a single ring cannot fix by itself.
+            let mut apex = None;
+            if cos.abs() > 1e-9 && (ratio - 1.0).abs() < 1e-9 {
+                let kr = sin / cos;
+                let mut err = 0.0;
+                for p in face.loops.iter().flatten() {
+                    let rel = sub(*p, center);
+                    let h = dot(rel, axis);
+                    let r = dot(sub(rel, mul(axis, h)), sub(rel, mul(axis, h))).sqrt();
+                    err += (r - (r0 + kr * h)).abs();
+                }
+                if n > 0.0 && err / n <= 0.01 * (sr / n).max(1e-12) {
+                    k = kr;
+                    r_at0 = r0;
+                    if kr.abs() > 1e-9 {
+                        apex = Some(-r0 / kr);
+                    }
+                }
+            }
             Some(Param {
                 uv: Box::new(move |p| {
                     let rel = sub(p, center);
@@ -423,13 +451,16 @@ fn param_of(face: &Face) -> Option<Param> {
                         add(mul(e1, r * c), mul(e2, r * s * ratio)),
                     )
                 }),
+                // The gradient of r - r0 - k h: radial, tilted by the slope.
                 normal: Box::new(move |p| {
                     let rel = sub(p, center);
                     let h = dot(rel, axis);
-                    unit(sub(rel, mul(axis, h)))
+                    let radial = unit(sub(rel, mul(axis, h)));
+                    unit(sub(radial, mul(axis, k)))
                 }),
                 periodic_v: false,
                 v_steps_per_turn: 0.0,
+                poles: apex.into_iter().collect(),
             })
         }
         Surface::Sphere {
@@ -492,6 +523,7 @@ fn param_of(face: &Face) -> Option<Param> {
                 normal: Box::new(move |p| unit(sub(p, center))),
                 periodic_v: false,
                 v_steps_per_turn: 48.0 / TAU,
+                poles: vec![-TAU / 4.0, TAU / 4.0],
             })
         }
         Surface::Torus {
@@ -541,6 +573,7 @@ fn param_of(face: &Face) -> Option<Param> {
                 }),
                 periodic_v: true,
                 v_steps_per_turn: 48.0 / TAU,
+                poles: Vec::new(),
             })
         }
         _ => None,
@@ -555,106 +588,523 @@ fn unwrap_loop(uv: &mut [[f64; 2]], dim: usize) {
     }
 }
 
-/// A band between two loops that each wind once around the parameter's
-/// pole (a dome cut by a hole, or a cap with its rim): the columns of the
-/// longitude, each filled from the lower loop's latitude to the upper's.
-/// Returns false when the loops are not such curves.
-fn band_between(loops: &[Vec<[f64; 2]>], prm: &Param, sphere: bool, out: &mut Vec<Tri>) -> bool {
-    const TWO_PI: f64 = std::f64::consts::TAU;
-    // Each loop as (longitude in [0, 2π), latitude) sorted by longitude.
-    let mut curves: Vec<Vec<[f64; 2]>> = Vec::new();
-    for l in loops {
-        let mut c: Vec<[f64; 2]> = l.iter().map(|p| [p[0].rem_euclid(TWO_PI), p[1]]).collect();
-        c.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        if c.len() < 3 {
-            return false;
-        }
-        // It must go all the way round (no gap in longitude).
-        let mut gap = c[0][0] + TWO_PI - c[c.len() - 1][0];
-        for w in c.windows(2) {
-            gap = gap.max(w[1][0] - w[0][0]);
-        }
-        if gap > 0.5 {
-            return false;
-        }
-        curves.push(c);
-    }
-    let lat_at = |c: &[[f64; 2]], t: f64| -> f64 {
-        let k = c.partition_point(|p| p[0] <= t);
-        // Before the first point or after the last, the span wraps.
-        let (a, b) = if k == 0 || k == c.len() {
-            (c[c.len() - 1], c[0])
-        } else {
-            (c[k - 1], c[k])
-        };
-        let span = if b[0] >= a[0] {
-            b[0] - a[0]
-        } else {
-            b[0] + TWO_PI - a[0]
-        };
-        if span <= 1e-12 {
-            return a[1];
-        }
-        let f = ((t - a[0]).rem_euclid(TWO_PI) / span).clamp(0.0, 1.0);
-        a[1] + (b[1] - a[1]) * f
-    };
-    let mean = |c: &[[f64; 2]]| c.iter().map(|p| p[1]).sum::<f64>() / c.len() as f64;
-    let (m0, m1) = (mean(&curves[0]), mean(&curves[1]));
-    let (lower, upper) = if m0 <= m1 {
-        (&curves[0], &curves[1])
-    } else {
-        (&curves[1], &curves[0])
-    };
-    // The grid follows the loops: their longitude samples and their latitude
-    // span (a small rung gets a few cells, a dome gets many).
-    let points = curves.iter().map(|c| c.len()).max().unwrap_or(0);
-    let (vlo, vhi) = curves
-        .iter()
-        .flatten()
-        .fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p[1]), m.1.max(p[1])));
-    let (nu, nv) = if sphere {
-        (
-            (points / 4).clamp(8, 128),
-            ((vhi - vlo) * 12.0).ceil().clamp(2.0, 24.0) as usize,
-        )
-    } else {
-        (
-            (points / 8).clamp(8, 48),
-            ((vhi - vlo) * 4.0).ceil().clamp(2.0, 8.0) as usize,
+/// A grid of `nu` x `nv` cells over `[u0, u0 + du] x [v0, v0 + dv]` (the
+/// extents may be negative), cells collapsed to a point left out.
+fn grid_patch(
+    prm: &Param,
+    u0: f64,
+    du: f64,
+    v0: f64,
+    dv: f64,
+    nu: usize,
+    nv: usize,
+    out: &mut Vec<Tri>,
+) {
+    let pt = |i: usize, j: usize| {
+        (prm.eval)(
+            u0 + du * i as f64 / nu as f64,
+            v0 + dv * j as f64 / nv as f64,
         )
     };
-    let grid = |i: usize, j: usize| -> ([f64; 3], [f64; 3]) {
-        let t = TWO_PI * i as f64 / nu as f64;
-        let (lo, hi) = (lat_at(lower, t), lat_at(upper, t));
-        let v = lo + (hi - lo) * j as f64 / nv as f64;
-        ((prm.eval)(t, v), [0.0; 3])
-    };
-    let mut any = false;
     for i in 0..nu {
         for j in 0..nv {
-            let (a, _) = grid(i, j);
-            let (b, _) = grid(i + 1, j);
-            let (c, _) = grid(i + 1, j + 1);
-            let (d, _) = grid(i, j + 1);
-            if (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs() < 1e-12
-                && (c[0] - d[0]).abs() + (c[1] - d[1]).abs() + (c[2] - d[2]).abs() < 1e-12
-            {
-                continue;
-            }
+            let (a, b, c, d) = (pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1));
             for p in [[a, b, c], [a, c, d]] {
+                let e = |x: V3, y: V3| (0..3).map(|k| (x[k] - y[k]).abs()).sum::<f64>();
+                if e(p[0], p[1]) + e(p[1], p[2]) + e(p[2], p[0]) < 1e-12 {
+                    continue;
+                }
                 let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
                 out.push(Tri {
                     p,
                     n: (prm.normal)(mid),
+                    vn: None,
                 });
-                any = true;
             }
         }
     }
-    any
+}
+
+
+// ---------------------------------------------------------------------------
+// Trimmed regions by crossing parity
+
+/// The region a face covers in its surface's (u, v) parameters, known by
+/// its boundary loops alone. u is periodic (a turn), v is too for a torus.
+///
+/// Whether a point is inside is the parity of the loop edges crossed on
+/// any path from a point known to be inside, so there are no rays to
+/// infinity and no special cases for rings round a pole or tube. The point
+/// known to be inside is found from the neighbouring plane (see
+/// [`Face::rim_out`]) or from the loops' orientation.
+struct Domain {
+    /// The loops' edges, lifted: (u0, v0, u1, v1). A loop that goes round
+    /// the surface ends a turn from where it began.
+    segs: Vec<[f64; 4]>,
+    /// The edges that cover each bin of u (mod a turn).
+    bins: Vec<Vec<u32>>,
+    periodic_v: bool,
+    /// The v range of the strip: the lowest and highest v of the loops, or
+    /// of the poles beyond them. Periodic v: `floor` to `floor` + a turn.
+    floor: f64,
+    ceil: f64,
+    /// The u (in [0, turn)) where the line at `floor` crosses an edge.
+    base: Vec<f64>,
+    /// Whether the line at `floor` is inside at u = 0.
+    s0: bool,
+}
+
+const UBINS: usize = 256;
+
+fn wrap_turn(x: f64) -> f64 {
+    x - TAU * (x / TAU).round()
+}
+
+impl Domain {
+    fn new(loops: &[Vec<[f64; 2]>], periodic_v: bool, floor: f64, ceil: f64) -> Domain {
+        let mut segs = Vec::new();
+        for l in loops {
+            let n = l.len();
+            for i in 0..n {
+                let (a, b) = (l[i], l[(i + 1) % n]);
+                let du = wrap_turn(b[0] - a[0]);
+                let dv = if periodic_v {
+                    wrap_turn(b[1] - a[1])
+                } else {
+                    b[1] - a[1]
+                };
+                // Within a loop the points are continuous already; only the
+                // closing edge can be a turn away.
+                let (du, dv) = if i + 1 < n {
+                    (b[0] - a[0], b[1] - a[1])
+                } else {
+                    (du, dv)
+                };
+                segs.push([a[0], a[1], a[0] + du, a[1] + dv]);
+            }
+        }
+        let mut bins = vec![Vec::new(); UBINS];
+        for (k, g) in segs.iter().enumerate() {
+            let (lo, hi) = (g[0].min(g[2]), g[0].max(g[2]));
+            if hi - lo >= TAU {
+                for b in &mut bins {
+                    b.push(k as u32);
+                }
+                continue;
+            }
+            // The bins the span covers, going round the turn if need be.
+            let to_bin = |u: f64| ((u.rem_euclid(TAU) / TAU * UBINS as f64) as usize).min(UBINS - 1);
+            let (b0, b1) = (to_bin(lo), to_bin(hi));
+            if b0 <= b1 && (hi - lo) < TAU / 2.0 {
+                for b in &mut bins[b0..=b1] {
+                    b.push(k as u32);
+                }
+            } else {
+                let mut b = b0;
+                loop {
+                    bins[b].push(k as u32);
+                    if b == b1 {
+                        break;
+                    }
+                    b = (b + 1) % UBINS;
+                }
+            }
+        }
+        let mut d = Domain {
+            segs,
+            bins,
+            periodic_v,
+            floor,
+            ceil,
+            base: Vec::new(),
+            s0: false,
+        };
+        d.base = d.base_crossings();
+        d
+    }
+
+    /// Where the line at `floor` crosses the edges (u mod a turn, sorted).
+    fn base_crossings(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        for g in &self.segs {
+            if g[1] == g[3] {
+                continue;
+            }
+            let (lo, hi) = (g[1].min(g[3]), g[1].max(g[3]));
+            let (k0, k1) = if self.periodic_v {
+                (
+                    ((lo - self.floor) / TAU).floor() as i64,
+                    ((hi - self.floor) / TAU).ceil() as i64,
+                )
+            } else {
+                (0, 0)
+            };
+            for k in k0..=k1 {
+                let v = self.floor + TAU * k as f64;
+                if (g[1] > v) != (g[3] > v) {
+                    let t = (v - g[1]) / (g[3] - g[1]);
+                    out.push((g[0] + t * (g[2] - g[0])).rem_euclid(TAU));
+                }
+            }
+        }
+        out.sort_by(|a, b| a.total_cmp(b));
+        out
+    }
+
+    /// The v of every edge crossing the column at `u`, sorted, in
+    /// `[floor, ceil]`.
+    fn column(&self, u: f64) -> Vec<f64> {
+        // A column that falls exactly on a vertex (the seam, a grid line)
+        // would count a vertex and its copy a turn away differently by
+        // rounding: nudged off, they are on the same side.
+        let um = (u + 1.2345678e-9).rem_euclid(TAU);
+        let bin = ((um / TAU * UBINS as f64) as usize).min(UBINS - 1);
+        let mut out = Vec::new();
+        for &k in &self.bins[bin] {
+            let g = &self.segs[k as usize];
+            if g[0] == g[2] {
+                continue;
+            }
+            let (lo, hi) = (g[0].min(g[2]), g[0].max(g[2]));
+            let (k0, k1) = (
+                ((lo - um) / TAU).floor() as i64,
+                ((hi - um) / TAU).ceil() as i64,
+            );
+            for j in k0..=k1 {
+                let x = um + TAU * j as f64;
+                if (g[0] > x) != (g[2] > x) {
+                    let t = (x - g[0]) / (g[2] - g[0]);
+                    let v = g[1] + t * (g[3] - g[1]);
+                    out.push(if self.periodic_v {
+                        self.floor + (v - self.floor).rem_euclid(TAU)
+                    } else {
+                        v
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| a.total_cmp(b));
+        out
+    }
+
+    /// Whether the line at `floor` is inside at `u`.
+    fn state_base(&self, u: f64) -> bool {
+        let um = (u + 1.2345678e-9).rem_euclid(TAU);
+        let n = self.base.partition_point(|&x| x <= um);
+        self.s0 ^ (n % 2 == 1)
+    }
+
+    fn inside(&self, u: f64, v: f64) -> bool {
+        let v = if self.periodic_v {
+            self.floor + (v - self.floor).rem_euclid(TAU)
+        } else {
+            v
+        };
+        let n = self.column(u).partition_point(|&c| c < v);
+        self.state_base(u) ^ (n % 2 == 1)
+    }
+
+    /// Fix the polarity so that (u, v) is inside.
+    fn set_inside(&mut self, u: f64, v: f64) {
+        self.s0 = false;
+        if !self.inside(u, v) {
+            self.s0 = true;
+        }
+    }
+
+    /// The v intervals inside the face on the column at `u`.
+    fn intervals(&self, u: f64) -> Vec<[f64; 2]> {
+        let cuts = self.column(u);
+        let top = if self.periodic_v {
+            self.floor + TAU
+        } else {
+            self.ceil
+        };
+        let mut state = self.state_base(u);
+        let mut at = self.floor;
+        let mut out = Vec::new();
+        for c in cuts.into_iter().chain(std::iter::once(top)) {
+            let c = c.clamp(self.floor, top);
+            if state && c > at {
+                out.push([at, c]);
+            }
+            at = at.max(c);
+            state = !state;
+        }
+        out
+    }
+}
+
+/// Which side of the first loop's first long edge the face lies on: `Some`
+/// when the neighbouring plane says (the surface leaves the plane to the
+/// solid's side), `None` when it does not decide. Also returns the point
+/// on the edge and the left normal, in (u, v).
+fn side_of_edge(face: &Face, prm: &Param, g: [f64; 4], eps: f64) -> (Option<bool>, [f64; 2], [f64; 2]) {
+    let m = [(g[0] + g[2]) / 2.0, (g[1] + g[3]) / 2.0];
+    let (du, dv) = (g[2] - g[0], g[3] - g[1]);
+    let l = (du * du + dv * dv).sqrt().max(1e-300);
+    let nl = [-dv / l, du / l];
+    let hint = face.rim_out.and_then(|n| {
+        let p0 = (prm.eval)(m[0], m[1]);
+        let pl = (prm.eval)(m[0] + eps * nl[0], m[1] + eps * nl[1]);
+        let pr = (prm.eval)(m[0] - eps * nl[0], m[1] - eps * nl[1]);
+        let (dl, dr) = (dot(sub(pl, p0), n), dot(sub(pr, p0), n));
+        let span = dot(sub(pl, pr), sub(pl, pr)).sqrt();
+        // The side that goes against the outward normal.
+        if (dl - dr).abs() > 1e-4 * span {
+            Some(dl < dr)
+        } else {
+            None
+        }
+    });
+    (hint, m, nl)
+}
+
+/// Fill the face from its loops in (u, v): see [`Domain`]. `false` when the
+/// loops give nothing to fill.
+fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut Vec<Tri>) -> bool {
+    if loops_uv.is_empty() || loops_uv.iter().any(|l| l.len() < 3) {
+        return false;
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in loops_uv.iter().flatten() {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if !(lo.iter().chain(hi.iter()).all(|x| x.is_finite())) {
+        return false;
+    }
+    let vscale = 1.0 + lo[1].abs().max(hi[1].abs());
+    let (floor, ceil) = if prm.periodic_v {
+        (lo[1] - 1e-7 * vscale, hi[1])
+    } else {
+        let below = prm.poles.iter().cloned().filter(|&p| p <= lo[1]).fold(lo[1], f64::min);
+        let above = prm.poles.iter().cloned().filter(|&p| p >= hi[1]).fold(hi[1], f64::max);
+        (
+            if below < lo[1] { below } else { lo[1] - 1e-7 * vscale },
+            if above > hi[1] { above } else { hi[1] + 1e-7 * vscale },
+        )
+    };
+    let mut dom = Domain::new(loops_uv, prm.periodic_v, floor, ceil);
+    // The turn of each loop, to know whether the whole period is needed.
+    let mut winds = false;
+    let mut at = 0;
+    for l in loops_uv {
+        let (mut su, mut sv) = (0.0, 0.0);
+        for g in &dom.segs[at..at + l.len()] {
+            su += g[2] - g[0];
+            sv += g[3] - g[1];
+        }
+        at += l.len();
+        if su.abs() > TAU / 2.0 || sv.abs() > TAU / 2.0 {
+            winds = true;
+        }
+    }
+    // An edge of the first loop calibrates the polarity: the one the
+    // neighbouring plane's hint belongs to, else the longest.
+    let first = &dom.segs[..loops_uv[0].len()];
+    let ring3 = &face.loops[0];
+    let near_hint = face.rim_at.filter(|_| ring3.len() == first.len()).and_then(|at| {
+        (0..first.len())
+            .filter(|&i| {
+                let g = &first[i];
+                (g[2] - g[0]).abs() + (g[3] - g[1]).abs() > 1e-9
+            })
+            .min_by(|&a, &b| {
+                let mid = |i: usize| {
+                    let (p, q) = (ring3[i], ring3[(i + 1) % ring3.len()]);
+                    mul(add(p, q), 0.5)
+                };
+                let d = |i: usize| {
+                    let m = sub(mid(i), at);
+                    dot(m, m)
+                };
+                d(a).total_cmp(&d(b))
+            })
+            .map(|i| first[i])
+    });
+    let Some(g) = near_hint.or_else(|| {
+        first
+            .iter()
+            .max_by(|a, b| {
+                let len = |g: &[f64; 4]| (g[2] - g[0]).abs() + (g[3] - g[1]).abs();
+                len(a).total_cmp(&len(b))
+            })
+            .copied()
+    }) else {
+        return false;
+    };
+    let span_u = if winds { TAU } else { (hi[0] - lo[0]).max(1e-9) };
+    let eps = 1e-4 * span_u.max(hi[1] - lo[1]).max(1e-6);
+    let (hint, m, nl) = side_of_edge(face, prm, g, eps);
+    // The side of the loops the face is on. A loop that goes round the
+    // surface (or a tube) is oriented by the face's sense: the face is on
+    // its left unless the face is reversed. Loops that do not go round
+    // enclose the face (holes the other way): the outer one's own turn
+    // says which side is inside.
+    // Turns of each loop (u, v), in turns.
+    let mut turns: Vec<(i64, i64)> = Vec::new();
+    {
+        let mut at = 0;
+        for l in loops_uv {
+            let (mut su, mut sv) = (0.0, 0.0);
+            for g in &dom.segs[at..at + l.len()] {
+                su += g[2] - g[0];
+                sv += g[3] - g[1];
+            }
+            at += l.len();
+            turns.push(((su / TAU).round() as i64, (sv / TAU).round() as i64));
+        }
+    }
+    let rings = turns.iter().filter(|t| t.0 != 0).count();
+    let mut between = None;
+    if rings == 2 && !prm.periodic_v && turns.iter().all(|t| t.1 == 0) && loops_uv.len() == 2 {
+        // Two rings round the surface bound the band between them.
+        let col = dom.column(0.5 * (lo[0] + hi[0]));
+        if col.len() == 2 {
+            between = Some(0.5 * (col[0] + col[1]));
+        }
+    }
+    // One ring round a surface that closes to a point beyond it: a cap
+    // or the rest of the surface. The neighbouring plane says which when
+    // it can; otherwise the smaller cap, the likelier face.
+    let single_cap = loops_uv.len() == 1 && rings == 1 && !prm.poles.is_empty();
+    let left = if single_cap {
+        hint.unwrap_or_else(|| {
+            let mean_v = loops_uv[0].iter().map(|p| p[1]).sum::<f64>() / loops_uv[0].len() as f64;
+            let pole = prm
+                .poles
+                .iter()
+                .cloned()
+                .min_by(|a, b| (a - mean_v).abs().total_cmp(&(b - mean_v).abs()))
+                .unwrap_or(mean_v);
+            // Interior is toward the pole: on the left when the ring runs
+            // with the pole above it, or against with the pole below.
+            (pole > mean_v) == (turns[0].0 > 0)
+        })
+    } else if winds {
+        let flipped = matches!(face.surface, Surface::Torus { minor, .. } if minor < 0.0);
+        !face.reversed ^ flipped
+    } else {
+        let outer = loops_uv
+            .iter()
+            .max_by(|a, b| area2(a).abs().total_cmp(&area2(b).abs()));
+        outer.is_some_and(|l| area2(l) > 0.0)
+    };
+    let side = if left { 1.0 } else { -1.0 };
+    match between {
+        Some(v) => dom.set_inside(0.5 * (lo[0] + hi[0]), v),
+        None => dom.set_inside(m[0] + side * eps * nl[0], m[1] + side * eps * nl[1]),
+    }
+
+    let (u_lo, u_hi) = if winds { (0.0, TAU) } else { (lo[0], hi[0]) };
+    let du = u_hi - u_lo;
+    if du <= 1e-9 {
+        return false;
+    }
+    let nu = ((du / TAU * 96.0).ceil() as usize).clamp(2, 256);
+    // How far a boundary may bulge between columns, in v.
+    let tol = 0.004 * if prm.periodic_v { TAU } else { (ceil - floor).max(1e-9) };
+    let before = out.len();
+    for i in 0..nu {
+        let a = u_lo + du * i as f64 / nu as f64;
+        let b = u_lo + du * (i + 1) as f64 / nu as f64;
+        strip(&dom, prm, a, b, tol, 6, out);
+    }
+    out.len() > before
+}
+
+/// The face between the columns at `ua` and `ub`: the intervals of one are
+/// joined to the intervals of the other, in order. A cell where the number
+/// of intervals changes (an edge ends in it, or turns back) is split.
+fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out: &mut Vec<Tri>) {
+    let a = dom.intervals(ua);
+    let b = dom.intervals(ub);
+    let mid = 0.5 * (ua + ub);
+    let c = dom.intervals(mid);
+    if a.is_empty() && b.is_empty() && c.is_empty() {
+        return;
+    }
+    // Split where the count changes, or the boundary bulges out of the
+    // straight line between the columns.
+    let bulges = a.len() == b.len()
+        && c.len() == a.len()
+        && a.iter().zip(&b).zip(&c).any(|((x, y), m)| {
+            (m[0] - 0.5 * (x[0] + y[0])).abs() > tol || (m[1] - 0.5 * (x[1] + y[1])).abs() > tol
+        });
+    if (a.len() != b.len() || c.len() != a.len() || bulges) && depth > 0 {
+        strip(dom, prm, ua, mid, tol, depth - 1, out);
+        strip(dom, prm, mid, ub, tol, depth - 1, out);
+        return;
+    }
+    for (ia, ib) in a.iter().zip(&b) {
+        let rise = (ia[1] - ia[0]).max(ib[1] - ib[0]);
+        let nv = ((rise * prm.v_steps_per_turn).ceil() as usize).clamp(1, 64);
+        let at = |u: f64, i: &[f64; 2], j: usize| {
+            (prm.eval)(u, i[0] + (i[1] - i[0]) * j as f64 / nv as f64)
+        };
+        for j in 0..nv {
+            let (p00, p10) = (at(ua, ia, j), at(ub, ib, j));
+            let (p11, p01) = (at(ub, ib, j + 1), at(ua, ia, j + 1));
+            for p in [[p00, p10, p11], [p00, p11, p01]] {
+                let e = |x: V3, y: V3| (0..3).map(|k| (x[k] - y[k]).abs()).sum::<f64>();
+                if e(p[0], p[1]) + e(p[1], p[2]) + e(p[2], p[0]) < 1e-12 {
+                    continue;
+                }
+                let mid3 = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
+                out.push(Tri {
+                    p,
+                    n: (prm.normal)(mid3),
+                    vn: None,
+                });
+            }
+        }
+    }
+}
+
+/// A face with no boundary: the whole sphere or torus.
+fn whole(face: &Face, out: &mut Vec<Tri>) {
+    let Some(prm) = param_of(face) else { return };
+    let dv = match face.surface {
+        Surface::Sphere { .. } => TAU / 2.0,
+        _ => TAU,
+    };
+    let v0 = if matches!(face.surface, Surface::Sphere { .. }) {
+        -TAU / 4.0
+    } else {
+        0.0
+    };
+    let from = out.len();
+    grid_patch(&prm, 0.0, TAU, v0, dv, 96, 48, out);
+    smooth(&prm, &mut out[from..]);
+}
+
+/// Give the triangles from `from` on the surface's normal at each corner,
+/// so the shading is smooth across them. A corner where the surface has no
+/// normal (a cone's apex) takes the triangle's own.
+fn smooth(prm: &Param, out: &mut [Tri]) {
+    for t in out {
+        let flat = unit(t.n);
+        t.vn = Some(t.p.map(|p| {
+            let n = (prm.normal)(p);
+            if n.iter().all(|x| x.is_finite()) && dot(n, n) > 0.25 {
+                n
+            } else {
+                flat
+            }
+        }));
+    }
 }
 
 fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
+    let from = out.len();
+    curved_flat(face, prm, out);
+    smooth(prm, &mut out[from..]);
+}
+
+fn curved_flat(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
     let mut loops_uv: Vec<Vec<[f64; 2]>> = face
         .loops
         .iter()
@@ -674,232 +1124,16 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
             p[0] += shift;
         }
     }
-    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-    for p in loops_uv.iter().flatten() {
-        for k in 0..2 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
-    }
-    let (mut du, dv) = (hi[0] - lo[0], hi[1] - lo[1]);
-    let areas: Vec<f64> = loops_uv.iter().map(|l| area2(l).abs()).collect();
-    let outer_area = areas.iter().cloned().fold(0.0, f64::max);
-    // Circles around a full turn at constant v bound a band; a single loop
-    // that fills its parameter rectangle is a patch.
-    let band = loops_uv.len() >= 2
-        && du >= 0.98 * TAU
-        && loops_uv.iter().all(|l| {
-            let (a, b) = l
-                .iter()
-                .fold((f64::MAX, f64::MIN), |m, p| (m.0.min(p[1]), m.1.max(p[1])));
-            b - a < 1e-6 * (1.0 + dv.abs())
-        });
-    if band {
-        // The loops do not repeat their first point: close the turn.
-        du = TAU;
-    }
-    let patch = loops_uv.len() == 1 && du > 1e-9 && dv > 1e-12 && outer_area >= 0.9 * du * dv;
-    // A torus's two rings bound the arc of the tube that holds the tread
-    // (the outer equator, at half a turn for a negative minor radius).
-    let (lo, dv) = match face.surface {
-        Surface::Torus { minor, .. } if band && loops_uv.len() == 2 => {
-            let vout = if minor >= 0.0 {
-                0.0
-            } else {
-                std::f64::consts::PI
-            };
-            let (vl, vh) = (lo[1], hi[1]);
-            if vl <= vout && vout <= vh {
-                (lo, dv)
-            } else {
-                ([lo[0], vh], vl + TAU - vh)
-            }
-        }
-        _ => (lo, dv),
-    };
-    if (band || patch) && du > 1e-9 {
-        let nu = ((du / TAU * 48.0).ceil() as usize).clamp(1, 256);
-        let nv = ((dv * prm.v_steps_per_turn).ceil() as usize).clamp(1, 128);
-        let pt = |i: usize, j: usize| {
-            (prm.eval)(
-                lo[0] + du * i as f64 / nu as f64,
-                lo[1] + dv * j as f64 / nv as f64,
-            )
-        };
-        for i in 0..nu {
-            for j in 0..nv {
-                let (a, b, c, d) = (pt(i, j), pt(i + 1, j), pt(i + 1, j + 1), pt(i, j + 1));
-                for p in [[a, b, c], [a, c, d]] {
-                    let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
-                    out.push(Tri {
-                        p,
-                        n: (prm.normal)(mid),
-                    });
-                }
-            }
-        }
+    let mark = out.len();
+    if domain_fill(face, prm, &loops_uv, out) {
         return;
     }
-    // Two loops that each go round the pole: a band between them.
-    if loops_uv.len() == 2
-        && band_between(
-            &loops_uv,
-            prm,
-            matches!(face.surface, Surface::Sphere { .. }),
-            out,
-        )
-    {
-        return;
-    }
-    // A trimmed patch: the parameter grid's cells whose centres lie inside
-    // the boundary (an ear-clip of a long, thin boundary makes slivers).
-    let mut tris = Vec::new();
-    trimmed_grid(&RingIndex::new(&loops_uv), prm, lo, [du, dv], &mut tris);
-    if tris.is_empty() {
-        earcut_rings(&loops_uv, &face.loops, [0.0, 0.0, 1.0], &mut tris);
-    }
-    for mut t in tris {
+    out.truncate(mark);
+    // The boundary alone, flat.
+    earcut_rings(&loops_uv, &face.loops, [0.0, 0.0, 1.0], out);
+    for t in &mut out[mark..] {
         let mid = mul(add(add(t.p[0], t.p[1]), t.p[2]), 1.0 / 3.0);
         t.n = (prm.normal)(mid);
-        out.push(t);
-    }
-}
-
-/// The edges of a set of rings, binned by their v range: the even-odd test
-/// of a point only reads the edges whose bin holds its v.
-struct RingIndex {
-    lo_v: f64,
-    hi_v: f64,
-    bin_h: f64,
-    bins: Vec<Vec<[f64; 4]>>,
-}
-
-impl RingIndex {
-    const BINS: usize = 256;
-
-    fn new(rings: &[Vec<[f64; 2]>]) -> RingIndex {
-        let (mut lo_v, mut hi_v) = (f64::MAX, f64::MIN);
-        for r in rings {
-            for p in r {
-                lo_v = lo_v.min(p[1]);
-                hi_v = hi_v.max(p[1]);
-            }
-        }
-        if lo_v > hi_v {
-            return RingIndex {
-                lo_v: 0.0,
-                hi_v: 0.0,
-                bin_h: 1.0,
-                bins: vec![Vec::new(); Self::BINS],
-            };
-        }
-        let bin_h = ((hi_v - lo_v) / Self::BINS as f64).max(1e-12);
-        let mut bins = vec![Vec::new(); Self::BINS];
-        let bin_of = |v: f64| (((v - lo_v) / bin_h) as usize).min(Self::BINS - 1);
-        for r in rings {
-            let n = r.len();
-            for i in 0..n {
-                let (a, b) = (r[i], r[(i + 1) % n]);
-                if a[1] == b[1] {
-                    continue;
-                }
-                let e = [a[0], a[1], b[0], b[1]];
-                for bin in &mut bins[bin_of(a[1].min(b[1]))..=bin_of(a[1].max(b[1]))] {
-                    bin.push(e);
-                }
-            }
-        }
-        RingIndex {
-            lo_v,
-            hi_v,
-            bin_h,
-            bins,
-        }
-    }
-
-    /// Whether `p` is inside the rings, by the even-odd rule (holes count).
-    fn inside(&self, p: [f64; 2]) -> bool {
-        if p[1] < self.lo_v || p[1] > self.hi_v {
-            return false;
-        }
-        let bin = (((p[1] - self.lo_v) / self.bin_h) as usize).min(Self::BINS - 1);
-        let mut inside = false;
-        for &[ax, ay, bx, by] in &self.bins[bin] {
-            if (ay > p[1]) != (by > p[1]) && p[0] < ax + (p[1] - ay) * (bx - ax) / (by - ay) {
-                inside = !inside;
-            }
-        }
-        inside
-    }
-}
-
-/// Triangles on a grid over the parameter rectangle `[lo, lo + size]`, kept
-/// where the cell's centre is inside the trimmed outline.
-fn trimmed_grid(
-    rings: &RingIndex,
-    prm: &Param,
-    lo: [f64; 2],
-    size: [f64; 2],
-    out: &mut Vec<Tri>,
-) {
-    let (du, dv) = (size[0], size[1]);
-    if du <= 1e-9 || dv <= 1e-12 {
-        return;
-    }
-    let nu = ((du / TAU * 96.0).ceil() as usize).clamp(8, 256);
-    let nv = 32;
-    for i in 0..nu {
-        for j in 0..nv {
-            let cell = [
-                lo[0] + du * i as f64 / nu as f64,
-                lo[1] + dv * j as f64 / nv as f64,
-            ];
-            refine_cell(rings, prm, cell, [du / nu as f64, dv / nv as f64], 4, out);
-        }
-    }
-}
-
-/// One grid cell at `cell` (its low corner) and `size`. A cell whose corners
-/// and centre are all in or all out is kept or dropped whole. A cell on the
-/// boundary is split in four, down to `depth` levels, so the boundary
-/// follows the loops to a fraction of a cell rather than in whole-cell steps.
-fn refine_cell(
-    rings: &RingIndex,
-    prm: &Param,
-    cell: [f64; 2],
-    size: [f64; 2],
-    depth: u32,
-    out: &mut Vec<Tri>,
-) {
-    let (u0, v0) = (cell[0], cell[1]);
-    let (u1, v1) = (u0 + size[0], v0 + size[1]);
-    let corners = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-    let centre = [(u0 + u1) / 2.0, (v0 + v1) / 2.0];
-    let inside_c = rings.inside(centre);
-    let mixed = corners.iter().any(|&p| rings.inside(p) != inside_c);
-    if mixed && depth > 0 {
-        let (hu, hv) = (size[0] / 2.0, size[1] / 2.0);
-        for k in 0..4 {
-            let sub = [u0 + hu * (k % 2) as f64, v0 + hv * (k / 2) as f64];
-            refine_cell(rings, prm, sub, [hu, hv], depth - 1, out);
-        }
-        return;
-    }
-    if !inside_c {
-        return;
-    }
-    let (a, b, cc, d) = (
-        (prm.eval)(u0, v0),
-        (prm.eval)(u1, v0),
-        (prm.eval)(u1, v1),
-        (prm.eval)(u0, v1),
-    );
-    for p in [[a, b, cc], [a, cc, d]] {
-        let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
-        out.push(Tri {
-            p,
-            n: (prm.normal)(mid),
-        });
     }
 }
 
@@ -910,12 +1144,15 @@ pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
         3 => out.push(Tri {
             p: [pts[0], pts[1], pts[2]],
             n: unit(newell(pts)),
+            vn: None,
         }),
         _ => {
             let face = Face {
                 loops: vec![pts.to_vec()],
                 surface: Surface::Other,
                 reversed: false,
+                rim_out: None,
+                rim_at: None,
             };
             planar(&face, newell(pts), out);
         }
@@ -924,7 +1161,13 @@ pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
 
 /// Triangles for a face.
 pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
-    if face.loops.is_empty() || face.loops[0].len() < 3 {
+    if face.loops.is_empty() {
+        if matches!(face.surface, Surface::Sphere { .. } | Surface::Torus { .. }) {
+            whole(face, out);
+        }
+        return;
+    }
+    if face.loops[0].len() < 3 {
         return;
     }
     match &face.surface {
@@ -966,6 +1209,8 @@ mod tests {
                 normal: [0.0, 0.0, 1.0],
             },
             reversed: false,
+            rim_out: None,
+            rim_at: None,
         }
     }
 
@@ -1023,6 +1268,8 @@ mod tests {
                 cos: 1.0,
             },
             reversed: false,
+            rim_out: None,
+            rim_at: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1033,6 +1280,191 @@ mod tests {
         for t in &out {
             assert!(t.n[2].abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn a_whole_sphere_and_torus_are_filled() {
+        let sphere = Face {
+            loops: vec![],
+            surface: Surface::Sphere {
+                center: [0.0; 3],
+                radius: 2.0,
+                uvec: [1.0, 0.0, 0.0],
+                pole: [0.0, 0.0, 1.0],
+            },
+            reversed: false,
+            rim_out: None,
+            rim_at: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&sphere, &mut out);
+        let want = 4.0 * TAU / 2.0 * 4.0;
+        assert!((area(&out) - want).abs() / want < 0.01, "{}", area(&out));
+        let torus = Face {
+            loops: vec![],
+            surface: Surface::Torus {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major: 5.0,
+                minor: 1.0,
+                uvec: [1.0, 0.0, 0.0],
+            },
+            reversed: false,
+            rim_out: None,
+            rim_at: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&torus, &mut out);
+        let want = TAU * 5.0 * TAU * 1.0;
+        assert!((area(&out) - want).abs() / want < 0.02, "{}", area(&out));
+    }
+
+    #[test]
+    fn a_cone_with_one_ring_reaches_its_apex() {
+        // Base radius 3 at z = 0, half angle with tan 3/4: apex at z = 4.
+        let ring: Vec<V3> = (0..64)
+            .map(|i| {
+                let t = TAU * i as f64 / 64.0;
+                [3.0 * t.cos(), 3.0 * t.sin(), 0.0]
+            })
+            .collect();
+        let hyp = 5.0;
+        let f = Face {
+            loops: vec![ring],
+            surface: Surface::Cone {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major: [3.0, 0.0, 0.0],
+                ratio: 1.0,
+                sin: -3.0 / hyp,
+                cos: 4.0 / hyp,
+            },
+            reversed: false,
+            rim_out: None,
+            rim_at: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        let want = TAU / 2.0 * 3.0 * hyp;
+        assert!((area(&out) - want).abs() / want < 0.01, "{}", area(&out));
+        let top = out.iter().flat_map(|t| t.p).map(|p| p[2]).fold(0.0, f64::max);
+        assert!((top - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_torus_bend_is_the_sweep_between_its_rings() {
+        // A quarter turn of a tube (minor 1, major 5) about z, from u = 0
+        // to u = 90 degrees, closed by a plane at u = 0 facing -y.
+        let ring = |u: f64| -> Vec<V3> {
+            (0..48)
+                .map(|i| {
+                    let v = TAU * i as f64 / 48.0;
+                    let r = 5.0 + v.cos();
+                    [r * u.cos(), r * u.sin(), v.sin()]
+                })
+                .collect()
+        };
+        let mk = |reversed| Face {
+            // The rings run opposite ways, as a face's loops do: the
+            // first with the face on its left (toward +u).
+            loops: vec![ring(0.0).into_iter().rev().collect(), ring(TAU / 4.0)],
+            surface: Surface::Torus {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major: 5.0,
+                minor: 1.0,
+                uvec: [1.0, 0.0, 0.0],
+            },
+            reversed,
+            rim_out: None,
+            rim_at: None,
+        };
+        let want = TAU * 1.0 * 5.0 * (TAU / 4.0);
+        let mut out = Vec::new();
+        tessellate(&mk(false), &mut out);
+        assert!((area(&out) - want).abs() / want < 0.02, "{}", area(&out));
+        // The same loops on a reversed face enclose the rest of the tube.
+        let mut out = Vec::new();
+        tessellate(&mk(true), &mut out);
+        let long = want * 3.0;
+        assert!((area(&out) - long).abs() / long < 0.02, "{}", area(&out));
+    }
+
+    #[test]
+    fn curved_faces_carry_a_normal_per_corner() {
+        let circle = |z: f64| -> Vec<V3> {
+            (0..64)
+                .map(|i| {
+                    let t = TAU * i as f64 / 64.0;
+                    [2.0 * t.cos(), 2.0 * t.sin(), z]
+                })
+                .collect()
+        };
+        let f = Face {
+            loops: vec![circle(0.0), circle(5.0)],
+            surface: Surface::Cone {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major: [2.0, 0.0, 0.0],
+                ratio: 1.0,
+                sin: 0.0,
+                cos: 1.0,
+            },
+            reversed: false,
+            rim_out: None,
+            rim_at: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        for t in &out {
+            let vn = t.vn.expect("a corner normal");
+            for (p, n) in t.p.iter().zip(vn) {
+                // Radial, unit, and exactly the surface's own at the corner.
+                let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                assert!((n[0] - p[0] / r).abs() < 1e-9 && (n[1] - p[1] / r).abs() < 1e-9);
+                assert!(n[2].abs() < 1e-9);
+            }
+        }
+        // A plane stays flat.
+        let mut out = Vec::new();
+        tessellate(&square(0.0), &mut out);
+        assert!(out.iter().all(|t| t.vn.is_none()));
+    }
+
+    #[test]
+    fn a_cylinder_with_a_hole_keeps_its_area() {
+        // Radius 2, height 5 between two circles, and a hole 1 rad wide and
+        // 2 high (a rectangle in the parameters, reversed as holes are).
+        let circle = |z: f64| -> Vec<V3> {
+            (0..64)
+                .map(|i| {
+                    let t = TAU * i as f64 / 64.0;
+                    [2.0 * t.cos(), 2.0 * t.sin(), z]
+                })
+                .collect()
+        };
+        let hole: Vec<V3> = [(1.0, 1.5), (1.0, 3.5), (2.0, 3.5), (2.0, 1.5)]
+            .iter()
+            .map(|&(u, z): &(f64, f64)| [2.0 * u.cos(), 2.0 * u.sin(), z])
+            .collect();
+        let f = Face {
+            loops: vec![circle(0.0), circle(5.0), hole],
+            surface: Surface::Cone {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major: [2.0, 0.0, 0.0],
+                ratio: 1.0,
+                sin: 0.0,
+                cos: 1.0,
+            },
+            reversed: false,
+            rim_out: None,
+            rim_at: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        let want = 2.0 * (TAU * 5.0 - 1.0 * 2.0);
+        assert!((area(&out) - want).abs() / want < 0.01, "{} vs {want}", area(&out));
     }
 
     #[test]

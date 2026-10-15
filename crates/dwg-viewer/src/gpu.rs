@@ -376,7 +376,7 @@ pub fn build_world(
             let layer = layer_index(t.layer, n_layers);
             (0..3).map(move |k| WVtx {
                 pos: rel(t.p[k]),
-                aux: [t.n[0] as f32, t.n[1] as f32, t.n[2] as f32],
+                aux: t.vn[k].map(|x| x as f32),
                 color: col,
                 layer,
                 ent: t.ent,

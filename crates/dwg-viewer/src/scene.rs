@@ -2415,6 +2415,9 @@ pub(crate) struct WorldTri {
     pub(crate) p: [[f64; 3]; 3],
     /// The surface normal (not necessarily of unit length).
     pub(crate) n: [f64; 3],
+    /// The surface normal at each corner (the GPU lights per corner, so a
+    /// curved surface shades smoothly).
+    pub(crate) vn: [[f64; 3]; 3],
     /// The colour before shading, 0xRRGGBB.
     pub(crate) base: u32,
     pub(crate) layer: u32,
@@ -2720,9 +2723,19 @@ fn split_long(tris: &mut Vec<WorldTri>) {
             // Bisect the longest edge i -> j, with k the opposite corner.
             let (j, k) = ((i + 1) % 3, (i + 2) % 3);
             let mid: [f64; 3] = std::array::from_fn(|m| (t.p[i][m] + t.p[j][m]) / 2.0);
-            for (pa, pb) in [(t.p[i], mid), (mid, t.p[j])] {
+            // The normal at the middle: the mean of the two ends'.
+            let vm: [f64; 3] = {
+                let s: [f64; 3] = std::array::from_fn(|m| t.vn[i][m] + t.vn[j][m]);
+                let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+                if l > 1e-12 { s.map(|x| x / l) } else { t.vn[i] }
+            };
+            for (pa, pb, na, nb) in [
+                (t.p[i], mid, t.vn[i], vm),
+                (mid, t.p[j], vm, t.vn[j]),
+            ] {
                 stack.push(WorldTri {
                     p: [pa, pb, t.p[k]],
+                    vn: [na, nb, t.vn[k]],
                     ..t.clone()
                 });
             }
@@ -3714,10 +3727,21 @@ impl<'a> Builder<'a> {
     /// A triangle of a surface, shaded by its normal (in the entity's
     /// coordinates) against a fixed light, for the sorted fill pass.
     fn shade_tri(&mut self, p: [[f64; 3]; 3], n: [f64; 3], look: &Look) {
+        self.shade_tri_smooth(p, n, [n; 3], look);
+    }
+
+    fn shade_tri_smooth(&mut self, p: [[f64; 3]; 3], n: [f64; 3], vn: [[f64; 3]; 3], look: &Look) {
         if self.skip_world {
             return;
         }
         let xf = look.xf;
+        let lin = |n: [f64; 3]| {
+            [
+                xf.a * n[0] + xf.c * n[1] + xf.g * n[2],
+                xf.b * n[0] + xf.d * n[1] + xf.h * n[2],
+                xf.i * n[0] + xf.j * n[1] + xf.k * n[2],
+            ]
+        };
         // In drawing coordinates (the view is the identity while capturing).
         let q: [[f64; 3]; 3] = std::array::from_fn(|k| xf.apply3(p[k]));
         let nv = [
@@ -3734,6 +3758,7 @@ impl<'a> Builder<'a> {
         self.capture.push(WorldTri {
             p: q,
             n: nv,
+            vn: vn.map(lin),
             base,
             layer: look.layer,
             top: look.top,
@@ -3855,7 +3880,7 @@ impl<'a> Builder<'a> {
                     return;
                 }
                 for t in tris.iter() {
-                    self.shade_tri(t.p, t.n, look);
+                    self.shade_tri_smooth(t.p, t.n, t.vn.unwrap_or([t.n; 3]), look);
                 }
                 return;
             }
@@ -6852,6 +6877,7 @@ mod tests {
         let tri = WorldTri {
             p: [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
             n: [0.0, 0.0, 1.0],
+            vn: [[0.0, 0.0, 1.0]; 3],
             base: 0,
             layer: 0,
             top: 1,
