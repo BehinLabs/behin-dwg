@@ -174,6 +174,8 @@ fn find_hint_job(text: egui::Color32, filter: egui::Color32) -> egui::text::Layo
 enum ToolIcon {
     /// A frame around a dot: one thing alone.
     Isolate,
+    /// A frame with a dot crossed out: everything but one thing.
+    HideSelection,
     /// A line between two ticks.
     Measure,
     /// A box cut by a plane.
@@ -240,6 +242,11 @@ fn draw_tool_icon(painter: &egui::Painter, r: egui::Rect, icon: ToolIcon, ink: C
         ToolIcon::Isolate => {
             painter.rect_stroke(r.shrink(1.0), 2.0, stroke, egui::StrokeKind::Middle);
             painter.circle_filled(c, 2.6, ink);
+        }
+        ToolIcon::HideSelection => {
+            painter.rect_stroke(r.shrink(1.0), 2.0, stroke, egui::StrokeKind::Middle);
+            painter.circle_stroke(c, 2.6, stroke);
+            painter.line_segment([egui::pos2(l + 3.0, b - 3.0), egui::pos2(rr - 3.0, t + 3.0)], stroke);
         }
         ToolIcon::Measure => {
             let (a, z) = (egui::pos2(l + 1.0, b - 1.0), egui::pos2(rr - 1.0, t + 1.0));
@@ -2134,9 +2141,45 @@ impl App {
     }
 
     /// Whether a primitive belongs to the selection.
+    /// What goes with the selected thing: the selection itself, the INSERTs
+    /// whose parts it is, and the users of a block.
+    fn selection_group(&mut self, sel: u64) -> std::collections::HashSet<u64> {
+        self.refresh_selection();
+        let mut group: std::collections::HashSet<u64> = self.sel_users.clone();
+        group.insert(sel);
+        for p in &self.geom.prims {
+            if p.source == sel || p.entity == sel {
+                group.insert(p.entity);
+            }
+        }
+        if let Some(wv) = &self.geom.world {
+            for t in &wv.scene.tris {
+                if t.source == sel || t.top == sel {
+                    group.insert(t.top);
+                }
+            }
+            for l in &wv.scene.lines {
+                if l.source == sel || l.top == sel {
+                    group.insert(l.top);
+                }
+            }
+        }
+        group
+    }
+
     /// Hide everything but the selection (and the parts that go with it), or
     /// show everything again. Temporary: the drawing is built again each time.
     fn toggle_isolate(&mut self) {
+        self.isolate_with(false);
+    }
+
+    /// The opposite: hide the selection (and the parts that go with it) and
+    /// keep everything else, or show everything again.
+    fn toggle_hide_selection(&mut self) {
+        self.isolate_with(true);
+    }
+
+    fn isolate_with(&mut self, except: bool) {
         let Some(doc) = self.doc.clone() else {
             return;
         };
@@ -2145,29 +2188,23 @@ impl App {
             self.isolated = false;
         } else {
             let Some(sel) = self.selected else {
-                self.note = Some(("Select something first, then isolate it".into(), std::time::Instant::now()));
+                let what = if except { "hide" } else { "isolate" };
+                self.note = Some((format!("Select something first, then {what} it"), std::time::Instant::now()));
                 return;
             };
-            self.refresh_selection();
-            // The selection, the INSERTs whose parts it is, and the users of a block.
-            let mut keep: std::collections::HashSet<u64> = self.sel_users.clone();
-            keep.insert(sel);
-            for p in &self.geom.prims {
-                if p.source == sel || p.entity == sel {
-                    keep.insert(p.entity);
-                }
-            }
-            if let Some(wv) = &self.geom.world {
-                for t in &wv.scene.tris {
-                    if t.source == sel || t.top == sel {
-                        keep.insert(t.top);
-                    }
-                }
-                for l in &wv.scene.lines {
-                    if l.source == sel || l.top == sel {
-                        keep.insert(l.top);
-                    }
-                }
+            let group = self.selection_group(sel);
+            let keep: std::collections::HashSet<u64> = if except {
+                // Everything of the layout, so what a layer switched on
+                // later holds is there too.
+                let mut all = doc.layout_entities(self.layout);
+                all.extend(self.top_entities.iter().copied());
+                all.difference(&group).copied().collect()
+            } else {
+                group
+            };
+            if keep.is_empty() {
+                self.note = Some(("That is everything drawn: nothing would be left".into(), std::time::Instant::now()));
+                return;
             }
             doc.set_only(Some(keep));
             self.isolated = true;
@@ -2493,6 +2530,12 @@ impl App {
                         .clicked()
                     {
                         self.toggle_isolate();
+                    }
+                    if tool_button(ui, ToolIcon::HideSelection, "Hide", false, self.selected.is_some() && !self.isolated)
+                        .on_hover_text("The opposite: hides the selection (and the INSERT it belongs to) and keeps everything else. Temporary: press H, or I, or Show all to bring everything back.")
+                        .clicked()
+                    {
+                        self.toggle_hide_selection();
                     }
                     if tool_button(ui, ToolIcon::Measure, "Measure", self.measuring, true)
                         .on_hover_text("Click two points: the distance, the change across and up, and the angle. Measured on the screen's plane: use the Top view for true distances. Shortcut: M.")
@@ -3095,7 +3138,7 @@ impl App {
                     ui.weak("Click an object in the drawing to see its properties.");
                     // The other way of picking, for a part inside an INSERT.
                     ui.weak("Ctrl+click picks the part inside an INSERT.");
-                    ui.weak("I isolates the selection. M measures between two clicks.");
+                    ui.weak("I isolates the selection, H hides it. M measures between two clicks.");
                     ui.weak("Shift + drag locks a pan or orbit to one axis.");
                     return;
                 };
@@ -3309,6 +3352,7 @@ impl App {
                 (Key::B, true, _) => self.show_layers = !self.show_layers,
                 (Key::I, true, _) => self.show_details = !self.show_details,
                 (Key::I, false, false) if !typing => self.toggle_isolate(),
+                (Key::H, false, false) if !typing => self.toggle_hide_selection(),
                 (Key::M, false, false) if !typing => {
                     self.measuring = !self.measuring;
                     self.measure.clear();
@@ -3741,6 +3785,7 @@ impl App {
             ("Ctrl+1 / Ctrl+2", "Layers / Objects tab"),
             ("Ctrl+B", "Show or hide the left panel"),
             ("I", "Isolate the selection, or show everything again"),
+            ("H", "Hide the selection and keep the rest, or show everything again"),
             ("M", "Measure: click two points"),
             ("Ctrl+I", "Show or hide the Details panel"),
             ("Ctrl+J", "Show or hide the Diagnostics panel"),

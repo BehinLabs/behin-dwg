@@ -2199,6 +2199,18 @@ impl Document {
         }
     }
 
+    /// The handles of the entities directly in a layout's block (what
+    /// isolating filters), drawn or not.
+    pub fn layout_entities(&self, layout: usize) -> HashSet<u64> {
+        let Some(l) = self.layouts.get(layout) else {
+            return HashSet::new();
+        };
+        self.by_owner
+            .get(&l.block)
+            .map(|v| v.iter().map(|&i| self.drawing.objects[i].handle.value).collect())
+            .unwrap_or_default()
+    }
+
     fn only(&self) -> Option<Arc<HashSet<u64>>> {
         self.only.lock().ok().and_then(|o| o.clone())
     }
