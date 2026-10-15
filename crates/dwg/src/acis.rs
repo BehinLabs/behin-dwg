@@ -906,6 +906,7 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
 
 /// The edges of the body as polylines in world coordinates.
 pub fn wires(recs: &[Rec]) -> Vec<Vec<V3>> {
+    let recs = &*resolve_refs(recs);
     let xf = body_transform(recs);
     let place = |p: V3| xf.map_or(p, |x| x.apply(p));
     let mut out: Vec<Vec<V3>> = recs
@@ -986,8 +987,69 @@ fn sense_of(r: &Rec) -> bool {
     false
 }
 
+/// ACIS writes a curve or surface that several records share once, in full,
+/// and refers to it elsewhere as `{ ref N }`: the Nth full definition of the
+/// file in the order they appear, those nested in another one counted when
+/// they open. Replace each reference with a copy of its definition, so a
+/// record always holds its own.
+fn resolve_refs(recs: &[Rec]) -> std::borrow::Cow<'_, [Rec]> {
+    // Where each full definition is: (record, first token, last token).
+    let mut defs: Vec<(usize, usize, usize)> = Vec::new();
+    // Where each reference is: (record, first token, last token, definition).
+    let mut refs: Vec<(usize, usize, usize, usize)> = Vec::new();
+    for (ri, r) in recs.iter().enumerate() {
+        // Open blocks: Some(definition index) or None for a reference.
+        let mut stack: Vec<(Option<usize>, usize)> = Vec::new();
+        for (k, t) in r.toks.iter().enumerate() {
+            match t {
+                Tok::SubStart => {
+                    let is_ref = matches!(r.toks.get(k + 1), Some(Tok::Str(s)) if s == "ref");
+                    if is_ref {
+                        stack.push((None, k));
+                    } else {
+                        defs.push((ri, k, k));
+                        stack.push((Some(defs.len() - 1), k));
+                    }
+                }
+                Tok::SubEnd => {
+                    if let Some((d, start)) = stack.pop() {
+                        match d {
+                            Some(d) => defs[d].2 = k,
+                            None => {
+                                if let Some(Tok::Int(n)) = r.toks.get(start + 2) {
+                                    if stack.is_empty() {
+                                        refs.push((ri, start, k, *n as usize));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if refs.is_empty() {
+        return std::borrow::Cow::Borrowed(recs);
+    }
+    let mut out = recs.to_vec();
+    // Later references first, so earlier token positions stay valid.
+    for &(ri, start, end, n) in refs.iter().rev() {
+        let Some(&(dr, ds, de)) = defs.get(n) else {
+            continue;
+        };
+        if de <= ds {
+            continue;
+        }
+        let def: Vec<Tok> = recs[dr].toks[ds..=de].to_vec();
+        out[ri].toks.splice(start..=end, def);
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// The faces of the body, with their boundaries, in world coordinates.
 pub fn faces(recs: &[Rec]) -> Vec<Face> {
+    let recs = &*resolve_refs(recs);
     let xf = body_transform(recs);
     let place = |p: V3| xf.map_or(p, |x| x.apply(p));
     // Directions turn and scale with the transform, but do not move.
@@ -1249,6 +1311,53 @@ fn isolines(recs: &[Rec]) -> Vec<Vec<V3>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reference_to_a_shared_definition_is_replaced_by_it() {
+        let rec = |toks: Vec<Tok>| Rec {
+            name: "spline-surface".into(),
+            toks,
+        };
+        let def = vec![
+            Tok::SubStart,
+            Tok::Str("exact_spl_sur".into()),
+            Tok::Str("nubs".into()),
+            Tok::Int(3),
+            Tok::SubEnd,
+        ];
+        let first = rec(def.clone());
+        // Nested definitions count when they open: the second full
+        // definition is number 2 here, the one inside the first is number 1.
+        let nested = rec(vec![
+            Tok::SubStart,
+            Tok::Str("par_int_cur".into()),
+            Tok::SubStart,
+            Tok::Str("exact_spl_sur".into()),
+            Tok::Str("nubs".into()),
+            Tok::Int(7),
+            Tok::SubEnd,
+            Tok::SubEnd,
+        ]);
+        let by_ref = |n: i64| {
+            rec(vec![
+                Tok::Bool(false),
+                Tok::SubStart,
+                Tok::Str("ref".into()),
+                Tok::Int(n),
+                Tok::SubEnd,
+                Tok::Bool(true),
+            ])
+        };
+        let recs = vec![first, nested, by_ref(0), by_ref(2)];
+        let out = resolve_refs(&recs);
+        let text = |r: &Rec| format!("{:?}", r.toks);
+        let mut want0 = vec![Tok::Bool(false)];
+        want0.extend(def);
+        want0.push(Tok::Bool(true));
+        assert_eq!(text(&out[2]), format!("{:?}", want0));
+        assert!(text(&out[3]).contains("Int(7)"), "{}", text(&out[3]));
+        assert!(!text(&out[3]).contains("ref"));
+    }
+
     use super::*;
 
     /// A unit square edge pair and a full circle, as SAT text.
