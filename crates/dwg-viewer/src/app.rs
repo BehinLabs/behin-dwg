@@ -69,6 +69,8 @@ enum Msg {
     Extents(Vec<Option<[f64; 4]>>),
     /// A view built on a worker: its generation, geometry and build time.
     Built(u64, Box<Geometry>, f64),
+    /// The CPU copy of a view (for picking, snapping and fitting) built on a worker.
+    CpuBuilt(CpuKey, Box<Geometry>),
 }
 
 /// World ↔ screen mapping: `scale` pixels per drawing unit, `center` the
@@ -644,7 +646,11 @@ pub struct App {
     sel_users_key: (Option<u64>, u64),
     /// The CPU build of the current view (for picking and fitting), when the
     /// drawing's surfaces are on the GPU. Keyed by layout, view and shading.
-    cpu_cache: std::cell::RefCell<Option<(CpuKey, Geometry)>>,
+    cpu_cache: std::cell::RefCell<Option<(CpuKey, Arc<Geometry>)>>,
+    /// The key of the CPU build running on a worker, if any.
+    cpu_building: std::cell::Cell<Option<CpuKey>>,
+    /// A click waiting for the CPU build: where, and whether it picks inside.
+    pick_waiting: Option<([f64; 2], bool)>,
     /// The object tree (built when first shown), which rows are open, and
     /// the search text.
     tree: Option<Arc<crate::scene::Tree>>,
@@ -801,6 +807,8 @@ impl App {
             sel_users: std::collections::HashSet::new(),
             sel_users_key: (None, u64::MAX),
             cpu_cache: std::cell::RefCell::new(None),
+            cpu_building: std::cell::Cell::new(None),
+            pick_waiting: None,
             tree: None,
             tree_open: std::collections::HashSet::new(),
             tree_filter: String::new(),
@@ -1633,35 +1641,41 @@ impl App {
         !self.geom.prims.is_empty() || self.geom.world.is_some()
     }
 
-    /// The geometry as the CPU draws it for the current view. With the
-    /// shaded surfaces on the GPU, that is built (once per view) here.
-    fn with_cpu_geom<R>(&self, f: impl FnOnce(&Geometry) -> R) -> R {
+    /// The geometry as the CPU draws it for the current view, handed to `f`.
+    /// With the shaded surfaces on the GPU that copy is built (once per
+    /// view) on a worker thread: `None` until it is there, when the UI is
+    /// woken (see `Msg::CpuBuilt`).
+    fn with_cpu_geom<R>(&self, f: impl FnOnce(&Geometry) -> R) -> Option<R> {
         if self.geom.world.is_none() {
-            return f(&self.geom);
+            return Some(f(&self.geom));
         }
         let key = (self.layout, self.view_angle, self.shaded);
+        if let Some((k, g)) = self.cpu_cache.borrow().as_ref()
+            && *k == key
         {
-            let mut cache = self.cpu_cache.borrow_mut();
-            if cache.as_ref().is_none_or(|(k, _)| *k != key) {
-                let (az, el) = if self.layout == 0 { self.view_angle } else { PLAN_VIEW };
-                let geom = match &self.doc {
-                    Some(d) => d.build_view(
-                        self.layout,
-                        &crate::scene::Affine::view(az, el),
-                        self.shaded,
-                        false,
-                        false,
-                    ),
-                    None => Geometry::default(),
-                };
-                *cache = Some((key, geom));
-            }
+            return Some(f(g));
         }
-        let cache = self.cpu_cache.borrow();
-        f(match cache.as_ref() {
-            Some(c) => &c.1,
-            None => &self.geom,
-        })
+        if self.cpu_building.get() != Some(key)
+            && let Some(doc) = self.doc.clone()
+        {
+            self.cpu_building.set(Some(key));
+            let (az, el) = if self.layout == 0 { self.view_angle } else { PLAN_VIEW };
+            let (layout, shaded) = (self.layout, self.shaded);
+            let (tx, ctx) = (self.tx.clone(), self.repaint.clone());
+            std::thread::spawn(move || {
+                let g = doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, false, false);
+                let _ = tx.send(Msg::CpuBuilt(key, Box::new(g)));
+                if let Some(c) = ctx {
+                    c.request_repaint();
+                }
+            });
+        }
+        None
+    }
+
+    /// Whether the CPU copy of the view is there (started if not).
+    fn cpu_ready(&self) -> bool {
+        self.with_cpu_geom(|_| ()).is_some()
     }
 
     /// Where an object is drawn in this view: the entity itself, what was
@@ -2178,7 +2192,14 @@ impl App {
             None
         };
         let picked = wire.or_else(|| {
-            self.with_cpu_geom(|g| g.pick_both(w, tol, |l| self.layer_shown(l)))
+            match self.with_cpu_geom(|g| g.pick_both(w, tol, |l| self.layer_shown(l))) {
+                Some(p) => p,
+                None => {
+                    // The copy of the view being built: pick when it is there.
+                    self.pick_waiting = Some((w, inside));
+                    None
+                }
+            }
         });
         self.selected = picked.map(|(entity, source)| {
             if inside && source != 0 { source } else { entity }
@@ -2281,7 +2302,7 @@ impl App {
     /// away): the box holding the middle 99% of the primitives, widened by
     /// half its size, decides which primitives are near enough to count.
     fn visible_bounds(&self) -> Option<[f64; 4]> {
-        self.with_cpu_geom(|g| self.visible_bounds_of(g))
+        self.with_cpu_geom(|g| self.visible_bounds_of(g)).flatten()
     }
 
     fn visible_bounds_of(&self, geom: &Geometry) -> Option<[f64; 4]> {
@@ -2546,7 +2567,7 @@ impl App {
                 if let Some(name) = &self.loading {
                     ui.spinner();
                     ui.label(format!("Loading {name}"));
-                } else if self.building {
+                } else if self.building || self.cpu_building.get().is_some() {
                     ui.spinner();
                     ui.label("Building the view…");
                 }
@@ -4027,7 +4048,7 @@ impl App {
                 );
 
                 // Pending zoom requests need the canvas size.
-                if self.want_saved && !self.building {
+                if self.want_saved && !self.building && (self.geom.world.is_none() || self.cpu_ready()) {
                     self.want_saved = false;
                     self.fit_all = false;
                     // The view saved in the file, if it shows some of the
@@ -4056,7 +4077,7 @@ impl App {
                         self.go_to(View::fit(rect, b));
                     }
                 }
-                if self.fit_all && !self.building {
+                if self.fit_all && !self.building && (self.geom.world.is_none() || self.cpu_ready()) {
                     self.fit_all = false;
                     if let Some(b) = self.visible_bounds().or(self.geom.bounds) {
                         self.go_to(View::fit(rect, b));
@@ -5633,6 +5654,17 @@ impl eframe::App for App {
                         self.last_build_ms = ms;
                         self.building = false;
                         self.set_geometry(*g);
+                    }
+                }
+                Msg::CpuBuilt(key, g) => {
+                    if self.cpu_building.get() == Some(key) {
+                        self.cpu_building.set(None);
+                    }
+                    if key == (self.layout, self.view_angle, self.shaded) {
+                        *self.cpu_cache.borrow_mut() = Some((key, Arc::new(*g)));
+                        if let Some((w, inside)) = self.pick_waiting.take() {
+                            self.select_at(w, inside);
+                        }
                     }
                 }
                 Msg::Note(text) => self.note = Some((text, std::time::Instant::now())),
