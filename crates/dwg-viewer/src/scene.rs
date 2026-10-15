@@ -405,11 +405,13 @@ pub enum LoadStep {
     Objects,
     Indexing,
     Geometry,
+    /// Tessellating the surfaces of a 3D drawing (the long step there).
+    Shading,
     Done,
 }
 
 impl LoadStep {
-    const ALL: [LoadStep; 8] = [
+    const ALL: [LoadStep; 9] = [
         LoadStep::Reading,
         LoadStep::Converting,
         LoadStep::Container,
@@ -417,6 +419,7 @@ impl LoadStep {
         LoadStep::Objects,
         LoadStep::Indexing,
         LoadStep::Geometry,
+        LoadStep::Shading,
         LoadStep::Done,
     ];
 
@@ -429,6 +432,7 @@ impl LoadStep {
             LoadStep::Objects => "Decoding objects",
             LoadStep::Indexing => "Indexing layers, blocks and fonts",
             LoadStep::Geometry => "Building the drawing",
+            LoadStep::Shading => "Shading the surfaces",
             LoadStep::Done => "Preparing the view",
         }
     }
@@ -443,7 +447,8 @@ impl LoadStep {
             LoadStep::Sections => (0.20, 0.25),
             LoadStep::Objects => (0.25, 0.80),
             LoadStep::Indexing => (0.80, 0.86),
-            LoadStep::Geometry => (0.86, 0.99),
+            LoadStep::Geometry => (0.86, 0.92),
+            LoadStep::Shading => (0.92, 0.99),
             LoadStep::Done => (1.0, 1.0),
         }
     }

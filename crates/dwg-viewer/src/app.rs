@@ -20,6 +20,9 @@ struct Loaded {
     doc: Document,
     /// The first layout, built.
     geom: Geometry,
+    /// Set when `geom` is already the shaded view from the file's angle (a
+    /// 3D drawing): that angle, so the UI thread has nothing left to build.
+    shaded_at: Option<(f64, f64)>,
 }
 
 /// The axis a Shift-drag is held to: across (horizontal) or up and down.
@@ -64,6 +67,8 @@ enum Msg {
     Compared(Box<Result<(String, dwg::compare::Diff), String>>),
     /// The extents of the layouts other than the first (for the statistics).
     Extents(Vec<Option<[f64; 4]>>),
+    /// A view built on a worker: its generation, geometry and build time.
+    Built(u64, Box<Geometry>, f64),
 }
 
 /// World ↔ screen mapping: `scale` pixels per drawing unit, `center` the
@@ -597,6 +602,8 @@ enum LeftTab {
 
 pub struct App {
     tx: Sender<Msg>,
+    /// The egui context, to wake the UI from a worker (set on the first frame).
+    repaint: Option<egui::Context>,
     rx: Receiver<Msg>,
     loading: Option<String>,
     /// What the load in progress is doing (for the progress bar).
@@ -745,6 +752,13 @@ pub struct App {
     saved_angle: (f64, f64),
     /// Go to the saved view on the next frame (when the canvas size is known).
     want_saved: bool,
+    /// A view is being built on a worker (heavy drawings): the geometry
+    /// shown is the previous one until it arrives.
+    building: bool,
+    build_gen: u64,
+    /// How long the last view took to build, in ms: a heavy one is built
+    /// off the UI thread next time.
+    last_build_ms: f64,
     min_view: bool,
     /// An orbit in progress: the angle to build next, and when one was last built.
     orbit_pending: Option<(f64, f64)>,
@@ -873,6 +887,10 @@ impl App {
             saved_view: None,
             saved_angle: PLAN_VIEW,
             want_saved: false,
+            building: false,
+            repaint: None,
+            build_gen: 0,
+            last_build_ms: 0.0,
             min_view: false,
             orbit_pending: None,
             orbit_built: std::time::Instant::now(),
@@ -1116,8 +1134,9 @@ impl App {
         self.progress = Some(progress.clone());
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         let dirs = self.shx_dirs.clone();
+        let gpu = self.gpu.is_some();
         std::thread::spawn(move || {
-            let r = load_file(&path, &dirs, &progress);
+            let r = load_file(&path, &dirs, &progress, gpu);
             let _ = tx.send(Msg::Loaded(path, Box::new(r)));
             ctx.request_repaint();
         });
@@ -1127,6 +1146,7 @@ impl App {
         // The dialog blocks, so it runs off the UI thread too.
         let (tx, ctx2) = (self.tx.clone(), ctx.clone());
         let dirs = self.shx_dirs.clone();
+        let gpu = self.gpu.is_some();
         self.loading = Some("…".into());
         let progress = Arc::new(LoadProgress::default());
         self.progress = Some(progress.clone());
@@ -1137,7 +1157,7 @@ impl App {
                 .pick_file();
             match picked {
                 Some(path) => {
-                    let r = load_file(&path, &dirs, &progress);
+                    let r = load_file(&path, &dirs, &progress, gpu);
                     let _ = tx.send(Msg::Loaded(path, Box::new(r)));
                 }
                 None => {
@@ -1173,7 +1193,7 @@ impl App {
             Err(e) => {
                 self.load_error = Some(format!("{}: {e}", path.display()));
             }
-            Ok(Loaded { doc, geom }) => {
+            Ok(Loaded { doc, geom, shaded_at }) => {
                 self.load_error = None;
                 self.layout_extents = Vec::new();
                 self.layer_visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
@@ -1194,16 +1214,22 @@ impl App {
                 self.selected = None;
                 self.view_angle = PLAN_VIEW;
                 self.angle_draft = None;
+                self.building = false;
+                self.build_gen += 1;
                 let is_3d = geom.is_3d();
+                if let Some(angle) = shaded_at {
+                    self.shaded = true;
+                    self.view_angle = angle;
+                }
                 self.set_geometry(geom);
                 // A 3D drawing opens shaded (surfaces are what it is made of).
                 // (DWGVIEW_WIREFRAME=1, for testing, keeps a 3D file as wireframe.)
-                if is_3d && !self.shaded && std::env::var_os("DWGVIEW_WIREFRAME").is_none() {
+                if is_3d && !self.shaded && shaded_at.is_none() && std::env::var_os("DWGVIEW_WIREFRAME").is_none() {
                     self.shaded = true;
                     self.rebuild();
                 }
                 // The view the file was saved with (model space only).
-                if let Some(angle) = saved {
+                if let Some(angle) = saved.filter(|_| shaded_at.is_none()) {
                     self.set_view_angle(angle);
                 }
                 self.saved_view = self.doc.as_ref().and_then(|d| d.saved_view());
@@ -1236,27 +1262,46 @@ impl App {
         }
     }
 
+    /// Build the view again. A drawing that took long to build last time is
+    /// built on a worker thread, so the window keeps responding: the old
+    /// geometry stays shown until the new one arrives (see `Msg::Built`).
     fn rebuild(&mut self) {
         let t0 = std::time::Instant::now();
-        let geom = match &self.doc {
-            Some(doc) => {
-                // Paper space is flat: the angle is for model space.
-                let (az, el) = if self.layout == 0 {
-                    self.view_angle
-                } else {
-                    PLAN_VIEW
-                };
-                doc.build_view(
-                    self.layout,
-                    &crate::scene::Affine::view(az, el),
-                    self.shaded,
-                    self.orbit_pending.is_some(),
-                    self.gpu.is_some(),
-                )
-            }
-            None => Geometry::default(),
+        let Some(doc) = self.doc.clone() else {
+            self.set_geometry(Geometry::default());
+            return;
         };
+        // Paper space is flat: the angle is for model space.
+        let (az, el) = if self.layout == 0 {
+            self.view_angle
+        } else {
+            PLAN_VIEW
+        };
+        let (layout, shaded, fast, gpu) = (
+            self.layout,
+            self.shaded,
+            self.orbit_pending.is_some(),
+            self.gpu.is_some(),
+        );
+        self.build_gen += 1;
+        if self.last_build_ms > 120.0 && !fast {
+            let gen_ = self.build_gen;
+            let (tx, ctx) = (self.tx.clone(), self.repaint.clone());
+            self.building = true;
+            std::thread::spawn(move || {
+                let t = std::time::Instant::now();
+                let g = doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, fast, gpu);
+                let _ = tx.send(Msg::Built(gen_, Box::new(g), t.elapsed().as_secs_f64() * 1e3));
+                if let Some(c) = ctx {
+                    c.request_repaint();
+                }
+            });
+            return;
+        }
+        self.building = false;
+        let geom = doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, fast, gpu);
         let t1 = t0.elapsed();
+        self.last_build_ms = t1.as_secs_f64() * 1e3;
         self.set_geometry(geom);
         if std::env::var_os("DWGVIEW_PROFILE").is_some() {
             eprintln!(
@@ -2501,6 +2546,9 @@ impl App {
                 if let Some(name) = &self.loading {
                     ui.spinner();
                     ui.label(format!("Loading {name}"));
+                } else if self.building {
+                    ui.spinner();
+                    ui.label("Building the view…");
                 }
             });
         });
@@ -3979,7 +4027,7 @@ impl App {
                 );
 
                 // Pending zoom requests need the canvas size.
-                if self.want_saved {
+                if self.want_saved && !self.building {
                     self.want_saved = false;
                     self.fit_all = false;
                     // The view saved in the file, if it shows some of the
@@ -4008,7 +4056,7 @@ impl App {
                         self.go_to(View::fit(rect, b));
                     }
                 }
-                if self.fit_all {
+                if self.fit_all && !self.building {
                     self.fit_all = false;
                     if let Some(b) = self.visible_bounds().or(self.geom.bounds) {
                         self.go_to(View::fit(rect, b));
@@ -5520,6 +5568,7 @@ fn load_file(
     path: &std::path::Path,
     dirs: &[PathBuf],
     progress: &LoadProgress,
+    gpu: bool,
 ) -> Result<Loaded, String> {
     let t0 = std::time::Instant::now();
     let doc = Document::open(path, dirs, Some(progress))?;
@@ -5527,13 +5576,32 @@ fn load_file(
     progress.set(LoadStep::Geometry, 0, 1);
     let start = doc.default_layout();
     let t1 = std::time::Instant::now();
-    let geom = doc.build_with_progress(start, progress);
+    let mut geom = doc.build_with_progress(start, progress);
     let t_geom = t1.elapsed();
+    // A 3D drawing opens shaded, from the angle it was saved with: built
+    // here, since tessellating the surfaces is what takes the time and the
+    // window must not wait for it.
+    let mut shaded_at = None;
+    if geom.is_3d() && start == 0 && std::env::var_os("DWGVIEW_WIREFRAME").is_none() {
+        let angle = doc.default_view_angle().unwrap_or(PLAN_VIEW);
+        progress.set(LoadStep::Shading, 0, 1);
+        geom = doc.build_view(
+            start,
+            &crate::scene::Affine::view(angle.0, angle.1),
+            true,
+            false,
+            gpu,
+        );
+        shaded_at = Some(angle);
+    }
     if std::env::var_os("DWGVIEW_PROFILE").is_some() {
-        eprintln!("load: open {t_open:?} geometry {t_geom:?}");
+        eprintln!(
+            "load: open {t_open:?} geometry {t_geom:?} shaded {:?}",
+            t1.elapsed() - t_geom
+        );
     }
     progress.set(LoadStep::Done, 1, 1);
-    Ok(Loaded { doc, geom })
+    Ok(Loaded { doc, geom, shaded_at })
 }
 
 impl eframe::App for App {
@@ -5548,6 +5616,7 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let t_update = std::time::Instant::now();
+        self.repaint.get_or_insert_with(|| ctx.clone());
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 // Show the bar full for a frame before the (blocking)
@@ -5558,6 +5627,13 @@ impl eframe::App for App {
                     }
                     self.finishing = Some((path, *r));
                     ctx.request_repaint();
+                }
+                Msg::Built(gen_, g, ms) => {
+                    if gen_ == self.build_gen {
+                        self.last_build_ms = ms;
+                        self.building = false;
+                        self.set_geometry(*g);
+                    }
                 }
                 Msg::Note(text) => self.note = Some((text, std::time::Instant::now())),
                 Msg::Compared(r) => match *r {
