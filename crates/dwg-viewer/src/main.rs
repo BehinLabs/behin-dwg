@@ -14,6 +14,7 @@ mod label;
 mod scene;
 mod shade;
 mod shaping;
+mod pdf;
 mod svg;
 mod shx;
 

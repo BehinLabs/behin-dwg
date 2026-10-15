@@ -241,6 +241,11 @@ fn path(f: &Frame, pts: &[P], closed: bool) -> String {
 /// A linetype's lengths (dash, gap; zero is a dot) as `stroke-dasharray`
 /// (`k` turns them into pixels).
 fn dash_array(dashes: &[f64], k: f64) -> Option<String> {
+    dash_lengths(dashes, k).map(|v| v.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" "))
+}
+
+/// The alternating dash and gap lengths of a pattern, scaled by `k`.
+pub(crate) fn dash_lengths(dashes: &[f64], k: f64) -> Option<Vec<f64>> {
     if dashes.is_empty() || !k.is_finite() {
         return None;
     }
@@ -261,7 +266,7 @@ fn dash_array(dashes: &[f64], k: f64) -> Option<String> {
     if v.iter().sum::<f64>() < 1e-6 {
         return None;
     }
-    Some(v.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" "))
+    Some(v)
 }
 
 fn text(out: &mut String, f: &Frame, t: &TextShape, color: &str, fonts: &[FontSpec]) {

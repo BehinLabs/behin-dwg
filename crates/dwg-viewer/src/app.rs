@@ -656,6 +656,7 @@ pub struct App {
     export_version: dwg::Version,
     export_selection: bool,
     export_light: bool,
+    export_paper: usize,
     /// A short message for the status bar.
     note: Option<(String, std::time::Instant)>,
     /// Bounds of the drawing in each layout, by layout index.
@@ -850,6 +851,7 @@ impl App {
             export_version: dwg::Version::R2018,
             export_selection: false,
             export_light: true,
+            export_paper: 0,
             note: None,
             layout_extents: Vec::new(),
             focus_find: false,
@@ -1066,7 +1068,8 @@ impl App {
                     && let Some(doc) = self.doc.clone()
                 {
                     let angle = if self.layout == 0 { self.view_angle } else { PLAN_VIEW };
-                    let r = svg_text(&doc, self.layout, angle, None, false, self.layer_visible.clone(), doc.font_specs());
+                    let pdf = path.ends_with(".pdf");
+                    let r = vector_export(&doc, self.layout, angle, None, false, self.layer_visible.clone(), doc.font_specs(), pdf.then_some("A3"));
                     if let Some((t, n)) = r {
                         let _ = std::fs::write(&path, t);
                         eprintln!("SVG {n} shapes -> {path}");
@@ -1950,7 +1953,7 @@ impl App {
                 if self.export_selection && self.export_format.is_image() {
                     self.export_format = ExportFormat::Dwg;
                 }
-                if self.export_format == ExportFormat::Svg {
+                if matches!(self.export_format, ExportFormat::Svg | ExportFormat::Pdf) {
                     ui.checkbox(&mut self.export_light, "Light background (for print)");
                     let has_sel = self.selected.is_some();
                     ui.add_enabled_ui(has_sel, |ui| {
@@ -1958,6 +1961,18 @@ impl App {
                     });
                     if !has_sel {
                         self.export_selection = false;
+                    }
+                    if self.export_format == ExportFormat::Pdf {
+                        ui.horizontal(|ui| {
+                            ui.label("Paper");
+                            egui::ComboBox::from_id_salt("export_paper")
+                                .selected_text(PAPERS[self.export_paper])
+                                .show_ui(ui, |ui| {
+                                    for (i, n) in PAPERS.iter().enumerate() {
+                                        ui.selectable_value(&mut self.export_paper, i, *n);
+                                    }
+                                });
+                        });
                     }
                     ui.weak("The drawing as lines, fills and text in the current view angle. Surfaces of solids are written as their edges.");
                 } else if !self.export_format.is_image() {
@@ -2012,14 +2027,16 @@ impl App {
         };
         let (layout, angle) = (self.layout, if self.layout == 0 { self.view_angle } else { PLAN_VIEW });
         let dark = !self.export_light && self.dark;
+        let pdf = self.export_format == ExportFormat::Pdf;
+        let paper = PAPERS[self.export_paper];
         let layer_visible = self.layer_visible.clone();
         let fonts = doc.font_specs();
         let doc = self.doc.clone();
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
             let Some(path) = rfd::FileDialog::new()
-                .set_file_name(format!("{stem}.svg"))
-                .add_filter("SVG", &["svg"])
+                .set_file_name(format!("{stem}.{}", if pdf { "pdf" } else { "svg" }))
+                .add_filter(if pdf { "PDF" } else { "SVG" }, &[if pdf { "pdf" } else { "svg" }])
                 .save_file()
             else {
                 return;
@@ -2029,9 +2046,9 @@ impl App {
             };
             let _ = tx.send(Msg::Note(format!("Exporting {}…", path.display())));
             ctx.request_repaint();
-            let note = match svg_text(&doc, layout, angle, group.as_ref(), dark, layer_visible, fonts) {
+            let note = match vector_export(&doc, layout, angle, group.as_ref(), dark, layer_visible, fonts, pdf.then_some(paper)) {
                 None => "Nothing to export".to_string(),
-                Some((text, n)) => match std::fs::write(&path, text) {
+                Some((bytes, n)) => match std::fs::write(&path, bytes) {
                     Ok(()) => format!("Saved {} ({n} shapes)", path.display()),
                     Err(e) => format!("Could not save {}: {e}", path.display()),
                 },
@@ -2049,7 +2066,7 @@ impl App {
             self.shot_wait = 2;
             return;
         }
-        if format == ExportFormat::Svg {
+        if matches!(format, ExportFormat::Svg | ExportFormat::Pdf) {
             self.export_svg(ctx, doc);
             return;
         }
@@ -6360,14 +6377,16 @@ enum ExportFormat {
     DxfBinary,
     Png,
     Svg,
+    Pdf,
 }
 
 impl ExportFormat {
-    const ALL: [ExportFormat; 5] = [
+    const ALL: [ExportFormat; 6] = [
         ExportFormat::Dwg,
         ExportFormat::Dxf,
         ExportFormat::DxfBinary,
         ExportFormat::Svg,
+        ExportFormat::Pdf,
         ExportFormat::Png,
     ];
 
@@ -6378,6 +6397,7 @@ impl ExportFormat {
             ExportFormat::DxfBinary => "DXF (binary)",
             ExportFormat::Png => "PNG image",
             ExportFormat::Svg => "SVG (vector drawing)",
+            ExportFormat::Pdf => "PDF (vector drawing)",
         }
     }
 
@@ -6387,6 +6407,7 @@ impl ExportFormat {
             ExportFormat::Dxf | ExportFormat::DxfBinary => "dxf",
             ExportFormat::Png => "png",
             ExportFormat::Svg => "svg",
+            ExportFormat::Pdf => "pdf",
         }
     }
 
@@ -6446,10 +6467,19 @@ fn export_bytes(
     }
 }
 
-/// The SVG of a layout seen from `angle` as lines and fills (no GPU
-/// surfaces), and how many shapes it holds; `None` if nothing is drawn.
-/// With `group`, only those entities.
-fn svg_text(
+/// The paper sizes of the PDF export.
+const PAPERS: [&str; 7] = ["Fit to drawing", "A4", "A3", "A2", "A1", "A0", "Letter"];
+
+fn screen_rgb(dark: bool, rgb: u32, fill: bool) -> u32 {
+    let c = screen_color_for(dark, rgb, fill);
+    ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | c.b() as u32
+}
+
+/// A layout seen from `angle` as lines and fills (no GPU surfaces), written
+/// as an SVG, or as a PDF on `paper`; with the number of shapes. `None` if
+/// nothing is drawn. With `group`, only those entities.
+#[allow(clippy::too_many_arguments)]
+fn vector_export(
     doc: &Document,
     layout: usize,
     angle: (f64, f64),
@@ -6457,30 +6487,49 @@ fn svg_text(
     dark: bool,
     layer_visible: Vec<bool>,
     fonts: Vec<FontSpec>,
-) -> Option<(String, usize)> {
+    paper: Option<&str>,
+) -> Option<(Vec<u8>, usize)> {
     let g = background_pool()
         .install(|| doc.build_view(layout, &crate::scene::Affine::view(angle.0, angle.1), false, false, false));
-    let prims: Vec<&crate::scene::Prim> = g
+    let prims: Vec<crate::scene::Prim> = g
         .prims
         .iter()
         .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
+        .cloned()
         .collect();
     let bounds = prims
         .iter()
         .map(|p| p.bbox)
         .filter(|b| b.iter().all(|v| v.is_finite()))
         .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
-    let opts = crate::svg::SvgOptions {
-        width: 1600.0,
-        dark,
-        background: true,
-        layer_visible,
-        fonts,
-        color: |dark, rgb, fill| {
-            let c = screen_color_for(dark, rgb, fill);
-            ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | c.b() as u32
-        },
+    let n = prims.len();
+    let bytes = match paper {
+        None => crate::svg::write(
+            &prims,
+            bounds,
+            &crate::svg::SvgOptions {
+                width: 1600.0,
+                dark,
+                background: true,
+                layer_visible,
+                fonts,
+                color: screen_rgb,
+            },
+        )
+        .into_bytes(),
+        Some(name) => crate::pdf::write(
+            &prims,
+            bounds,
+            &crate::pdf::PdfOptions {
+                page: crate::pdf::paper(name),
+                margin: 28.0,
+                dark,
+                background: true,
+                layer_visible,
+                fonts,
+                color: screen_rgb,
+            },
+        ),
     };
-    let owned: Vec<crate::scene::Prim> = prims.into_iter().cloned().collect();
-    Some((crate::svg::write(&owned, bounds, &opts), owned.len()))
+    Some((bytes, n))
 }

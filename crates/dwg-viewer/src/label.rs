@@ -37,6 +37,23 @@ pub fn label(face: &Face, text: &str) -> Label {
     }
 }
 
+/// The contours of one character in em units (the font's units per em is 1)
+/// and its advance, or `None` if the face has no glyph for it.
+pub fn glyph_contours(face: &Face, ch: char) -> Option<(Vec<Vec<[f32; 2]>>, f32)> {
+    let upem = face.units_per_em().max(1) as f32;
+    let g = face.glyph_index(ch)?;
+    let mut o = Outline::default();
+    face.outline_glyph(g, &mut o);
+    o.finish();
+    let adv = face.glyph_hor_advance(g).unwrap_or(0) as f32 / upem;
+    let contours = o
+        .contours
+        .into_iter()
+        .map(|c| c.iter().map(|p| [p[0] / upem, p[1] / upem]).collect())
+        .collect();
+    Some((contours, adv))
+}
+
 /// Collects a glyph's contours, flattening its curves.
 #[derive(Default)]
 struct Outline {
