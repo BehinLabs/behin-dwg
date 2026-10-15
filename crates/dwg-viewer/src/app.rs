@@ -456,10 +456,18 @@ fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 /// The view after a drag of `(dx, dy)` pixels: the canvas orbit's rule.
 fn orbit_step(angle: (f64, f64), dx: f64, dy: f64) -> (f64, f64) {
+    // The elevation wraps round (over the top the view is upside down), and
+    // there a drag to the right must still turn the drawing the same way.
+    let flip = if angle.1.to_radians().cos() < 0.0 { -1.0 } else { 1.0 };
     (
-        (angle.0 - dx * 0.4).rem_euclid(360.0),
-        (angle.1 + dy * 0.4).clamp(-90.0, 90.0),
+        (angle.0 - flip * dx * 0.4).rem_euclid(360.0),
+        wrap_elevation(angle.1 + dy * 0.4),
     )
+}
+
+/// An elevation brought into -180..180 (turning over the pole keeps going).
+fn wrap_elevation(el: f64) -> f64 {
+    (el + 180.0).rem_euclid(360.0) - 180.0
 }
 
 /// Moves `value` by the mouse wheel while `hovered` (over a slider or its
@@ -4076,14 +4084,14 @@ impl App {
             }
             ui.end_row();
             ui.label("Elevation");
-            let r = ui.add(egui::Slider::new(&mut angle.1, -90.0..=90.0).show_value(false));
+            let r = ui.add(egui::Slider::new(&mut angle.1, -180.0..=180.0).show_value(false));
             live |= r.changed();
             apply |= r.drag_stopped() || (r.changed() && !r.dragged());
-            let v = field(ui, &mut angle.1, -90.0..=90.0);
+            let v = field(ui, &mut angle.1, -180.0..=180.0);
             live |= v.changed();
             apply |= v.lost_focus() || v.drag_stopped() || (v.changed() && !v.dragged());
             let hover = r.hovered() || v.hovered();
-            if wheel_nudge(ui, hover, &mut angle.1, 1.0, -90.0..=90.0) {
+            if wheel_nudge(ui, hover, &mut angle.1, 1.0, -180.0..=180.0) {
                 live = true;
                 apply = true;
             }
@@ -4459,10 +4467,7 @@ impl App {
                 {
                     let d = drag;
                     let (az, el) = self.orbit_pending.unwrap_or(self.view_angle);
-                    self.orbit_pending = Some((
-                        (az - d.x as f64 * 0.4).rem_euclid(360.0),
-                        (el + d.y as f64 * 0.4).clamp(-90.0, 90.0),
-                    ));
+                    self.orbit_pending = Some(orbit_step((az, el), d.x as f64, d.y as f64));
                     ctx.request_repaint();
                 }
                 if let Some(angle) = self.orbit_pending {
