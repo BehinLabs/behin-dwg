@@ -372,9 +372,14 @@ struct Param {
     /// The v values where the surface closes to a point (a cone's apex, a
     /// sphere's two poles).
     poles: Vec<f64>,
+    /// Columns of the fill per turn of u (the grid the boundary refines).
+    u_cols: usize,
 }
 
 fn param_of(face: &Face) -> Option<Param> {
+    if let Surface::Spline(nb) = &face.surface {
+        return spline_param(nb);
+    }
     match face.surface {
         Surface::Cone {
             center,
@@ -461,6 +466,7 @@ fn param_of(face: &Face) -> Option<Param> {
                 periodic_v: false,
                 v_steps_per_turn: 0.0,
                 poles: apex.into_iter().collect(),
+                u_cols: 96,
             })
         }
         Surface::Sphere {
@@ -524,6 +530,7 @@ fn param_of(face: &Face) -> Option<Param> {
                 periodic_v: false,
                 v_steps_per_turn: 48.0 / TAU,
                 poles: vec![-TAU / 4.0, TAU / 4.0],
+                u_cols: 96,
             })
         }
         Surface::Torus {
@@ -574,10 +581,113 @@ fn param_of(face: &Face) -> Option<Param> {
                 periodic_v: true,
                 v_steps_per_turn: 48.0 / TAU,
                 poles: Vec::new(),
+                u_cols: 96,
             })
         }
         _ => None,
     }
+}
+
+/// A spline surface in parameters scaled to a turn along u (half a turn
+/// when u does not close, so the seam of the periodic u is never crossed)
+/// and to one turn along v. A point's parameters are found by the nearest
+/// of a sampled grid, polished by a few steps of Gauss-Newton.
+fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    let (u0, u1) = nb.range(0);
+    let (v0, v1) = nb.range(1);
+    if !(u1 > u0 && v1 > v0) {
+        return None;
+    }
+    let su = if nb.periodic[0] { TAU } else { TAU / 2.0 };
+    let (ku, kv) = ((u1 - u0) / su, (v1 - v0) / TAU);
+    let at = {
+        let nb = nb.clone();
+        move |u: f64, v: f64| nb.eval(u0 + u * ku, v0 + v * kv)
+    };
+    // Sample grid (in the scaled parameters).
+    let (nu, nv) = (4 * nb.spans(0) + 1, 4 * nb.spans(1) + 1);
+    let mut grid: Vec<([f64; 2], V3)> = Vec::with_capacity(nu * nv);
+    for j in 0..nv {
+        for i in 0..nu {
+            let (u, v) = (su * i as f64 / (nu - 1) as f64, TAU * j as f64 / (nv - 1) as f64);
+            grid.push(([u, v], at(u, v)));
+        }
+    }
+    let grid = std::sync::Arc::new(grid);
+    let closest = {
+        let (grid, at) = (grid.clone(), at.clone());
+        move |p: V3| -> [f64; 2] {
+            let mut best = (f64::MAX, [0.0, 0.0]);
+            for (uv, q) in grid.iter() {
+                let d = sub(*q, p);
+                let d2 = dot(d, d);
+                if d2 < best.0 {
+                    best = (d2, *uv);
+                }
+            }
+            let mut uv = best.1;
+            // Gauss-Newton on |S(u, v) - p|.
+            let (hu, hv) = (su / (nu - 1) as f64 * 0.01, TAU / (nv - 1) as f64 * 0.01);
+            for _ in 0..6 {
+                let s = at(uv[0], uv[1]);
+                let su_ = mul(sub(at(uv[0] + hu, uv[1]), at(uv[0] - hu, uv[1])), 0.5 / hu);
+                let sv_ = mul(sub(at(uv[0], uv[1] + hv), at(uv[0], uv[1] - hv)), 0.5 / hv);
+                let r = sub(p, s);
+                let (a, b, c) = (dot(su_, su_), dot(su_, sv_), dot(sv_, sv_));
+                let det = a * c - b * b;
+                if det.abs() < 1e-30 {
+                    break;
+                }
+                let (e, f) = (dot(su_, r), dot(sv_, r));
+                let du = (c * e - b * f) / det;
+                let dv = (a * f - b * e) / det;
+                uv[0] = (uv[0] + du).clamp(0.0, su);
+                uv[1] = (uv[1] + dv).clamp(0.0, TAU);
+                if du.abs() < 1e-9 * su && dv.abs() < 1e-9 * TAU {
+                    break;
+                }
+            }
+            uv
+        }
+    };
+    let normal_at = {
+        let at = at.clone();
+        move |uv: [f64; 2]| -> V3 {
+            let (hu, hv) = (su * 1e-4, TAU * 1e-4);
+            let (u, v) = (uv[0].clamp(hu, su - hu), uv[1].clamp(hv, TAU - hv));
+            let du = sub(at(u + hu, v), at(u - hu, v));
+            let dv = sub(at(u, v + hv), at(u, v - hv));
+            unit(cross(du, dv))
+        }
+    };
+    // Points the grid made keep their parameters, so a corner's normal
+    // does not need the search.
+    let made: std::rc::Rc<RefCell<HashMap<[u64; 3], [f64; 2]>>> = Default::default();
+    let key = |p: V3| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
+    Some(Param {
+        uv: Box::new(closest.clone()),
+        eval: {
+            let (at, made) = (at.clone(), made.clone());
+            Box::new(move |u, v| {
+                let p = at(u, v);
+                made.borrow_mut().insert(key(p), [u, v]);
+                p
+            })
+        },
+        normal: {
+            let made = made.clone();
+            Box::new(move |p| {
+                let uv = made.borrow().get(&key(p)).copied().unwrap_or_else(|| closest(p));
+                normal_at(uv)
+            })
+        },
+        periodic_v: false,
+        v_steps_per_turn: 4.0 * nb.spans(1) as f64 / TAU,
+        poles: Vec::new(),
+        u_cols: (8 * nb.spans(0)).max(96),
+    })
 }
 
 /// Make a loop of angles continuous (no jumps of a turn).
@@ -835,29 +945,12 @@ impl Domain {
     }
 }
 
-/// Which side of the first loop's first long edge the face lies on: `Some`
-/// when the neighbouring plane says (the surface leaves the plane to the
-/// solid's side), `None` when it does not decide. Also returns the point
-/// on the edge and the left normal, in (u, v).
-fn side_of_edge(face: &Face, prm: &Param, g: [f64; 4], eps: f64) -> (Option<bool>, [f64; 2], [f64; 2]) {
+/// The midpoint of an edge and its left normal, in (u, v).
+fn edge_frame(g: [f64; 4]) -> ([f64; 2], [f64; 2]) {
     let m = [(g[0] + g[2]) / 2.0, (g[1] + g[3]) / 2.0];
     let (du, dv) = (g[2] - g[0], g[3] - g[1]);
     let l = (du * du + dv * dv).sqrt().max(1e-300);
-    let nl = [-dv / l, du / l];
-    let hint = face.rim_out.and_then(|n| {
-        let p0 = (prm.eval)(m[0], m[1]);
-        let pl = (prm.eval)(m[0] + eps * nl[0], m[1] + eps * nl[1]);
-        let pr = (prm.eval)(m[0] - eps * nl[0], m[1] - eps * nl[1]);
-        let (dl, dr) = (dot(sub(pl, p0), n), dot(sub(pr, p0), n));
-        let span = dot(sub(pl, pr), sub(pl, pr)).sqrt();
-        // The side that goes against the outward normal.
-        if (dl - dr).abs() > 1e-4 * span {
-            Some(dl < dr)
-        } else {
-            None
-        }
-    });
-    (hint, m, nl)
+    (m, [-dv / l, du / l])
 }
 
 /// Fill the face from its loops in (u, v): see [`Domain`]. `false` when the
@@ -902,43 +995,21 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
             winds = true;
         }
     }
-    // An edge of the first loop calibrates the polarity: the one the
-    // neighbouring plane's hint belongs to, else the longest.
+    // The longest edge of the first loop calibrates the polarity.
     let first = &dom.segs[..loops_uv[0].len()];
-    let ring3 = &face.loops[0];
-    let near_hint = face.rim_at.filter(|_| ring3.len() == first.len()).and_then(|at| {
-        (0..first.len())
-            .filter(|&i| {
-                let g = &first[i];
-                (g[2] - g[0]).abs() + (g[3] - g[1]).abs() > 1e-9
-            })
-            .min_by(|&a, &b| {
-                let mid = |i: usize| {
-                    let (p, q) = (ring3[i], ring3[(i + 1) % ring3.len()]);
-                    mul(add(p, q), 0.5)
-                };
-                let d = |i: usize| {
-                    let m = sub(mid(i), at);
-                    dot(m, m)
-                };
-                d(a).total_cmp(&d(b))
-            })
-            .map(|i| first[i])
-    });
-    let Some(g) = near_hint.or_else(|| {
-        first
-            .iter()
-            .max_by(|a, b| {
-                let len = |g: &[f64; 4]| (g[2] - g[0]).abs() + (g[3] - g[1]).abs();
-                len(a).total_cmp(&len(b))
-            })
-            .copied()
-    }) else {
+    let Some(g) = first
+        .iter()
+        .max_by(|a, b| {
+            let len = |g: &[f64; 4]| (g[2] - g[0]).abs() + (g[3] - g[1]).abs();
+            len(a).total_cmp(&len(b))
+        })
+        .copied()
+    else {
         return false;
     };
     let span_u = if winds { TAU } else { (hi[0] - lo[0]).max(1e-9) };
     let eps = 1e-4 * span_u.max(hi[1] - lo[1]).max(1e-6);
-    let (hint, m, nl) = side_of_edge(face, prm, g, eps);
+    let (m, nl) = edge_frame(g);
     // The side of the loops the face is on. A loop that goes round the
     // surface (or a tube) is oriented by the face's sense: the face is on
     // its left unless the face is reversed. Loops that do not go round
@@ -967,24 +1038,7 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
             between = Some(0.5 * (col[0] + col[1]));
         }
     }
-    // One ring round a surface that closes to a point beyond it: a cap
-    // or the rest of the surface. The neighbouring plane says which when
-    // it can; otherwise the smaller cap, the likelier face.
-    let single_cap = loops_uv.len() == 1 && rings == 1 && !prm.poles.is_empty();
-    let left = if single_cap {
-        hint.unwrap_or_else(|| {
-            let mean_v = loops_uv[0].iter().map(|p| p[1]).sum::<f64>() / loops_uv[0].len() as f64;
-            let pole = prm
-                .poles
-                .iter()
-                .cloned()
-                .min_by(|a, b| (a - mean_v).abs().total_cmp(&(b - mean_v).abs()))
-                .unwrap_or(mean_v);
-            // Interior is toward the pole: on the left when the ring runs
-            // with the pole above it, or against with the pole below.
-            (pole > mean_v) == (turns[0].0 > 0)
-        })
-    } else if winds {
+    let left = if winds {
         let flipped = matches!(face.surface, Surface::Torus { minor, .. } if minor < 0.0);
         !face.reversed ^ flipped
     } else {
@@ -1004,7 +1058,7 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     if du <= 1e-9 {
         return false;
     }
-    let nu = ((du / TAU * 96.0).ceil() as usize).clamp(2, 256);
+    let nu = ((du / TAU * prm.u_cols as f64).ceil() as usize).clamp(2, 512);
     // How far a boundary may bulge between columns, in v.
     let tol = 0.004 * if prm.periodic_v { TAU } else { (ceil - floor).max(1e-9) };
     let before = out.len();
@@ -1041,7 +1095,7 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
     }
     for (ia, ib) in a.iter().zip(&b) {
         let rise = (ia[1] - ia[0]).max(ib[1] - ib[0]);
-        let nv = ((rise * prm.v_steps_per_turn).ceil() as usize).clamp(1, 64);
+        let nv = ((rise * prm.v_steps_per_turn).ceil() as usize).clamp(1, 256);
         let at = |u: f64, i: &[f64; 2], j: usize| {
             (prm.eval)(u, i[0] + (i[1] - i[0]) * j as f64 / nv as f64)
         };
@@ -1151,8 +1205,6 @@ pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
                 loops: vec![pts.to_vec()],
                 surface: Surface::Other,
                 reversed: false,
-                rim_out: None,
-                rim_at: None,
             };
             planar(&face, newell(pts), out);
         }
@@ -1209,8 +1261,6 @@ mod tests {
                 normal: [0.0, 0.0, 1.0],
             },
             reversed: false,
-            rim_out: None,
-            rim_at: None,
         }
     }
 
@@ -1268,8 +1318,6 @@ mod tests {
                 cos: 1.0,
             },
             reversed: false,
-            rim_out: None,
-            rim_at: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1293,8 +1341,6 @@ mod tests {
                 pole: [0.0, 0.0, 1.0],
             },
             reversed: false,
-            rim_out: None,
-            rim_at: None,
         };
         let mut out = Vec::new();
         tessellate(&sphere, &mut out);
@@ -1310,8 +1356,6 @@ mod tests {
                 uvec: [1.0, 0.0, 0.0],
             },
             reversed: false,
-            rim_out: None,
-            rim_at: None,
         };
         let mut out = Vec::new();
         tessellate(&torus, &mut out);
@@ -1340,8 +1384,6 @@ mod tests {
                 cos: 4.0 / hyp,
             },
             reversed: false,
-            rim_out: None,
-            rim_at: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1376,8 +1418,6 @@ mod tests {
                 uvec: [1.0, 0.0, 0.0],
             },
             reversed,
-            rim_out: None,
-            rim_at: None,
         };
         let want = TAU * 1.0 * 5.0 * (TAU / 4.0);
         let mut out = Vec::new();
@@ -1411,8 +1451,6 @@ mod tests {
                 cos: 1.0,
             },
             reversed: false,
-            rim_out: None,
-            rim_at: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1458,8 +1496,6 @@ mod tests {
                 cos: 1.0,
             },
             reversed: false,
-            rim_out: None,
-            rim_at: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);

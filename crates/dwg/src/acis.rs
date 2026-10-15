@@ -441,6 +441,191 @@ fn find_nurbs(r: &Rec) -> Option<Nurbs> {
     })
 }
 
+/// A NURBS surface: the approximating surface of a `spline-surface` record
+/// (a loft, a blend, a sweep ...), in world coordinates. The control grid
+/// runs along u first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NurbsSurface {
+    degree: [usize; 2],
+    knots: [Vec<f64>; 2],
+    n: [usize; 2],
+    ctrl: Vec<[f64; 4]>,
+    /// Whether the surface closes on itself along u or v.
+    pub periodic: [bool; 2],
+}
+
+fn find_nurbs_surface(r: &Rec) -> Option<NurbsSurface> {
+    // `nubs|nurbs <deg u> <deg v> <form u> <form v> <sing u> <sing v>
+    // <distinct u> <distinct v>`, the knots of u then v as (value,
+    // multiplicity) pairs, then the control points (u fastest): three reals
+    // each, four for `nurbs`. As for curves, ACIS leaves one repeat off each
+    // end of the knot vectors.
+    let toks = &r.toks;
+    let at = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Str(s) if s == "nurbs" || s == "nubs"))?;
+    let rational = matches!(&toks[at], Tok::Str(s) if s == "nurbs");
+    let mut it = toks[at + 1..].iter();
+    let int = |t: Option<&Tok>| -> Option<i64> {
+        match t? {
+            Tok::Int(i) => Some(*i),
+            _ => None,
+        }
+    };
+    let num = |t: Option<&Tok>| -> Option<f64> {
+        match t? {
+            Tok::Int(i) => Some(*i as f64),
+            Tok::Real(r) => Some(*r),
+            _ => None,
+        }
+    };
+    let degree = [int(it.next())? as usize, int(it.next())? as usize];
+    let mut form = [false; 2];
+    for (k, f) in form.iter_mut().enumerate() {
+        match it.next()? {
+            Tok::Int(i) => *f = *i == 2,
+            Tok::Str(s) => *f = s == "periodic",
+            _ => return None,
+        }
+        let _ = k;
+    }
+    // The singularity flags.
+    for _ in 0..2 {
+        match it.next()? {
+            Tok::Int(_) | Tok::Str(_) => {}
+            _ => return None,
+        }
+    }
+    let distinct = [int(it.next())? as usize, int(it.next())? as usize];
+    if degree.iter().any(|&d| d == 0 || d > 25) || distinct.iter().any(|&d| !(2..=100_000).contains(&d)) {
+        return None;
+    }
+    let mut knots: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+    for k in 0..2 {
+        for _ in 0..distinct[k] {
+            let v = num(it.next())?;
+            let m = int(it.next())? as usize;
+            if m == 0 || m > 64 {
+                return None;
+            }
+            knots[k].extend(std::iter::repeat_n(v, m));
+        }
+        let (first, last) = (*knots[k].first()?, *knots[k].last()?);
+        knots[k].insert(0, first);
+        knots[k].push(last);
+    }
+    let n = [
+        knots[0].len().checked_sub(degree[0] + 1)?,
+        knots[1].len().checked_sub(degree[1] + 1)?,
+    ];
+    if n[0] < degree[0] + 1 || n[1] < degree[1] + 1 {
+        return None;
+    }
+    let stride = if rational { 4 } else { 3 };
+    let want = n[0] * n[1] * stride;
+    let mut rest: Vec<f64> = Vec::with_capacity(want);
+    for t in it {
+        match t {
+            Tok::Vec3(v) => rest.extend_from_slice(v),
+            Tok::Real(r) => rest.push(*r),
+            // A whole-valued real written without a decimal point.
+            Tok::Int(i) => rest.push(*i as f64),
+            _ => break,
+        }
+        if rest.len() >= want {
+            break;
+        }
+    }
+    if rest.len() < want {
+        return None;
+    }
+    let ctrl = (0..n[0] * n[1])
+        .map(|k| {
+            let o = k * stride;
+            [
+                rest[o],
+                rest[o + 1],
+                rest[o + 2],
+                if rational { rest[o + 3] } else { 1.0 },
+            ]
+        })
+        .collect();
+    Some(NurbsSurface {
+        degree,
+        knots,
+        n,
+        ctrl,
+        periodic: form,
+    })
+}
+
+impl NurbsSurface {
+    /// The parameter range along u (`axis` 0) or v (1).
+    pub fn range(&self, axis: usize) -> (f64, f64) {
+        (self.knots[axis][self.degree[axis]], self.knots[axis][self.n[axis]])
+    }
+
+    /// The number of knot spans along u or v (distinct knots less one).
+    pub fn spans(&self, axis: usize) -> usize {
+        let mut n = 0;
+        for w in self.knots[axis].windows(2) {
+            if w[1] > w[0] {
+                n += 1;
+            }
+        }
+        n.max(1)
+    }
+
+    /// The B-spline basis functions of one axis at `t`: the first index and
+    /// the `degree + 1` values.
+    fn basis(&self, axis: usize, t: f64) -> (usize, Vec<f64>) {
+        let (p, n, k) = (self.degree[axis], self.n[axis], &self.knots[axis]);
+        let t = t.clamp(k[p], k[n]);
+        let mut span = p;
+        while span + 1 < n && k[span + 1] <= t {
+            span += 1;
+        }
+        let mut out = vec![0.0; p + 1];
+        out[0] = 1.0;
+        let mut left = vec![0.0; p + 1];
+        let mut right = vec![0.0; p + 1];
+        for j in 1..=p {
+            left[j] = t - k[span + 1 - j];
+            right[j] = k[span + j] - t;
+            let mut saved = 0.0;
+            for r in 0..j {
+                let den = right[r + 1] + left[j - r];
+                let temp = if den.abs() < 1e-300 { 0.0 } else { out[r] / den };
+                out[r] = saved + right[r + 1] * temp;
+                saved = left[j - r] * temp;
+            }
+            out[j] = saved;
+        }
+        (span - p, out)
+    }
+
+    pub fn eval(&self, u: f64, v: f64) -> V3 {
+        let (iu, bu) = self.basis(0, u);
+        let (iv, bv) = self.basis(1, v);
+        let mut acc = [0.0f64; 4];
+        for (b, nv) in bv.iter().enumerate() {
+            for (a, nu) in bu.iter().enumerate() {
+                let c = self.ctrl[(iv + b) * self.n[0] + iu + a];
+                let w = nu * nv * c[3];
+                acc[0] += w * c[0];
+                acc[1] += w * c[1];
+                acc[2] += w * c[2];
+                acc[3] += w;
+            }
+        }
+        if acc[3].abs() < 1e-300 {
+            [acc[0], acc[1], acc[2]]
+        } else {
+            [acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3]]
+        }
+    }
+}
+
 impl Nurbs {
     fn eval(&self, u: f64) -> V3 {
         let p = self.degree;
@@ -725,7 +910,9 @@ pub enum Surface {
         minor: f64,
         uvec: V3,
     },
-    /// Anything else (splines, ...): known only by its boundary.
+    /// A spline surface (a loft, a blend, ...): its approximating NURBS.
+    Spline(std::sync::Arc<NurbsSurface>),
+    /// Anything else: known only by its boundary.
     Other,
 }
 
@@ -737,12 +924,6 @@ pub struct Face {
     pub loops: Vec<Vec<V3>>,
     pub surface: Surface,
     pub reversed: bool,
-    /// The outward normal of a planar face that shares an edge with the
-    /// first loop: the solid lies on its other side. It tells which side
-    /// of a ring a cap or a bend lies on.
-    pub rim_out: Option<V3>,
-    /// A point on the shared edge that `rim_out` belongs to.
-    pub rim_at: Option<V3>,
 }
 
 /// `true` for a SAB `true` or a SAT `reversed` (the first sense token).
@@ -773,8 +954,6 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
         }
         let (surf, first_loop) = (p[p.len() - 1], p[p.len() - 4]);
         let mut loops: Vec<Vec<V3>> = Vec::new();
-        let mut rim_out: Option<V3> = None;
-        let mut rim_at: Option<V3> = None;
         let mut l = first_loop;
         let mut guard = 0;
         while let Some(lr) = rec_at(recs, l)
@@ -800,15 +979,10 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
                     break;
                 }
                 let (next, edge) = (cp[cp.len() - 6], cp[cp.len() - 3]);
-                let wants_hint = loops.is_empty() && rim_out.is_none();
                 if let Some(er) = rec_at(recs, edge)
                     && er.name == "edge"
                     && let Some(mut e) = edge_points(recs, er)
                 {
-                    if wants_hint && let Some(n) = neighbour_normal(recs, cp[cp.len() - 4]) {
-                        rim_out = Some(dir(n));
-                        rim_at = Some(place(e[e.len() / 2]));
-                    }
                     if sense_of(cr) {
                         e.reverse();
                     }
@@ -870,6 +1044,18 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
                             perpendicular(unit(dir(v3(3))))
                         },
                     },
+                    "spline-surface" => match find_nurbs_surface(s) {
+                        Some(mut nb) => {
+                            if let Some(x) = xf {
+                                for c in &mut nb.ctrl {
+                                    let q = x.apply([c[0], c[1], c[2]]);
+                                    *c = [q[0], q[1], q[2], c[3]];
+                                }
+                            }
+                            Surface::Spline(std::sync::Arc::new(nb))
+                        }
+                        None => Surface::Other,
+                    },
                     _ => Surface::Other,
                 }
             }
@@ -884,31 +1070,9 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
             loops,
             surface,
             reversed: sense_of(f),
-            rim_out: rim_out.map(unit),
-            rim_at,
         });
     }
     out
-}
-
-/// The outward normal (in body coordinates) of the planar face that owns
-/// the coedge `partner`, if it is one.
-fn neighbour_normal(recs: &[Rec], partner: i64) -> Option<V3> {
-    let c = rec_at(recs, partner).filter(|c| c.name == "coedge")?;
-    let l = rec_at(recs, *c.ptrs().get(c.ptrs().len().checked_sub(2)?)?)
-        .filter(|l| l.name == "loop")?;
-    let f = rec_at(recs, *l.ptrs().last()?).filter(|f| f.name == "face")?;
-    let s = rec_at(recs, *f.ptrs().last()?).filter(|s| s.name == "plane-surface")?;
-    let r = s.reals();
-    if r.len() < 6 {
-        return None;
-    }
-    let n = [r[3], r[4], r[5]];
-    Some(if sense_of(f) {
-        [-n[0], -n[1], -n[2]]
-    } else {
-        n
-    })
 }
 
 fn unit(v: V3) -> V3 {
@@ -1163,6 +1327,33 @@ mod tests {
         let p = edge_points(&recs, e).unwrap();
         let last = p[p.len() - 1];
         assert!(last[0].abs() < 1e-9 && (last[1] + 1.0).abs() < 1e-9, "{last:?}");
+    }
+
+    #[test]
+    fn a_nurbs_surface_is_read_and_evaluated() {
+        // A bilinear patch over the unit square, lifted at one corner.
+        let mut toks = vec![Tok::Str("nubs".into())];
+        for v in [1, 1, 0, 0, 0, 0, 2, 2] {
+            toks.push(Tok::Int(v));
+        }
+        // Distinct knots 0 and 1 with multiplicity 1 (ACIS drops one repeat
+        // from each end), for u then v.
+        for _ in 0..2 {
+            for k in [0.0, 1.0] {
+                toks.push(Tok::Real(k));
+                toks.push(Tok::Int(1));
+            }
+        }
+        for p in [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 2.0]] {
+            toks.push(Tok::Vec3(p));
+        }
+        let r = Rec { name: "spline-surface".into(), toks };
+        let s = find_nurbs_surface(&r).expect("a surface");
+        assert_eq!(s.range(0), (0.0, 1.0));
+        let p = s.eval(0.5, 0.5);
+        assert!((p[0] - 0.5).abs() < 1e-12 && (p[1] - 0.5).abs() < 1e-12 && (p[2] - 0.5).abs() < 1e-12);
+        let c = s.eval(1.0, 1.0);
+        assert!((c[2] - 2.0).abs() < 1e-12);
     }
 
     #[test]
