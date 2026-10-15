@@ -372,6 +372,15 @@ fn read_tags_with(
         }
     }
     let empty = Vec::new();
+    let legacy_ver = HeaderTags::parse(sections.get("HEADER").unwrap_or(&empty))
+        .groups
+        .get("ACADVER")
+        .and_then(|t| t.first())
+        .and_then(|t| t.value.as_str().map(super::legacy::is_legacy))
+        .unwrap_or(false);
+    if legacy_ver {
+        super::legacy::upgrade(&mut sections);
+    }
     let hdr = HeaderTags::parse(sections.get("HEADER").unwrap_or(&empty));
     let acadver = hdr
         .groups

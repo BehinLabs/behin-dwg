@@ -6,6 +6,7 @@ pub mod bodies;
 pub mod header;
 pub mod header_codes;
 pub mod io;
+pub mod legacy;
 pub mod read;
 pub mod sab;
 pub mod spline_fit;

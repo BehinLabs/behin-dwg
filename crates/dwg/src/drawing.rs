@@ -63,6 +63,9 @@ impl Drawing {
         progress: &mut dyn FnMut(LoadStage, usize, usize),
     ) -> Result<Drawing> {
         progress(LoadStage::Container, 0, 1);
+        if crate::r12::is_r12(file) {
+            return crate::r12::read(file);
+        }
         let sections = container::read(file)?;
         progress(LoadStage::Sections, 0, 1);
         let version = sections.version;
