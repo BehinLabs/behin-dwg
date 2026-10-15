@@ -31,7 +31,7 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "SECTION", aliases: &["SEC"], usage: "SECTION", help: "Open the section plane window" },
     Command { name: "LAYOUT", aliases: &["LAY"], usage: "LAYOUT [number | name]", help: "Go to a layout (0 is model space); with no argument, list them" },
     Command { name: "REGEN", aliases: &["RE", "REDRAW", "R"], usage: "REGEN", help: "Build the view again" },
-    Command { name: "EXPORT", aliases: &["EXP", "SAVEAS", "PLOT", "PRINT"], usage: "EXPORT [DWG | DXF | SVG | PDF | GEOJSON | PNG]", help: "Open the export dialog" },
+    Command { name: "EXPORT", aliases: &["EXP", "SAVEAS", "PLOT", "PRINT"], usage: "EXPORT [DWG | DXF | SVG | PDF | GEOJSON | KML | KMZ | PNG]", help: "Open the export dialog" },
     Command { name: "OPEN", aliases: &["O"], usage: "OPEN", help: "Open a file" },
     Command { name: "HELP", aliases: &["?", "H"], usage: "HELP", help: "List the commands" },
     Command { name: "QUIT", aliases: &["EXIT", "Q"], usage: "QUIT", help: "Close the viewer" },

@@ -11,6 +11,7 @@ mod app;
 mod command;
 mod fonts;
 mod geojson;
+mod kml;
 mod gpu;
 mod label;
 mod scene;

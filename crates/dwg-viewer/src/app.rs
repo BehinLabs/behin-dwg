@@ -1142,7 +1142,15 @@ impl App {
                         layer_visible: self.layer_visible.clone(),
                         type_of: Box::new(move |h| d2.object(h).map_or(String::new(), |o| o.type_name.clone())),
                     };
-                    match geojson_text(&doc, None, &opts) {
+                    let kml = path.ends_with(".kml") || path.ends_with(".kmz");
+                    let r = if kml {
+                        kml_text(&doc, None, &opts, "drawing").map(|(t, n)| {
+                            (if path.ends_with(".kmz") { crate::kml::kmz(t.as_bytes()) } else { t.into_bytes() }, n)
+                        })
+                    } else {
+                        geojson_text(&doc, None, &opts).map(|(t, n)| (t.into_bytes(), n))
+                    };
+                    match r {
                         Ok((t, n)) => {
                             let _ = std::fs::write(&path, t);
                             eprintln!("GEOJSON {n} features -> {path}");
@@ -2028,7 +2036,8 @@ impl App {
                 if self.export_selection && self.export_format.is_image() {
                     self.export_format = ExportFormat::Dwg;
                 }
-                if self.export_format == ExportFormat::GeoJson {
+                let geo = matches!(self.export_format, ExportFormat::GeoJson | ExportFormat::Kml | ExportFormat::Kmz);
+                if geo {
                     ui.label("The coordinate system the drawing is in:");
                     ui.horizontal(|ui| {
                         ui.add(
@@ -2058,6 +2067,10 @@ impl App {
                             ui.colored_label(ui.visuals().warn_fg_color, e);
                         }
                     }
+                    if self.export_format != ExportFormat::GeoJson {
+                        ui.weak("Written as WGS 84 longitude / latitude, as KML requires.");
+                    }
+                    if self.export_format == ExportFormat::GeoJson {
                     ui.radio_value(&mut self.export_geo_wgs84, true, "Reproject to:");
                     ui.indent("geo_out", |ui| {
                         ui.add_enabled_ui(self.export_geo_wgs84, |ui| {
@@ -2106,6 +2119,7 @@ impl App {
                         });
                     });
                     ui.radio_value(&mut self.export_geo_wgs84, false, "Keep the drawing's coordinates (names the system)");
+                    }
                     ui.horizontal(|ui| {
                         ui.label("Drawing unit =");
                         ui.add(egui::DragValue::new(&mut self.export_geo_scale).speed(0.01).range(1e-9..=1e9));
@@ -2166,10 +2180,11 @@ impl App {
                 ui.add_space(6.0);
                 // GeoJSON needs a coordinate system it knows, in and out.
                 let mut why_not: Option<String> = None;
-                if self.export_format == ExportFormat::GeoJson {
+                if geo {
                     if let Err(e) = crate::geojson::parse_crs(&self.export_crs) {
                         why_not = Some(format!("The drawing's coordinate system: {e}"));
-                    } else if self.export_geo_wgs84
+                    } else if self.export_format == ExportFormat::GeoJson
+                        && self.export_geo_wgs84
                         && let Err(e) = crate::geojson::parse_crs(&self.export_geo_out)
                     {
                         why_not = Some(format!("The output coordinate system: {e}"));
@@ -2246,7 +2261,9 @@ impl App {
             self.export_open = true;
             return;
         }
-        if self.export_geo_wgs84
+        let format = self.export_format;
+        if format == ExportFormat::GeoJson
+            && self.export_geo_wgs84
             && let Err(e) = crate::geojson::parse_crs(&self.export_geo_out)
         {
             self.note = Some((format!("Output system: {e}"), std::time::Instant::now()));
@@ -2278,9 +2295,14 @@ impl App {
         };
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
+            let (ext, label) = match format {
+                ExportFormat::Kml => ("kml", "KML"),
+                ExportFormat::Kmz => ("kmz", "KMZ"),
+                _ => ("geojson", "GeoJSON"),
+            };
             let Some(path) = rfd::FileDialog::new()
-                .set_file_name(format!("{stem}.geojson"))
-                .add_filter("GeoJSON", &["geojson", "json"])
+                .set_file_name(format!("{stem}.{ext}"))
+                .add_filter(label, &[ext])
                 .save_file()
             else {
                 return;
@@ -2297,7 +2319,14 @@ impl App {
                 layer_visible,
                 type_of: Box::new(move |h| d2.object(h).map_or(String::new(), |o| o.type_name.clone())),
             };
-            let note = match geojson_text(&doc, group.as_ref(), &opts) {
+            let result = match format {
+                ExportFormat::GeoJson => geojson_text(&doc, group.as_ref(), &opts).map(|(t, n)| (t.into_bytes(), n)),
+                _ => kml_text(&doc, group.as_ref(), &opts, &stem).map(|(t, n)| {
+                    let bytes = if format == ExportFormat::Kmz { crate::kml::kmz(t.as_bytes()) } else { t.into_bytes() };
+                    (bytes, n)
+                }),
+            };
+            let note = match result {
                 Ok((text, n)) => match std::fs::write(&path, text) {
                     Ok(()) => format!("Saved {} ({n} features)", path.display()),
                     Err(e) => format!("Could not save {}: {e}", path.display()),
@@ -2317,7 +2346,7 @@ impl App {
             self.shot_wait = 2;
             return;
         }
-        if format == ExportFormat::GeoJson {
+        if matches!(format, ExportFormat::GeoJson | ExportFormat::Kml | ExportFormat::Kmz) {
             self.export_geojson(ctx, doc);
             return;
         }
@@ -3557,6 +3586,8 @@ impl App {
                     "PDF" => Some(ExportFormat::Pdf),
                     "PNG" => Some(ExportFormat::Png),
                     "GEOJSON" | "JSON" => Some(ExportFormat::GeoJson),
+                    "KML" => Some(ExportFormat::Kml),
+                    "KMZ" => Some(ExportFormat::Kmz),
                     _ => None,
                 };
                 if let Some(f) = f {
@@ -7055,16 +7086,20 @@ enum ExportFormat {
     Svg,
     Pdf,
     GeoJson,
+    Kml,
+    Kmz,
 }
 
 impl ExportFormat {
-    const ALL: [ExportFormat; 7] = [
+    const ALL: [ExportFormat; 9] = [
         ExportFormat::Dwg,
         ExportFormat::Dxf,
         ExportFormat::DxfBinary,
         ExportFormat::Svg,
         ExportFormat::Pdf,
         ExportFormat::GeoJson,
+        ExportFormat::Kml,
+        ExportFormat::Kmz,
         ExportFormat::Png,
     ];
 
@@ -7077,6 +7112,8 @@ impl ExportFormat {
             ExportFormat::Svg => "SVG (vector drawing)",
             ExportFormat::Pdf => "PDF (vector drawing)",
             ExportFormat::GeoJson => "GeoJSON (map data)",
+            ExportFormat::Kml => "KML (Google Earth)",
+            ExportFormat::Kmz => "KMZ (zipped KML)",
         }
     }
 
@@ -7088,6 +7125,8 @@ impl ExportFormat {
             ExportFormat::Svg => "svg",
             ExportFormat::Pdf => "pdf",
             ExportFormat::GeoJson => "geojson",
+            ExportFormat::Kml => "kml",
+            ExportFormat::Kmz => "kmz",
         }
     }
 
@@ -7251,4 +7290,22 @@ fn geojson_text(
         .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
         .collect();
     crate::geojson::write(&prims, opts)
+}
+
+/// The model of a document, seen from above, as KML text and its number of
+/// placemarks; with `group`, only those entities.
+fn kml_text(
+    doc: &Document,
+    group: Option<&std::collections::HashSet<u64>>,
+    opts: &crate::geojson::GeoOptions,
+    name: &str,
+) -> Result<(String, usize), String> {
+    let g = background_pool()
+        .install(|| doc.build_view(0, &crate::scene::Affine::view(0.0, 90.0), false, false, false));
+    let prims: Vec<&crate::scene::Prim> = g
+        .prims
+        .iter()
+        .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
+        .collect();
+    crate::kml::write(&prims, opts, name)
 }

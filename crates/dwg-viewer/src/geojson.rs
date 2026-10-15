@@ -81,17 +81,31 @@ fn esc(s: &str) -> String {
     o
 }
 
-struct Out {
+pub(crate) struct Out {
     src: Proj,
     dst: Option<Proj>,
     scale: f64,
-    decimals: usize,
+    pub(crate) decimals: usize,
+    /// The system the coordinates are written in (for a `crs` member).
+    pub(crate) written: String,
 }
 
 impl Out {
-    /// A position as `[x, y]` in the output system; `None` if it cannot be
-    /// projected.
-    fn pos(&self, p: P) -> Option<String> {
+    pub(crate) fn new(o: &GeoOptions) -> Result<Out, String> {
+        let src = parse_crs(&o.source)?;
+        let dst = match &o.target {
+            Some(t) if !same_system(t, &o.source) => {
+                Some(parse_crs(t).map_err(|e| format!("output system: {e}"))?)
+            }
+            _ => None,
+        };
+        let geographic = dst.as_ref().map_or(src.is_latlong(), |d| d.is_latlong());
+        let written = o.target.clone().unwrap_or_else(|| o.source.clone());
+        Ok(Out { src, dst, scale: o.scale, decimals: if geographic { 8 } else { 3 }, written })
+    }
+
+    /// A position in the output system; `None` if it cannot be projected.
+    pub(crate) fn xy(&self, p: P) -> Option<[f64; 2]> {
         if !(p[0].is_finite() && p[1].is_finite()) {
             return None;
         }
@@ -106,20 +120,17 @@ impl Out {
                 q = (q.0.to_degrees(), q.1.to_degrees());
             }
         }
-        if !(q.0.is_finite() && q.1.is_finite()) {
-            return None;
-        }
-        Some(format!("[{:.d$},{:.d$}]", q.0, q.1, d = self.decimals))
+        (q.0.is_finite() && q.1.is_finite()).then_some([q.0, q.1])
     }
 
-    fn line(&self, pts: &[P]) -> Option<String> {
-        let v: Vec<String> = pts.iter().filter_map(|p| self.pos(*p)).collect();
-        (v.len() >= 2).then(|| format!("[{}]", v.join(",")))
+    pub(crate) fn line_xy(&self, pts: &[P]) -> Option<Vec<[f64; 2]>> {
+        let v: Vec<[f64; 2]> = pts.iter().filter_map(|p| self.xy(*p)).collect();
+        (v.len() >= 2).then_some(v)
     }
 
     /// A closed ring (the first position repeated), wound counter-clockwise
     /// for an outer boundary and clockwise for a hole.
-    fn ring(&self, pts: &[P], outer: bool) -> Option<String> {
+    pub(crate) fn ring_xy(&self, pts: &[P], outer: bool) -> Option<Vec<[f64; 2]>> {
         let mut v: Vec<P> = pts.iter().copied().filter(|p| p[0].is_finite() && p[1].is_finite()).collect();
         if v.len() >= 2 && v.first() == v.last() {
             v.pop();
@@ -137,24 +148,36 @@ impl Out {
             v.reverse();
         }
         v.push(v[0]);
-        self.line(&v)
+        self.line_xy(&v)
+    }
+
+    fn pos(&self, p: P) -> Option<String> {
+        self.xy(p).map(|q| format!("[{:.d$},{:.d$}]", q[0], q[1], d = self.decimals))
+    }
+
+    fn fmt_line(&self, v: &[[f64; 2]]) -> String {
+        format!(
+            "[{}]",
+            v.iter()
+                .map(|q| format!("[{:.d$},{:.d$}]", q[0], q[1], d = self.decimals))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    }
+
+    fn line(&self, pts: &[P]) -> Option<String> {
+        self.line_xy(pts).map(|v| self.fmt_line(&v))
+    }
+
+    fn ring(&self, pts: &[P], outer: bool) -> Option<String> {
+        self.ring_xy(pts, outer).map(|v| self.fmt_line(&v))
     }
 }
 
 /// Writes the primitives as a FeatureCollection.
 pub fn write(prims: &[&Prim], o: &GeoOptions) -> Result<(String, usize), String> {
-    let src = parse_crs(&o.source)?;
-    let dst = match &o.target {
-        Some(t) if !same_system(t, &o.source) => Some(parse_crs(t).map_err(|e| format!("output system: {e}"))?),
-        _ => None,
-    };
-    let geographic_out = dst.as_ref().map_or(src.is_latlong(), |d| d.is_latlong());
-    // The system the coordinates are in now, for the `crs` member.
-    let written = match &o.target {
-        Some(t) => t.clone(),
-        None => o.source.clone(),
-    };
-    let ctx = Out { src, dst, scale: o.scale, decimals: if geographic_out { 8 } else { 3 } };
+    let ctx = Out::new(o)?;
+    let written = ctx.written.clone();
     let mut features: Vec<String> = Vec::new();
     for p in prims {
         if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) {
