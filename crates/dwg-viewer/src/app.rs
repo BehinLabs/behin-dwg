@@ -640,6 +640,13 @@ pub struct App {
     /// menu has closed), and the canvas rectangle to keep.
     shot_wait: u8,
     shot_rect: Option<Rect>,
+    /// The canvas as of the last frame (what an image export captures).
+    canvas_rect: Option<Rect>,
+    /// The export dialog: open, what to write, which version, selection only.
+    export_open: bool,
+    export_format: ExportFormat,
+    export_version: dwg::Version,
+    export_selection: bool,
     /// A short message for the status bar.
     note: Option<(String, std::time::Instant)>,
     /// Bounds of the drawing in each layout, by layout index.
@@ -820,6 +827,11 @@ impl App {
             menu_world: None,
             shot_wait: 0,
             shot_rect: None,
+            canvas_rect: None,
+            export_open: false,
+            export_format: ExportFormat::Dwg,
+            export_version: dwg::Version::R2018,
+            export_selection: false,
             note: None,
             layout_extents: Vec::new(),
             focus_find: false,
@@ -1835,33 +1847,106 @@ impl App {
         }
     }
 
-    /// Saves the open drawing in the other format (DXF if it is a DWG, DWG if
-    /// it is a DXF), through a save dialog on a worker thread. The result is
-    /// shown as a note.
-    fn save_as(&mut self, ctx: &egui::Context, doc: &Document, to_dxf: bool) {
+    /// The export dialog: the format, the version for DWG and DXF, and
+    /// whether to write all of the drawing or the selected object only.
+    fn export_window(&mut self, ctx: &egui::Context) {
+        if !self.export_open {
+            return;
+        }
+        let Some(doc) = self.doc.clone() else {
+            self.export_open = false;
+            return;
+        };
+        let mut open = true;
+        let mut go = false;
+        egui::Window::new(if self.export_selection { "Export selection" } else { "Export" })
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Format");
+                    egui::ComboBox::from_id_salt("export_format")
+                        .selected_text(self.export_format.label())
+                        .show_ui(ui, |ui| {
+                            for f in ExportFormat::ALL {
+                                // An image is of the view; a selection is a drawing.
+                                if f.is_image() && self.export_selection {
+                                    continue;
+                                }
+                                ui.selectable_value(&mut self.export_format, f, f.label());
+                            }
+                        });
+                });
+                if self.export_selection && self.export_format.is_image() {
+                    self.export_format = ExportFormat::Dwg;
+                }
+                if !self.export_format.is_image() {
+                    ui.horizontal(|ui| {
+                        ui.label("AutoCAD version");
+                        egui::ComboBox::from_id_salt("export_version")
+                            .selected_text(version_label(self.export_version))
+                            .show_ui(ui, |ui| {
+                                for v in dwg::Version::ALL.into_iter().rev() {
+                                    ui.selectable_value(&mut self.export_version, v, version_label(v));
+                                }
+                            });
+                    });
+                    let has_sel = self.selected.is_some();
+                    ui.add_enabled_ui(has_sel, |ui| {
+                        ui.checkbox(&mut self.export_selection, "Selected object only");
+                    });
+                    if !has_sel {
+                        self.export_selection = false;
+                    }
+                } else {
+                    ui.label("The drawing as shown in the window.");
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Export…").clicked() {
+                        go = true;
+                    }
+                });
+            });
+        if go {
+            open = false;
+            self.run_export(ctx, &doc);
+        }
+        self.export_open = open;
+    }
+
+    fn run_export(&mut self, ctx: &egui::Context, doc: &Document) {
+        let format = self.export_format;
+        if format.is_image() {
+            self.shot_rect = self.canvas_rect;
+            // Two frames: the dialog is gone before the capture.
+            self.shot_wait = 2;
+            return;
+        }
         let stem = self
             .path
             .as_ref()
             .and_then(|p| p.file_stem())
             .map_or("drawing".to_string(), |s| s.to_string_lossy().into_owned());
+        let stem = if self.export_selection { format!("{stem}-selection") } else { stem };
         let drawing = doc.drawing.clone();
+        let version = self.export_version;
+        let only = self.export_selection.then_some(self.selected).flatten();
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let (ext, name) = if to_dxf { ("dxf", "DXF") } else { ("dwg", "DWG") };
+            let ext = format.extension();
             let Some(path) = rfd::FileDialog::new()
                 .set_file_name(format!("{stem}.{ext}"))
-                .add_filter(name, &[ext])
+                .add_filter(format.label(), &[ext])
                 .save_file()
             else {
                 return;
             };
-            let bytes = if to_dxf {
-                dwg::dxf::write::write(&drawing, &dwg::dxf::write::WriteOptions { binary: false, version: None })
-                    .map(|(b, _)| b)
-                    .map_err(|e| e.to_string())
-            } else {
-                drawing.to_bytes().map_err(|e| e.to_string())
-            };
+            let _ = tx.send(Msg::Note(format!("Exporting {}…", path.display())));
+            ctx.request_repaint();
+            let bytes = export_bytes(&drawing, format, version, only);
             let note = match bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
                 Ok(()) => format!("Saved {}", path.display()),
                 Err(e) => format!("Could not save {}: {e}", path.display()),
@@ -2430,16 +2515,19 @@ impl App {
                         ui.close();
                         self.pick_compare(ctx, doc.drawing.clone());
                     }
-                    // The other format of the open drawing (DWG ↔ DXF).
-                    if let Some(doc) = self.doc.clone() {
-                        let (label, to_dxf) = if doc.format == "DWG" {
-                            ("Save as DXF…", true)
-                        } else {
-                            ("Save as DWG…", false)
-                        };
-                        if ui.button(label).clicked() {
+                    if self.doc.is_some() {
+                        if ui.button("Export…").clicked() {
                             ui.close();
-                            self.save_as(ctx, &doc, to_dxf);
+                            self.export_selection = false;
+                            self.export_open = true;
+                        }
+                        if ui
+                            .add_enabled(self.selected.is_some(), egui::Button::new("Export selection…"))
+                            .clicked()
+                        {
+                            ui.close();
+                            self.export_selection = true;
+                            self.export_open = true;
                         }
                     }
                     if ui
@@ -4123,6 +4211,7 @@ impl App {
                         ui.close();
                     }
                 });
+                self.canvas_rect = Some(rect);
                 let painter = ui.painter_at(rect);
                 painter.rect_filled(
                     rect,
@@ -4308,6 +4397,26 @@ impl App {
                         });
                     });
                     self.progress_overlay(ui, rect);
+                    return;
+                }
+                // A file that has just opened is not drawn until the view is
+                // built and fitted: the bar stays, instead of showing the
+                // drawing at the wrong place and then jumping.
+                if self.progress.is_none() && (self.fit_all || self.want_saved) {
+                    let bar = Rect::from_center_size(rect.center(), Vec2::new(380.0, 22.0));
+                    ui.painter().rect_filled(
+                        bar.expand(14.0),
+                        6.0,
+                        Color32::from_black_alpha(if self.dark { 170 } else { 90 }),
+                    );
+                    ui.put(
+                        bar,
+                        egui::ProgressBar::new(1.0)
+                            .text("Building the view…")
+                            .animate(true)
+                            .desired_width(380.0),
+                    );
+                    ui.ctx().request_repaint();
                     return;
                 }
                 self.paint(&painter, rect);
@@ -5821,6 +5930,7 @@ impl eframe::App for App {
         self.about_window(ctx);
         self.section_window(ctx);
         self.compare_window(ctx);
+        self.export_window(ctx);
         if let Some(p) = self.prof.as_mut()
             && p.frame > 40
         {
@@ -5948,5 +6058,90 @@ mod query_tests {
         let (props, text) = split_query("note:x");
         assert!(props.is_empty());
         assert_eq!(text, "note:x");
+    }
+}
+
+/// What the export dialog can write.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportFormat {
+    Dwg,
+    Dxf,
+    DxfBinary,
+    Png,
+}
+
+impl ExportFormat {
+    const ALL: [ExportFormat; 4] = [ExportFormat::Dwg, ExportFormat::Dxf, ExportFormat::DxfBinary, ExportFormat::Png];
+
+    fn label(self) -> &'static str {
+        match self {
+            ExportFormat::Dwg => "DWG drawing",
+            ExportFormat::Dxf => "DXF (text)",
+            ExportFormat::DxfBinary => "DXF (binary)",
+            ExportFormat::Png => "PNG image",
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Dwg => "dwg",
+            ExportFormat::Dxf | ExportFormat::DxfBinary => "dxf",
+            ExportFormat::Png => "png",
+        }
+    }
+
+    fn is_image(self) -> bool {
+        self == ExportFormat::Png
+    }
+}
+
+fn version_label(v: dwg::Version) -> &'static str {
+    match v {
+        dwg::Version::R13 => "R13 (AC1012)",
+        dwg::Version::R14 => "R14 (AC1014)",
+        dwg::Version::R2000 => "2000 (AC1015)",
+        dwg::Version::R2004 => "2004 (AC1018)",
+        dwg::Version::R2007 => "2007 (AC1021)",
+        dwg::Version::R2010 => "2010 (AC1024)",
+        dwg::Version::R2013 => "2013 (AC1027)",
+        dwg::Version::R2018 => "2018 (AC1032)",
+    }
+}
+
+/// The file bytes of a drawing (or of one object of it) in `format` at
+/// `version`. Goes through the DXF model whenever the version changes or only
+/// an object is kept.
+fn export_bytes(
+    drawing: &dwg::Drawing,
+    format: ExportFormat,
+    version: dwg::Version,
+    only: Option<u64>,
+) -> Result<Vec<u8>, String> {
+    use dwg::dxf;
+    let e = |e: dwg::Error| e.to_string();
+    if format == ExportFormat::Dwg && only.is_none() && version == drawing.version {
+        return drawing.to_bytes().map_err(e);
+    }
+    let (mut tags, _) = dxf::write::write_tags_as(drawing, version).map_err(e)?;
+    if let Some(h) = only {
+        tags = dxf::subset::keep_entities(&tags, &std::iter::once(h).collect());
+    }
+    match format {
+        ExportFormat::Dwg => {
+            let (d, _) = dxf::read::read_tags(&tags, &dxf::read::ReadOptions { version: Some(version) }).map_err(e)?;
+            d.to_bytes().map_err(e)
+        }
+        _ => {
+            let enc = if version >= dwg::Version::R2007 {
+                dxf::tags::TextEncoding::Utf8
+            } else {
+                dxf::tags::TextEncoding::Codepage(dwg::text::Codepage(drawing.info.codepage))
+            };
+            Ok(if format == ExportFormat::DxfBinary {
+                dxf::tags::write_binary(&tags, enc)
+            } else {
+                dxf::tags::write_ascii(&tags, enc)
+            })
+        }
     }
 }

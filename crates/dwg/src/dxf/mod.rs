@@ -9,6 +9,7 @@ pub mod io;
 pub mod legacy;
 pub mod read;
 pub mod sab;
+pub mod subset;
 pub mod spline_fit;
 pub mod tables;
 pub mod tags;

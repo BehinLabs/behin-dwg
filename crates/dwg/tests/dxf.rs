@@ -422,3 +422,36 @@ fn entity_groups_after_the_subclass_marker_are_read() {
     }
     assert!(tested > 0, "no sample has entities with a layer group");
 }
+
+#[test]
+fn keeping_one_entity_makes_a_drawing_with_that_entity() {
+    use dwg::dxf::{read, subset, write};
+    let Ok(d) = dwg::Drawing::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../Downloads/DWG_Files/HIDROLOGICO.dwg"))
+        .or_else(|_| dwg::Drawing::open("~/Downloads/DWG_Files/HIDROLOGICO.dwg"))
+    else {
+        return;
+    };
+    let (tags, _) = write::write_tags(&d).unwrap();
+    // The handle of the first entity of ENTITIES.
+    let mut it = tags.iter().skip_while(|t| !t.is(2, "ENTITIES"));
+    let h = it
+        .find(|t| t.code == 5)
+        .and_then(|t| match &t.value {
+            dwg::dxf::tags::Value::Handle(h) => Some(*h),
+            _ => None,
+        })
+        .unwrap();
+    let kept = subset::keep_entities(&tags, &std::iter::once(h).collect());
+    let (back, _) = read::read_tags(&kept, &read::ReadOptions { version: None }).unwrap();
+    let n = back.entities().count();
+    let before = d.entities().count();
+    assert!(n >= 1 && n < before, "{n} of {before} entities");
+    let in_model = kept
+        .iter()
+        .skip_while(|t| !t.is(2, "ENTITIES"))
+        .take_while(|t| !t.is(0, "ENDSEC"))
+        .filter(|t| t.code == 0)
+        .count();
+    assert_eq!(in_model, 1);
+    assert!(back.to_bytes().is_ok());
+}
