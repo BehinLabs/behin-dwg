@@ -2992,52 +2992,32 @@ impl App {
                     let filter = self.layer_filter.to_lowercase();
                     let mut isolate = None;
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        for (i, l) in doc.layers.iter().enumerate() {
-                            if !filter.is_empty() && !l.name.to_lowercase().contains(&filter) {
-                                continue;
+                        // Layers with nothing in this layout go last, in a
+                        // group that starts closed.
+                        let shown: Vec<usize> = (0..doc.layers.len())
+                            .filter(|&i| {
+                                filter.is_empty()
+                                    || doc.layers[i].name.to_lowercase().contains(&filter)
+                            })
+                            .collect();
+                        let used = |i: &usize| self.geom.layer_counts.get(*i).copied().unwrap_or(0) > 0;
+                        let (full, empty): (Vec<usize>, Vec<usize>) = shown.into_iter().partition(used);
+                        for i in full {
+                            if self.layer_row(ui, &doc, i) {
+                                isolate = Some(i);
                             }
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut self.layer_visible[i], "");
-                                let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-                                ui.painter().rect_filled(r, 2.0, self.screen_color(l.color, true));
-                                ui.painter().rect_stroke(
-                                    r,
-                                    2.0,
-                                    Stroke::new(1.0f32, ui.visuals().weak_text_color()),
-                                    egui::StrokeKind::Inside,
-                                );
-                                let mut text = egui::RichText::new(&l.name);
-                                if !l.on || l.frozen {
-                                    text = text.weak().strikethrough();
-                                }
-                                let resp = ui.label(text);
-                                let mut tags = String::new();
-                                if l.frozen {
-                                    tags.push_str(" frozen");
-                                } else if !l.on {
-                                    tags.push_str(" off");
-                                }
-                                if l.locked {
-                                    tags.push_str(" locked");
-                                }
-                                let n = self.geom.layer_counts.get(i).copied().unwrap_or(0);
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.weak(n.to_string());
-                                });
-                                resp.on_hover_text(format!(
-                                    "{}\nlinetype: {}{}\n{} objects in this layout\nright-click: isolate",
-                                    l.name,
-                                    if l.linetype.is_empty() { "?" } else { &l.linetype },
-                                    if tags.is_empty() { String::new() } else { format!("\n{}", tags.trim()) },
-                                    n
-                                ))
-                                .context_menu(|ui| {
-                                    if ui.button("Isolate").clicked() {
-                                        isolate = Some(i);
-                                        ui.close();
+                        }
+                        if !empty.is_empty() {
+                            egui::CollapsingHeader::new(format!("Empty layers ({})", empty.len()))
+                                .id_salt("empty_layers")
+                                .default_open(!filter.is_empty())
+                                .show(ui, |ui| {
+                                    for i in empty {
+                                        if self.layer_row(ui, &doc, i) {
+                                            isolate = Some(i);
+                                        }
                                     }
                                 });
-                            });
                         }
                     });
                     if let Some(i) = isolate {
@@ -3047,6 +3027,56 @@ impl App {
                     }
                     });
             });
+    }
+
+    /// One row of the layer list; `true` when its context menu asked to
+    /// isolate the layer.
+    fn layer_row(&mut self, ui: &mut egui::Ui, doc: &Document, i: usize) -> bool {
+        let l = &doc.layers[i];
+        let mut isolate = false;
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.layer_visible[i], "");
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+            ui.painter().rect_filled(r, 2.0, self.screen_color(l.color, true));
+            ui.painter().rect_stroke(
+                r,
+                2.0,
+                Stroke::new(1.0f32, ui.visuals().weak_text_color()),
+                egui::StrokeKind::Inside,
+            );
+            let mut text = egui::RichText::new(&l.name);
+            if !l.on || l.frozen {
+                text = text.weak().strikethrough();
+            }
+            let resp = ui.label(text);
+            let mut tags = String::new();
+            if l.frozen {
+                tags.push_str(" frozen");
+            } else if !l.on {
+                tags.push_str(" off");
+            }
+            if l.locked {
+                tags.push_str(" locked");
+            }
+            let n = self.geom.layer_counts.get(i).copied().unwrap_or(0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.weak(n.to_string());
+            });
+            resp.on_hover_text(format!(
+                "{}\nlinetype: {}{}\n{} objects in this layout\nright-click: isolate",
+                l.name,
+                if l.linetype.is_empty() { "?" } else { &l.linetype },
+                if tags.is_empty() { String::new() } else { format!("\n{}", tags.trim()) },
+                n
+            ))
+            .context_menu(|ui| {
+                if ui.button("Isolate").clicked() {
+                    isolate = true;
+                    ui.close();
+                }
+            });
+        });
+        isolate
     }
 
     fn details_panel(&mut self, ctx: &egui::Context) {
