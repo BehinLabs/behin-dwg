@@ -3440,15 +3440,20 @@ impl<'a> Builder<'a> {
                 let hidden = self.shaded && self.doc.mesh_lines.contains(&own);
                 let p3 = |p: Point3| [p.x, p.y, p.z];
                 if !hidden {
+                    self.thick_wall(&[p3(l.start), p3(l.end)], false, l.extrusion, l.thickness, look);
                     self.poly3(vec![p3(l.start), p3(l.end)], false, look);
                 }
             }
             ObjectData::Circle(c) => {
                 let pts = arc_points(xy(c.center), c.radius, 0.0, TAU, 1.0);
+                let wall = Self::ocs_world(&pts, c.extrusion, c.center.z);
+                self.thick_wall(&wall, true, c.extrusion, c.thickness, look);
                 self.poly_ocs(pts, c.extrusion, c.center.z, true, look);
             }
             ObjectData::Arc(a) => {
                 let pts = arc_points(xy(a.center), a.radius, a.start_angle, a.end_angle, 1.0);
+                let wall = Self::ocs_world(&pts, a.extrusion, a.center.z);
+                self.thick_wall(&wall, false, a.extrusion, a.thickness, look);
                 self.poly_ocs(pts, a.extrusion, a.center.z, false, look);
             }
             ObjectData::Ellipse(el) => {
@@ -4908,6 +4913,54 @@ impl<'a> Builder<'a> {
     /// A polyline of OCS points at elevation `z`, placed in 3D (so a
     /// circle or polyline off the ground plane has its height in a tilted
     /// view).
+    /// The wall a curve sweeps when it is extruded by its thickness along
+    /// its extrusion (a CIRCLE, ARC or LINE with a thickness): a quad a
+    /// segment, in the shaded view (the plan shows the curve itself).
+    fn thick_wall(&mut self, pts: &[[f64; 3]], closed: bool, ext: Point3, thickness: f64, look: &Look) {
+        if !self.shaded || thickness == 0.0 || pts.len() < 2 {
+            return;
+        }
+        let l = (ext.x * ext.x + ext.y * ext.y + ext.z * ext.z).sqrt();
+        let n = if l > 0.0 {
+            [ext.x / l, ext.y / l, ext.z / l]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let t = [n[0] * thickness, n[1] * thickness, n[2] * thickness];
+        let up = |p: [f64; 3]| [p[0] + t[0], p[1] + t[1], p[2] + t[2]];
+        let count = if closed { pts.len() } else { pts.len() - 1 };
+        for i in 0..count {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            if a == b {
+                continue;
+            }
+            self.shade_polygon(&[a, b, up(b), up(a)], look);
+        }
+    }
+
+    /// 2D points of an OCS (extrusion `ext`, elevation `z`) in the world.
+    fn ocs_world(pts: &[P], ext: Point3, z: f64) -> Vec<[f64; 3]> {
+        if is_z_axis(ext) {
+            return pts.iter().map(|p| [p[0], p[1], z]).collect();
+        }
+        let (ax, ay) = ocs_axes(ext);
+        let l = (ext.x * ext.x + ext.y * ext.y + ext.z * ext.z).sqrt();
+        let n = if l > 0.0 {
+            [ext.x / l, ext.y / l, ext.z / l]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        pts.iter()
+            .map(|p| {
+                [
+                    ax[0] * p[0] + ay[0] * p[1] + n[0] * z,
+                    ax[1] * p[0] + ay[1] * p[1] + n[1] * z,
+                    ax[2] * p[0] + ay[2] * p[1] + n[2] * z,
+                ]
+            })
+            .collect()
+    }
+
     fn poly_ocs(&mut self, pts: Vec<P>, ext: Point3, z: f64, closed: bool, look: &Look) {
         let p3: Vec<[f64; 3]> = if is_z_axis(ext) {
             pts.iter().map(|p| [p[0], p[1], z]).collect()
