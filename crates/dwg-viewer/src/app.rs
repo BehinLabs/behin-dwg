@@ -656,6 +656,7 @@ pub struct App {
     export_version: dwg::Version,
     export_selection: bool,
     export_light: bool,
+    layer_sort: LayerSort,
     /// The command line: what is typed, what was said, what was run (for
     /// the arrow keys), where the arrow keys are in that, focus requested,
     /// and a SELECT waiting for the Objects tab to find its matches.
@@ -862,6 +863,11 @@ impl App {
             export_version: dwg::Version::R2018,
             export_selection: false,
             export_light: true,
+            layer_sort: match std::env::var("DWGVIEW_LAYERSORT").as_deref() {
+                Ok("name") => LayerSort::Name,
+                Ok("count") => LayerSort::Count,
+                _ => LayerSort::File,
+            },
             cmd_input: String::new(),
             cmd_log: Vec::new(),
             cmd_recall: Vec::new(),
@@ -3788,6 +3794,18 @@ impl App {
                     }
                     ui.horizontal(|ui| {
                         ui.heading(format!("Layers ({})", doc.layers.len()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::ComboBox::from_id_salt("layer_sort")
+                                .selected_text(self.layer_sort.label())
+                                .width(80.0)
+                                .show_ui(ui, |ui| {
+                                    for k in LayerSort::ALL {
+                                        ui.selectable_value(&mut self.layer_sort, k, k.label());
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Order of the list");
+                        });
                     });
                     ui.horizontal(|ui| {
                         if ui.small_button("All").clicked() {
@@ -3818,7 +3836,25 @@ impl App {
                         })
                         .collect();
                     let used = |i: &usize| self.geom.layer_counts.get(*i).copied().unwrap_or(0) > 0;
-                    let (full, empty): (Vec<usize>, Vec<usize>) = shown.into_iter().partition(used);
+                    let (mut full, mut empty): (Vec<usize>, Vec<usize>) = shown.into_iter().partition(used);
+                    match self.layer_sort {
+                        LayerSort::File => {}
+                        LayerSort::Name => {
+                            let key = |i: &usize| doc.layers[*i].name.to_lowercase();
+                            full.sort_by_key(key);
+                            empty.sort_by_key(key);
+                        }
+                        LayerSort::Count => {
+                            let n = |i: &usize| self.geom.layer_counts.get(*i).copied().unwrap_or(0);
+                            // Most objects first; equal counts by name.
+                            full.sort_by(|a, b| {
+                                n(b).cmp(&n(a)).then_with(|| {
+                                    doc.layers[*a].name.to_lowercase().cmp(&doc.layers[*b].name.to_lowercase())
+                                })
+                            });
+                            empty.sort_by_key(|i| doc.layers[*i].name.to_lowercase());
+                        }
+                    }
                     // `None` is the group's header.
                     let mut rows: Vec<Option<usize>> = full.into_iter().map(Some).collect();
                     let n_empty = empty.len();
@@ -6949,4 +6985,26 @@ fn vector_export(
         ),
     };
     Some((bytes, n))
+}
+
+/// The order of the layer list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LayerSort {
+    /// As the drawing lists them.
+    File,
+    Name,
+    /// Most objects first.
+    Count,
+}
+
+impl LayerSort {
+    const ALL: [LayerSort; 3] = [LayerSort::File, LayerSort::Name, LayerSort::Count];
+
+    fn label(self) -> &'static str {
+        match self {
+            LayerSort::File => "File order",
+            LayerSort::Name => "By name",
+            LayerSort::Count => "By count",
+        }
+    }
 }
