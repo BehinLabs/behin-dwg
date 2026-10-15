@@ -655,6 +655,7 @@ pub struct App {
     export_format: ExportFormat,
     export_version: dwg::Version,
     export_selection: bool,
+    export_light: bool,
     /// A short message for the status bar.
     note: Option<(String, std::time::Instant)>,
     /// Bounds of the drawing in each layout, by layout index.
@@ -848,6 +849,7 @@ impl App {
             export_format: ExportFormat::Dwg,
             export_version: dwg::Version::R2018,
             export_selection: false,
+            export_light: true,
             note: None,
             layout_extents: Vec::new(),
             focus_find: false,
@@ -1058,6 +1060,17 @@ impl App {
                 if frame == 40 && std::env::var_os("DWGVIEW_SHADE").is_some() {
                     // Through the Shaded button's path (which rebuilds the drawing).
                     self.set_shaded(true);
+                }
+                if frame == 30
+                    && let Ok(path) = std::env::var("DWGVIEW_SVG")
+                    && let Some(doc) = self.doc.clone()
+                {
+                    let angle = if self.layout == 0 { self.view_angle } else { PLAN_VIEW };
+                    let r = svg_text(&doc, self.layout, angle, None, false, self.layer_visible.clone(), doc.font_specs());
+                    if let Some((t, n)) = r {
+                        let _ = std::fs::write(&path, t);
+                        eprintln!("SVG {n} shapes -> {path}");
+                    }
                 }
                 if frame == 40 && std::env::var_os("DWGVIEW_FIT").is_some() {
                     self.intro = None;
@@ -1937,7 +1950,17 @@ impl App {
                 if self.export_selection && self.export_format.is_image() {
                     self.export_format = ExportFormat::Dwg;
                 }
-                if !self.export_format.is_image() {
+                if self.export_format == ExportFormat::Svg {
+                    ui.checkbox(&mut self.export_light, "Light background (for print)");
+                    let has_sel = self.selected.is_some();
+                    ui.add_enabled_ui(has_sel, |ui| {
+                        ui.checkbox(&mut self.export_selection, "Selected objects only");
+                    });
+                    if !has_sel {
+                        self.export_selection = false;
+                    }
+                    ui.weak("The drawing as lines, fills and text in the current view angle. Surfaces of solids are written as their edges.");
+                } else if !self.export_format.is_image() {
                     ui.horizontal(|ui| {
                         ui.label("AutoCAD version");
                         egui::ComboBox::from_id_salt("export_version")
@@ -1972,12 +1995,62 @@ impl App {
         self.export_open = open;
     }
 
+    /// Writes the drawing as an SVG: the view is built again as flat lines
+    /// (no GPU surfaces) on a worker, then written where the dialog says.
+    fn export_svg(&mut self, ctx: &egui::Context, doc: &Document) {
+        let mut stem = self
+            .path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map_or("drawing".to_string(), |s| s.to_string_lossy().into_owned());
+        let group = match (self.export_selection, self.selected) {
+            (true, Some(sel)) => {
+                stem.push_str("-selection");
+                Some(self.selection_group(sel))
+            }
+            _ => None,
+        };
+        let (layout, angle) = (self.layout, if self.layout == 0 { self.view_angle } else { PLAN_VIEW });
+        let dark = !self.export_light && self.dark;
+        let layer_visible = self.layer_visible.clone();
+        let fonts = doc.font_specs();
+        let doc = self.doc.clone();
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let Some(path) = rfd::FileDialog::new()
+                .set_file_name(format!("{stem}.svg"))
+                .add_filter("SVG", &["svg"])
+                .save_file()
+            else {
+                return;
+            };
+            let Some(doc) = doc else {
+                return;
+            };
+            let _ = tx.send(Msg::Note(format!("Exporting {}…", path.display())));
+            ctx.request_repaint();
+            let note = match svg_text(&doc, layout, angle, group.as_ref(), dark, layer_visible, fonts) {
+                None => "Nothing to export".to_string(),
+                Some((text, n)) => match std::fs::write(&path, text) {
+                    Ok(()) => format!("Saved {} ({n} shapes)", path.display()),
+                    Err(e) => format!("Could not save {}: {e}", path.display()),
+                },
+            };
+            let _ = tx.send(Msg::Note(note));
+            ctx.request_repaint();
+        });
+    }
+
     fn run_export(&mut self, ctx: &egui::Context, doc: &Document) {
         let format = self.export_format;
         if format.is_image() {
             self.shot_rect = self.canvas_rect;
             // Two frames: the dialog is gone before the capture.
             self.shot_wait = 2;
+            return;
+        }
+        if format == ExportFormat::Svg {
+            self.export_svg(ctx, doc);
             return;
         }
         let stem = self
@@ -6286,10 +6359,17 @@ enum ExportFormat {
     Dxf,
     DxfBinary,
     Png,
+    Svg,
 }
 
 impl ExportFormat {
-    const ALL: [ExportFormat; 4] = [ExportFormat::Dwg, ExportFormat::Dxf, ExportFormat::DxfBinary, ExportFormat::Png];
+    const ALL: [ExportFormat; 5] = [
+        ExportFormat::Dwg,
+        ExportFormat::Dxf,
+        ExportFormat::DxfBinary,
+        ExportFormat::Svg,
+        ExportFormat::Png,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -6297,6 +6377,7 @@ impl ExportFormat {
             ExportFormat::Dxf => "DXF (text)",
             ExportFormat::DxfBinary => "DXF (binary)",
             ExportFormat::Png => "PNG image",
+            ExportFormat::Svg => "SVG (vector drawing)",
         }
     }
 
@@ -6305,6 +6386,7 @@ impl ExportFormat {
             ExportFormat::Dwg => "dwg",
             ExportFormat::Dxf | ExportFormat::DxfBinary => "dxf",
             ExportFormat::Png => "png",
+            ExportFormat::Svg => "svg",
         }
     }
 
@@ -6362,4 +6444,43 @@ fn export_bytes(
             })
         }
     }
+}
+
+/// The SVG of a layout seen from `angle` as lines and fills (no GPU
+/// surfaces), and how many shapes it holds; `None` if nothing is drawn.
+/// With `group`, only those entities.
+fn svg_text(
+    doc: &Document,
+    layout: usize,
+    angle: (f64, f64),
+    group: Option<&std::collections::HashSet<u64>>,
+    dark: bool,
+    layer_visible: Vec<bool>,
+    fonts: Vec<FontSpec>,
+) -> Option<(String, usize)> {
+    let g = background_pool()
+        .install(|| doc.build_view(layout, &crate::scene::Affine::view(angle.0, angle.1), false, false, false));
+    let prims: Vec<&crate::scene::Prim> = g
+        .prims
+        .iter()
+        .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
+        .collect();
+    let bounds = prims
+        .iter()
+        .map(|p| p.bbox)
+        .filter(|b| b.iter().all(|v| v.is_finite()))
+        .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+    let opts = crate::svg::SvgOptions {
+        width: 1600.0,
+        dark,
+        background: true,
+        layer_visible,
+        fonts,
+        color: |dark, rgb, fill| {
+            let c = screen_color_for(dark, rgb, fill);
+            ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | c.b() as u32
+        },
+    };
+    let owned: Vec<crate::scene::Prim> = prims.into_iter().cloned().collect();
+    Some((crate::svg::write(&owned, bounds, &opts), owned.len()))
 }
