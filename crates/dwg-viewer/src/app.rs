@@ -669,6 +669,15 @@ pub struct App {
     cmd_height: f32,
     cmd_select_pending: bool,
     export_paper: usize,
+    /// GeoJSON: the drawing's coordinate system (EPSG code or PROJ string),
+    /// whether to reproject to WGS 84, the units factor, closed polylines as
+    /// polygons, and the UTM zone helper.
+    export_crs: String,
+    export_geo_wgs84: bool,
+    export_geo_scale: f64,
+    export_geo_polys: bool,
+    export_utm_zone: u32,
+    export_utm_south: bool,
     /// A short message for the status bar.
     note: Option<(String, std::time::Instant)>,
     /// Bounds of the drawing in each layout, by layout index.
@@ -876,6 +885,12 @@ impl App {
             cmd_height: std::env::var("DWGVIEW_CMDH").ok().and_then(|v| v.parse().ok()).unwrap_or(100.0),
             cmd_select_pending: false,
             export_paper: 0,
+            export_crs: String::new(),
+            export_geo_wgs84: true,
+            export_geo_scale: 1.0,
+            export_geo_polys: true,
+            export_utm_zone: 39,
+            export_utm_south: false,
             note: None,
             layout_extents: Vec::new(),
             focus_find: false,
@@ -1106,6 +1121,29 @@ impl App {
                     for line in cmds.split(';') {
                         self.say(&format!("Command: {}", line.trim()));
                         self.run_command(ctx, line.trim());
+                    }
+                }
+                if frame == 30
+                    && let Ok(path) = std::env::var("DWGVIEW_GEOJSON")
+                    && let Some(doc) = self.doc.clone()
+                {
+                    // DWGVIEW_GEOJSON=out.geojson DWGVIEW_CRS=EPSG:32639
+                    let d2 = doc.clone();
+                    let opts = crate::geojson::GeoOptions {
+                        source: std::env::var("DWGVIEW_CRS").unwrap_or_default(),
+                        to_wgs84: std::env::var_os("DWGVIEW_KEEPCRS").is_none(),
+                        scale: 1.0,
+                        polygons: true,
+                        layer_names: doc.layers.iter().map(|l| l.name.clone()).collect(),
+                        layer_visible: self.layer_visible.clone(),
+                        type_of: Box::new(move |h| d2.object(h).map_or(String::new(), |o| o.type_name.clone())),
+                    };
+                    match geojson_text(&doc, None, &opts) {
+                        Ok((t, n)) => {
+                            let _ = std::fs::write(&path, t);
+                            eprintln!("GEOJSON {n} features -> {path}");
+                        }
+                        Err(e) => eprintln!("GEOJSON error: {e}"),
                     }
                 }
                 if frame == 40 && std::env::var_os("DWGVIEW_FIT").is_some() {
@@ -1986,7 +2024,53 @@ impl App {
                 if self.export_selection && self.export_format.is_image() {
                     self.export_format = ExportFormat::Dwg;
                 }
-                if matches!(self.export_format, ExportFormat::Svg | ExportFormat::Pdf) {
+                if self.export_format == ExportFormat::GeoJson {
+                    ui.label("The coordinate system the drawing is in:");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.export_crs)
+                                .hint_text("EPSG:32639, or a PROJ string")
+                                .desired_width(200.0),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("UTM zone");
+                        ui.add(egui::DragValue::new(&mut self.export_utm_zone).range(1..=60));
+                        ui.selectable_value(&mut self.export_utm_south, false, "N");
+                        ui.selectable_value(&mut self.export_utm_south, true, "S");
+                        if ui.small_button("Use").on_hover_text("WGS 84 / UTM: EPSG:326xx north, 327xx south").clicked() {
+                            self.export_crs = format!(
+                                "EPSG:{}{:02}",
+                                if self.export_utm_south { 327 } else { 326 },
+                                self.export_utm_zone
+                            );
+                        }
+                    });
+                    match crate::geojson::parse_crs(&self.export_crs) {
+                        Ok(p) => {
+                            ui.weak(format!("✓ {}", crate::geojson::describe_crs(&p)));
+                        }
+                        Err(e) => {
+                            ui.colored_label(ui.visuals().warn_fg_color, e);
+                        }
+                    }
+                    ui.radio_value(&mut self.export_geo_wgs84, true, "Write WGS 84 longitude / latitude (standard GeoJSON)");
+                    ui.radio_value(&mut self.export_geo_wgs84, false, "Keep the drawing's coordinates (names the system)");
+                    ui.horizontal(|ui| {
+                        ui.label("Drawing unit =");
+                        ui.add(egui::DragValue::new(&mut self.export_geo_scale).speed(0.01).range(1e-9..=1e9));
+                        ui.label("system units");
+                    });
+                    ui.checkbox(&mut self.export_geo_polys, "Closed polylines as polygons");
+                    let has_sel = self.selected.is_some();
+                    ui.add_enabled_ui(has_sel, |ui| {
+                        ui.checkbox(&mut self.export_selection, "Selected objects only");
+                    });
+                    if !has_sel {
+                        self.export_selection = false;
+                    }
+                    ui.weak("Model space, from above. Lines, polygons, hatches, points and text positions; datum shifts are not applied (UTM and similar WGS 84 / ETRS89 systems are exact).");
+                } else if matches!(self.export_format, ExportFormat::Svg | ExportFormat::Pdf) {
                     ui.checkbox(&mut self.export_light, "Light background (for print)");
                     let has_sel = self.selected.is_some();
                     ui.add_enabled_ui(has_sel, |ui| {
@@ -2091,12 +2175,79 @@ impl App {
         });
     }
 
+    /// Writes the model as GeoJSON (see [`crate::geojson`]), on a worker.
+    fn export_geojson(&mut self, ctx: &egui::Context, doc: &Document) {
+        if let Err(e) = crate::geojson::parse_crs(&self.export_crs) {
+            self.note = Some((format!("Coordinate system: {e}"), std::time::Instant::now()));
+            self.export_open = true;
+            return;
+        }
+        let mut stem = self
+            .path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map_or("drawing".to_string(), |s| s.to_string_lossy().into_owned());
+        let group = match (self.export_selection, self.selected) {
+            (true, Some(sel)) => {
+                stem.push_str("-selection");
+                Some(self.selection_group(sel))
+            }
+            _ => None,
+        };
+        let layer_names: Vec<String> = doc.layers.iter().map(|l| l.name.clone()).collect();
+        let (source, to_wgs84, scale, polygons) = (
+            self.export_crs.clone(),
+            self.export_geo_wgs84,
+            self.export_geo_scale,
+            self.export_geo_polys,
+        );
+        let layer_visible = self.layer_visible.clone();
+        let Some(doc) = self.doc.clone() else {
+            return;
+        };
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let Some(path) = rfd::FileDialog::new()
+                .set_file_name(format!("{stem}.geojson"))
+                .add_filter("GeoJSON", &["geojson", "json"])
+                .save_file()
+            else {
+                return;
+            };
+            let _ = tx.send(Msg::Note(format!("Exporting {}…", path.display())));
+            ctx.request_repaint();
+            let d2 = doc.clone();
+            let opts = crate::geojson::GeoOptions {
+                source,
+                to_wgs84,
+                scale,
+                polygons,
+                layer_names,
+                layer_visible,
+                type_of: Box::new(move |h| d2.object(h).map_or(String::new(), |o| o.type_name.clone())),
+            };
+            let note = match geojson_text(&doc, group.as_ref(), &opts) {
+                Ok((text, n)) => match std::fs::write(&path, text) {
+                    Ok(()) => format!("Saved {} ({n} features)", path.display()),
+                    Err(e) => format!("Could not save {}: {e}", path.display()),
+                },
+                Err(e) => format!("Could not export: {e}"),
+            };
+            let _ = tx.send(Msg::Note(note));
+            ctx.request_repaint();
+        });
+    }
+
     fn run_export(&mut self, ctx: &egui::Context, doc: &Document) {
         let format = self.export_format;
         if format.is_image() {
             self.shot_rect = self.canvas_rect;
             // Two frames: the dialog is gone before the capture.
             self.shot_wait = 2;
+            return;
+        }
+        if format == ExportFormat::GeoJson {
+            self.export_geojson(ctx, doc);
             return;
         }
         if matches!(format, ExportFormat::Svg | ExportFormat::Pdf) {
@@ -3334,6 +3485,7 @@ impl App {
                     "SVG" => Some(ExportFormat::Svg),
                     "PDF" => Some(ExportFormat::Pdf),
                     "PNG" => Some(ExportFormat::Png),
+                    "GEOJSON" | "JSON" => Some(ExportFormat::GeoJson),
                     _ => None,
                 };
                 if let Some(f) = f {
@@ -6831,15 +6983,17 @@ enum ExportFormat {
     Png,
     Svg,
     Pdf,
+    GeoJson,
 }
 
 impl ExportFormat {
-    const ALL: [ExportFormat; 6] = [
+    const ALL: [ExportFormat; 7] = [
         ExportFormat::Dwg,
         ExportFormat::Dxf,
         ExportFormat::DxfBinary,
         ExportFormat::Svg,
         ExportFormat::Pdf,
+        ExportFormat::GeoJson,
         ExportFormat::Png,
     ];
 
@@ -6851,6 +7005,7 @@ impl ExportFormat {
             ExportFormat::Png => "PNG image",
             ExportFormat::Svg => "SVG (vector drawing)",
             ExportFormat::Pdf => "PDF (vector drawing)",
+            ExportFormat::GeoJson => "GeoJSON (map data)",
         }
     }
 
@@ -6861,6 +7016,7 @@ impl ExportFormat {
             ExportFormat::Png => "png",
             ExportFormat::Svg => "svg",
             ExportFormat::Pdf => "pdf",
+            ExportFormat::GeoJson => "geojson",
         }
     }
 
@@ -7007,4 +7163,21 @@ impl LayerSort {
             LayerSort::Count => "By count",
         }
     }
+}
+
+/// The model of a document, seen from above, as GeoJSON text and its number
+/// of features; with `group`, only those entities.
+fn geojson_text(
+    doc: &Document,
+    group: Option<&std::collections::HashSet<u64>>,
+    opts: &crate::geojson::GeoOptions,
+) -> Result<(String, usize), String> {
+    let g = background_pool()
+        .install(|| doc.build_view(0, &crate::scene::Affine::view(0.0, 90.0), false, false, false));
+    let prims: Vec<&crate::scene::Prim> = g
+        .prims
+        .iter()
+        .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
+        .collect();
+    crate::geojson::write(&prims, opts)
 }
