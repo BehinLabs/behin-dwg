@@ -10,9 +10,11 @@ pub struct GeoOptions {
     /// The coordinate system of the drawing (anything `Proj::from_user_string`
     /// takes: `EPSG:32639`, a PROJ string).
     pub source: String,
-    /// Reproject to WGS 84 longitude / latitude; otherwise the coordinates
-    /// stay as they are and a `crs` member names the system.
-    pub to_wgs84: bool,
+    /// The coordinate system to write: reprojected to it (WGS 84 longitude /
+    /// latitude is standard GeoJSON; others get a `crs` member naming them).
+    /// `None`: the coordinates stay as they are, and the `crs` member names
+    /// the drawing's system.
+    pub target: Option<String>,
     /// Drawing units to the system's units (1 when the drawing is in metres
     /// and the system is metric).
     pub scale: f64,
@@ -33,6 +35,21 @@ pub fn parse_crs(text: &str) -> Result<Proj, String> {
     // A bare number is an EPSG code.
     let t = if t.chars().all(|c| c.is_ascii_digit()) { format!("EPSG:{t}") } else { t.to_string() };
     Proj::from_user_string(&t).map_err(|e| format!("not a known coordinate system ({e})"))
+}
+
+fn norm(s: &str) -> String {
+    let t = s.trim().to_ascii_uppercase();
+    if t.chars().all(|c| c.is_ascii_digit()) && !t.is_empty() { format!("EPSG:{t}") } else { t }
+}
+
+/// Whether two ways of naming a system are the same one.
+pub fn same_system(a: &str, b: &str) -> bool {
+    norm(a) == norm(b)
+}
+
+/// WGS 84 longitude / latitude (what plain GeoJSON is in).
+pub fn is_wgs84(s: &str) -> bool {
+    matches!(norm(s).as_str(), "EPSG:4326" | "WGS84" | "+PROJ=LONGLAT +DATUM=WGS84 +NO_DEFS")
 }
 
 /// What the system is, for the dialog: geographic or projected, and its unit.
@@ -80,9 +97,14 @@ impl Out {
         }
         let mut q = (p[0] * self.scale, p[1] * self.scale);
         if let Some(dst) = &self.dst {
-            // (A geographic source needs no transform: `dst` is `None` then.)
+            if self.src.is_latlong() {
+                // Degrees in; the transform works in radians.
+                q = (q.0.to_radians(), q.1.to_radians());
+            }
             proj4rs::transform::transform(&self.src, dst, &mut q).ok()?;
-            q = (q.0.to_degrees(), q.1.to_degrees());
+            if dst.is_latlong() {
+                q = (q.0.to_degrees(), q.1.to_degrees());
+            }
         }
         if !(q.0.is_finite() && q.1.is_finite()) {
             return None;
@@ -122,12 +144,16 @@ impl Out {
 /// Writes the primitives as a FeatureCollection.
 pub fn write(prims: &[&Prim], o: &GeoOptions) -> Result<(String, usize), String> {
     let src = parse_crs(&o.source)?;
-    let dst = if o.to_wgs84 && !src.is_latlong() {
-        Some(Proj::from_user_string("EPSG:4326").map_err(|e| e.to_string())?)
-    } else {
-        None
+    let dst = match &o.target {
+        Some(t) if !same_system(t, &o.source) => Some(parse_crs(t).map_err(|e| format!("output system: {e}"))?),
+        _ => None,
     };
-    let geographic_out = o.to_wgs84 || src.is_latlong();
+    let geographic_out = dst.as_ref().map_or(src.is_latlong(), |d| d.is_latlong());
+    // The system the coordinates are in now, for the `crs` member.
+    let written = match &o.target {
+        Some(t) => t.clone(),
+        None => o.source.clone(),
+    };
     let ctx = Out { src, dst, scale: o.scale, decimals: if geographic_out { 8 } else { 3 } };
     let mut features: Vec<String> = Vec::new();
     for p in prims {
@@ -193,9 +219,9 @@ pub fn write(prims: &[&Prim], o: &GeoOptions) -> Result<(String, usize), String>
     }
     let mut out = String::new();
     out.push_str(r#"{"type":"FeatureCollection""#);
-    if !geographic_out || (!o.to_wgs84 && !ctx.src.is_latlong()) {
-        // Not WGS 84: the (legacy) crs member says which system.
-        let name = o.source.trim();
+    if !is_wgs84(&written) {
+        // Not WGS 84 longitude / latitude: the (legacy) crs member says which system.
+        let name = written.trim();
         let name = if name.chars().all(|c| c.is_ascii_digit()) {
             format!("urn:ogc:def:crs:EPSG::{name}")
         } else if let Some(code) = name.strip_prefix("EPSG:").or_else(|| name.strip_prefix("epsg:")) {
@@ -223,7 +249,7 @@ mod tests {
     fn opts(source: &str, wgs: bool) -> GeoOptions {
         GeoOptions {
             source: source.into(),
-            to_wgs84: wgs,
+            target: wgs.then(|| "EPSG:4326".to_string()),
             scale: 1.0,
             polygons: true,
             layer_names: vec!["Roads".into()],
@@ -259,6 +285,20 @@ mod tests {
         assert!(s.contains(r#""type":"Polygon""#));
         // Starts at the point the reversal begins with, and closes.
         assert!(s.contains("[4.000,0.000],[4.000,4.000],[0.000,4.000],[0.000,0.000],[4.000,0.000]"), "{s}");
+    }
+
+    #[test]
+    fn another_output_system() {
+        // The point on the central meridian of zone 39 (51 E), written in
+        // zone 40 (central meridian 57 E): about 6 degrees west of it.
+        let p = prim(Shape::Point([500_000.0, 0.0]));
+        let mut o = opts("EPSG:32639", false);
+        o.target = Some("EPSG:32640".into());
+        let (s, _) = write(&[&p], &o).unwrap();
+        assert!(s.contains("urn:ogc:def:crs:EPSG::32640"), "{s}");
+        let c = s.split("\"coordinates\":[").nth(1).unwrap();
+        let x: f64 = c.split(',').next().unwrap().parse().unwrap();
+        assert!((x - (500_000.0 - 6.0 * 111_320.0)).abs() < 3_000.0, "{x}");
     }
 
     #[test]

@@ -674,6 +674,7 @@ pub struct App {
     /// polygons, and the UTM zone helper.
     export_crs: String,
     export_geo_wgs84: bool,
+    export_geo_out: String,
     export_geo_scale: f64,
     export_geo_polys: bool,
     export_utm_zone: u32,
@@ -887,6 +888,7 @@ impl App {
             export_paper: 0,
             export_crs: String::new(),
             export_geo_wgs84: true,
+            export_geo_out: "EPSG:4326".to_string(),
             export_geo_scale: 1.0,
             export_geo_polys: true,
             export_utm_zone: 39,
@@ -1131,7 +1133,9 @@ impl App {
                     let d2 = doc.clone();
                     let opts = crate::geojson::GeoOptions {
                         source: std::env::var("DWGVIEW_CRS").unwrap_or_default(),
-                        to_wgs84: std::env::var_os("DWGVIEW_KEEPCRS").is_none(),
+                        target: std::env::var_os("DWGVIEW_KEEPCRS").is_none().then(|| {
+                            std::env::var("DWGVIEW_OUT").unwrap_or_else(|_| "EPSG:4326".to_string())
+                        }),
                         scale: 1.0,
                         polygons: true,
                         layer_names: doc.layers.iter().map(|l| l.name.clone()).collect(),
@@ -2054,7 +2058,52 @@ impl App {
                             ui.colored_label(ui.visuals().warn_fg_color, e);
                         }
                     }
-                    ui.radio_value(&mut self.export_geo_wgs84, true, "Write WGS 84 longitude / latitude (standard GeoJSON)");
+                    ui.radio_value(&mut self.export_geo_wgs84, true, "Reproject to:");
+                    ui.indent("geo_out", |ui| {
+                        ui.add_enabled_ui(self.export_geo_wgs84, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.export_geo_out)
+                                        .hint_text("EPSG:4326, or a PROJ string")
+                                        .desired_width(200.0),
+                                );
+                                egui::ComboBox::from_id_salt("geo_out_presets")
+                                    .selected_text("Common")
+                                    .show_ui(ui, |ui| {
+                                        for (code, name) in [
+                                            ("EPSG:4326", "WGS 84 longitude / latitude"),
+                                            ("EPSG:3857", "Web Mercator"),
+                                            ("EPSG:32638", "WGS 84 / UTM 38N"),
+                                            ("EPSG:32639", "WGS 84 / UTM 39N"),
+                                            ("EPSG:32640", "WGS 84 / UTM 40N"),
+                                            ("EPSG:32636", "WGS 84 / UTM 36N"),
+                                            ("EPSG:32633", "WGS 84 / UTM 33N"),
+                                            ("EPSG:4258", "ETRS89 longitude / latitude"),
+                                        ] {
+                                            if ui.selectable_label(false, format!("{code}  {name}")).clicked() {
+                                                self.export_geo_out = code.to_string();
+                                            }
+                                        }
+                                    });
+                            });
+                            match crate::geojson::parse_crs(&self.export_geo_out) {
+                                Ok(p) => {
+                                    ui.weak(format!(
+                                        "✓ {}{}",
+                                        crate::geojson::describe_crs(&p),
+                                        if crate::geojson::is_wgs84(&self.export_geo_out) {
+                                            " — standard GeoJSON"
+                                        } else {
+                                            " — names the system in a crs member"
+                                        }
+                                    ));
+                                }
+                                Err(e) => {
+                                    ui.colored_label(ui.visuals().warn_fg_color, e);
+                                }
+                            }
+                        });
+                    });
                     ui.radio_value(&mut self.export_geo_wgs84, false, "Keep the drawing's coordinates (names the system)");
                     ui.horizontal(|ui| {
                         ui.label("Drawing unit =");
@@ -2182,6 +2231,13 @@ impl App {
             self.export_open = true;
             return;
         }
+        if self.export_geo_wgs84
+            && let Err(e) = crate::geojson::parse_crs(&self.export_geo_out)
+        {
+            self.note = Some((format!("Output system: {e}"), std::time::Instant::now()));
+            self.export_open = true;
+            return;
+        }
         let mut stem = self
             .path
             .as_ref()
@@ -2195,9 +2251,9 @@ impl App {
             _ => None,
         };
         let layer_names: Vec<String> = doc.layers.iter().map(|l| l.name.clone()).collect();
-        let (source, to_wgs84, scale, polygons) = (
+        let (source, target, scale, polygons) = (
             self.export_crs.clone(),
-            self.export_geo_wgs84,
+            self.export_geo_wgs84.then(|| self.export_geo_out.clone()),
             self.export_geo_scale,
             self.export_geo_polys,
         );
@@ -2219,7 +2275,7 @@ impl App {
             let d2 = doc.clone();
             let opts = crate::geojson::GeoOptions {
                 source,
-                to_wgs84,
+                target,
                 scale,
                 polygons,
                 layer_names,
