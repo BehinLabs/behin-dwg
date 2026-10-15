@@ -2833,27 +2833,45 @@ impl WorldView {
             });
             [q[0], q[1]]
         };
-        let mut out: Option<[f64; 4]> = None;
-        let mut add = |q: [f64; 2]| {
-            out = Some(match out {
-                None => [q[0], q[1], q[0], q[1]],
-                Some(b) => [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])],
-            })
+        // Boxes (min x, min y, max x, max y) merged; the triangles in
+        // parallel (a heavy drawing has millions).
+        const NONE: [f64; 4] = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        let merge = |a: [f64; 4], b: [f64; 4]| {
+            [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
         };
-        for t in &self.scene.tris {
-            if flags[t.ent[0] as usize] || flags[t.ent[1] as usize] {
-                for p in &t.p {
-                    add(view(*p));
-                }
-            }
-        }
-        for l in &self.scene.lines {
-            if flags[l.ent[0] as usize] || flags[l.ent[1] as usize] {
-                add(view(l.a));
-                add(view(l.b));
-            }
-        }
-        out
+        let grow = |b: [f64; 4], q: [f64; 2]| merge(b, [q[0], q[1], q[0], q[1]]);
+        let from_tris = self
+            .scene
+            .tris
+            .par_iter()
+            .fold(
+                || NONE,
+                |acc, t| {
+                    if flags[t.ent[0] as usize] || flags[t.ent[1] as usize] {
+                        t.p.iter().fold(acc, |a, p| grow(a, view(*p)))
+                    } else {
+                        acc
+                    }
+                },
+            )
+            .reduce(|| NONE, merge);
+        let from_lines = self
+            .scene
+            .lines
+            .par_iter()
+            .fold(
+                || NONE,
+                |acc, l| {
+                    if flags[l.ent[0] as usize] || flags[l.ent[1] as usize] {
+                        grow(grow(acc, view(l.a)), view(l.b))
+                    } else {
+                        acc
+                    }
+                },
+            )
+            .reduce(|| NONE, merge);
+        let out = merge(from_tris, from_lines);
+        (out[0] <= out[2] && out[1] <= out[3]).then_some(out)
     }
 
     /// The offset the shader adds: where the origin lands, relative to the

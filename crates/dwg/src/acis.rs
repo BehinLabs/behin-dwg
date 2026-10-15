@@ -371,9 +371,24 @@ fn find_nurbs(r: &Rec) -> Option<Nurbs> {
     // each, four (with the weight) for `nurbs`. ACIS leaves one repeat off
     // each end of the knot vector.
     let toks = &r.toks;
-    let at = toks
-        .iter()
-        .position(|t| matches!(t, Tok::Str(s) if s == "nurbs" || s == "nubs"))?;
+    // The surface's own spline, not one of a curve nested in its definition
+    // (a `cyl_spl_sur` holds its profile curve's `nubs` before its own): the
+    // one at the shallowest level of braces, the first of those.
+    let mut depth = 0i32;
+    let mut best: Option<(i32, usize)> = None;
+    for (i, t) in toks.iter().enumerate() {
+        match t {
+            Tok::SubStart => depth += 1,
+            Tok::SubEnd => depth -= 1,
+            Tok::Str(s) if s == "nurbs" || s == "nubs" => {
+                if best.is_none_or(|(d, _)| depth < d) {
+                    best = Some((depth, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    let at = best?.1;
     let rational = matches!(&toks[at], Tok::Str(s) if s == "nurbs");
     let mut it = toks[at + 1..].iter();
     let int = |t: Option<&Tok>| -> Option<i64> {
@@ -575,9 +590,24 @@ fn find_nurbs_surface(r: &Rec) -> Option<NurbsSurface> {
     // each, four for `nurbs`. As for curves, ACIS leaves one repeat off each
     // end of the knot vectors.
     let toks = &r.toks;
-    let at = toks
-        .iter()
-        .position(|t| matches!(t, Tok::Str(s) if s == "nurbs" || s == "nubs"))?;
+    // The surface's own spline, not one of a curve nested in its definition
+    // (a `cyl_spl_sur` holds its profile curve's `nubs` before its own): the
+    // one at the shallowest level of braces, the first of those.
+    let mut depth = 0i32;
+    let mut best: Option<(i32, usize)> = None;
+    for (i, t) in toks.iter().enumerate() {
+        match t {
+            Tok::SubStart => depth += 1,
+            Tok::SubEnd => depth -= 1,
+            Tok::Str(s) if s == "nurbs" || s == "nubs" => {
+                if best.is_none_or(|(d, _)| depth < d) {
+                    best = Some((depth, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    let at = best?.1;
     let rational = matches!(&toks[at], Tok::Str(s) if s == "nurbs");
     let mut it = toks[at + 1..].iter();
     let int = |t: Option<&Tok>| -> Option<i64> {
@@ -1799,4 +1829,47 @@ mod tests {
         assert!(is_modeller_type("3DSOLID"));
         assert!(!is_modeller_type("LINE"));
     }
+
+    #[test]
+    fn a_surface_takes_its_own_spline_not_its_profile_curves() {
+        use Tok::*;
+        let r = |x: f64| Real(x);
+        let toks = vec![
+            SubStart,
+            Str("cyl_spl_sur".into()),
+            // The profile curve, with a `nubs` of its own (a line, 2 points).
+            SubStart,
+            Str("exact_int_cur".into()),
+            Str("nubs".into()),
+            Int(1),
+            Int(0),
+            Int(2),
+            r(0.0),
+            Int(1),
+            r(1.0),
+            Int(1),
+            r(7.0), r(7.0), r(7.0),
+            r(8.0), r(8.0), r(8.0),
+            SubEnd,
+            // The surface: bilinear, degree 1 by 1, over the unit square.
+            Str("nubs".into()),
+            Int(1), Int(1),
+            Int(0), Int(0),
+            Int(0), Int(0),
+            Int(2), Int(2),
+            r(0.0), Int(1), r(1.0), Int(1),
+            r(0.0), Int(1), r(1.0), Int(1),
+            r(0.0), r(0.0), r(0.0),
+            r(2.0), r(0.0), r(0.0),
+            r(0.0), r(2.0), r(0.0),
+            r(2.0), r(2.0), r(0.0),
+            SubEnd,
+        ];
+        let rec = Rec { name: "spline-surface".into(), toks };
+        let s = find_nurbs_surface(&rec).expect("the surface's own spline");
+        let p = s.eval(0.5, 0.5);
+        assert!((p[0] - 1.0).abs() < 1e-9 && (p[1] - 1.0).abs() < 1e-9 && p[2].abs() < 1e-9, "{p:?}");
+    }
 }
+
+

@@ -664,6 +664,13 @@ pub struct App {
     cpu_cache: std::cell::RefCell<Option<(CpuKey, Arc<Geometry>)>>,
     /// The key of the CPU build running on a worker, if any.
     cpu_building: std::cell::Cell<Option<CpuKey>>,
+    /// The decoded fields shown for the selected object (handle, text).
+    decoded_text: std::cell::RefCell<Option<(u64, Arc<String>)>>,
+    /// Where each object was last found to be drawn: handle to (the
+    /// geometry's version, bounds). Asked for every frame (the buttons, the
+    /// details), and a pass over every triangle of a heavy drawing is not
+    /// something to repeat.
+    bounds_cache: std::cell::RefCell<std::collections::HashMap<u64, (u64, Option<[f64; 4]>)>>,
     /// A click waiting for the CPU build: where, and whether it picks inside.
     pick_waiting: Option<([f64; 2], bool)>,
     /// The object tree (built when first shown), which rows are open, and
@@ -825,6 +832,8 @@ impl App {
             sel_users_key: (None, u64::MAX),
             cpu_cache: std::cell::RefCell::new(None),
             cpu_building: std::cell::Cell::new(None),
+            decoded_text: Default::default(),
+            bounds_cache: Default::default(),
             pick_waiting: None,
             tree: None,
             tree_open: std::collections::HashSet::new(),
@@ -1074,6 +1083,17 @@ impl App {
             }
             p.last = Some(now);
             p.frame += 1;
+            // DWGVIEW_CLICK=x,y with DWGVIEW_PROFILE: select there early on,
+            // so the frames timed are those of a drawing with a selection.
+            if p.frame == 8
+                && let Ok(at) = std::env::var("DWGVIEW_CLICK")
+            {
+                let v: Vec<f64> = at.split(',').filter_map(|t| t.parse().ok()).collect();
+                if let [x, y] = v[..] {
+                    self.select_at([x, y], true);
+                    eprintln!("PROFILE selected {:X?}", self.selected);
+                }
+            }
             // Let the fit glide finish first.
             if p.frame > 40 && std::env::var_os("DWGVIEW_SPIN").is_some() {
                 // DWGVIEW_SPIN: turn the view 2 degrees a frame for 120 frames.
@@ -1702,6 +1722,17 @@ impl App {
     /// made from it (all the instances of an entity in a block definition),
     /// or every INSERT of a block.
     fn bounds_of(&self, h: u64) -> Option<[f64; 4]> {
+        if let Some((v, b)) = self.bounds_cache.borrow().get(&h)
+            && *v == self.geom_version
+        {
+            return *b;
+        }
+        let b = self.bounds_of_uncached(h);
+        self.bounds_cache.borrow_mut().insert(h, (self.geom_version, b));
+        b
+    }
+
+    fn bounds_of_uncached(&self, h: u64) -> Option<[f64; 4]> {
         let users = match &self.doc {
             Some(d) if self.is_block(h) => d.block_users(h, &self.top_entities),
             _ => std::collections::HashSet::new(),
@@ -3342,11 +3373,28 @@ impl App {
                             egui::ScrollArea::both()
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
+                                    // Formatted once per object, and cut: a solid
+                                    // holds megabytes of modeller data, which
+                                    // would be laid out again every frame.
+                                    let text = {
+                                        let mut c = self.decoded_text.borrow_mut();
+                                        if c.as_ref().is_none_or(|(h, _)| *h != handle) {
+                                            const LINES: usize = 400;
+                                            let full = format!("{:#?}", o.data);
+                                            let mut it = full.lines();
+                                            let mut cut: String =
+                                                it.by_ref().take(LINES).collect::<Vec<_>>().join("\n");
+                                            let more = it.count();
+                                            if more > 0 {
+                                                cut.push_str(&format!("\n… {more} more lines"));
+                                            }
+                                            *c = Some((handle, Arc::new(cut)));
+                                        }
+                                        c.as_ref().map(|(_, t)| t.clone()).unwrap_or_default()
+                                    };
                                     ui.add(
                                         egui::Label::new(
-                                            egui::RichText::new(format!("{:#?}", o.data))
-                                                .monospace()
-                                                .small(),
+                                            egui::RichText::new(text.as_str()).monospace().small(),
                                         )
                                         .extend(),
                                     );
