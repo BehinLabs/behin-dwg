@@ -867,7 +867,7 @@ impl App {
             cmd_recall: Vec::new(),
             cmd_at: None,
             cmd_focus: false,
-            cmd_height: 100.0,
+            cmd_height: std::env::var("DWGVIEW_CMDH").ok().and_then(|v| v.parse().ok()).unwrap_or(100.0),
             cmd_select_pending: false,
             export_paper: 0,
             note: None,
@@ -3612,7 +3612,8 @@ impl App {
         }
         ui.separator();
 
-        let row_h = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+        // `show_rows` adds the item spacing itself.
+        let row_h = ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y);
         let mut toggle: Option<usize> = None;
         let mut pick: Option<usize> = None;
         let mut zoom: Option<usize> = None;
@@ -3753,10 +3754,12 @@ impl App {
             .resizable(true)
             .default_width(230.0)
             .show(ctx, |ui| {
-                // The body scrolls, so a long object never runs into the pane below.
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
+                // The Objects tab scrolls as a whole, so a long object never
+                // runs into the pane below; the layer list scrolls by itself
+                // and takes all the height (a scroll area inside another
+                // leaves a gap under it).
+                let scroll_all = self.left_tab == LeftTab::Objects;
+                let mut body = |ui: &mut egui::Ui| {
                     let Some(doc) = self.doc.clone() else {
                         ui.horizontal(|ui| {
                             ui.heading("Layers");
@@ -3825,7 +3828,8 @@ impl App {
                             rows.extend(empty.into_iter().map(Some));
                         }
                     }
-                    let row_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                    // (`show_rows` adds the item spacing itself.)
+                    let row_h = ui.spacing().interact_size.y;
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show_rows(ui, row_h, rows.len(), |ui, range| {
@@ -3854,7 +3858,14 @@ impl App {
                             *v = j == i;
                         }
                     }
-                    });
+                };
+                if scroll_all {
+                    egui::ScrollArea::both()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| body(ui));
+                } else {
+                    body(ui);
+                }
             });
     }
 
@@ -3930,13 +3941,28 @@ impl App {
             .show(ctx, |ui| {
                 // The pane under the details claims its space first.
                 if show_view {
+                    // At most about 60% of the panel, scrolling when it needs
+                    // more (a short window, a tall command pane).
+                    let most = (ui.available_height() * 0.6).max(140.0);
                     egui::TopBottomPanel::bottom("view_pane")
                         .resizable(false)
-                        .show_inside(ui, |ui| self.view_pane(ui));
+                        .show_inside(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .id_salt("view_pane_scroll")
+                                .max_height(most)
+                                .min_scrolled_height(most.min(300.0))
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| self.view_pane(ui));
+                        });
                 }
                 if !self.show_details {
                     return;
                 }
+                // Scrolls, so what is long never runs over the pane below.
+                egui::ScrollArea::vertical()
+                    .id_salt("details_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading("Details");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4079,6 +4105,7 @@ impl App {
                         .default_open(true)
                         .show(ui, |ui| {
                             egui::ScrollArea::both()
+                                .max_height(240.0)
                                 .auto_shrink([false, true])
                                 .show(ui, |ui| {
                                     // Formatted once per object, and cut: a solid
@@ -4109,6 +4136,7 @@ impl App {
                                 });
                         });
                 }
+                    });
             });
     }
 
