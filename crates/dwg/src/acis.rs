@@ -454,7 +454,121 @@ pub struct NurbsSurface {
     pub periodic: [bool; 2],
 }
 
+/// A `sweep_spl_sur`: an elliptical profile swept along a path curve (a
+/// pipe). The profile is carried along the path by the smallest turn that
+/// keeps it facing along the path, and the surface is built as a NURBS: the
+/// profile's nine control points of its rational quadratic form, placed at
+/// each control point of the path in the frame there.
+fn find_sweep_surface(r: &Rec) -> Option<NurbsSurface> {
+    let toks = &r.toks;
+    let at = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Str(s) if s == "ellipse"))?;
+    let vec3 = |t: &Tok| match t {
+        Tok::Vec3(v) => Some(*v),
+        _ => None,
+    };
+    let centre = vec3(toks.get(at + 1)?)?;
+    let normal = unit(vec3(toks.get(at + 2)?)?);
+    let major = vec3(toks.get(at + 3)?)?;
+    let ratio = match toks.get(at + 4)? {
+        Tok::Real(x) => *x,
+        Tok::Int(i) => *i as f64,
+        _ => return None,
+    };
+    let path = find_nurbs(r)?;
+    let (pv, n) = (path.degree, path.ctrl.len());
+    if n < pv + 1 || path.knots.len() != n + pv + 1 {
+        return None;
+    }
+    let minor = [
+        (normal[1] * major[2] - normal[2] * major[1]) * ratio,
+        (normal[2] * major[0] - normal[0] * major[2]) * ratio,
+        (normal[0] * major[1] - normal[1] * major[0]) * ratio,
+    ];
+    // Tangents at the Greville abscissae of the path's control points.
+    let (lo, hi) = path.range();
+    let h = (hi - lo) * 1e-5;
+    let tangent = |t: f64| -> V3 {
+        let a = path.eval((t - h).max(lo));
+        let b = path.eval((t + h).min(hi));
+        unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]])
+    };
+    let greville = |k: usize| -> f64 {
+        path.knots[k + 1..=k + pv].iter().sum::<f64>() / pv as f64
+    };
+    // The turn that takes unit `a` to unit `b`, applied to `v`.
+    let turn = |a: V3, b: V3, v: V3| -> V3 {
+        let ax = cross(a, b);
+        let s = (ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]).sqrt();
+        let c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        if s < 1e-12 {
+            return v;
+        }
+        let k = [ax[0] / s, ax[1] / s, ax[2] / s];
+        let kv = cross(k, v);
+        let kd = k[0] * v[0] + k[1] * v[1] + k[2] * v[2];
+        std::array::from_fn(|i| v[i] * c + kv[i] * s + k[i] * kd * (1.0 - c))
+    };
+    let p0 = path.ctrl[0];
+    let mut frame = (
+        major,
+        minor,
+        [centre[0] - p0[0], centre[1] - p0[1], centre[2] - p0[2]],
+    );
+    let mut prev = tangent(greville(0));
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let ring: [(f64, f64, f64); 9] = [
+        (1.0, 0.0, 1.0),
+        (1.0, 1.0, w),
+        (0.0, 1.0, 1.0),
+        (-1.0, 1.0, w),
+        (-1.0, 0.0, 1.0),
+        (-1.0, -1.0, w),
+        (0.0, -1.0, 1.0),
+        (1.0, -1.0, w),
+        (1.0, 0.0, 1.0),
+    ];
+    let mut ctrl: Vec<[f64; 4]> = Vec::with_capacity(9 * n);
+    for k in 0..n {
+        let t = tangent(greville(k));
+        if k > 0 {
+            frame = (
+                turn(prev, t, frame.0),
+                turn(prev, t, frame.1),
+                turn(prev, t, frame.2),
+            );
+            prev = t;
+        }
+        let pk = path.ctrl[k];
+        for &(a, b, wr) in &ring {
+            ctrl.push([
+                pk[0] + frame.2[0] + a * frame.0[0] + b * frame.1[0],
+                pk[1] + frame.2[1] + a * frame.0[1] + b * frame.1[1],
+                pk[2] + frame.2[2] + a * frame.0[2] + b * frame.1[2],
+                pk[3] * wr,
+            ]);
+        }
+    }
+    Some(NurbsSurface {
+        degree: [2, pv],
+        knots: [
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+            path.knots.clone(),
+        ],
+        n: [9, n],
+        ctrl,
+        periodic: [true, false],
+    })
+}
+
 fn find_nurbs_surface(r: &Rec) -> Option<NurbsSurface> {
+    if r.toks
+        .iter()
+        .any(|t| matches!(t, Tok::Str(s) if s == "sweep_spl_sur"))
+    {
+        return find_sweep_surface(r);
+    }
     // `nubs|nurbs <deg u> <deg v> <form u> <form v> <sing u> <sing v>
     // <distinct u> <distinct v>`, the knots of u then v as (value,
     // multiplicity) pairs, then the control points (u fastest): three reals
@@ -1311,6 +1425,66 @@ fn isolines(recs: &[Rec]) -> Vec<Vec<V3>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_circle_swept_along_a_line_is_a_cylinder() {
+        let toks = vec![
+            Tok::Ptr(-1),
+            Tok::Int(-1),
+            Tok::Ptr(-1),
+            Tok::Bool(false),
+            Tok::SubStart,
+            Tok::Str("sweep_spl_sur".into()),
+            Tok::Int(20900),
+            Tok::Bool(true),
+            Tok::Str("ellipse".into()),
+            Tok::Vec3([0.0, 0.0, 0.0]),
+            Tok::Vec3([0.0, 0.0, 1.0]),
+            Tok::Vec3([2.0, 0.0, 0.0]),
+            Tok::Real(1.0),
+            Tok::Bool(false),
+            Tok::Bool(false),
+            Tok::Str("intcurve".into()),
+            Tok::Bool(false),
+            Tok::SubStart,
+            Tok::Str("exact_int_cur".into()),
+            Tok::Int(20900),
+            Tok::Int(0),
+            Tok::Str("nubs".into()),
+            Tok::Int(1),
+            Tok::Int(0),
+            Tok::Int(2),
+            Tok::Real(0.0),
+            Tok::Int(1),
+            Tok::Real(1.0),
+            Tok::Int(1),
+            Tok::Real(0.0),
+            Tok::Real(0.0),
+            Tok::Real(0.0),
+            Tok::Real(0.0),
+            Tok::Real(0.0),
+            Tok::Real(10.0),
+            Tok::SubEnd,
+            Tok::SubEnd,
+        ];
+        let r = Rec {
+            name: "spline-surface".into(),
+            toks,
+        };
+        let s = find_nurbs_surface(&r).expect("a swept surface");
+        let (u0, u1) = s.range(0);
+        let (v0, v1) = s.range(1);
+        for i in 0..8 {
+            for j in 0..=4 {
+                let u = u0 + (u1 - u0) * i as f64 / 8.0;
+                let v = v0 + (v1 - v0) * j as f64 / 4.0;
+                let p = s.eval(u, v);
+                let radius = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                assert!((radius - 2.0).abs() < 1e-9, "{p:?}");
+                assert!((p[2] - 10.0 * j as f64 / 4.0).abs() < 1e-9, "{p:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_reference_to_a_shared_definition_is_replaced_by_it() {
         let rec = |toks: Vec<Tok>| Rec {
