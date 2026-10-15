@@ -1349,6 +1349,60 @@ pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
     }
 }
 
+/// A closed loop with the points that lie within a thousandth of the loop's
+/// size of the line between their neighbours removed (Douglas-Peucker, from
+/// the point farthest from the first).
+fn thin_loop(l: &[V3]) -> Vec<V3> {
+    if l.len() <= 64 {
+        return l.to_vec();
+    }
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for p in l {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let size = sub(hi, lo);
+    let tol = 1e-3 * dot(size, size).sqrt();
+    let far = (1..l.len())
+        .max_by(|&a, &b| {
+            let (da, db) = (sub(l[a], l[0]), sub(l[b], l[0]));
+            dot(da, da).total_cmp(&dot(db, db))
+        })
+        .unwrap_or(l.len() / 2);
+    let mut keep = vec![false; l.len()];
+    keep[0] = true;
+    keep[far] = true;
+    // Iterative Douglas-Peucker over the two halves of the ring.
+    let mut stack: Vec<(usize, usize)> = vec![(0, far), (far, l.len())];
+    while let Some((i, j)) = stack.pop() {
+        let (a, b) = (l[i], l[j % l.len()]);
+        let ab = sub(b, a);
+        let len2 = dot(ab, ab);
+        let mut worst = (0.0, i);
+        for k in i + 1..j {
+            let ap = sub(l[k], a);
+            let t = if len2 > 0.0 { (dot(ap, ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let d = sub(ap, mul(ab, t));
+            let d2 = dot(d, d);
+            if d2 > worst.0 {
+                worst = (d2, k);
+            }
+        }
+        if worst.0.sqrt() > tol && worst.1 > i {
+            keep[worst.1] = true;
+            stack.push((i, worst.1));
+            stack.push((worst.1, j));
+        }
+    }
+    l.iter()
+        .zip(&keep)
+        .filter(|(_, k)| **k)
+        .map(|(p, _)| *p)
+        .collect()
+}
+
 /// Triangles for a face.
 pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
     if face.loops.is_empty() {
@@ -1363,7 +1417,16 @@ pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
     match &face.surface {
         Surface::Plane { normal, .. } => planar(face, *normal, out),
         Surface::Other => {
-            // Flat, along the boundary's own plane.
+            // Flat, along the boundary's own plane. The boundary of such a
+            // face (a blend) has hundreds of points on a smooth curve:
+            // thinned to what the eye can tell, which also keeps the
+            // triangulation of a twisted loop quick.
+            let thin = Face {
+                loops: face.loops.iter().map(|l| thin_loop(l)).collect(),
+                surface: Surface::Other,
+                reversed: face.reversed,
+            };
+            let face = &thin;
             let outer = face
                 .loops
                 .iter()
@@ -1776,5 +1839,28 @@ mod tests {
         tessellate(&face, &mut t);
         assert!((area(&t) - 50.0).abs() < 0.5, "area {}", area(&t));
         assert!(t.iter().all(|t| t.p.iter().all(|p| p[2].abs() < 1e-9)));
+    }
+
+    #[test]
+    fn a_loop_keeps_its_corners_and_loses_collinear_points() {
+        // A 10 x 10 square with 100 points along each side.
+        let mut l: Vec<V3> = Vec::new();
+        for k in 0..100 {
+            l.push([k as f64 / 10.0, 0.0, 0.0]);
+        }
+        for k in 0..100 {
+            l.push([10.0, k as f64 / 10.0, 0.0]);
+        }
+        for k in 0..100 {
+            l.push([10.0 - k as f64 / 10.0, 10.0, 0.0]);
+        }
+        for k in 0..100 {
+            l.push([0.0, 10.0 - k as f64 / 10.0, 0.0]);
+        }
+        let t = thin_loop(&l);
+        assert!(t.len() <= 6, "{} points", t.len());
+        for c in [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]] {
+            assert!(t.contains(&c), "{c:?} lost");
+        }
     }
 }

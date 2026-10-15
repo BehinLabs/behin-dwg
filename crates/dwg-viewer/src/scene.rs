@@ -658,7 +658,9 @@ pub struct Document {
     /// first use.
     data_storage: std::sync::OnceLock<Option<dwg::sections::datastorage::DataStorage>>,
     /// The triangles of each solid (by handle), which no view changes.
-    tess_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<crate::shade::Tri>>>>,
+    /// Per solid, made once: a thread that finds one being made waits for it
+    /// (the surfaces and the walk of the drawing ask for the same solids).
+    tess_cache: std::sync::Mutex<HashMap<u64, Arc<std::sync::OnceLock<Arc<Vec<crate::shade::Tri>>>>>>,
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
     world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
@@ -2122,18 +2124,25 @@ impl Document {
     /// The shaded triangles of a solid (cached: they do not depend on the
     /// view).
     pub fn solid_tris(&self, o: &Object) -> Arc<Vec<crate::shade::Tri>> {
-        if let Some(t) = self.tess_cache.lock().ok().and_then(|m| m.get(&o.handle.value).cloned()) {
-            return t;
-        }
-        let mut tris = Vec::new();
-        for f in &self.solid_faces(o) {
-            crate::shade::tessellate(f, &mut tris);
-        }
-        let t = Arc::new(tris);
-        if let Ok(mut m) = self.tess_cache.lock() {
-            m.insert(o.handle.value, t.clone());
-        }
-        t
+        let cell = match self.tess_cache.lock() {
+            Ok(mut m) => m.entry(o.handle.value).or_default().clone(),
+            Err(_) => Default::default(),
+        };
+        cell.get_or_init(|| {
+            // The faces are independent: a solid with a few slow ones does
+            // not hold up a thread while the others are idle.
+            let faces = self.solid_faces(o);
+            let parts: Vec<Vec<crate::shade::Tri>> = faces
+                .par_iter()
+                .map(|f| {
+                    let mut t = Vec::new();
+                    crate::shade::tessellate(f, &mut t);
+                    t
+                })
+                .collect();
+            Arc::new(parts.into_iter().flatten().collect())
+        })
+        .clone()
     }
 
     /// [`Document::solid_wires`], cached.
