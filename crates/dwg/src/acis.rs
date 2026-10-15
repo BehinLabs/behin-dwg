@@ -346,7 +346,7 @@ fn rec_at(recs: &[Rec], i: i64) -> Option<&Rec> {
 
 fn point_of(recs: &[Rec], vertex: i64) -> Option<V3> {
     let v = rec_at(recs, vertex)?;
-    if v.name != "vertex" {
+    if !matches!(v.name.as_str(), "vertex" | "tvertex-vertex") {
         return None;
     }
     // The point is the last pointer of a vertex.
@@ -796,13 +796,30 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
                         x >= lo - 1e-9 && y <= hi + 1e-9
                     };
                     let bounded = r.len() >= 12;
-                    let neg = if sv != ev {
-                        err(qa, qb) < err(pa, pb) * 0.25
-                    } else if bounded {
+                    // The curve's own bounds say first: the edge's range is
+                    // inside them, or its negation is.
+                    let by_bounds = if bounded {
                         let (lo, hi) = (r[10].min(r[11]), r[10].max(r[11]));
-                        !inside(lo, hi, t0, t1) && inside(lo, hi, -t0, -t1)
+                        if inside(lo, hi, t0, t1) {
+                            Some(false)
+                        } else if inside(lo, hi, -t1, -t0) {
+                            Some(true)
+                        } else {
+                            None
+                        }
                     } else {
-                        false
+                        None
+                    };
+                    let neg = match by_bounds {
+                        Some(n) => n,
+                        // Else the vertices: a half circle fits both ways
+                        // (its ends are the same points), so only a clear
+                        // difference counts.
+                        None if sv != ev => {
+                            let tol = 1e-12 * (1.0 + d2(a, b));
+                            err(pa, pb) > tol && err(qa, qb) < err(pa, pb) * 0.25
+                        }
+                        None => false,
                     };
                     if neg {
                         (t0, t1) = (-t0, -t1);
@@ -893,7 +910,7 @@ pub fn wires(recs: &[Rec]) -> Vec<Vec<V3>> {
     let place = |p: V3| xf.map_or(p, |x| x.apply(p));
     let mut out: Vec<Vec<V3>> = recs
         .iter()
-        .filter(|r| r.name == "edge")
+        .filter(|r| matches!(r.name.as_str(), "edge" | "tedge-edge"))
         .filter_map(|e| edge_points(recs, e))
         .map(|pts| pts.into_iter().map(place).collect())
         .collect();
@@ -1000,17 +1017,20 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
             let mut c = first_coedge;
             let mut steps = 0;
             while let Some(cr) = rec_at(recs, c)
-                && cr.name == "coedge"
                 && steps < 100_000
             {
                 steps += 1;
                 let cp = cr.ptrs();
-                if cp.len() < 6 {
-                    break;
-                }
-                let (next, edge) = (cp[cp.len() - 6], cp[cp.len() - 3]);
+                // A coedge ends with its edge, loop and pcurve; a tolerant
+                // one (tcoedge-coedge) goes on with its own curve, so its
+                // links are counted from the start.
+                let (next, edge) = match cr.name.as_str() {
+                    "coedge" if cp.len() >= 6 => (cp[cp.len() - 6], cp[cp.len() - 3]),
+                    "tcoedge-coedge" if cp.len() >= 6 => (cp[2], cp[5]),
+                    _ => break,
+                };
                 if let Some(er) = rec_at(recs, edge)
-                    && er.name == "edge"
+                    && matches!(er.name.as_str(), "edge" | "tedge-edge")
                     && let Some(mut e) = edge_points(recs, er)
                 {
                     if sense_of(cr) {
@@ -1409,6 +1429,47 @@ mod tests {
         for c in [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] {
             assert!(p.iter().any(|&q| near(q, c)), "{c:?} missing in {p:?}");
         }
+    }
+
+    #[test]
+    fn a_loop_of_tolerant_coedges_is_followed() {
+        // A triangle whose coedges, edges and vertices are the tolerant
+        // kinds of newer modellers (tcoedge-coedge, tedge-edge, tvertex-vertex).
+        let tc = |next: i32, prev: i32, edge: i32| {
+            format!("tcoedge-coedge $-1 -1 $-1 ${next} ${prev} $-1 ${edge} forward $4 0 $-1 0 1 $-1 0 null_curve #\n")
+        };
+        let te = |sv: i32, ev: i32, coedge: i32, curve: i32| {
+            format!("tedge-edge $-1 -1 $-1 ${sv} 0 ${ev} 1 ${coedge} ${curve} forward @7 unknown 0 0 #\n")
+        };
+        let tv = |edge: i32, point: i32| format!("tvertex-vertex $-1 -1 $-1 ${edge} 0 ${point} 0.0 #\n");
+        let mut sat = String::from(
+            "700 0 1 0\n@8 Acme CAD @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n1 9.9999999999999995e-07 1e-10\n",
+        );
+        sat += "body $-1 -1 $-1 $1 $-1 $-1 #\n";
+        sat += "lump $-1 -1 $-1 $-1 $-1 $2 #\n";
+        sat += "shell $-1 -1 $-1 $-1 $-1 $3 $-1 $1 #\n";
+        sat += "face $-1 -1 $-1 $-1 $4 $2 $-1 $17 forward single #\n";
+        sat += "loop $-1 -1 $-1 $-1 $5 $3 #\n";
+        sat += &tc(6, 7, 8);
+        sat += &tc(7, 5, 9);
+        sat += &tc(5, 6, 10);
+        sat += &te(11, 12, 5, 18);
+        sat += &te(12, 13, 6, 19);
+        sat += &te(13, 11, 7, 20);
+        sat += &tv(8, 14);
+        sat += &tv(9, 15);
+        sat += &tv(10, 16);
+        sat += "point $-1 -1 $-1 0 0 0 #\npoint $-1 -1 $-1 4 0 0 #\npoint $-1 -1 $-1 0 3 0 #\n";
+        sat += "plane-surface $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n";
+        sat += "straight-curve $-1 -1 $-1 0 0 0 1 0 0 I I #\n";
+        sat += "straight-curve $-1 -1 $-1 4 0 0 -0.8 0.6 0 I I #\n";
+        sat += "straight-curve $-1 -1 $-1 0 3 0 0 -1 0 I I #\n";
+        sat += "End-of-ACIS-data\n";
+        let recs = parse(sat.as_bytes()).unwrap();
+        let faces = faces(&recs);
+        assert_eq!(faces.len(), 1);
+        assert_eq!(faces[0].loops.len(), 1);
+        assert_eq!(faces[0].loops[0].len(), 3, "{:?}", faces[0].loops);
     }
 
     #[test]
