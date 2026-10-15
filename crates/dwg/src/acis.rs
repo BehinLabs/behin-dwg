@@ -674,6 +674,18 @@ fn find_nurbs_surface(r: &Rec) -> Option<NurbsSurface> {
 }
 
 impl NurbsSurface {
+    /// The bilinear patch through four corners: `c[0]` at (u, v) = (0, 0),
+    /// `c[1]` at (1, 0), `c[2]` at (0, 1) and `c[3]` at (1, 1).
+    pub fn bilinear(c: [V3; 4]) -> NurbsSurface {
+        NurbsSurface {
+            degree: [1, 1],
+            knots: [vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
+            n: [2, 2],
+            ctrl: c.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect(),
+            periodic: [false, false],
+        }
+    }
+
     /// The parameter range along u (`axis` 0) or v (1).
     pub fn range(&self, axis: usize) -> (f64, f64) {
         (self.knots[axis][self.degree[axis]], self.knots[axis][self.n[axis]])

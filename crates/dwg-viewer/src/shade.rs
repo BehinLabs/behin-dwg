@@ -366,6 +366,9 @@ struct Param {
     uv: Box<dyn Fn(V3) -> [f64; 2]>,
     eval: Box<dyn Fn(f64, f64) -> V3>,
     normal: Box<dyn Fn(V3) -> V3>,
+    /// Whether u is an angle that closes after a turn (not for a spline
+    /// that does not close in u: its parameters never wrap).
+    periodic_u: bool,
     periodic_v: bool,
     /// Grid steps per radian of v (0: one step across).
     v_steps_per_turn: f64,
@@ -463,6 +466,7 @@ fn param_of(face: &Face) -> Option<Param> {
                     let radial = unit(sub(rel, mul(axis, h)));
                     unit(sub(radial, mul(axis, k)))
                 }),
+                periodic_u: true,
                 periodic_v: false,
                 v_steps_per_turn: 0.0,
                 poles: apex.into_iter().collect(),
@@ -527,6 +531,7 @@ fn param_of(face: &Face) -> Option<Param> {
                     )
                 }),
                 normal: Box::new(move |p| unit(sub(p, center))),
+                periodic_u: true,
                 periodic_v: false,
                 v_steps_per_turn: 48.0 / TAU,
                 poles: vec![-TAU / 4.0, TAU / 4.0],
@@ -589,6 +594,7 @@ fn param_of(face: &Face) -> Option<Param> {
                         minor.signum(),
                     )
                 }),
+                periodic_u: true,
                 periodic_v: true,
                 v_steps_per_turn: 48.0 / TAU,
                 poles: Vec::new(),
@@ -720,6 +726,7 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
                 normal_at(uv)
             })
         },
+        periodic_u: nb.periodic[0],
         periodic_v: false,
         v_steps_per_turn: 4.0 * nb.spans(1) as f64 / TAU,
         poles: Vec::new(),
@@ -808,13 +815,23 @@ fn wrap_turn(x: f64) -> f64 {
 }
 
 impl Domain {
-    fn new(loops: &[Vec<[f64; 2]>], periodic_v: bool, floor: f64, ceil: f64) -> Domain {
+    fn new(
+        loops: &[Vec<[f64; 2]>],
+        periodic_u: bool,
+        periodic_v: bool,
+        floor: f64,
+        ceil: f64,
+    ) -> Domain {
         let mut segs = Vec::new();
         for l in loops {
             let n = l.len();
             for i in 0..n {
                 let (a, b) = (l[i], l[(i + 1) % n]);
-                let du = wrap_turn(b[0] - a[0]);
+                let du = if periodic_u {
+                    wrap_turn(b[0] - a[0])
+                } else {
+                    b[0] - a[0]
+                };
                 let dv = if periodic_v {
                     wrap_turn(b[1] - a[1])
                 } else {
@@ -1017,7 +1034,7 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
             if above > hi[1] { above } else { hi[1] + 1e-7 * vscale },
         )
     };
-    let mut dom = Domain::new(loops_uv, prm.periodic_v, floor, ceil);
+    let mut dom = Domain::new(loops_uv, prm.periodic_u, prm.periodic_v, floor, ceil);
     // The turn of each loop, to know whether the whole period is needed.
     let mut winds = false;
     let mut at = 0;
@@ -1028,7 +1045,7 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
             sv += g[3] - g[1];
         }
         at += l.len();
-        if su.abs() > TAU / 2.0 || sv.abs() > TAU / 2.0 {
+        if (prm.periodic_u && su.abs() > TAU / 2.0) || sv.abs() > TAU / 2.0 {
             winds = true;
         }
     }
@@ -1218,14 +1235,16 @@ fn curved_flat(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
         .map(|l| l.iter().map(|&p| (prm.uv)(p)).collect())
         .collect();
     for l in &mut loops_uv {
-        unwrap_loop(l, 0);
+        if prm.periodic_u {
+            unwrap_loop(l, 0);
+        }
         if prm.periodic_v {
             unwrap_loop(l, 1);
         }
     }
     // Put the loops one turn apart at most.
     let anchor = loops_uv[0][0];
-    for l in loops_uv.iter_mut().skip(1) {
+    for l in loops_uv.iter_mut().skip(1).filter(|_| prm.periodic_u) {
         let shift = TAU * ((anchor[0] - l[0][0]) / TAU).round();
         for p in l.iter_mut() {
             p[0] += shift;
@@ -1735,5 +1754,27 @@ mod tests {
                 .map(|t| t.map(|p| [p[0] + 3.0, p[1], p[2]])),
         );
         assert!(visible(&u, 100_000).0.iter().all(|&b| b));
+    }
+
+    /// A face that spans the whole parameter range of a spline that does not
+    /// close in u is not a face that goes round it: it is filled once.
+    #[test]
+    fn a_face_across_a_whole_open_spline_is_filled_once() {
+        let nb = dwg::acis::NurbsSurface::bilinear([
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [10.0, 10.0, 0.0],
+        ]);
+        let face = Face {
+            // A triangle from one side of the patch to the other.
+            loops: vec![vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]]],
+            surface: Surface::Spline(std::sync::Arc::new(nb)),
+            reversed: false,
+        };
+        let mut t = Vec::new();
+        tessellate(&face, &mut t);
+        assert!((area(&t) - 50.0).abs() < 0.5, "area {}", area(&t));
+        assert!(t.iter().all(|t| t.p.iter().all(|p| p[2].abs() < 1e-9)));
     }
 }
