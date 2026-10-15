@@ -6170,9 +6170,8 @@ fn hatch_regions(loops: Vec<Vec<P>>, style: i16) -> Vec<HatchPoly> {
     let mut depth = vec![0usize; n];
     let mut parent: Vec<Option<usize>> = vec![None; n];
     for i in 0..n {
-        let probe = loops[i][0];
         for j in 0..n {
-            if i != j && areas[j] > areas[i] && inside_ring(probe, &loops[j]) {
+            if i != j && areas[j] > areas[i] && mostly_inside(&loops[i], &loops[j]) {
                 depth[i] += 1;
                 if parent[i].is_none_or(|p| areas[j] < areas[p]) {
                     parent[i] = Some(j);
@@ -6204,6 +6203,24 @@ fn hatch_regions(loops: Vec<Vec<P>>, style: i16) -> Vec<HatchPoly> {
         });
     }
     polys
+}
+
+/// Whether ring `a` lies inside ring `b`: most of `a`'s points are. One
+/// point is not enough: loops that share an edge or a corner have points on
+/// each other's boundary, where inside and outside cannot be told apart.
+fn mostly_inside(a: &[P], b: &[P]) -> bool {
+    let pts: Vec<P> = a
+        .iter()
+        .copied()
+        .filter(|p| p[0].is_finite() && p[1].is_finite())
+        .collect();
+    if pts.is_empty() {
+        return false;
+    }
+    let step = pts.len().div_ceil(64);
+    let sample: Vec<P> = pts.iter().step_by(step).copied().collect();
+    let inside = sample.iter().filter(|&&p| inside_ring(p, b)).count();
+    inside * 2 > sample.len()
 }
 
 fn hatch_segment(seg: &ent::Segment, out: &mut Vec<P>) {
@@ -7296,6 +7313,27 @@ mod tests {
         assert_eq!(r[2].font.as_ref().unwrap().name, "txt.shx");
         // The group ends: back to the font before it.
         assert_eq!(r[3].font.as_ref().unwrap().name, "Swis721 BT");
+    }
+
+    #[test]
+    fn loops_sharing_an_edge_are_not_nested() {
+        // The two halves of a circle: the second loop's first point is on
+        // the first loop's boundary, which says nothing about containment.
+        let right = vec![[0.0, -1.0], [1.0, -1.0], [1.0, 1.0], [0.0, 1.0]];
+        let left = vec![[0.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [0.0, -1.0]];
+        let r = hatch_regions(vec![right, left], 0);
+        assert_eq!(r.len(), 2);
+        assert!(r.iter().all(|p| p.holes.is_empty()));
+    }
+
+    #[test]
+    fn a_loop_touching_the_outline_from_inside_is_still_an_island() {
+        // A door cut out of a body, sharing a corner with the outline.
+        let body = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let door = vec![[0.0, 0.0], [4.0, 1.0], [4.0, 4.0], [1.0, 4.0]];
+        let r = hatch_regions(vec![body, door], 0);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].holes.len(), 1);
     }
 
     #[test]
