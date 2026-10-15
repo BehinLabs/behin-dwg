@@ -2073,11 +2073,12 @@ impl App {
                                         for (code, name) in [
                                             ("EPSG:4326", "WGS 84 longitude / latitude"),
                                             ("EPSG:3857", "Web Mercator"),
+                                            ("EPSG:32633", "WGS 84 / UTM 33N"),
+                                            ("EPSG:32636", "WGS 84 / UTM 36N"),
                                             ("EPSG:32638", "WGS 84 / UTM 38N"),
                                             ("EPSG:32639", "WGS 84 / UTM 39N"),
                                             ("EPSG:32640", "WGS 84 / UTM 40N"),
-                                            ("EPSG:32636", "WGS 84 / UTM 36N"),
-                                            ("EPSG:32633", "WGS 84 / UTM 33N"),
+                                            ("EPSG:32641", "WGS 84 / UTM 41N"),
                                             ("EPSG:4258", "ETRS89 longitude / latitude"),
                                         ] {
                                             if ui.selectable_label(false, format!("{code}  {name}")).clicked() {
