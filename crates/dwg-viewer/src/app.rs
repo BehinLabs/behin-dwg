@@ -527,7 +527,7 @@ fn restore_button(ui: &mut egui::Ui, hover: &str, glyph: &str) -> bool {
 
 /// What a list of selected primitives was found for: the selection, the users
 /// of a selected block, the geometry version.
-type SelKey = (Option<u64>, (Option<u64>, u64), u64);
+type SelKey = (Option<u64>, (Option<u64>, u64), u64, u64);
 
 /// The threads for builds that run while the window is in use (a view being
 /// rebuilt, the CPU copy of it): half of the cores, so the UI thread and the
@@ -559,7 +559,7 @@ struct GpuState {
     /// The shaded view's buffers: what they were built for (scene and dark mode).
     world_for: Option<(u64, bool)>,
     /// The selection flags of the shaded view, and what they were made for.
-    world_sel: Option<(Option<u64>, Option<u64>, u64, u64)>,
+    world_sel: Option<(Option<u64>, Option<u64>, u64, u64, u64)>,
     world_sel_gen: u64,
 }
 
@@ -666,6 +666,12 @@ pub struct App {
     /// one selection and view.
     sel_users: std::collections::HashSet<u64>,
     sel_users_key: (Option<u64>, u64),
+    /// The rest of a selection of several objects (`selected` is the last
+    /// one chosen, the one the Details show), and the `selected` it goes
+    /// with: a different `selected` drops it.
+    also: std::collections::HashSet<u64>,
+    also_of: Option<u64>,
+    also_ver: u64,
     /// The CPU build of the current view (for picking and fitting), when the
     /// drawing's surfaces are on the GPU. Keyed by layout, view and shading.
     cpu_cache: std::cell::RefCell<Option<(CpuKey, Arc<Geometry>)>>,
@@ -743,7 +749,7 @@ pub struct App {
     show_details: bool,
     show_diagnostics: bool,
     /// A plain click selects what is inside an INSERT (its part) rather than
-    /// the INSERT; Ctrl+click does the other.
+    /// the INSERT; Alt+click does the other.
     select_inside: bool,
     /// Isolating the selection: only it (and what goes with it) is drawn.
     isolated: bool,
@@ -844,6 +850,9 @@ impl App {
             shown: std::collections::HashSet::new(),
             sel_users: std::collections::HashSet::new(),
             sel_users_key: (None, u64::MAX),
+            also: std::collections::HashSet::new(),
+            also_of: None,
+            also_ver: 0,
             cpu_cache: std::cell::RefCell::new(None),
             cpu_building: std::cell::Cell::new(None),
             decoded_text: Default::default(),
@@ -1332,7 +1341,8 @@ impl App {
                 self.want_saved = start == 0;
                 // Debug: DWGVIEW_SELECT=handle (hex) selects that object.
                 if let Ok(v) = std::env::var("DWGVIEW_SELECT") {
-                    self.selected = u64::from_str_radix(v.trim(), 16).ok();
+                    let m: Vec<u64> = v.split(',').filter_map(|t| u64::from_str_radix(t.trim(), 16).ok()).collect();
+                    self.set_selection(m);
                 }
                 // Debug: DWGVIEW_ANGLE=azimuth,elevation starts at that angle.
                 if let Ok(v) = std::env::var("DWGVIEW_ANGLE") {
@@ -1710,7 +1720,10 @@ impl App {
 
     /// Where the selection is on the canvas, if it is drawn there.
     fn selection_bounds(&self) -> Option<[f64; 4]> {
-        self.selected.and_then(|s| self.bounds_of(s))
+        self.selection_members()
+            .into_iter()
+            .filter_map(|s| self.bounds_of(s))
+            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
     }
 
     /// Whether an object is a block definition record.
@@ -1967,7 +1980,9 @@ impl App {
         let stem = if self.export_selection { format!("{stem}-selection") } else { stem };
         let drawing = doc.drawing.clone();
         let version = self.export_version;
-        let only = self.export_selection.then_some(self.selected).flatten();
+        let only: Option<std::collections::HashSet<u64>> = self
+            .export_selection
+            .then(|| self.selection_members().into_iter().collect());
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
             let ext = format.extension();
@@ -2332,7 +2347,7 @@ impl App {
                 if stale {
                     let w = self.view.to_world(rect, h);
                     let tol = 6.0 / self.view.scale;
-                    let inside = self.select_inside != ctx.input(|i| i.modifiers.command);
+                    let inside = self.select_inside != ctx.input(|i| i.modifiers.alt);
                     let section = self.section_plane();
                     let picked = self
                         .geom
@@ -2384,21 +2399,30 @@ impl App {
     /// whose parts it is, and the users of a block.
     fn selection_group(&mut self, sel: u64) -> std::collections::HashSet<u64> {
         self.refresh_selection();
+        let mut members: std::collections::HashSet<u64> = self.also.clone();
+        members.insert(sel);
         let mut group: std::collections::HashSet<u64> = self.sel_users.clone();
-        group.insert(sel);
+        if let Some(d) = self.doc.clone() {
+            for &m in &self.also {
+                if self.is_block(m) {
+                    group.extend(d.block_users(m, &self.top_entities));
+                }
+            }
+        }
+        group.extend(members.iter().copied());
         for p in &self.geom.prims {
-            if p.source == sel || p.entity == sel {
+            if members.contains(&p.source) || members.contains(&p.entity) {
                 group.insert(p.entity);
             }
         }
         if let Some(wv) = &self.geom.world {
             for t in &wv.scene.tris {
-                if t.source == sel || t.top == sel {
+                if members.contains(&t.source) || members.contains(&t.top) {
                     group.insert(t.top);
                 }
             }
             for l in &wv.scene.lines {
-                if l.source == sel || l.top == sel {
+                if members.contains(&l.source) || members.contains(&l.top) {
                     group.insert(l.top);
                 }
             }
@@ -2450,6 +2474,37 @@ impl App {
         }
         self.rebuild();
         self.fit_all = true;
+    }
+
+    /// Every selected object: the rest of the selection, then the main one.
+    fn selection_members(&self) -> Vec<u64> {
+        let mut v: Vec<u64> = self.also.iter().copied().collect();
+        v.sort_unstable();
+        v.extend(self.selected);
+        v
+    }
+
+    /// Select these objects (the last is the main one).
+    fn set_selection(&mut self, mut members: Vec<u64>) {
+        let mut seen = std::collections::HashSet::new();
+        members.retain(|h| seen.insert(*h));
+        self.selected = members.pop();
+        self.also = members.into_iter().collect();
+        self.also_of = self.selected;
+        self.also_ver += 1;
+    }
+
+    /// Drops the rest of a selection once the main one is something else.
+    fn sync_selection(&mut self) {
+        if !self.also.is_empty() && self.selected != self.also_of {
+            self.also.clear();
+            self.also_ver += 1;
+        }
+    }
+
+    /// Whether a drawn object is one of the selection's other members.
+    fn in_also(&self, h: u64) -> bool {
+        !self.also.is_empty() && self.also.contains(&h)
     }
 
     fn refresh_selection(&mut self) {
@@ -2803,7 +2858,7 @@ impl App {
                         self.show_section = !self.show_section;
                     }
                     if tool_button(ui, ToolIcon::Inside, "Select inside", self.select_inside, true)
-                        .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Ctrl+click does the other.")
+                        .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Alt+click does the other.")
                         .clicked()
                     {
                         self.select_inside = !self.select_inside;
@@ -3037,6 +3092,7 @@ impl App {
         // every matching object.
         let filter = self.tree_filter.trim().to_lowercase();
         let mut rows: Vec<(usize, usize)> = Vec::new();
+        let mut select_all: Vec<u64> = Vec::new();
         let mut truncated = false;
         if filter.is_empty() {
             let mut stack: Vec<(usize, usize)> = tree.roots.iter().rev().map(|&r| (r, 0)).collect();
@@ -3063,12 +3119,22 @@ impl App {
                     rows.push((i, 0));
                 }
             }
-            ui.weak(format!(
-                "{} match{}{}",
-                rows.len(),
-                if rows.len() == 1 { "" } else { "es" },
-                if truncated { " (first 5000)" } else { "" }
-            ));
+            ui.horizontal(|ui| {
+                ui.weak(format!(
+                    "{} match{}{}",
+                    rows.len(),
+                    if rows.len() == 1 { "" } else { "es" },
+                    if truncated { " (first 5000)" } else { "" }
+                ));
+                if rows.len() > 1
+                    && ui
+                        .small_button("Select all")
+                        .on_hover_text("Select every match: Isolate, Hide and Export selection then act on all of them")
+                        .clicked()
+                {
+                    select_all = rows.iter().filter_map(|&(n, _)| tree.nodes[n].handle).collect();
+                }
+            });
         }
         ui.separator();
 
@@ -3098,7 +3164,8 @@ impl App {
                                 toggle = Some(n);
                             }
                         }
-                        let selected = node.handle.is_some() && node.handle == self.selected;
+                        let selected = node.handle.is_some()
+                            && (node.handle == self.selected || node.handle.is_some_and(|h| self.in_also(h)));
                         // An object that is not drawn in this view cannot be
                         // highlighted or zoomed to: shown dimmed.
                         let drawn = node.handle.is_some_and(|h| self.shown.contains(&h));
@@ -3131,6 +3198,10 @@ impl App {
         {
             self.tree_open.insert(n);
         }
+        if !select_all.is_empty() {
+            self.set_selection(select_all);
+            self.refresh_selection();
+        }
         // A row: show what it belongs to (a layout, or a block definition),
         // select its object, and on double click go to it.
         if let Some(n) = pick.or(zoom) {
@@ -3149,7 +3220,22 @@ impl App {
             if let Some(h) = node.handle {
                 // Selecting is shown in the drawing as it is; a double click
                 // also goes there.
-                self.selected = Some(h);
+                if ui.input(|i| i.modifiers.command) && zoom.is_none() {
+                    // Ctrl+click: add to the selection, or take out.
+                    let mut m = self.selection_members();
+                    if let Some(i) = m.iter().position(|&x| x == h) {
+                        m.remove(i);
+                    } else {
+                        m.push(h);
+                    }
+                    self.set_selection(m);
+                } else {
+                    self.selected = Some(h);
+                    if zoom.is_none() {
+                        self.also.clear();
+                        self.also_ver += 1;
+                    }
+                }
                 if zoom.is_some() {
                     self.refresh_selection();
                     let b = self.bounds_of(h);
@@ -3426,11 +3512,29 @@ impl App {
                     ui.add_space(8.0);
                     ui.weak("Click an object in the drawing to see its properties.");
                     // The other way of picking, for a part inside an INSERT.
-                    ui.weak("Ctrl+click picks the part inside an INSERT.");
+                    ui.weak("Alt+click picks the part inside an INSERT; Ctrl+click adds to the selection.");
                     ui.weak("I isolates the selection, H hides it. M measures between two clicks.");
                     ui.weak("Shift + drag locks a pan or orbit to one axis.");
                     return;
                 };
+                if !self.also.is_empty() {
+                    let members = self.selection_members();
+                    ui.strong(format!("{} objects selected", members.len()));
+                    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+                    for &m in &members {
+                        let t = doc.object(m).map_or("?".to_string(), |o| o.type_name.clone());
+                        *counts.entry(t).or_default() += 1;
+                    }
+                    ui.weak(
+                        counts
+                            .iter()
+                            .map(|(t, n)| format!("{n} {t}"))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                    ui.weak("Isolate, Hide and Export selection act on all of them. The details below are of the last one chosen.");
+                    ui.separator();
+                }
                 match doc.describe(handle) {
                     None => {
                         ui.label(format!("Object {handle:X} not found"));
@@ -4085,7 +4189,8 @@ impl App {
             ("Middle or right drag", "Orbit: change the viewing angle (model space)"),
             ("Right click", "Menu: copy coordinates, save screenshot"),
             ("Click", "Select an object (an INSERT as a whole)"),
-            ("Ctrl+click", "Select the part under the pointer, inside an INSERT"),
+            ("Alt+click", "Select the part under the pointer, inside an INSERT"),
+            ("Ctrl+click", "Add to / remove from the selection"),
             ("Double-click", "Zoom to the object"),
             ("PageUp / PageDown", "Previous / next layout"),
             ("Ctrl+F", "Find in the object tree"),
@@ -4234,6 +4339,44 @@ impl App {
                     if ui.button("Zoom extents").clicked() {
                         self.fit_all = true;
                         ui.close();
+                    }
+                    if let (Some(doc), Some(h)) = (self.doc.clone(), self.selected) {
+                        let ty = doc.object(h).map(|o| o.type_name.clone());
+                        let layer = doc
+                            .describe(h)
+                            .and_then(|r| r.into_iter().find(|(k, _)| *k == "Layer").map(|(_, v)| v));
+                        let similar = |key: &str, value: &str| -> Vec<u64> {
+                            let mut v: Vec<u64> = self
+                                .top_entities
+                                .iter()
+                                .copied()
+                                .filter(|&e| doc.has_property(e, key, value) == Some(true))
+                                .collect();
+                            v.sort_unstable();
+                            v
+                        };
+                        let mut chosen: Option<Vec<u64>> = None;
+                        if let Some(t) = &ty
+                            && ui.button(format!("Select all {t}")).clicked()
+                        {
+                            chosen = Some(similar("type", t));
+                            ui.close();
+                        }
+                        if let Some(l) = &layer
+                            && ui.button(format!("Select all on layer {l}")).clicked()
+                        {
+                            chosen = Some(similar("layer", l));
+                            ui.close();
+                        }
+                        if let Some(mut m) = chosen
+                            && !m.is_empty()
+                        {
+                            // The clicked one stays the main one.
+                            m.retain(|&x| x != h);
+                            m.push(h);
+                            self.set_selection(m);
+                        }
+                        ui.separator();
                     }
                     let sel = self.selection_bounds();
                     if ui
@@ -4395,8 +4538,28 @@ impl App {
                     && let Some(h) = hover
                 {
                     let w = self.view.to_world(rect, h);
-                    let inside = self.select_inside != ctx.input(|i| i.modifiers.command);
+                    let inside = self.select_inside != ctx.input(|i| i.modifiers.alt);
+                    let ctrl = ctx.input(|i| i.modifiers.command);
+                    let before = self.selection_members();
                     self.select_at(w, inside);
+                    if ctrl {
+                        // Ctrl+click: add to the selection, or take out.
+                        match self.selected {
+                            Some(h) => {
+                                let mut m = before;
+                                if let Some(i) = m.iter().position(|&x| x == h) {
+                                    m.remove(i);
+                                } else {
+                                    m.push(h);
+                                }
+                                self.set_selection(m);
+                            }
+                            None => self.set_selection(before),
+                        }
+                    } else if !self.also.is_empty() {
+                        self.also.clear();
+                        self.also_ver += 1;
+                    }
                     // Double click: go to what is there (nothing: stay).
                     if resp.double_clicked_by(PointerButton::Primary) {
                         let b = self.selection_bounds();
@@ -4520,6 +4683,7 @@ impl App {
             dark: self.dark,
             moving,
             selected: self.selected,
+            also_ver: self.also_ver,
             layers: std::hash::Hasher::finish(&hasher),
             geom: self.geom_version,
             atlas: painter.ctx().fonts(|f| f.font_image_size()),
@@ -4579,7 +4743,7 @@ impl App {
                 g.world_for = Some(want);
                 g.world_sel = None;
             }
-            let key = (self.selected, self.hovered, self.geom_version, wv.scene.id);
+            let key = (self.selected, self.hovered, self.geom_version, wv.scene.id, self.also_ver);
             if g.world_sel != Some(key) {
                 // Selected: 255 (orange); hovered: 128 (a lighter tint).
                 let flags: Vec<u8> = wv
@@ -4587,7 +4751,7 @@ impl App {
                     .ids
                     .iter()
                     .map(|&h| {
-                        if self.selected == Some(h) || self.sel_users.contains(&h) {
+                        if self.selected == Some(h) || self.sel_users.contains(&h) || self.also.contains(&h) {
                             255
                         } else if self.hovered == Some(h) {
                             128
@@ -4638,7 +4802,7 @@ impl App {
             g.shared.set_layers(Arc::new(v), hash);
             g.layers_hash = hash;
         }
-        let key = (self.selected, self.sel_users_key, self.scene_version);
+        let key = (self.selected, self.sel_users_key, self.scene_version, self.also_ver);
         if g.sel.as_ref().map(|s| s.0) != Some(key) {
             let list: Vec<u32> = match self.selected {
                 Some(s) => self
@@ -4650,7 +4814,9 @@ impl App {
                         p.entity != 0
                             && (p.entity == s
                                 || p.source == s
-                                || self.sel_users.contains(&p.entity))
+                                || self.sel_users.contains(&p.entity)
+                                || self.also.contains(&p.entity)
+                                || self.also.contains(&p.source))
                     })
                     .map(|(i, _)| i as u32)
                     .collect(),
@@ -4674,6 +4840,7 @@ impl App {
             dark: self.dark,
             selected: self.selected,
             sel_users: &self.sel_users,
+            also: &self.also,
             layer_visible: &self.layer_visible,
             lod,
         };
@@ -5174,6 +5341,7 @@ struct BuildCx<'a> {
     dark: bool,
     selected: Option<u64>,
     sel_users: &'a std::collections::HashSet<u64>,
+    also: &'a std::collections::HashSet<u64>,
     layer_visible: &'a [bool],
     /// Detail scale: 1 for a still view; larger while the view moves, so
     /// features under that many times the usual size are simplified.
@@ -5194,7 +5362,11 @@ impl BuildCx<'_> {
         match self.selected {
             Some(s) => {
                 p.entity != 0
-                    && (p.entity == s || p.source == s || self.sel_users.contains(&p.entity))
+                    && (p.entity == s
+                        || p.source == s
+                        || self.sel_users.contains(&p.entity)
+                        || self.also.contains(&p.entity)
+                        || self.also.contains(&p.source))
             }
             None => false,
         }
@@ -5483,6 +5655,7 @@ struct PaintKey {
     dark: bool,
     moving: bool,
     selected: Option<u64>,
+    also_ver: u64,
     layers: u64,
     geom: u64,
     /// Text meshes carry atlas coordinates, valid for one atlas size.
@@ -5871,6 +6044,7 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.sync_selection();
         let t_update = std::time::Instant::now();
         self.repaint.get_or_insert_with(|| ctx.clone());
         while let Ok(msg) = self.rx.try_recv() {
@@ -6154,7 +6328,7 @@ fn export_bytes(
     drawing: &dwg::Drawing,
     format: ExportFormat,
     version: dwg::Version,
-    only: Option<u64>,
+    only: Option<std::collections::HashSet<u64>>,
 ) -> Result<Vec<u8>, String> {
     use dwg::dxf;
     let e = |e: dwg::Error| e.to_string();
@@ -6163,7 +6337,7 @@ fn export_bytes(
     }
     let (mut tags, _) = dxf::write::write_tags_as(drawing, version).map_err(e)?;
     if let Some(h) = only {
-        tags = dxf::subset::keep_entities(&tags, &std::iter::once(h).collect());
+        tags = dxf::subset::keep_entities(&tags, &h);
     }
     match format {
         ExportFormat::Dwg => {
