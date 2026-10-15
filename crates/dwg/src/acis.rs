@@ -765,6 +765,8 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
     };
     let (a, b) = (point_of(recs, sv)?, point_of(recs, ev)?);
     let mut pts: Vec<V3> = vec![a, b];
+    // Set when the edge's parameters, negated, already run it backwards.
+    let mut run_back = false;
     if let Some(c) = rec_at(recs, curve) {
         match c.name.as_str() {
             "ellipse-curve" => {
@@ -833,6 +835,34 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
                         (lo, hi)
                     };
                     pts = nb.sample(u0, u1);
+                    // A closed curve (a period of its parameter) whose edge
+                    // starts mid-way: the range runs past the curve's end.
+                    // The edge starts at its vertex: that parameter, or the
+                    // negated one when the edge carries the curve's
+                    // parameters negated (then it runs the other way).
+                    let period = hi - lo;
+                    if period > 0.0 && !inside(t0, t1) && !inside(-t1, -t0) && t1 > t0 {
+                        let span = t1 - t0;
+                        if span <= period * (1.0 + 1e-6) {
+                            let wrap = |x: f64| lo + (x - lo).rem_euclid(period);
+                            let near = |x: f64| {
+                                let p = nb.eval(x);
+                                (p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2) + (p[2] - a[2]).powi(2)
+                            };
+                            let (s0, s1) = (wrap(t0), wrap(-t1));
+                            let negated = near(s1) < near(s0);
+                            let start = if negated { s1 } else { s0 };
+                            let mut wrapped = nb.sample(start, hi);
+                            wrapped.extend(nb.sample(lo, start).into_iter().skip(1));
+                            if negated {
+                                wrapped.reverse();
+                            }
+                            if wrapped.len() > 1 {
+                                pts = wrapped;
+                                run_back = negated;
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
@@ -847,7 +877,7 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
             // A closed edge (a full circle): both ends are the one vertex, so
             // the ends cannot say which way it runs. The edge's own sense
             // says whether it runs with its curve or against it.
-            if sense_of(e) {
+            if sense_of(e) && !run_back {
                 pts.reverse();
             }
         } else if d(first, a) > d(last, a) {
@@ -1354,6 +1384,31 @@ mod tests {
         assert!((p[0] - 0.5).abs() < 1e-12 && (p[1] - 0.5).abs() < 1e-12 && (p[2] - 0.5).abs() < 1e-12);
         let c = s.eval(1.0, 1.0);
         assert!((c[2] - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn an_edge_of_a_closed_curve_starts_at_its_vertex() {
+        // A square as a periodic degree 1 curve with parameters 0 to 4. The
+        // edge starts at its vertex (1, 1), parameter 2, and goes a period
+        // on: to 6, past the end of the curve.
+        let sat = "700 0 1 0\n@8 Acme CAD @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n\
+            1 9.9999999999999995e-07 1e-10\n\
+            -0 body $-1 -1 $-1 $-1 $-1 $-1 #\n\
+            -1 edge $-1 -1 $-1 $2 2 $2 6 $-1 $4 forward @7 unknown #\n\
+            -2 vertex $-1 -1 $-1 $1 $3 #\n\
+            -3 point $-1 -1 $-1 1 1 0 #\n\
+            -4 intcurve-curve $-1 -1 $-1 forward { exactcur full nubs 1 periodic 5 0.0 1 1.0 1 2.0 1 3.0 1 4.0 1 0.0 0.0 0.0 1.0 0.0 0.0 1.0 1.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 null_surface null_surface nullbs nullbs I I 0 0 0 } I I #\n\
+            End-of-ACIS-data\n";
+        let recs = parse(sat.as_bytes()).unwrap();
+        let e = recs.iter().find(|r| r.name == "edge").unwrap();
+        let p = edge_points(&recs, e).unwrap();
+        let near = |a: V3, b: V3| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
+        assert!(near(p[0], [1.0, 1.0, 0.0]), "{:?}", p[0]);
+        assert!(near(p[p.len() - 1], [1.0, 1.0, 0.0]), "{:?}", p[p.len() - 1]);
+        // All four corners are on the way.
+        for c in [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] {
+            assert!(p.iter().any(|&q| near(q, c)), "{c:?} missing in {p:?}");
+        }
     }
 
     #[test]

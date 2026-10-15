@@ -553,12 +553,23 @@ fn param_of(face: &Face) -> Option<Param> {
             Some(Param {
                 uv: Box::new(move |p| {
                     let rel = sub(p, center);
-                    let lon = dot(rel, e2).atan2(dot(rel, e1));
-                    let (so, co) = lon.sin_cos();
-                    let dir = add(mul(e1, co), mul(e2, so));
-                    let w = sub(rel, mul(dir, major));
-                    // Divided by the minor radius, so a negative one maps back.
-                    [lon, (dot(w, axis) / minor).atan2(dot(w, dir) / minor)]
+                    let (x, y, z) = (dot(rel, e1), dot(rel, e2), dot(rel, axis));
+                    let phi = y.atan2(x);
+                    let rad = x.hypot(y);
+                    // Divided by the minor radius, so a negative one maps
+                    // back. A tube wider than the ring passes through the
+                    // axis: there the point is a half turn round from where
+                    // its radius says, and the tube angle follows the other
+                    // sign. Whichever of the two lands on the surface.
+                    let s = z / minor;
+                    let c1 = (rad - major) / minor;
+                    let c2 = (-rad - major) / minor;
+                    let (r1, r2) = ((c1 * c1 + s * s - 1.0).abs(), (c2 * c2 + s * s - 1.0).abs());
+                    if r2 < r1 {
+                        [phi + std::f64::consts::PI, s.atan2(c2)]
+                    } else {
+                        [phi, s.atan2(c1)]
+                    }
                 }),
                 eval: Box::new(move |lon, lat| {
                     let (so, co) = lon.sin_cos();
@@ -604,7 +615,13 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
     let (ku, kv) = ((u1 - u0) / su, (v1 - v0) / TAU);
     let at = {
         let nb = nb.clone();
-        move |u: f64, v: f64| nb.eval(u0 + u * ku, v0 + v * kv)
+        let periodic = nb.periodic;
+        move |u: f64, v: f64| {
+            // A surface that closes on itself is entered again past its end.
+            let u = if periodic[0] { u.rem_euclid(su) } else { u };
+            let v = if periodic[1] { v.rem_euclid(TAU) } else { v };
+            nb.eval(u0 + u * ku, v0 + v * kv)
+        }
     };
     // Sample grid (in the scaled parameters).
     let (nu, nv) = (4 * nb.spans(0) + 1, 4 * nb.spans(1) + 1);
@@ -1039,7 +1056,16 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
         }
     }
     let left = if winds {
-        let flipped = matches!(face.surface, Surface::Torus { minor, .. } if minor < 0.0);
+        // The parameters turn the other way for a negative minor radius,
+        // and where the ring's radius (major + minor cos v) is negative: a
+        // tube wider than the ring goes through the axis.
+        let flipped = match face.surface {
+            Surface::Torus { major, minor, .. } => {
+                let v = loops_uv[0][0][1];
+                (minor < 0.0) ^ (major + minor * v.cos() < 0.0)
+            }
+            _ => false,
+        };
         !face.reversed ^ flipped
     } else {
         let outer = loops_uv
@@ -1501,6 +1527,46 @@ mod tests {
         tessellate(&f, &mut out);
         let want = 2.0 * (TAU * 5.0 - 1.0 * 2.0);
         assert!((area(&out) - want).abs() / want < 0.01, "{} vs {want}", area(&out));
+    }
+
+    #[test]
+    fn a_tube_wider_than_its_ring_is_the_band_between_its_rings() {
+        // A torus whose tube (5) is wider than its ring (3) goes through
+        // the axis. Two rings near the inside bound a thin neck; the face
+        // is that neck, not the rest of the lemon.
+        let center = [0.0; 3];
+        let (major, minor) = (3.0, 5.0);
+        let ring = |v: f64, rev: bool| -> Vec<V3> {
+            let mut pts: Vec<V3> = (0..48)
+                .map(|i| {
+                    let u = TAU * i as f64 / 48.0;
+                    let r = major + minor * v.cos();
+                    [r * u.cos(), r * u.sin(), minor * v.sin()]
+                })
+                .collect();
+            if rev {
+                pts.reverse();
+            }
+            pts
+        };
+        // Rings at v = 2.4 and 2.6, where the radius is negative.
+        assert!(major + minor * 2.4f64.cos() < 0.0);
+        let f = Face {
+            loops: vec![ring(2.4, true), ring(2.6, false)],
+            surface: Surface::Torus {
+                center,
+                axis: [0.0, 0.0, 1.0],
+                major,
+                minor,
+                uvec: [1.0, 0.0, 0.0],
+            },
+            reversed: false,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        let whole = 2.0 * TAU * TAU / 2.0 * major * minor;
+        assert!(!out.is_empty());
+        assert!(area(&out) < 0.2 * whole, "{} of {whole}", area(&out));
     }
 
     #[test]
