@@ -1217,6 +1217,72 @@ fn curved_flat(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
     }
 }
 
+/// Triangles for a polygon mesh: `pts` is an `m` by `n` grid (row by row),
+/// closed in either direction when asked. Two triangles a cell, each corner
+/// with the average of the normals of the cells that meet there.
+pub fn grid(pts: &[V3], m: usize, n: usize, m_closed: bool, n_closed: bool, out: &mut Vec<Tri>) {
+    if m < 2 || n < 2 || pts.len() != m * n {
+        return;
+    }
+    let at = |r: usize, c: usize| pts[(r % m) * n + (c % n)];
+    let rows = if m_closed { m } else { m - 1 };
+    let cols = if n_closed { n } else { n - 1 };
+    // The normal of each cell (not unit: its length is its area).
+    let mut cell = vec![[0.0f64; 3]; rows * cols];
+    for r in 0..rows {
+        for c in 0..cols {
+            cell[r * cols + c] = cross(
+                sub(at(r + 1, c + 1), at(r, c)),
+                sub(at(r, c + 1), at(r + 1, c)),
+            );
+        }
+    }
+    // The cells around a grid point (those that exist), summed.
+    let corner = |r: usize, c: usize| -> V3 {
+        let around = |i: usize, size: usize, closed: bool, cells: usize| -> Vec<usize> {
+            if closed {
+                vec![(i + size - 1) % size, i % size]
+            } else {
+                [i.checked_sub(1), (i < cells).then_some(i)]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            }
+        };
+        let mut acc = [0.0; 3];
+        for rr in around(r, m, m_closed, rows) {
+            for cc in around(c, n, n_closed, cols) {
+                acc = add(acc, cell[rr * cols + cc]);
+            }
+        }
+        acc
+    };
+    let unit_or = |v: V3| (dot(v, v) > 1e-300).then(|| unit(v));
+    for r in 0..rows {
+        for c in 0..cols {
+            let flat = unit_or(cell[r * cols + c]);
+            let idx = [(r, c), (r, c + 1), (r + 1, c + 1), (r + 1, c)];
+            let p: Vec<V3> = idx.iter().map(|&(a, b)| at(a, b)).collect();
+            let nn: Vec<V3> = idx
+                .iter()
+                .map(|&(a, b)| unit_or(corner(a, b)).or(flat).unwrap_or([0.0, 0.0, 1.0]))
+                .collect();
+            for t in [[0, 1, 2], [0, 2, 3]] {
+                let q = [p[t[0]], p[t[1]], p[t[2]]];
+                // Two corners on one point (a pole): nothing to light.
+                if q[0] == q[1] || q[1] == q[2] || q[0] == q[2] {
+                    continue;
+                }
+                out.push(Tri {
+                    p: q,
+                    n: flat.unwrap_or(nn[t[0]]),
+                    vn: Some([nn[t[0]], nn[t[1]], nn[t[2]]]),
+                });
+            }
+        }
+    }
+}
+
 /// Triangles for a single planar polygon (concave ones included).
 pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
     match pts.len() {
@@ -1567,6 +1633,40 @@ mod tests {
         let whole = 2.0 * TAU * TAU / 2.0 * major * minor;
         assert!(!out.is_empty());
         assert!(area(&out) < 0.2 * whole, "{} of {whole}", area(&out));
+    }
+
+    #[test]
+    fn a_polygon_mesh_is_a_grid_of_cells() {
+        // A flat 3 x 4 grid of unit cells: 2 x 3 cells, 12 triangles, area 6.
+        let pts: Vec<V3> = (0..3)
+            .flat_map(|r| (0..4).map(move |c| [c as f64, r as f64, 0.0]))
+            .collect();
+        let mut out = Vec::new();
+        grid(&pts, 3, 4, false, false, &mut out);
+        assert_eq!(out.len(), 12);
+        assert!((area(&out) - 6.0).abs() < 1e-9);
+        assert!(out.iter().all(|t| (t.n[2].abs() - 1.0).abs() < 1e-9));
+        // Closed in n: a ring of 8 around the z axis, 2 rows high: 16 cells
+        // of the side of a cylinder (an octagon of side 2 sin(pi/8)).
+        let ring: Vec<V3> = (0..2)
+            .flat_map(|r| {
+                (0..8).map(move |c| {
+                    let a = TAU * c as f64 / 8.0;
+                    [a.cos(), a.sin(), r as f64]
+                })
+            })
+            .collect();
+        let mut out = Vec::new();
+        grid(&ring, 2, 8, false, true, &mut out);
+        assert_eq!(out.len(), 16);
+        let side = 2.0 * (TAU / 16.0).sin();
+        assert!((area(&out) - 8.0 * side).abs() < 1e-9, "{}", area(&out));
+        // The corner normals are radial.
+        for t in &out {
+            for (p, n) in t.p.iter().zip(t.vn.unwrap()) {
+                assert!((n[0] - p[0]).abs() < 1e-9 && (n[1] - p[1]).abs() < 1e-9);
+            }
+        }
     }
 
     #[test]

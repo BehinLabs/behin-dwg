@@ -3513,6 +3513,9 @@ impl<'a> Builder<'a> {
                 let (mc, nc) = (m.m_count.max(0) as usize, m.n_count.max(0) as usize);
                 if mc * nc != pts.len() || pts.is_empty() {
                     self.poly3(pts, false, look);
+                } else if self.shaded && mc >= 2 && nc >= 2 {
+                    // A surface: the grid of quads, lit smoothly.
+                    self.shade_mesh(&pts, mc, nc, m.flags & 1 != 0, m.flags & 32 != 0, look);
                 } else {
                     let (mc_closed, nc_closed) = (m.flags & 1 != 0, m.flags & 32 != 0);
                     for r in 0..mc {
@@ -3773,6 +3776,27 @@ impl<'a> Builder<'a> {
                 None => [z, z],
                 Some(d) => [d[0].min(z), d[1].max(z)],
             });
+        }
+    }
+
+    /// A polygon mesh (an `m` by `n` grid of points, closed in either
+    /// direction when asked), lit smoothly.
+    fn shade_mesh(
+        &mut self,
+        pts: &[[f64; 3]],
+        m: usize,
+        n: usize,
+        m_closed: bool,
+        n_closed: bool,
+        look: &Look,
+    ) {
+        if self.skip_world {
+            return;
+        }
+        let mut tris = Vec::new();
+        crate::shade::grid(pts, m, n, m_closed, n_closed, &mut tris);
+        for t in tris {
+            self.shade_tri_smooth(t.p, t.n, t.vn.unwrap_or([t.n; 3]), look);
         }
     }
 
