@@ -12,6 +12,9 @@ use crate::version::Version;
 
 const SAB_END: &[u8] = b"End\x0E\x02of\x0E\x04ACIS\x0D\x04data";
 const SAT_END: &[u8] = b"End-of-ACIS-data";
+// ASM data (the modeller of newer AutoCAD) ends with its own name.
+const SAB_END_ASM: &[u8] = b"End\x0E\x02of\x0E\x03ASM\x0D\x04data";
+const SAT_END_ASM: &[u8] = b"End-of-ASM-data";
 
 /// The modeller data in one of its two encodings.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -74,7 +77,10 @@ impl AcisData {
                         let mut b = 0;
                         s.rc(&mut b)?;
                         data.push(b);
-                        if data.ends_with(SAB_END) || data.ends_with(SAT_END) {
+                        if [SAB_END, SAT_END, SAB_END_ASM, SAT_END_ASM]
+                            .iter()
+                            .any(|m| data.ends_with(m))
+                        {
                             break;
                         }
                     }

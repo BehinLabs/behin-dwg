@@ -1021,7 +1021,7 @@ fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
         let representable = if cx.v >= Version::R2013 {
             sab.is_some()
         } else {
-            super::bodies::sat_lines(a).is_some()
+            super::bodies::sat_lines_for(a, sab.as_deref()).is_some()
         };
         if !representable {
             *cx.skipped.entry(o.type_name.clone()).or_default() += 1;

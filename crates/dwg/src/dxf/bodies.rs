@@ -2668,6 +2668,19 @@ impl DxfBody for MLeaderObjectContext {
     }
 }
 
+/// SAT text lines for DXF before R2013: converted from `sab` (the solid's
+/// binary data, wherever the file keeps it: R2013+ DWG files hold it in the
+/// data storage section) when there is one, else the object's own text.
+pub fn sat_lines_for(a: &Acis, sab: Option<&[u8]>) -> Option<Vec<Vec<u8>>> {
+    match sab {
+        Some(b) => {
+            let lines = super::sab::to_sat(b)?;
+            Some(lines.iter().map(|l| super::sab::encode_line(l)).collect())
+        }
+        None => sat_lines(a),
+    }
+}
+
 /// SAT text lines of version-1 ACIS data (still in the DWG/DXF character
 /// encoding, see §20.4.41).
 pub fn sat_lines(a: &Acis) -> Option<Vec<Vec<u8>>> {
@@ -2788,7 +2801,7 @@ impl DxfBody for Acis {
                 guid = acds_guid(&format!("{h:X}"));
             }
             s.str(2, &mut guid)?;
-        } else if let Some(lines) = sat_lines(self) {
+        } else if let Some(lines) = sat_lines_for(self, cx.acis_sab) {
             let mut one = 1i16;
             s.num(70, &mut one)?;
             for l in lines {
