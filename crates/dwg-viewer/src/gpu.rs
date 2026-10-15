@@ -813,12 +813,39 @@ void main() {
 const WORLD_FS: &str = r#"#version 330 core
 in vec4 v_color;
 in float v_cut;
+in vec3 v_n;
+in vec3 v_base;
+in float v_plain;
+uniform float u_metal;
 out vec4 f_color;
 void main() {
     if (v_cut > 0.0) {
         discard;
     }
-    f_color = v_color;
+    if (u_metal < 0.5 || v_plain > 0.5) {
+        f_color = v_color;
+        return;
+    }
+    // Brushed metal: the normal is interpolated per pixel (smooth across a
+    // curved face), lit by a key light, a broad highlight and a reflection of
+    // a sky / ground / horizon band, the viewer looking along -z.
+    vec3 n = normalize(v_n);
+    if (n.z < 0.0) {
+        n = -n;
+    }
+    vec3 L = normalize(vec3(-0.37, 0.46, 0.81));
+    float diff = max(dot(n, L), 0.0);
+    vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+    float hl = max(dot(n, H), 0.0);
+    float spec = pow(hl, 40.0) * 0.55 + pow(hl, 8.0) * 0.12;
+    vec3 R = reflect(vec3(0.0, 0.0, -1.0), n);
+    float e = R.y * 0.5 + 0.5;
+    float band = smoothstep(0.40, 0.58, e) * (1.0 - 0.35 * smoothstep(0.80, 1.0, e));
+    vec3 env = mix(vec3(0.08, 0.08, 0.10), vec3(0.95, 0.97, 1.0), band);
+    float fres = pow(1.0 - n.z, 3.0);
+    vec3 c = v_base * (0.16 + 0.52 * diff) + v_base * env * 0.50
+           + vec3(spec) * mix(vec3(1.0), v_base, 0.35) + env * fres * 0.18;
+    f_color = vec4(min(c, vec3(1.0)), 1.0);
 }
 "#;
 
@@ -861,6 +888,9 @@ uniform sampler2D u_sel;
 uniform vec4 u_clip;
 out vec4 v_color;
 out float v_cut;
+out vec3 v_n;
+out vec3 v_base;
+out float v_plain;
 bool hidden(uint layer) {
     int l = int(layer);
     return texelFetch(u_layers, ivec2(l & 1023, l >> 10), 0).r < 0.5;
@@ -882,6 +912,9 @@ void main() {
         base = mix(base, vec3(0.35, 0.75, 1.0), 0.5);
     }
     v_color = vec4(base * f, 1.0);
+    v_n = nv;
+    v_base = base;
+    v_plain = (l > 1e-12 && sel < 0.9) ? 0.0 : 1.0;
     // Beyond the section plane (xyz: its normal, w: its offset from the scene's centre).
     v_cut = u_clip.w < 1e29 ? dot(u_clip.xyz, a_pos) - u_clip.w : -1.0;
     float t = clamp((v.z - u_depth.x) / max(u_depth.y, 1e-12), 0.0, 1.0);
@@ -973,6 +1006,7 @@ struct WProgram {
     layers: Option<glow::UniformLocation>,
     sel: Option<glow::UniformLocation>,
     clip: Option<glow::UniformLocation>,
+    metal: Option<glow::UniformLocation>,
 }
 
 fn compile_world(gl: &glow::Context, vs: &str, fs: &str) -> Result<WProgram, String> {
@@ -989,6 +1023,7 @@ fn compile_world(gl: &glow::Context, vs: &str, fs: &str) -> Result<WProgram, Str
         layers: u("u_layers"),
         sel: u("u_sel"),
         clip: u("u_clip"),
+        metal: u("u_metal"),
     })
 }
 
@@ -1193,6 +1228,8 @@ pub struct WorldDraw {
     /// The section plane: the normal (xyz) and the offset from the scene's
     /// centre (w); what lies beyond it is cut away. `w` of 1e30: no section.
     pub clip: [f32; 4],
+    /// Light surfaces as metal (per-pixel normals, highlights, reflection).
+    pub metal: bool,
 }
 
 /// What a callback draws. Each holds several ranges, drawn one after the
@@ -1497,6 +1534,7 @@ unsafe fn set_world_uniforms(gl: &glow::Context, p: &WProgram, d: &WorldDraw, ha
         gl.uniform_1_i32(p.layers.as_ref(), 1);
         gl.uniform_1_i32(p.sel.as_ref(), 2);
         gl.uniform_4_f32(p.clip.as_ref(), d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
+        gl.uniform_1_f32(p.metal.as_ref(), if d.metal { 1.0 } else { 0.0 });
     }
 }
 

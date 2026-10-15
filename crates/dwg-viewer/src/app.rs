@@ -781,6 +781,8 @@ pub struct App {
     show_view: bool,
     /// Surfaces drawn filled and shaded instead of as edges.
     shaded: bool,
+    /// Light the surfaces as metal (the GPU view).
+    metallic: bool,
     /// The view saved in the file: the point looked at, the view centre
     /// relative to it, and the height; and the angle it was saved with.
     saved_view: Option<([f64; 3], [f64; 2], f64)>,
@@ -930,6 +932,7 @@ impl App {
             view_angle: PLAN_VIEW,
             show_view: true,
             shaded: false,
+            metallic: std::env::var_os("DWGVIEW_FLAT").is_none(),
             saved_view: None,
             saved_angle: PLAN_VIEW,
             want_saved: false,
@@ -3976,6 +3979,7 @@ impl App {
         if ui.checkbox(&mut shaded, "Shaded surfaces").changed() {
             self.set_shaded(shaded);
         }
+        ui.add_enabled(self.shaded, egui::Checkbox::new(&mut self.metallic, "Metallic shading"));
         ui.weak("Drag with the middle or right button to orbit. Shift + drag locks to one axis.");
         if live && !apply {
             self.turn_live(angle);
@@ -4826,6 +4830,7 @@ impl App {
                     depth: [lo as f32, (hi - lo).max(1e-9) as f32],
                     scale: cx.view.scale as f32,
                     clip: self.section_clip(wv),
+                    metal: self.metallic,
                 },
                 rect,
             ));
