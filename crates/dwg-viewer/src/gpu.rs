@@ -353,23 +353,6 @@ pub struct WorldGpu {
 /// Triangles per culling chunk.
 const CHUNK: usize = 1024;
 
-/// The Morton code (three 10-bit coordinates interleaved) of `p` in `[lo, hi]`.
-fn morton(p: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> u32 {
-    let spread = |mut v: u32| {
-        v &= 0x3ff;
-        v = (v | (v << 16)) & 0x030000ff;
-        v = (v | (v << 8)) & 0x0300f00f;
-        v = (v | (v << 4)) & 0x030c30c3;
-        v = (v | (v << 2)) & 0x09249249;
-        v
-    };
-    let q = |k: usize| {
-        let span = (hi[k] - lo[k]).max(1e-12);
-        (((p[k] - lo[k]) / span).clamp(0.0, 1.0) * 1023.0) as u32
-    };
-    spread(q(0)) | (spread(q(1)) << 1) | (spread(q(2)) << 2)
-}
-
 /// The layer id the shaders look up (see [`build`]): hidden layers and
 /// entities without one map to the "always visible" id.
 pub fn layer_index(l: u32, n_layers: usize) -> u32 {
@@ -392,28 +375,26 @@ pub fn build_world(
     let rel = move |p: [f64; 3]| -> [f32; 3] {
         std::array::from_fn(|k| (p[k] - o[k]) as f32)
     };
-    // The triangles in Morton order of their centres: a chunk of them is
-    // then a compact box that can be skipped when it is off screen.
-    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-    for t in &scene.tris {
-        for k in 0..3 {
-            lo[k] = lo[k].min(t.p[0][k]);
-            hi[k] = hi[k].max(t.p[0][k]);
-        }
-    }
-    let mut order: Vec<(u32, u32)> = scene
-        .tris
-        .par_iter()
-        .enumerate()
-        .map(|(i, t)| {
-            let c: [f64; 3] = std::array::from_fn(|k| (t.p[0][k] + t.p[1][k] + t.p[2][k]) / 3.0);
-            (morton(c, lo, hi), i as u32)
+    // The scene's triangles are already in Morton order of their centres
+    // (see `WorldScene`): a chunk of them is a compact box that can be
+    // skipped when it is off screen.
+    // Inside a chunk the triangles are interleaved (a stride coprime with the
+    // chunk size), so that its first few are an even sample of all of it:
+    // zoomed out, only those are drawn.
+    let n_tris = scene.tris.len();
+    let order: Vec<u32> = (0..n_tris.div_ceil(CHUNK))
+        .flat_map(|c| {
+            let base = c * CHUNK;
+            let len = (n_tris - base).min(CHUNK);
+            (0..CHUNK)
+                .map(|j| (j * 389) % CHUNK)
+                .filter(move |&i| i < len)
+                .map(move |i| (base + i) as u32)
         })
         .collect();
-    order.par_sort_unstable();
     let tris: Vec<WVtx> = order
         .par_iter()
-        .flat_map_iter(|&(_, i)| {
+        .flat_map_iter(|&i| {
             let t = &scene.tris[i as usize];
             let col = rgba(color(t.base, true));
             let layer = layer_index(t.layer, n_layers);
@@ -1276,6 +1257,11 @@ pub fn world_callback(shared: Arc<GlShared>, draw: WorldDraw, rect: egui::Rect) 
             let ppp = info.pixels_per_point;
             let half = [vp.width_px as f32 / 2.0, vp.height_px as f32 / 2.0];
             draw_world(gl, res, &draw, half, ppp);
+            // DWGVIEW_GLFINISH=1 (profiling): wait for the GPU here, so the
+            // frame time includes it.
+            if std::env::var_os("DWGVIEW_GLFINISH").is_some() {
+                gl.finish();
+            }
         }
     });
     egui::Shape::Callback(egui::PaintCallback {
@@ -1559,6 +1545,22 @@ unsafe fn draw_world(gl: &glow::Context, res: &Resources, d: &WorldDraw, half: [
                 // Under a pixel in both directions: nothing a viewer could see.
                 let tiny = (x1 - x0) * k < 1.0 && (y1 - y0) * k < 1.0;
                 let draw = on_screen && !tiny;
+                // A chunk that covers few pixels holds far more triangles
+                // than the pixels need: a sample of them, about four to a
+                // pixel, is drawn.
+                let in_chunk = (n * CHUNK).min(res.wtri_count as usize / 3).saturating_sub(ci * CHUNK).min(CHUNK);
+                let px = ((x1 - x0) * k).max(1.0) * ((y1 - y0) * k).max(1.0);
+                let want = ((px * 4.0) as usize).clamp(1, in_chunk.max(1));
+                if draw && want < in_chunk * 3 / 4 {
+                    // Not merged with its neighbours.
+                    if run.is_some() {
+                        let (a, b) = (first * CHUNK * 3, ci * CHUNK * 3);
+                        gl.draw_arrays(glow::TRIANGLES, a as i32, (b - a) as i32);
+                        run = None;
+                    }
+                    gl.draw_arrays(glow::TRIANGLES, (ci * CHUNK * 3) as i32, (want * 3) as i32);
+                    continue;
+                }
                 match (draw, run) {
                     (true, None) => {
                         run = Some(ci);

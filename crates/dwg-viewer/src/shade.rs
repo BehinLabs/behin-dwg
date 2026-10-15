@@ -609,6 +609,26 @@ fn param_of(face: &Face) -> Option<Param> {
 /// when u does not close, so the seam of the periodic u is never crossed)
 /// and to one turn along v. A point's parameters are found by the nearest
 /// of a sampled grid, polished by a few steps of Gauss-Newton.
+/// A fast hasher for keys that are a few words (the points a grid made).
+#[derive(Default, Clone, Copy)]
+struct Fx(u64);
+
+impl std::hash::Hasher for Fx {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(*b as u64);
+        }
+    }
+    fn write_u64(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type FxBuild = std::hash::BuildHasherDefault<Fx>;
+
 fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -707,7 +727,7 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
     };
     // Points the grid made keep their parameters, so a corner's normal
     // does not need the search.
-    let made: std::rc::Rc<RefCell<HashMap<[u64; 3], [f64; 2]>>> = Default::default();
+    let made: std::rc::Rc<RefCell<HashMap<[u64; 3], [f64; 2], FxBuild>>> = Default::default();
     let key = |p: V3| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
     Some(Param {
         uv: Box::new(closest.clone()),
@@ -1349,10 +1369,10 @@ pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
     }
 }
 
-/// A closed loop with the points that lie within a thousandth of the loop's
+/// A closed loop with the points that lie within `rel_tol` of the loop's
 /// size of the line between their neighbours removed (Douglas-Peucker, from
 /// the point farthest from the first).
-fn thin_loop(l: &[V3]) -> Vec<V3> {
+fn thin_loop(l: &[V3], rel_tol: f64) -> Vec<V3> {
     if l.len() <= 64 {
         return l.to_vec();
     }
@@ -1364,7 +1384,7 @@ fn thin_loop(l: &[V3]) -> Vec<V3> {
         }
     }
     let size = sub(hi, lo);
-    let tol = 1e-3 * dot(size, size).sqrt();
+    let tol = rel_tol * dot(size, size).sqrt();
     let far = (1..l.len())
         .max_by(|&a, &b| {
             let (da, db) = (sub(l[a], l[0]), sub(l[b], l[0]));
@@ -1414,6 +1434,22 @@ pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
     if face.loops[0].len() < 3 {
         return;
     }
+    // A boundary sampled finely (thousands of points on a long edge) costs
+    // time everywhere after (each point is a search on the surface): the
+    // points that lie on the line between their neighbours, to a ten
+    // thousandth of the loop's size, go first.
+    if face.loops.iter().any(|l| l.len() > 256) {
+        let thin = Face {
+            loops: face.loops.iter().map(|l| thin_loop(l, 1e-4)).collect(),
+            surface: face.surface.clone(),
+            reversed: face.reversed,
+        };
+        return tessellate_thinned(&thin, out);
+    }
+    tessellate_thinned(face, out)
+}
+
+fn tessellate_thinned(face: &Face, out: &mut Vec<Tri>) {
     match &face.surface {
         Surface::Plane { normal, .. } => planar(face, *normal, out),
         Surface::Other => {
@@ -1422,7 +1458,7 @@ pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
             // thinned to what the eye can tell, which also keeps the
             // triangulation of a twisted loop quick.
             let thin = Face {
-                loops: face.loops.iter().map(|l| thin_loop(l)).collect(),
+                loops: face.loops.iter().map(|l| thin_loop(l, 1e-3)).collect(),
                 surface: Surface::Other,
                 reversed: face.reversed,
             };
@@ -1857,7 +1893,7 @@ mod tests {
         for k in 0..100 {
             l.push([0.0, 10.0 - k as f64 / 10.0, 0.0]);
         }
-        let t = thin_loop(&l);
+        let t = thin_loop(&l, 1e-3);
         assert!(t.len() <= 6, "{} points", t.len());
         for c in [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]] {
             assert!(t.contains(&c), "{c:?} lost");

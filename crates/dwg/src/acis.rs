@@ -703,18 +703,17 @@ impl NurbsSurface {
     }
 
     /// The B-spline basis functions of one axis at `t`: the first index and
-    /// the `degree + 1` values.
-    fn basis(&self, axis: usize, t: f64) -> (usize, Vec<f64>) {
+    /// the `degree + 1` values (the rest of the array is unused; `N` is more
+    /// than the degree, which is at most 25 when the surface is read).
+    fn basis<const N: usize>(&self, axis: usize, t: f64) -> (usize, [f64; N]) {
         let (p, n, k) = (self.degree[axis], self.n[axis], &self.knots[axis]);
         let t = t.clamp(k[p], k[n]);
-        let mut span = p;
-        while span + 1 < n && k[span + 1] <= t {
-            span += 1;
-        }
-        let mut out = vec![0.0; p + 1];
+        // The span: the last knot not above `t`, within [p, n - 1].
+        let span = (k.partition_point(|&x| x <= t).max(1) - 1).clamp(p, n - 1);
+        let mut out = [0.0f64; N];
         out[0] = 1.0;
-        let mut left = vec![0.0; p + 1];
-        let mut right = vec![0.0; p + 1];
+        let mut left = [0.0f64; N];
+        let mut right = [0.0f64; N];
         for j in 1..=p {
             left[j] = t - k[span + 1 - j];
             right[j] = k[span + j] - t;
@@ -731,11 +730,21 @@ impl NurbsSurface {
     }
 
     pub fn eval(&self, u: f64, v: f64) -> V3 {
-        let (iu, bu) = self.basis(0, u);
-        let (iv, bv) = self.basis(1, v);
+        // The usual degrees (up to 7) use small arrays.
+        if self.degree[0] < 8 && self.degree[1] < 8 {
+            self.eval_n::<8>(u, v)
+        } else {
+            self.eval_n::<26>(u, v)
+        }
+    }
+
+    fn eval_n<const N: usize>(&self, u: f64, v: f64) -> V3 {
+        let (iu, bu) = self.basis::<N>(0, u);
+        let (iv, bv) = self.basis::<N>(1, v);
+        let (pu, pv) = (self.degree[0], self.degree[1]);
         let mut acc = [0.0f64; 4];
-        for (b, nv) in bv.iter().enumerate() {
-            for (a, nu) in bu.iter().enumerate() {
+        for (b, nv) in bv[..=pv].iter().enumerate() {
+            for (a, nu) in bu[..=pu].iter().enumerate() {
                 let c = self.ctrl[(iv + b) * self.n[0] + iu + a];
                 let w = nu * nv * c[3];
                 acc[0] += w * c[0];

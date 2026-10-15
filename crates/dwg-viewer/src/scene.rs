@@ -658,9 +658,7 @@ pub struct Document {
     /// first use.
     data_storage: std::sync::OnceLock<Option<dwg::sections::datastorage::DataStorage>>,
     /// The triangles of each solid (by handle), which no view changes.
-    /// Per solid, made once: a thread that finds one being made waits for it
-    /// (the surfaces and the walk of the drawing ask for the same solids).
-    tess_cache: std::sync::Mutex<HashMap<u64, Arc<std::sync::OnceLock<Arc<Vec<crate::shade::Tri>>>>>>,
+    tess_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<crate::shade::Tri>>>>,
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
     world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
@@ -2124,25 +2122,35 @@ impl Document {
     /// The shaded triangles of a solid (cached: they do not depend on the
     /// view).
     pub fn solid_tris(&self, o: &Object) -> Arc<Vec<crate::shade::Tri>> {
-        let cell = match self.tess_cache.lock() {
-            Ok(mut m) => m.entry(o.handle.value).or_default().clone(),
-            Err(_) => Default::default(),
-        };
-        cell.get_or_init(|| {
-            // The faces are independent: a solid with a few slow ones does
-            // not hold up a thread while the others are idle.
-            let faces = self.solid_faces(o);
-            let parts: Vec<Vec<crate::shade::Tri>> = faces
-                .par_iter()
-                .map(|f| {
-                    let mut t = Vec::new();
-                    crate::shade::tessellate(f, &mut t);
-                    t
-                })
-                .collect();
-            Arc::new(parts.into_iter().flatten().collect())
-        })
-        .clone()
+        if let Some(t) = self.tess_cache.lock().ok().and_then(|m| m.get(&o.handle.value).cloned()) {
+            return t;
+        }
+        // Not waited for if another thread is making it: a thread that waits
+        // inside the pool can be the one that has to finish the work.
+        // The faces are independent: a solid with a few slow ones does not
+        // hold up a thread while the others are idle.
+        let faces = self.solid_faces(o);
+        let parts: Vec<Vec<crate::shade::Tri>> = faces
+            .par_iter()
+            .map(|f| {
+                let mut t = Vec::new();
+                crate::shade::tessellate(f, &mut t);
+                t
+            })
+            .collect();
+        let t = Arc::new(parts.into_iter().flatten().collect::<Vec<_>>());
+        if let Ok(mut m) = self.tess_cache.lock() {
+            m.insert(o.handle.value, t.clone());
+        }
+        t
+    }
+
+    /// Whether the solid has surfaces to shade (without making them).
+    fn solid_has_surface(&self, o: &Object) -> bool {
+        if let Some(t) = self.tess_cache.lock().ok().and_then(|m| m.get(&o.handle.value).cloned()) {
+            return !t.is_empty();
+        }
+        self.solid_faces(o).iter().any(|f| !f.loops.is_empty())
     }
 
     /// [`Document::solid_wires`], cached.
@@ -2556,25 +2564,28 @@ impl WorldScene {
             [bbox[0], bbox[1], bbox[2]],
             [bbox[3], bbox[4], bbox[5]],
         );
-        let mut keyed: Vec<(u32, WorldTri)> = tris
-            .into_par_iter()
-            .map(|t| {
+        // Sorted by key and index only (the items are big), then gathered.
+        let mut order: Vec<(u32, u32)> = tris
+            .par_iter()
+            .enumerate()
+            .map(|(i, t)| {
                 let c: [f64; 3] =
                     std::array::from_fn(|k| (t.p[0][k] + t.p[1][k] + t.p[2][k]) / 3.0);
-                (morton3(c, lo, hi), t)
+                (morton3(c, lo, hi), i as u32)
             })
             .collect();
-        keyed.par_sort_by_key(|(k, _)| *k);
-        let tris: Vec<WorldTri> = keyed.into_iter().map(|(_, t)| t).collect();
-        let mut keyed: Vec<(u32, WorldLine)> = lines
-            .into_par_iter()
-            .map(|l| {
+        order.par_sort_unstable();
+        let tris: Vec<WorldTri> = order.par_iter().map(|&(_, i)| tris[i as usize].clone()).collect();
+        let mut order: Vec<(u32, u32)> = lines
+            .par_iter()
+            .enumerate()
+            .map(|(i, l)| {
                 let c: [f64; 3] = std::array::from_fn(|k| (l.a[k] + l.b[k]) / 2.0);
-                (morton3(c, lo, hi), l)
+                (morton3(c, lo, hi), i as u32)
             })
             .collect();
-        keyed.par_sort_by_key(|(k, _)| *k);
-        let lines: Vec<WorldLine> = keyed.into_iter().map(|(_, l)| l).collect();
+        order.par_sort_unstable();
+        let lines: Vec<WorldLine> = order.par_iter().map(|&(_, i)| lines[i as usize].clone()).collect();
         let boxes = |pts: &mut dyn Iterator<Item = [f64; 3]>| -> ([f64; 3], [f64; 3]) {
             let (mut mn, mut mx) = ([f64::MAX; 3], [f64::MIN; 3]);
             for p in pts {
@@ -4096,6 +4107,11 @@ impl<'a> Builder<'a> {
     /// or (when shading) its faces.
     fn solid(&mut self, o: &Object, look: &Look) {
         if self.shaded {
+            // The walk that only draws what is not in the world scene need
+            // not make the surfaces: the scene's own walk does.
+            if self.skip_world && self.doc.solid_has_surface(o) {
+                return;
+            }
             let tris = self.doc.solid_tris(o);
             if !tris.is_empty() {
                 if self.skip_world {
