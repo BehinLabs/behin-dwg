@@ -2164,8 +2164,22 @@ impl App {
                     ui.label("The drawing as shown in the window.");
                 }
                 ui.add_space(6.0);
+                // GeoJSON needs a coordinate system it knows, in and out.
+                let mut why_not: Option<String> = None;
+                if self.export_format == ExportFormat::GeoJson {
+                    if let Err(e) = crate::geojson::parse_crs(&self.export_crs) {
+                        why_not = Some(format!("The drawing's coordinate system: {e}"));
+                    } else if self.export_geo_wgs84
+                        && let Err(e) = crate::geojson::parse_crs(&self.export_geo_out)
+                    {
+                        why_not = Some(format!("The output coordinate system: {e}"));
+                    }
+                }
                 ui.horizontal(|ui| {
-                    if ui.button("Export…").clicked() {
+                    let b = ui.add_enabled(why_not.is_none(), egui::Button::new("Export…"));
+                    if let Some(w) = &why_not {
+                        b.on_disabled_hover_text(w);
+                    } else if b.clicked() {
                         go = true;
                     }
                 });
