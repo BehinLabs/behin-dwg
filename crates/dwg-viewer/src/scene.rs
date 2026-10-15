@@ -3359,7 +3359,17 @@ impl<'a> Builder<'a> {
             1..=255 => aci::rgb(i as u8),
             _ => FOREGROUND,
         };
-        let color = if raw & EntityColorFlags::RGB != 0 {
+        // A colour-book colour keeps its RGB value in the AcDbColor object.
+        let book_rgb = (raw & dwg::objects::EntityColor::HAS_BOOK != 0)
+            .then_some(e.color_book)
+            .flatten()
+            .and_then(|h| h.resolve(dwg::bits::Handle(o.handle.value)))
+            .and_then(|h| self.doc.drawing.color_object(h))
+            .filter(|c| c.rgb >> 24 == 0xC2)
+            .map(|c| c.rgb & 0xFF_FFFF);
+        let color = if let Some(rgb) = book_rgb {
+            rgb
+        } else if raw & EntityColorFlags::RGB != 0 {
             match e.color.rgb >> 24 {
                 0xC3 => aci_color((e.color.rgb & 0xFF) as i16),
                 0xC0 => by_layer(),

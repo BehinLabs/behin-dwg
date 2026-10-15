@@ -246,6 +246,28 @@ impl Drawing {
         })
     }
 
+    /// The colour of an `AcDbColor` object (a colour-book colour an entity
+    /// refers to), decoded from its unparsed body: index, true colour and the
+    /// colour and book names.
+    pub fn color_object(&self, handle: Handle) -> Option<crate::bits::CmColor> {
+        use crate::bits::{BitIo, BitReader, Decoder};
+        let o = self.object(handle)?;
+        if o.type_name != "DBCOLOR" {
+            return None;
+        }
+        let bits = o.rest.data.bit_len();
+        if bits < 8 {
+            return None;
+        }
+        let data = BitReader::with_end(o.rest.data.as_bytes(), bits);
+        let sb = o.rest.strings.bit_len();
+        let strings = (sb > 0).then(|| BitReader::with_end(o.rest.strings.as_bytes(), sb));
+        let mut dec = Decoder::split(data, strings, None, self.ctx());
+        let mut c = crate::bits::CmColor::default();
+        dec.tc(&mut c).ok()?;
+        Some(c)
+    }
+
     /// All entities, in object-map order.
     pub fn entities(&self) -> impl Iterator<Item = &Object> {
         self.objects.iter().filter(|o| o.common.is_entity())
