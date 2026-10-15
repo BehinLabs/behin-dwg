@@ -656,6 +656,15 @@ pub struct App {
     export_version: dwg::Version,
     export_selection: bool,
     export_light: bool,
+    /// The command line: what is typed, what was said, what was run (for
+    /// the arrow keys), where the arrow keys are in that, focus requested,
+    /// and a SELECT waiting for the Objects tab to find its matches.
+    cmd_input: String,
+    cmd_log: Vec<String>,
+    cmd_recall: Vec<String>,
+    cmd_at: Option<usize>,
+    cmd_focus: bool,
+    cmd_select_pending: bool,
     export_paper: usize,
     /// A short message for the status bar.
     note: Option<(String, std::time::Instant)>,
@@ -851,6 +860,12 @@ impl App {
             export_version: dwg::Version::R2018,
             export_selection: false,
             export_light: true,
+            cmd_input: String::new(),
+            cmd_log: Vec::new(),
+            cmd_recall: Vec::new(),
+            cmd_at: None,
+            cmd_focus: false,
+            cmd_select_pending: false,
             export_paper: 0,
             note: None,
             layout_extents: Vec::new(),
@@ -1073,6 +1088,15 @@ impl App {
                     if let Some((t, n)) = r {
                         let _ = std::fs::write(&path, t);
                         eprintln!("SVG {n} shapes -> {path}");
+                    }
+                }
+                if frame == 30
+                    && let Ok(cmds) = std::env::var("DWGVIEW_CMD")
+                {
+                    // "cmd;cmd": run command lines as if typed.
+                    for line in cmds.split(';') {
+                        self.say(&format!("Command: {}", line.trim()));
+                        self.run_command(ctx, line.trim());
                     }
                 }
                 if frame == 40 && std::env::var_os("DWGVIEW_FIT").is_some() {
@@ -2966,6 +2990,326 @@ impl App {
         }
     }
 
+    /// Adds a line to what the command line says.
+    fn say(&mut self, line: &str) {
+        for l in line.lines() {
+            self.cmd_log.push(l.to_string());
+        }
+        let n = self.cmd_log.len();
+        if n > 200 {
+            self.cmd_log.drain(..n - 200);
+        }
+    }
+
+    /// The command line: the last lines said, and the prompt. Typing a name
+    /// (or its short form) and Enter runs it; Enter on an empty line repeats
+    /// the last one; Up and Down recall; Tab completes.
+    fn command_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("command").show(ctx, |ui| {
+            // The last lines said: three, and the rest by scrolling.
+            let row = ui.text_style_height(&egui::TextStyle::Monospace) + ui.spacing().item_spacing.y;
+            egui::ScrollArea::vertical()
+                .id_salt("command_log")
+                .max_height(row * 3.0)
+                .min_scrolled_height(row * 3.0)
+                .auto_shrink([false, false])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for l in &self.cmd_log {
+                        ui.label(egui::RichText::new(l).monospace().weak());
+                    }
+                });
+            let mut run: Option<String> = None;
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Command:").monospace().strong());
+                let hint = {
+                    let s = crate::command::suggestions(&self.cmd_input);
+                    s.iter().take(6).map(|c| c.name).collect::<Vec<_>>().join("  ")
+                };
+                let id = egui::Id::new("command_input");
+                let focused = ui.memory(|m| m.has_focus(id));
+                if focused {
+                    // Tab completes; the arrows go through what was run.
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
+                        && let Some(c) = crate::command::suggestions(&self.cmd_input).first()
+                    {
+                        self.cmd_input = format!("{} ", c.name);
+                    }
+                    let up = ui.input(|i| i.key_pressed(Key::ArrowUp));
+                    let down = ui.input(|i| i.key_pressed(Key::ArrowDown));
+                    if (up || down) && !self.cmd_recall.is_empty() {
+                        let last = self.cmd_recall.len() - 1;
+                        self.cmd_at = match (self.cmd_at, up) {
+                            (None, true) => Some(last),
+                            (Some(i), true) => Some(i.saturating_sub(1)),
+                            (Some(i), false) if i < last => Some(i + 1),
+                            _ => None,
+                        };
+                        self.cmd_input = self.cmd_at.map_or(String::new(), |i| self.cmd_recall[i].clone());
+                    }
+                }
+                let w = (ui.available_width() - 260.0).max(120.0);
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut self.cmd_input)
+                        .id(id)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("type a command (HELP lists them)")
+                        .desired_width(w),
+                );
+                if std::mem::take(&mut self.cmd_focus) {
+                    r.request_focus();
+                }
+                if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    let line = self.cmd_input.trim().to_string();
+                    let line = if line.is_empty() {
+                        self.cmd_recall.last().cloned().unwrap_or_default()
+                    } else {
+                        line
+                    };
+                    if !line.is_empty() {
+                        run = Some(line);
+                    }
+                    self.cmd_input.clear();
+                    self.cmd_at = None;
+                    r.request_focus();
+                } else if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                    self.cmd_input.clear();
+                    self.cmd_at = None;
+                    r.surrender_focus();
+                }
+                if !hint.is_empty() {
+                    ui.label(egui::RichText::new(hint).monospace().weak());
+                }
+            });
+            if let Some(line) = run {
+                self.say(&format!("Command: {line}"));
+                if self.cmd_recall.last() != Some(&line) {
+                    self.cmd_recall.push(line.clone());
+                }
+                self.run_command(ctx, &line);
+            }
+        });
+    }
+
+    /// Runs one command line.
+    fn run_command(&mut self, ctx: &egui::Context, line: &str) {
+        use crate::command::{angles, factor, resolve, split};
+        let (word, args) = split(line);
+        let Some(cmd) = resolve(word) else {
+            self.say(&format!("Unknown command \"{word}\". HELP lists the commands."));
+            return;
+        };
+        let arg = args.to_ascii_uppercase();
+        match cmd.name {
+            "HELP" => {
+                for c in crate::command::COMMANDS {
+                    self.say(&format!("{:<34} {}", c.usage, c.help));
+                }
+            }
+            "ZOOM" => match arg.as_str() {
+                "" | "E" | "EXTENTS" | "A" | "ALL" => self.fit_all = true,
+                "S" | "SELECTION" | "O" | "OBJECT" => match self.selection_bounds() {
+                    Some(b) => self.zoom_to(Some(b)),
+                    None => self.say("Nothing is selected"),
+                },
+                "P" | "PREVIOUS" => self.view_undo(),
+                _ => match factor(&arg) {
+                    Some(k) => {
+                        self.goal = Goal {
+                            scale: self.view.scale * k,
+                            center: self.view.center,
+                            anchor: None,
+                        };
+                    }
+                    None => self.say("ZOOM [E | S | P | factor]"),
+                },
+            },
+            "EXTENTS" => self.fit_all = true,
+            "VIEW" => {
+                let norm = |s: &str| -> String { s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_ascii_uppercase() };
+                let want = norm(args);
+                let found = (!want.is_empty())
+                    .then(|| VIEW_PRESETS.iter().find(|(n, _)| norm(n) == want).or_else(|| VIEW_PRESETS.iter().find(|(n, _)| norm(n).starts_with(&want))))
+                    .flatten();
+                match found {
+                    Some((name, angle)) => {
+                        self.set_view_angle(*angle);
+                        self.say(&format!("View: {name}"));
+                    }
+                    None => self.say("VIEW TOP | BOTTOM | FRONT | BACK | LEFT | RIGHT | SWISO | SEISO | NEISO | NWISO"),
+                }
+            }
+            "VPOINT" => match angles(args) {
+                Some((az, el)) => self.set_view_angle((az.rem_euclid(360.0), wrap_elevation(el))),
+                None => self.say("VPOINT azimuth elevation (degrees), for example VPOINT 135 35"),
+            },
+            "SELECT" => {
+                if args.is_empty() {
+                    self.say("SELECT text | type:LINE layer:0 color:7 ...");
+                } else {
+                    self.tree_filter = args.to_string();
+                    self.left_tab = LeftTab::Objects;
+                    self.show_layers = true;
+                    self.cmd_select_pending = true;
+                }
+            }
+            "SELECTALL" => {
+                let mut all: Vec<u64> = self.top_entities.iter().copied().filter(|&h| h != 0).collect();
+                all.sort_unstable();
+                self.say(&format!("{} selected", all.len()));
+                self.set_selection(all);
+            }
+            "DESELECT" => {
+                self.selected = None;
+            }
+            "ISOLATE" => {
+                if self.isolated {
+                    self.say("Already isolated: UNISOLATE shows everything");
+                } else {
+                    self.toggle_isolate();
+                }
+            }
+            "HIDE" => {
+                if self.isolated {
+                    self.say("Already isolated: UNISOLATE shows everything");
+                } else {
+                    self.toggle_hide_selection();
+                }
+            }
+            "UNISOLATE" => {
+                if self.isolated {
+                    self.toggle_isolate();
+                }
+            }
+            "LAYER" => {
+                let Some(doc) = self.doc.clone() else {
+                    return;
+                };
+                let (sub, name) = split(args);
+                let sub = sub.to_ascii_uppercase();
+                let index = |n: &str| doc.layers.iter().position(|l| l.name.eq_ignore_ascii_case(n.trim()));
+                self.layer_visible.resize(doc.layers.len(), true);
+                match (sub.as_str(), name) {
+                    ("", _) => {
+                        let lines: Vec<String> = doc
+                            .layers
+                            .iter()
+                            .enumerate()
+                            .map(|(i, l)| format!("{} {}", if self.layer_visible[i] { "on " } else { "off" }, l.name))
+                            .collect();
+                        self.say(&lines.join("\n"));
+                    }
+                    ("ALL", _) | ("ON", "") => self.layer_visible.iter_mut().for_each(|v| *v = true),
+                    ("ON" | "OFF", n) => match index(n) {
+                        Some(i) => self.layer_visible[i] = sub == "ON",
+                        None => self.say(&format!("No layer \"{n}\"")),
+                    },
+                    ("ISOLATE" | "ISO", n) => match index(n) {
+                        Some(i) => {
+                            for (k, v) in self.layer_visible.iter_mut().enumerate() {
+                                *v = k == i;
+                            }
+                        }
+                        None => self.say(&format!("No layer \"{n}\"")),
+                    },
+                    _ => self.say("LAYER ON|OFF|ISOLATE name, LAYER ALL, or LAYER to list them"),
+                }
+            }
+            "LIST" => {
+                let (Some(doc), Some(h)) = (self.doc.clone(), self.selected) else {
+                    self.say("Nothing is selected");
+                    return;
+                };
+                let n = self.also.len() + 1;
+                if n > 1 {
+                    self.say(&format!("{n} objects selected; the last one:"));
+                }
+                match doc.describe(h) {
+                    Some(rows) => {
+                        let text: String = rows.iter().map(|(k, v)| format!("  {k}: {v}\n")).collect();
+                        self.say(text.trim_end());
+                    }
+                    None => self.say(&format!("Object {h:X} not found")),
+                }
+            }
+            "DIST" => {
+                self.measuring = true;
+                self.measure.clear();
+                self.say("Click two points");
+            }
+            "SHADE" => match arg.as_str() {
+                "2D" | "WIREFRAME" | "W" | "WIRE" | "OFF" => self.set_shaded(false),
+                "" | "SHADED" | "S" | "ON" => self.set_shaded(true),
+                _ => self.say("SHADE 2D | SHADED"),
+            },
+            "METAL" => match arg.as_str() {
+                "ON" | "" => self.metallic = true,
+                "OFF" => self.metallic = false,
+                _ => self.say("METAL ON | OFF"),
+            },
+            "THEME" => match arg.as_str() {
+                "DARK" => self.dark = true,
+                "LIGHT" => self.dark = false,
+                _ => self.say("THEME DARK | LIGHT"),
+            },
+            "SECTION" => self.show_section = true,
+            "LAYOUT" => {
+                let Some(doc) = self.doc.clone() else {
+                    return;
+                };
+                let target = if args.is_empty() {
+                    None
+                } else {
+                    args.parse::<usize>()
+                        .ok()
+                        .filter(|&i| i < doc.layouts.len())
+                        .or_else(|| doc.layouts.iter().position(|l| l.name.eq_ignore_ascii_case(args)))
+                };
+                match target {
+                    Some(l) => {
+                        self.layout = l;
+                        self.selected = None;
+                        self.rebuild();
+                        self.fit_all = true;
+                        self.snap = true;
+                    }
+                    None => {
+                        let lines: Vec<String> = doc
+                            .layouts
+                            .iter()
+                            .enumerate()
+                            .map(|(i, l)| format!("{i}  {}{}", l.name, if i == self.layout { "  (current)" } else { "" }))
+                            .collect();
+                        self.say(&lines.join("\n"));
+                    }
+                }
+            }
+            "REGEN" => {
+                self.rebuild();
+                self.fit_all = false;
+            }
+            "EXPORT" => {
+                let f = match arg.as_str() {
+                    "DWG" => Some(ExportFormat::Dwg),
+                    "DXF" => Some(ExportFormat::Dxf),
+                    "DXFB" | "BINARY" => Some(ExportFormat::DxfBinary),
+                    "SVG" => Some(ExportFormat::Svg),
+                    "PDF" => Some(ExportFormat::Pdf),
+                    "PNG" => Some(ExportFormat::Png),
+                    _ => None,
+                };
+                if let Some(f) = f {
+                    self.export_format = f;
+                }
+                self.export_selection = false;
+                self.export_open = self.doc.is_some();
+            }
+            "OPEN" => self.pick_file(ctx),
+            "QUIT" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            _ => {}
+        }
+    }
+
     fn status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -3296,6 +3640,16 @@ impl App {
         {
             self.tree_open.insert(n);
         }
+        if std::mem::take(&mut self.cmd_select_pending) {
+            // A SELECT from the command line: every match of the find box.
+            let all: Vec<u64> = rows.iter().filter_map(|&(n, _)| tree.nodes[n].handle).collect();
+            if filter.is_empty() || all.is_empty() {
+                self.say("Nothing matches");
+            } else {
+                self.say(&format!("{} selected", all.len()));
+                select_all = all;
+            }
+        }
         if !select_all.is_empty() {
             self.set_selection(select_all);
             self.refresh_selection();
@@ -3617,20 +3971,20 @@ impl App {
                 };
                 if !self.also.is_empty() {
                     let members = self.selection_members();
-                    ui.strong(format!("{} objects selected", members.len()));
                     let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
                     for &m in &members {
                         let t = doc.object(m).map_or("?".to_string(), |o| o.type_name.clone());
                         *counts.entry(t).or_default() += 1;
                     }
-                    ui.weak(
-                        counts
-                            .iter()
-                            .map(|(t, n)| format!("{n} {t}"))
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    );
-                    ui.weak("Isolate, Hide and Export selection act on all of them. The details below are of the last one chosen.");
+                    let kinds = counts
+                        .iter()
+                        .map(|(t, n)| format!("{n} {t}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    ui.add(egui::Label::new(egui::RichText::new(format!("{} objects selected", members.len())).strong()).truncate())
+                        .on_hover_text(format!(
+                            "{kinds}\n\nIsolate, Hide and Export selection act on all of them. The details below are of the last one chosen."
+                        ));
                     ui.separator();
                 }
                 match doc.describe(handle) {
@@ -3867,6 +4221,8 @@ impl App {
                 }
                 (Key::Escape, false, false) if self.measuring => self.measure.clear(),
                 (Key::J, true, _) => self.show_diagnostics = !self.show_diagnostics,
+                (Key::K, true, _) => self.cmd_focus = true,
+                (Key::Enter, false, false) if !typing => self.cmd_focus = true,
                 (Key::T, true, _) => self.dark = !self.dark,
                 // View.
                 (Key::Num0, true, _) => self.fit_all = true,
@@ -6228,6 +6584,7 @@ impl eframe::App for App {
         self.sync_fonts(ctx);
         self.top_bar(ctx);
         self.status_bar(ctx);
+        self.command_bar(ctx);
         // The details panel is laid out before the diagnostics bar, so the
         // side panels (and the View angle pane at their foot) reach down to it.
         self.layers_panel(ctx);

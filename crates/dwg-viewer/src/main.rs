@@ -8,6 +8,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod command;
 mod fonts;
 mod gpu;
 mod label;
