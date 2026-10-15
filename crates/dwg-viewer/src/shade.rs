@@ -1664,7 +1664,9 @@ mod tests {
         // The corner normals are radial.
         for t in &out {
             for (p, n) in t.p.iter().zip(t.vn.unwrap()) {
-                assert!((n[0] - p[0]).abs() < 1e-9 && (n[1] - p[1]).abs() < 1e-9);
+                // Radial, in or out (the side is the grid's own).
+                let along = n[0] * p[0] + n[1] * p[1];
+                assert!((along.abs() - 1.0).abs() < 1e-9 && n[2].abs() < 1e-9, "{n:?} at {p:?}");
             }
         }
     }
