@@ -14,3 +14,9 @@ unsafe_code = "forbid"
 # optimised test build runs them in seconds instead of minutes.
 [profile.test]
 opt-level = 2
+
+# Release binaries: link-time optimisation and no debug info.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
