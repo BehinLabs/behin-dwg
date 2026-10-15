@@ -104,6 +104,8 @@ fn string(out: &mut String, text: &str) {
 enum Item {
     Ptr(i32),
     Int(i64),
+    /// A 64-bit integer (tag 0x17).
+    Long(i64),
     /// An enumeration value (tag 0x15): a name in SAT where it has one.
     Enum(i64),
     Real(f64),
@@ -190,6 +192,7 @@ fn read_sab(data: &[u8]) -> Option<Doc> {
                     tag::SHORT => Item::Int(i16::from_le_bytes(r.take(2)?.try_into().ok()?) as i64),
                     tag::INT => Item::Int(r.i32()? as i64),
                     0x15 | 0x16 => Item::Enum(r.i32()? as i64),
+                    0x17 => Item::Long(i64::from_le_bytes(r.take(8)?.try_into().ok()?)),
                     tag::FLOAT => Item::Real(f32::from_le_bytes(r.take(4)?.try_into().ok()?) as f64),
                     tag::DOUBLE => Item::Real(r.f64()?),
                     tag::STR => {
@@ -244,8 +247,10 @@ fn read_sab(data: &[u8]) -> Option<Doc> {
 #[derive(Clone, Debug, PartialEq)]
 enum Peek {
     Ptr,
-    /// An integer, real or enumeration (SAT does not tell them apart).
+    /// An integer or real (and in SAT an enumeration's number).
     Num,
+    /// An enumeration value (SAB only: SAT writes it as a name).
+    Enum,
     Str,
     Word(String),
     Flag,
@@ -261,6 +266,7 @@ trait Io {
     fn ptr(&mut self) -> Option<()>;
     fn int(&mut self) -> Option<i64>;
     fn real(&mut self) -> Option<f64>;
+    fn long(&mut self) -> Option<i64>;
     fn pos(&mut self) -> Option<()>;
     fn dir(&mut self) -> Option<()>;
     fn string(&mut self) -> Option<String>;
@@ -272,6 +278,8 @@ trait Io {
     fn range(&mut self) -> Option<()>;
     /// An enumeration; `words` names its values where SAT does.
     fn en(&mut self, words: &[&str]) -> Option<i64>;
+    /// An enumeration with named values that are not 0, 1, 2 ...
+    fn enp(&mut self, names: &[(i64, &str)]) -> Option<i64>;
     /// Whatever number comes next, as the SAB value has it (by its tag in
     /// SAB, by how it is written in SAT).
     fn auto(&mut self) -> Option<()>;
@@ -289,7 +297,9 @@ const SENSE: [&str; 2] = ["forward", "reversed"];
 const REVERSE_V: [&str; 2] = ["forward_v", "reverse_v"];
 const FORMS: [&str; 3] = ["open", "closed", "periodic"];
 const SINGULAR: [&str; 4] = ["none", "low", "high", "both"];
-const FIT: [&str; 1] = ["full"];
+const FIT: [&str; 2] = ["full", "summary"];
+const SUMMARY_FORMS: [&str; 3] = ["OPEN", "CLOSED", "PERIODIC"];
+const SUMMARY_SINGULAR: [&str; 2] = ["NON_SINGULAR", "SINGULAR_LOW"];
 const EXTENSION: [&str; 2] = ["UNEXTENDED", "EXTENDED_G1"];
 const CURVE_EXTENSION: [&str; 1] = ["EXTEND_213"];
 
@@ -394,6 +404,74 @@ fn disc<I: Io>(io: &mut I, closing: bool) -> Option<()> {
     Some(())
 }
 
+/// A curve written inline in a spline surface: its name, fields and range.
+fn curve_inline<I: Io>(io: &mut I) -> Option<()> {
+    match io.word()?.as_str() {
+        "intcurve" => {
+            io.flag(SENSE)?;
+            io.open()?;
+            int_curve_sub(io)?;
+            io.close()?;
+            ranges(io, 2)
+        }
+        "straight" => {
+            io.pos()?;
+            io.dir()?;
+            ranges(io, 2)
+        }
+        "ellipse" => {
+            io.pos()?;
+            io.dir()?;
+            io.dir()?;
+            io.real()?;
+            ranges(io, 2)
+        }
+        _ => None,
+    }
+}
+
+/// The surface that approximates a spline surface, in full: the fit, the
+/// NURBS body, the fit tolerance, the discontinuities and a logical.
+fn approximation<I: Io>(io: &mut I) -> Option<()> {
+    io.en(&FIT)?;
+    match io.word()?.as_str() {
+        "nubs" => bs_surface(io, false)?,
+        "nurbs" => bs_surface(io, true)?,
+        _ => return None,
+    }
+    io.real()?;
+    disc(io, false)?;
+    disc(io, false)?;
+    io.flag(["F", ""])?;
+    Some(())
+}
+
+/// A support of a blend: its kind and the surface, then the curve on it.
+fn blend_support<I: Io>(io: &mut I) -> Option<()> {
+    if io.string()? != "blend_support_surface" {
+        return None;
+    }
+    surface(io)?;
+    if io.word()? != "null_curve" {
+        return None;
+    }
+    match io.word()?.as_str() {
+        "nullbs" => {}
+        "nubs" => bs_curve(io, false, 2)?,
+        "nurbs" => bs_curve(io, true, 2)?,
+        _ => return None,
+    }
+    io.pos()?;
+    if io.word()? != "nullbs" {
+        return None;
+    }
+    io.int()?;
+    if io.word()? != "nullbs" {
+        return None;
+    }
+    Some(())
+}
+
 /// A surface written inline: its name, then its fields.
 fn surface<I: Io>(io: &mut I) -> Option<()> {
     match io.word()?.as_str() {
@@ -446,8 +524,9 @@ fn spline_body<I: Io>(io: &mut I) -> Option<()> {
 }
 
 /// The version stamp and fit type after a subtype's name.
-fn fit<I: Io>(io: &mut I, name: &str) -> Option<()> {
-    if name.ends_with("_cur") || name.ends_with("_sur") {
+fn fit<I: Io>(io: &mut I) -> Option<()> {
+    // Older data has no version stamp before the fit type.
+    if io.peek() == Peek::Num {
         io.int()?;
     }
     io.en(&FIT)?;
@@ -462,7 +541,7 @@ fn spline_sub<I: Io>(io: &mut I) -> Option<()> {
             Some(())
         }
         "exact_spl_sur" | "exactsur" => {
-            fit(io, &name)?;
+            fit(io)?;
             match io.word()?.as_str() {
                 "nubs" => bs_surface(io, false)?,
                 "nurbs" => bs_surface(io, true)?,
@@ -476,6 +555,90 @@ fn spline_sub<I: Io>(io: &mut I) -> Option<()> {
             ranges(io, 4)?;
             io.en(&EXTENSION)?;
             Some(())
+        }
+        "rb_blend_spl_sur" => {
+            // A rolling-ball blend: the two supports, the spine curve, the
+            // radius range, then the surface that approximates it.
+            io.int()?;
+            blend_support(io)?;
+            blend_support(io)?;
+            match io.word()?.as_str() {
+                "intcurve" => {
+                    io.flag(SENSE)?;
+                    io.open()?;
+                    int_curve_sub(io)?;
+                    io.close()?;
+                    ranges(io, 2)?;
+                }
+                "ellipse" => {
+                    io.pos()?;
+                    io.dir()?;
+                    io.dir()?;
+                    io.real()?;
+                    ranges(io, 2)?;
+                }
+                _ => return None,
+            }
+            reals(io, 2)?;
+            io.enp(&[(-1, "no_radius")])?;
+            ranges(io, 4)?;
+            io.int()?;
+            reals(io, 2)?;
+            io.int()?;
+            // The approximating surface: in full, or as a summary.
+            if io.en(&FIT)? == 1 {
+                for _ in 0..2 {
+                    let n = io.int()?;
+                    reals(io, usize::try_from(n).ok()?)?;
+                }
+                io.real()?;
+                io.en(&SUMMARY_FORMS)?;
+                io.en(&SUMMARY_FORMS)?;
+                io.en(&SUMMARY_SINGULAR)?;
+                io.en(&SUMMARY_SINGULAR)?;
+                for _ in 0..9 {
+                    io.int()?;
+                }
+                return Some(());
+            }
+            match io.word()?.as_str() {
+                "nubs" => bs_surface(io, false)?,
+                "nurbs" => bs_surface(io, true)?,
+                _ => return None,
+            }
+            io.real()?;
+            disc(io, false)?;
+            disc(io, false)?;
+            io.flag(["F", ""])?;
+            for _ in 0..3 {
+                io.int()?;
+            }
+            Some(())
+        }
+        "sum_spl_sur" => {
+            // The sum of two curves.
+            io.int()?;
+            curve_inline(io)?;
+            curve_inline(io)?;
+            io.pos()?;
+            approximation(io)
+        }
+        "rot_spl_sur" => {
+            // A curve turned about an axis.
+            io.int()?;
+            curve_inline(io)?;
+            io.pos()?;
+            io.dir()?;
+            approximation(io)
+        }
+        "pipe_spl_sur" => {
+            // A circle of a radius moved along a curve.
+            io.int()?;
+            io.real()?;
+            curve_inline(io)?;
+            curve_inline(io)?;
+            ranges(io, 2)?;
+            approximation(io)
         }
         "cyl_spl_sur" => {
             // A cylinder over an intersection curve: the curve, its range,
@@ -514,9 +677,9 @@ fn int_curve_sub<I: Io>(io: &mut I) -> Option<()> {
             io.int()?;
             Some(())
         }
-        "exact_int_cur" | "exactcur" | "int_int_cur" | "surfintcur" | "par_int_cur"
-        | "blend_int_cur" => {
-            fit(io, &name)?;
+        "exact_int_cur" | "exactcur" | "int_int_cur" | "surfintcur" | "surf_int_cur"
+        | "par_int_cur" | "blend_int_cur" | "off_int_cur" => {
+            fit(io)?;
             bs_curve_word(io, 3)?;
             io.real()?;
             surface(io)?;
@@ -536,6 +699,8 @@ fn int_curve_sub<I: Io>(io: &mut I) -> Option<()> {
                 // `surf1`.
                 "par_int_cur" => io.surface_pair()?,
                 "blend_int_cur" => io.surface_one()?,
+                // The offset distances.
+                "off_int_cur" => reals(io, 2)?,
                 _ => {}
             }
             Some(())
@@ -568,7 +733,7 @@ fn tail<I: Io>(io: &mut I) -> Option<()> {
         match io.peek() {
             Peek::End => return Some(()),
             Peek::Ptr => io.ptr()?,
-            Peek::Num => io.auto()?,
+            Peek::Num | Peek::Enum => io.auto()?,
             Peek::Str => {
                 io.string()?;
             }
@@ -787,6 +952,28 @@ fn record<I: Io>(io: &mut I, name: &str) -> Option<()> {
                 io.real()?;
             }
         }
+        n if n.ends_with("name_attrib-gen-attrib") => {
+            // A named generic attribute: what it does when its owner is
+            // split, merged, transformed and copied, its name and value.
+            io.ptr()?;
+            io.int()?;
+            ptrs(io, 3)?;
+            io.enp(&[(1, "keep"), (2, "copy")])?;
+            io.enp(&[(1, "keep_kept"), (4, "keep_all")])?;
+            io.enp(&[(1, "ignore")])?;
+            io.enp(&[(2, "copy")])?;
+            io.string()?;
+            match n {
+                "name_attrib-gen-attrib" => {}
+                "integer_attrib-name_attrib-gen-attrib" => {
+                    io.int()?;
+                }
+                "int64_attrib-name_attrib-gen-attrib" => {
+                    io.long()?;
+                }
+                _ => return None,
+            }
+        }
         n if n.ends_with("-attrib") => {
             io.ptr()?;
             io.int()?;
@@ -836,6 +1023,16 @@ impl Io for ToSat<'_> {
     fn int(&mut self) -> Option<i64> {
         match self.next()? {
             Item::Int(v) => {
+                let v = *v;
+                self.out.push(v.to_string());
+                Some(v)
+            }
+            _ => None,
+        }
+    }
+    fn long(&mut self) -> Option<i64> {
+        match self.next()? {
+            Item::Long(v) => {
                 let v = *v;
                 self.out.push(v.to_string());
                 Some(v)
@@ -938,6 +1135,17 @@ impl Io for ToSat<'_> {
             _ => None,
         }
     }
+    fn enp(&mut self, names: &[(i64, &str)]) -> Option<i64> {
+        match self.next()? {
+            Item::Enum(v) => {
+                let v = *v;
+                let w = names.iter().find(|n| n.0 == v)?.1;
+                self.out.push(w.to_string());
+                Some(v)
+            }
+            _ => None,
+        }
+    }
     fn auto(&mut self) -> Option<()> {
         match self.items.get(self.at)? {
             Item::Int(_) => self.int().map(|_| ()),
@@ -991,7 +1199,8 @@ impl Io for ToSat<'_> {
         match self.items.get(self.at) {
             None => Peek::End,
             Some(Item::Ptr(_)) => Peek::Ptr,
-            Some(Item::Int(_) | Item::Enum(_) | Item::Real(_) | Item::Pos(_) | Item::Dir(_)) => {
+            Some(Item::Enum(_)) => Peek::Enum,
+            Some(Item::Int(_) | Item::Long(_) | Item::Real(_) | Item::Pos(_) | Item::Dir(_)) => {
                 Peek::Num
             }
             Some(Item::Str(_)) => Peek::Str,
@@ -1189,6 +1398,17 @@ impl Io for ToSab<'_> {
         put_f64(&mut self.out, tag::DOUBLE, v);
         Some(v)
     }
+    fn long(&mut self) -> Option<i64> {
+        match self.next()? {
+            St::Num(t) => {
+                let v: i64 = t.parse().ok()?;
+                self.out.push(0x17);
+                self.out.extend_from_slice(&v.to_le_bytes());
+                Some(v)
+            }
+            _ => None,
+        }
+    }
     fn pos(&mut self) -> Option<()> {
         self.three(tag::POSITION)
     }
@@ -1262,6 +1482,17 @@ impl Io for ToSab<'_> {
         self.out.push(0x15);
         self.out.extend_from_slice(&(v as i32).to_le_bytes());
         Some(v)
+    }
+    fn enp(&mut self, names: &[(i64, &str)]) -> Option<i64> {
+        match self.next()? {
+            St::Word(w) => {
+                let v = names.iter().find(|n| n.1 == w)?.0;
+                self.out.push(0x15);
+                self.out.extend_from_slice(&(v as i32).to_le_bytes());
+                Some(v)
+            }
+            _ => None,
+        }
     }
     fn auto(&mut self) -> Option<()> {
         match self.toks.get(self.at)? {
@@ -1689,6 +1920,22 @@ End-of-ACIS-data\n";
             "1 9.9999999999999995e-007 1e-010 ",
             "intcurve-curve $-1 -1 $-1 forward { par_int_cur 21700 full nubs 3 open 3 0 3 0.48677745129830785 2 1 3 -8.8817841970012523e-015 -2.2204460492503131e-015 3.3999999999999941 0.034903617920961416 -2.2204460492503131e-015 3.3999999999999941 0.3566756760175922 -1.3322676295501878e-015 3.642734330888556 0.50780754023604757 -1.3322676295501878e-015 3.5549440464894277 0.50782305172774578 -1.7763568394002505e-015 3.3882773798227617 0.43026476506023759 -1.7763568394002505e-015 3.0999999999999948 0 spline forward { ref 1 } I I I I null_surface nubs 1 open 2 0 1 1 1 8.3712116620896688e-016 6.9388939039072284e-016 0 1 nullbs I I 0 1 0.48677745129830752 0 0 surf1 } I I #",
             "intcurve-curve $-1 -1 $-1 forward { exact_int_cur 20900 full nurbs 2 open 2 0 2 1594.9386169633867 2 21712.692544687896 -2607.4610252239759 667.88280881033211 1 21712.692544687896 -2678.4201025355565 605.12614687217433 1.3803382944123497 21712.692544687896 -2749.3791798471366 667.88280881033211 1 0 null_surface null_surface nullbs nullbs I I 0 0 0 0 F 1 F 0 EXTEND_213 EXTEND_213 } I I #",
+            "End-of-ACIS-data",
+        ];
+        let lines: Vec<String> = sat.iter().map(|s| s.to_string()).collect();
+        let sab = from_sat(&lines).expect("SAB");
+        let back = to_sat(&sab).expect("SAT");
+        assert!(same_sat(&lines, &back), "{back:#?}");
+    }
+
+    #[test]
+    fn generic_attributes_and_transforms_as_the_oda_writes_them_round_trip() {
+        let sat = [
+            "21500 3 2 24 ",
+            "@33 Open Design Alliance ACIS Builder @14 ACIS 215.00 NT @24 Thu Oct 15 13:57:19 2026 ",
+            "1 9.9999999999999995e-007 1e-010 ",
+            "name_attrib-gen-attrib $-1 -1 $-1 $2 $1 keep keep_kept ignore copy @23 52069494ah solo molote2 #",
+            "int64_attrib-name_attrib-gen-attrib $-1 -1 $-1 $33 $21 copy keep_all ignore copy @18 AcProfileEdgeIndex 8 #",
             "End-of-ACIS-data",
         ];
         let lines: Vec<String> = sat.iter().map(|s| s.to_string()).collect();

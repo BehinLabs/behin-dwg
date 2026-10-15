@@ -203,6 +203,6 @@ Known gaps seen in that check:
   rewritten for the version they came from.
 - Solids need their records to be among those with a known SAT/SAB layout
   (B-reps with planes, cones, spheres, tori, ellipses, intersection curves,
-  pcurves and NURBS surfaces convert, 99 % of the sample set; blends, offsets,
-  sums, sweeps and lofts do not, see ERRATA.md). A solid that does not convert
+  pcurves and NURBS surfaces convert, 99.5 % of the sample set; skins, sweeps and
+  lofts do not, see ERRATA.md). A solid that does not convert
   is left out of DXF before R2013 and reported.
