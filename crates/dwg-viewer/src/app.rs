@@ -2335,11 +2335,9 @@ impl App {
         let picked = wire.or_else(|| {
             match self.with_cpu_geom(|g| g.pick_both(w, tol, |l| self.layer_shown(l))) {
                 Some(p) => p,
-                None => {
-                    // The copy of the view being built: pick when it is there.
-                    self.pick_waiting = Some((w, inside));
-                    None
-                }
+                // The copy of the view is being built (silently): meanwhile
+                // pick from what the view holds itself, rather than wait.
+                None => self.geom.pick_both(w, tol, |l| self.layer_shown(l)),
             }
         });
         self.selected = picked.map(|(entity, source)| {
@@ -2711,7 +2709,7 @@ impl App {
                 if let Some(name) = &self.loading {
                     ui.spinner();
                     ui.label(format!("Loading {name}"));
-                } else if self.building || self.cpu_building.get().is_some() {
+                } else if self.building {
                     ui.spinner();
                     ui.label("Building the view…");
                 }
