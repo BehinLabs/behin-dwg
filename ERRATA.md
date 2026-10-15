@@ -95,3 +95,11 @@ shows each deviation once one is confirmed.
 |---|---|---|---|
 | Cell alignment override (§20.4.96.1) | `RS` | A bitshort (`BS`): `01` + one byte. An `RS` reads garbage and desynchronises the rest of the table. | `blocks_and_tables_-_imperial.dwg` (R2007), cell "ESTIMATED COST OF DOORS" |
 | SPLINE flags (R2013+, §20.4.40) | "method fit points = 1 … use knot parameter = 8" | The ODA writes 9 (fit points + knot parameter, parameter 0 = chord) for a fit-point spline and rejects 1; control-point splines have knot parameter 15. | `visualization_-_conference_room.dwg` converted to R2018 |
+
+## Entity colour with a colour-book reference (§2.11)
+
+From R2004 an entity colour with both flags 0x8000 and 0x4000 (a colour-book
+colour) stores no RGB `BL` after the `BS`: the linetype scale follows
+immediately. The RGB value lives in the AcDbColor object the handle refers to.
+With only 0x8000 (a true colour) the `BL` is there. Seen in R2018 3DSOLIDs
+coloured from a PANTONE book; reading a `BL` anyway shifted every later field.

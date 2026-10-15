@@ -11,7 +11,7 @@ use crate::version::Version;
 /// Entity colour (`CMC` before R2004, `ENC` from R2004; §2.11).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EntityColor {
-    /// The raw `BS`. From R2004 the high bits are flags: 0x8000 → RGB follows,
+    /// The raw `BS`. From R2004 the high bits are flags: 0x8000 → RGB follows (unless 0x4000 is also set),
     /// 0x4000 → colour-book handle in the handle stream, 0x2000 → transparency follows.
     pub raw: i16,
     pub rgb: u32,
@@ -39,7 +39,9 @@ impl EntityColor {
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         s.bs(&mut self.raw)?;
         let flags = self.flags(s.version());
-        if flags & Self::HAS_RGB != 0 {
+        // A colour-book colour (0x4000) has its RGB value in the AcDbColor
+        // object the handle refers to, not in the entity.
+        if flags & Self::HAS_RGB != 0 && flags & Self::HAS_BOOK == 0 {
             let mut v = self.rgb as i32;
             s.bl(&mut v)?;
             self.rgb = v as u32;
@@ -251,4 +253,31 @@ pub fn io_handles<S: BitIo>(s: &mut S, count: i32, v: &mut Vec<HandleRef>) -> Re
 
 fn io_reactors<S: BitIo>(s: &mut S, count: i32, v: &mut Vec<HandleRef>) -> Result<()> {
     io_handles(s, count, v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bits::{BitReader, Ctx, Decoder, Encoder};
+
+    /// A colour-book colour (flags 0x8000 and 0x4000) has no RGB value in the
+    /// entity: the next field is the linetype scale.
+    #[test]
+    fn a_colour_book_colour_has_no_rgb_in_the_entity() {
+        let ctx = Ctx::new(Version::R2018);
+        let mut e = Encoder::new(ctx);
+        let mut raw = 0xC091_u16 as i16;
+        e.bs(&mut raw).unwrap();
+        let mut scale = 2.5;
+        e.bd(&mut scale).unwrap();
+        let bytes = e.data.as_bytes().to_vec();
+
+        let mut d = Decoder::new(BitReader::new(&bytes), ctx);
+        let mut back = EntityColor::default();
+        back.io(&mut d).unwrap();
+        let mut s = 0.0;
+        d.bd(&mut s).unwrap();
+        assert_eq!(back.index(), 0x91);
+        assert_eq!(s, 2.5);
+    }
 }
