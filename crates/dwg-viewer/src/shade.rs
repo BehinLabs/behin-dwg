@@ -635,17 +635,9 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
     let grid = std::sync::Arc::new(grid);
     let closest = {
         let (grid, at) = (grid.clone(), at.clone());
-        move |p: V3| -> [f64; 2] {
-            let mut best = (f64::MAX, [0.0, 0.0]);
-            for (uv, q) in grid.iter() {
-                let d = sub(*q, p);
-                let d2 = dot(d, d);
-                if d2 < best.0 {
-                    best = (d2, *uv);
-                }
-            }
-            let mut uv = best.1;
-            // Gauss-Newton on |S(u, v) - p|.
+        let at_near = at.clone();
+        // Gauss-Newton on |S(u, v) - p| from `uv`.
+        let refine = move |p: V3, mut uv: [f64; 2]| -> [f64; 2] {
             let (hu, hv) = (su / (nu - 1) as f64 * 0.01, TAU / (nv - 1) as f64 * 0.01);
             for _ in 0..6 {
                 let s = at(uv[0], uv[1]);
@@ -666,6 +658,34 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
                     break;
                 }
             }
+            uv
+        };
+        // The last answer seeds the next: the points of a boundary come in
+        // order, and the search over the whole grid is the slow part.
+        let last: std::cell::Cell<Option<[f64; 2]>> = std::cell::Cell::new(None);
+        let near = move |p: V3, uv: [f64; 2]| {
+            let d = sub(at_near(uv[0], uv[1]), p);
+            dot(d, d)
+        };
+        move |p: V3| -> [f64; 2] {
+            let scale = 1.0 + dot(p, p);
+            if let Some(seed) = last.get() {
+                let uv = refine(p, seed);
+                if near(p, uv) < 1e-14 * scale {
+                    last.set(Some(uv));
+                    return uv;
+                }
+            }
+            let mut best = (f64::MAX, [0.0, 0.0]);
+            for (uv, q) in grid.iter() {
+                let d = sub(*q, p);
+                let d2 = dot(d, d);
+                if d2 < best.0 {
+                    best = (d2, *uv);
+                }
+            }
+            let uv = refine(p, best.1);
+            last.set(Some(uv));
             uv
         }
     };
@@ -1133,12 +1153,19 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
                 if e(p[0], p[1]) + e(p[1], p[2]) + e(p[2], p[0]) < 1e-12 {
                     continue;
                 }
-                let mid3 = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
-                out.push(Tri {
-                    p,
-                    n: (prm.normal)(mid3),
-                    vn: None,
-                });
+                // The normal from the corners', which a surface found by a
+                // search (a spline) already has; the middle is a new point.
+                let mut n = [0.0; 3];
+                for q in p {
+                    let c = (prm.normal)(q);
+                    if c.iter().all(|x| x.is_finite()) {
+                        n = add(n, c);
+                    }
+                }
+                if dot(n, n) < 0.25 {
+                    n = (prm.normal)(mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0));
+                }
+                out.push(Tri { p, n, vn: None });
             }
         }
     }
