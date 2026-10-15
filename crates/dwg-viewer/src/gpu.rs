@@ -838,10 +838,10 @@ void main() {
     vec3 Lc = normalize(vec3(-0.37, 0.46, 0.81));
     vec3 Ls = normalize(u_rot * normalize(vec3(0.45, -0.55, 0.70)));
     vec3 V = vec3(0.0, 0.0, 1.0);
-    float diff = 0.45 * max(dot(n, Lc), 0.0) + 0.55 * max(dot(n, Ls), 0.0);
+    float diff = 0.72 * max(dot(n, Lc), 0.0) + 0.28 * max(dot(n, Ls), 0.0);
     float hc = max(dot(n, normalize(Lc + V)), 0.0);
     float hs = max(dot(n, normalize(Ls + V)), 0.0);
-    float spec = 0.35 * pow(hc, 40.0) + 0.55 * pow(hs, 40.0) + 0.12 * pow(hs, 8.0);
+    float spec = 0.50 * pow(hc, 40.0) + 0.18 * pow(hs, 40.0) + 0.04 * pow(hs, 8.0);
     vec3 Rv = reflect(-V, n);
     float up = dot(Rv, u_rot * vec3(0.0, 0.0, 1.0));
     float e = up * 0.5 + 0.5;
