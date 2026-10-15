@@ -277,6 +277,11 @@ trait Io {
     fn auto(&mut self) -> Option<()>;
     fn open(&mut self) -> Option<()>;
     fn close(&mut self) -> Option<()>;
+    /// The pair of booleans that ends a parametric intersection curve, which
+    /// the text holds as the one word `surf1`.
+    fn surface_pair(&mut self) -> Option<()>;
+    /// One boolean, also `surf1` in the text (a blend curve's).
+    fn surface_one(&mut self) -> Option<()>;
     fn peek(&self) -> Peek;
 }
 
@@ -285,6 +290,8 @@ const REVERSE_V: [&str; 2] = ["forward_v", "reverse_v"];
 const FORMS: [&str; 3] = ["open", "closed", "periodic"];
 const SINGULAR: [&str; 4] = ["none", "low", "high", "both"];
 const FIT: [&str; 1] = ["full"];
+const EXTENSION: [&str; 2] = ["UNEXTENDED", "EXTENDED_G1"];
+const CURVE_EXTENSION: [&str; 1] = ["EXTEND_213"];
 
 fn header<I: Io>(io: &mut I) -> Option<()> {
     io.ptr()?;
@@ -464,9 +471,36 @@ fn spline_sub<I: Io>(io: &mut I) -> Option<()> {
             io.real()?;
             disc(io, false)?;
             disc(io, false)?;
-            io.flag(SENSE)?;
+            // A plain logical (`F`), then the four range limits.
+            io.flag(["F", ""])?;
             ranges(io, 4)?;
-            io.en(&[])?;
+            io.en(&EXTENSION)?;
+            Some(())
+        }
+        "cyl_spl_sur" => {
+            // A cylinder over an intersection curve: the curve, its range,
+            // the direction and a point, then the surface that approximates.
+            io.int()?;
+            if io.word()? != "intcurve" {
+                return None;
+            }
+            io.flag(SENSE)?;
+            io.open()?;
+            int_curve_sub(io)?;
+            io.close()?;
+            ranges(io, 2)?;
+            io.dir()?;
+            io.pos()?;
+            io.en(&FIT)?;
+            match io.word()?.as_str() {
+                "nubs" => bs_surface(io, false)?,
+                "nurbs" => bs_surface(io, true)?,
+                _ => return None,
+            }
+            io.real()?;
+            disc(io, false)?;
+            disc(io, false)?;
+            io.flag(["F", ""])?;
             Some(())
         }
         _ => None,
@@ -480,7 +514,8 @@ fn int_curve_sub<I: Io>(io: &mut I) -> Option<()> {
             io.int()?;
             Some(())
         }
-        "exact_int_cur" | "exactcur" | "int_int_cur" | "surfintcur" | "par_int_cur" => {
+        "exact_int_cur" | "exactcur" | "int_int_cur" | "surfintcur" | "par_int_cur"
+        | "blend_int_cur" => {
             fit(io, &name)?;
             bs_curve_word(io, 3)?;
             io.real()?;
@@ -493,14 +528,14 @@ fn int_curve_sub<I: Io>(io: &mut I) -> Option<()> {
             match name.as_str() {
                 "exact_int_cur" | "exactcur" => {
                     ranges(io, 2)?;
-                    while io.peek() == Peek::Num {
-                        io.en(&[])?;
-                    }
+                    // How the curve extends at each end.
+                    io.en(&CURVE_EXTENSION)?;
+                    io.en(&CURVE_EXTENSION)?;
                 }
-                // Two more booleans end a parametric intersection curve;
-                // no reference shows which words they are written with,
-                // so these curves are not converted.
-                "par_int_cur" => return None,
+                // The curve lies on its first surface: the text says
+                // `surf1`.
+                "par_int_cur" => io.surface_pair()?,
+                "blend_int_cur" => io.surface_one()?,
                 _ => {}
             }
             Some(())
@@ -864,6 +899,10 @@ impl Io for ToSat<'_> {
         match self.next()? {
             Item::Bool(b) => {
                 let b = *b;
+                // An empty word is one no reference shows.
+                if words[b as usize].is_empty() {
+                    return None;
+                }
                 self.out.push(words[b as usize].to_string());
                 Some(b)
             }
@@ -887,10 +926,12 @@ impl Io for ToSat<'_> {
         match self.next()? {
             Item::Enum(v) => {
                 let v = *v;
-                let t = usize::try_from(v)
-                    .ok()
-                    .and_then(|i| words.get(i))
-                    .map_or_else(|| v.to_string(), |w| w.to_string());
+                // With names given, a value they do not name is not known.
+                let t = if words.is_empty() {
+                    v.to_string()
+                } else {
+                    usize::try_from(v).ok().and_then(|i| words.get(i))?.to_string()
+                };
                 self.out.push(t);
                 Some(v)
             }
@@ -920,6 +961,27 @@ impl Io for ToSat<'_> {
         match self.next()? {
             Item::Close => {
                 self.out.push("}".into());
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    fn surface_pair(&mut self) -> Option<()> {
+        // (true, x): the second is not in the text, the ODA's neither.
+        let first = self.next()?.clone();
+        let second = self.next()?.clone();
+        match (first, second) {
+            (Item::Bool(true), Item::Bool(_)) => {
+                self.out.push("surf1".into());
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    fn surface_one(&mut self) -> Option<()> {
+        match self.next()? {
+            Item::Bool(true) => {
+                self.out.push("surf1".into());
                 Some(())
             }
             _ => None,
@@ -1221,6 +1283,25 @@ impl Io for ToSab<'_> {
         match self.next()? {
             St::Close => {
                 self.out.push(tag::SUBTYPE_END);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    fn surface_pair(&mut self) -> Option<()> {
+        match self.next()? {
+            St::Word(w) if w == "surf1" => {
+                self.out.push(tag::TRUE);
+                self.out.push(tag::FALSE);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+    fn surface_one(&mut self) -> Option<()> {
+        match self.next()? {
+            St::Word(w) if w == "surf1" => {
+                self.out.push(tag::TRUE);
                 Some(())
             }
             _ => None,
@@ -1597,18 +1678,23 @@ End-of-ACIS-data\n";
         assert!(same_sat(&lines, &back), "{back:#?}");
     }
 
+    /// Records the ODA File Converter writes (ACIS 21500): a parametric and
+    /// an exact intersection curve, the words that end them (`surf1`,
+    /// `EXTEND_213`).
     #[test]
-    fn a_parametric_intersection_curve_is_refused() {
-        // Its last two booleans have no known words: not written guessed.
+    fn intersection_curves_as_the_oda_writes_them_round_trip() {
         let sat = [
-            "700 0 1 0 ",
-            "@8 Acme CAD @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024 ",
-            "1 9.9999999999999995e-07 1e-10 ",
-            "intcurve-curve $-1 -1 $-1 forward { par_int_cur 21200 full nubs 1 open 2 0 1 1 1 0 0 0 1 1 1 0 plane 0 0 0 0 0 1 1 0 0 forward_v I I I I null_surface nullbs nullbs I I 0 0 0 0 I I } I I #",
+            "21500 3 2 24 ",
+            "@33 Open Design Alliance ACIS Builder @14 ACIS 215.00 NT @24 Thu Oct 15 13:57:19 2026 ",
+            "1 9.9999999999999995e-007 1e-010 ",
+            "intcurve-curve $-1 -1 $-1 forward { par_int_cur 21700 full nubs 3 open 3 0 3 0.48677745129830785 2 1 3 -8.8817841970012523e-015 -2.2204460492503131e-015 3.3999999999999941 0.034903617920961416 -2.2204460492503131e-015 3.3999999999999941 0.3566756760175922 -1.3322676295501878e-015 3.642734330888556 0.50780754023604757 -1.3322676295501878e-015 3.5549440464894277 0.50782305172774578 -1.7763568394002505e-015 3.3882773798227617 0.43026476506023759 -1.7763568394002505e-015 3.0999999999999948 0 spline forward { ref 1 } I I I I null_surface nubs 1 open 2 0 1 1 1 8.3712116620896688e-016 6.9388939039072284e-016 0 1 nullbs I I 0 1 0.48677745129830752 0 0 surf1 } I I #",
+            "intcurve-curve $-1 -1 $-1 forward { exact_int_cur 20900 full nurbs 2 open 2 0 2 1594.9386169633867 2 21712.692544687896 -2607.4610252239759 667.88280881033211 1 21712.692544687896 -2678.4201025355565 605.12614687217433 1.3803382944123497 21712.692544687896 -2749.3791798471366 667.88280881033211 1 0 null_surface null_surface nullbs nullbs I I 0 0 0 0 F 1 F 0 EXTEND_213 EXTEND_213 } I I #",
             "End-of-ACIS-data",
         ];
         let lines: Vec<String> = sat.iter().map(|s| s.to_string()).collect();
-        assert!(from_sat(&lines).is_none());
+        let sab = from_sat(&lines).expect("SAB");
+        let back = to_sat(&sab).expect("SAT");
+        assert!(same_sat(&lines, &back), "{back:#?}");
     }
 
     #[test]

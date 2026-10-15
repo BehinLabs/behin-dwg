@@ -202,7 +202,7 @@ Known gaps seen in that check:
   described in the spec and are not decoded; they are kept as raw data and only
   rewritten for the version they came from.
 - Solids need their records to be among those with a known SAT/SAB layout
-  (B-reps with planes, cones, spheres, tori, ellipses, intersection curves and
-  NURBS surfaces convert; parametric intersection curves, blends, offsets and
-  lofts do not, see ERRATA.md). A solid that does not convert is left out of
-  DXF before R2013 and reported.
+  (B-reps with planes, cones, spheres, tori, ellipses, intersection curves,
+  pcurves and NURBS surfaces convert, 99 % of the sample set; blends, offsets,
+  sums, sweeps and lofts do not, see ERRATA.md). A solid that does not convert
+  is left out of DXF before R2013 and reported.
