@@ -4808,6 +4808,16 @@ fn screen_color_for(dark: bool, rgb: u32, fill: bool) -> Color32 {
             Color32::from_rgb(250, 250, 248)
         };
     }
+    // A dark area (a black tyre, a dark material) would vanish into the dark
+    // background: lift it toward grey, the more the darker it is.
+    if dark && fill {
+        let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+        if luma < 64.0 {
+            let t = (64.0 - luma) / 64.0;
+            let lift = |c: u8| (c as f32 * (1.0 - t) + 128.0 * t) as u8;
+            return Color32::from_rgb(lift(r), lift(g), lift(b));
+        }
+    }
     if !dark && !fill {
         let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
         if luma > 190.0 {
@@ -5596,6 +5606,17 @@ impl eframe::App for App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dark_areas_are_lifted_on_a_dark_background() {
+        // Black stays distinguishable from the background; others are kept.
+        let c = screen_color_for(true, 0x222222, true);
+        assert!(c.r() > 0x40, "{c:?}");
+        assert_eq!(screen_color_for(true, 0xDD4132, true), Color32::from_rgb(0xDD, 0x41, 0x32));
+        // Not on a light background, and not for lines.
+        assert_eq!(screen_color_for(false, 0x222222, true), Color32::from_rgb(0x22, 0x22, 0x22));
+        assert_eq!(screen_color_for(true, 0x222222, false), Color32::from_rgb(0x22, 0x22, 0x22));
+    }
+
     use super::*;
 
     fn image(w: usize, h: usize) -> egui::ColorImage {
@@ -5704,4 +5725,3 @@ mod query_tests {
         assert_eq!(text, "note:x");
     }
 }
-
