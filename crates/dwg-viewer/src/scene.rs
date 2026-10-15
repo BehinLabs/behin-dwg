@@ -2398,6 +2398,7 @@ impl Document {
             } else {
                 let mut cut = (*w).clone();
                 split_long(&mut cut.tris);
+                cut.tri_chunks.clear();
                 Arc::new(cut)
             });
         }
@@ -2483,6 +2484,32 @@ pub struct WorldScene {
     pub(crate) ids: Vec<u64>,
     /// `[min x, min y, min z, max x, max y, max z]`.
     pub bbox: [f64; 6],
+    /// The boxes (min, max) of each [`PICK_CHUNK`] of `tris` and of `lines`,
+    /// which are ordered along a space-filling curve so that the boxes are
+    /// small: what is under the pointer is looked for in the few chunks
+    /// whose box is. Empty when the lists were changed after.
+    tri_chunks: Vec<([f64; 3], [f64; 3])>,
+    line_chunks: Vec<([f64; 3], [f64; 3])>,
+}
+
+/// Items per box of a [`WorldScene`]'s picking index.
+const PICK_CHUNK: usize = 256;
+
+/// The Morton code (3 x 10 bits) of a point in a box.
+fn morton3(p: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> u32 {
+    let spread = |mut v: u32| {
+        v &= 0x3ff;
+        v = (v | (v << 16)) & 0x030000ff;
+        v = (v | (v << 8)) & 0x0300f00f;
+        v = (v | (v << 4)) & 0x030c30c3;
+        v = (v | (v << 2)) & 0x09249249;
+        v
+    };
+    let q = |k: usize| {
+        let span = (hi[k] - lo[k]).max(1e-12);
+        (((p[k] - lo[k]) / span).clamp(0.0, 1.0) * 1023.0) as u32
+    };
+    spread(q(0)) | (spread(q(1)) << 1) | (spread(q(2)) << 2)
 }
 
 impl WorldScene {
@@ -2525,6 +2552,47 @@ impl WorldScene {
         if !bbox.iter().all(|v| v.is_finite()) {
             bbox = [0.0; 6];
         }
+        let (lo, hi) = (
+            [bbox[0], bbox[1], bbox[2]],
+            [bbox[3], bbox[4], bbox[5]],
+        );
+        let mut keyed: Vec<(u32, WorldTri)> = tris
+            .into_par_iter()
+            .map(|t| {
+                let c: [f64; 3] =
+                    std::array::from_fn(|k| (t.p[0][k] + t.p[1][k] + t.p[2][k]) / 3.0);
+                (morton3(c, lo, hi), t)
+            })
+            .collect();
+        keyed.par_sort_by_key(|(k, _)| *k);
+        let tris: Vec<WorldTri> = keyed.into_iter().map(|(_, t)| t).collect();
+        let mut keyed: Vec<(u32, WorldLine)> = lines
+            .into_par_iter()
+            .map(|l| {
+                let c: [f64; 3] = std::array::from_fn(|k| (l.a[k] + l.b[k]) / 2.0);
+                (morton3(c, lo, hi), l)
+            })
+            .collect();
+        keyed.par_sort_by_key(|(k, _)| *k);
+        let lines: Vec<WorldLine> = keyed.into_iter().map(|(_, l)| l).collect();
+        let boxes = |pts: &mut dyn Iterator<Item = [f64; 3]>| -> ([f64; 3], [f64; 3]) {
+            let (mut mn, mut mx) = ([f64::MAX; 3], [f64::MIN; 3]);
+            for p in pts {
+                for k in 0..3 {
+                    mn[k] = mn[k].min(p[k]);
+                    mx[k] = mx[k].max(p[k]);
+                }
+            }
+            (mn, mx)
+        };
+        let tri_chunks = tris
+            .par_chunks(PICK_CHUNK)
+            .map(|c| boxes(&mut c.iter().flat_map(|t| t.p)))
+            .collect();
+        let line_chunks = lines
+            .par_chunks(PICK_CHUNK)
+            .map(|c| boxes(&mut c.iter().flat_map(|l| [l.a, l.b])))
+            .collect();
         WorldScene {
             id: NEXT_WORLD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             tris,
@@ -2532,6 +2600,8 @@ impl WorldScene {
             tops,
             ids,
             bbox,
+            tri_chunks,
+            line_chunks,
         }
     }
 
@@ -2585,6 +2655,73 @@ impl WorldView {
         WorldView { scene, rot, k, depth, bounds }
     }
 
+    /// The view-plane box of a box of the scene.
+    fn view_box(&self, mn: [f64; 3], mx: [f64; 3]) -> [f64; 4] {
+        let o = self.scene.centre();
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for c in 0..8 {
+            let q = [
+                if c & 1 == 0 { mn[0] } else { mx[0] },
+                if c & 2 == 0 { mn[1] } else { mx[1] },
+                if c & 4 == 0 { mn[2] } else { mx[2] },
+            ];
+            for r in 0..2 {
+                let v = (0..3).map(|k| self.rot[r][k] * (q[k] - o[k])).sum::<f64>() + self.k[r];
+                if r == 0 {
+                    x0 = x0.min(v);
+                    x1 = x1.max(v);
+                } else {
+                    y0 = y0.min(v);
+                    y1 = y1.max(v);
+                }
+            }
+        }
+        [x0, y0, x1, y1]
+    }
+
+    /// The chunk ranges of `n` items whose box reaches within `margin` of `p`.
+    fn chunks_near(&self, boxes: &[([f64; 3], [f64; 3])], p: P, margin: f64) -> Vec<std::ops::Range<usize>> {
+        boxes
+            .iter()
+            .enumerate()
+            .filter(|(_, (mn, mx))| {
+                let b = self.view_box(*mn, *mx);
+                p[0] >= b[0] - margin && p[0] <= b[2] + margin && p[1] >= b[1] - margin && p[1] <= b[3] + margin
+            })
+            .map(|(i, _)| i * PICK_CHUNK..(i + 1) * PICK_CHUNK)
+            .collect()
+    }
+
+    /// The surface triangles that can be under `p`.
+    fn tris_near(&self, p: P) -> impl Iterator<Item = &WorldTri> + '_ {
+        let all = &self.scene.tris;
+        let ranges = if self.scene.tri_chunks.len() * PICK_CHUNK >= all.len()
+            && !self.scene.tri_chunks.is_empty()
+        {
+            self.chunks_near(&self.scene.tri_chunks, p, 1e-9)
+        } else {
+            vec![0..all.len()]
+        };
+        ranges
+            .into_iter()
+            .flat_map(move |r| all[r.start.min(all.len())..r.end.min(all.len())].iter())
+    }
+
+    /// The 3D line segments that can be within `reach` of `p`.
+    pub(crate) fn lines_near(&self, p: P, reach: f64) -> impl Iterator<Item = &WorldLine> + '_ {
+        let all = &self.scene.lines;
+        let ranges = if self.scene.line_chunks.len() * PICK_CHUNK >= all.len()
+            && !self.scene.line_chunks.is_empty()
+        {
+            self.chunks_near(&self.scene.line_chunks, p, reach)
+        } else {
+            vec![0..all.len()]
+        };
+        ranges
+            .into_iter()
+            .flat_map(move |r| all[r.start.min(all.len())..r.end.min(all.len())].iter())
+    }
+
     /// A point of the scene in the view (the plane the drawing is seen on).
     pub fn project(&self, q: [f64; 3]) -> [f64; 2] {
         let o = self.scene.centre();
@@ -2617,7 +2754,7 @@ impl WorldView {
         };
         // The nearest line within reach (larger view depth is nearer the viewer).
         let mut line: Option<(f64, (u64, u64))> = None;
-        for l in &self.scene.lines {
+        for l in self.lines_near(p, tol) {
             if !visible(l.layer) || beyond(l.a) && beyond(l.b) {
                 continue;
             }
@@ -2640,7 +2777,7 @@ impl WorldView {
         }
         // The nearest surface under `p`.
         let mut surface: Option<(f64, (u64, u64))> = None;
-        for t in &self.scene.tris {
+        for t in self.tris_near(p) {
             if !visible(t.layer) || beyond(t.p[0]) && beyond(t.p[1]) && beyond(t.p[2]) {
                 continue;
             }

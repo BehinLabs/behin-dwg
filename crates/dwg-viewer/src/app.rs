@@ -529,6 +529,21 @@ fn restore_button(ui: &mut egui::Ui, hover: &str, glyph: &str) -> bool {
 /// of a selected block, the geometry version.
 type SelKey = (Option<u64>, (Option<u64>, u64), u64);
 
+/// The threads for builds that run while the window is in use (a view being
+/// rebuilt, the CPU copy of it): half of the cores, so the UI thread and the
+/// graphics driver are never starved by them.
+fn background_pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).max(1);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .thread_name(|i| format!("background-{i}"))
+            .build()
+            .expect("thread pool")
+    })
+}
+
 /// What the CPU build of the view was made for: layout, view angle, shading.
 type CpuKey = (usize, (f64, f64), bool);
 
@@ -761,6 +776,8 @@ pub struct App {
     /// A view is being built on a worker (heavy drawings): the geometry
     /// shown is the previous one until it arrives.
     building: bool,
+    /// The group of layers with nothing in the layout is unfolded.
+    empty_layers_open: bool,
     build_gen: u64,
     /// How long the last view took to build, in ms: a heavy one is built
     /// off the UI thread next time.
@@ -896,6 +913,7 @@ impl App {
             saved_angle: PLAN_VIEW,
             want_saved: false,
             building: false,
+            empty_layers_open: false,
             repaint: None,
             build_gen: 0,
             last_build_ms: 0.0,
@@ -1298,7 +1316,8 @@ impl App {
             self.building = true;
             std::thread::spawn(move || {
                 let t = std::time::Instant::now();
-                let g = doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, fast, gpu);
+                let g = background_pool()
+                    .install(|| doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, fast, gpu));
                 let _ = tx.send(Msg::Built(gen_, Box::new(g), t.elapsed().as_secs_f64() * 1e3));
                 if let Some(c) = ctx {
                     c.request_repaint();
@@ -1663,7 +1682,8 @@ impl App {
             let (layout, shaded) = (self.layout, self.shaded);
             let (tx, ctx) = (self.tx.clone(), self.repaint.clone());
             std::thread::spawn(move || {
-                let g = doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, false, false);
+                let g = background_pool()
+                    .install(|| doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, false, false));
                 let _ = tx.send(Msg::CpuBuilt(key, Box::new(g)));
                 if let Some(c) = ctx {
                     c.request_repaint();
@@ -2064,7 +2084,7 @@ impl App {
             }
         });
         if let Some(wv) = &self.geom.world {
-            for l in &wv.scene.lines {
+            for l in wv.lines_near(p, reach) {
                 if self.layer_shown(l.layer) {
                     points.push(wv.project(l.a));
                     points.push(wv.project(l.b));
@@ -2103,7 +2123,12 @@ impl App {
             painter.circle_stroke(at(*p), 4.0, stroke);
         }
         // The snap under the pointer, marked while it is measuring.
-        let snap = hover.and_then(|h| self.snap_point(self.view.to_world(rect, h)));
+        // (Only worked out while measuring: it walks every vertex of the view.)
+        let snap = if self.measuring {
+            hover.and_then(|h| self.snap_point(self.view.to_world(rect, h)))
+        } else {
+            None
+        };
         if let (Some(s), true) = (snap, self.measuring) {
             let r = egui::Rect::from_center_size(at(s), egui::vec2(9.0, 9.0));
             painter.rect_stroke(r, 0.0, egui::Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Middle);
@@ -3060,35 +3085,49 @@ impl App {
                     ui.separator();
                     let filter = self.layer_filter.to_lowercase();
                     let mut isolate = None;
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        // Layers with nothing in this layout go last, in a
-                        // group that starts closed.
-                        let shown: Vec<usize> = (0..doc.layers.len())
-                            .filter(|&i| {
-                                filter.is_empty()
-                                    || doc.layers[i].name.to_lowercase().contains(&filter)
-                            })
-                            .collect();
-                        let used = |i: &usize| self.geom.layer_counts.get(*i).copied().unwrap_or(0) > 0;
-                        let (full, empty): (Vec<usize>, Vec<usize>) = shown.into_iter().partition(used);
-                        for i in full {
-                            if self.layer_row(ui, &doc, i) {
-                                isolate = Some(i);
-                            }
+                    // Layers with nothing in this layout go last, in a group
+                    // that starts closed. Only the rows in view are laid out:
+                    // a drawing can have thousands of layers.
+                    let shown: Vec<usize> = (0..doc.layers.len())
+                        .filter(|&i| {
+                            filter.is_empty() || doc.layers[i].name.to_lowercase().contains(&filter)
+                        })
+                        .collect();
+                    let used = |i: &usize| self.geom.layer_counts.get(*i).copied().unwrap_or(0) > 0;
+                    let (full, empty): (Vec<usize>, Vec<usize>) = shown.into_iter().partition(used);
+                    // `None` is the group's header.
+                    let mut rows: Vec<Option<usize>> = full.into_iter().map(Some).collect();
+                    let n_empty = empty.len();
+                    if n_empty > 0 {
+                        rows.push(None);
+                        if self.empty_layers_open || !filter.is_empty() {
+                            rows.extend(empty.into_iter().map(Some));
                         }
-                        if !empty.is_empty() {
-                            egui::CollapsingHeader::new(format!("Empty layers ({})", empty.len()))
-                                .id_salt("empty_layers")
-                                .default_open(!filter.is_empty())
-                                .show(ui, |ui| {
-                                    for i in empty {
+                    }
+                    let row_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show_rows(ui, row_h, rows.len(), |ui, range| {
+                            for row in &rows[range] {
+                                match *row {
+                                    Some(i) => {
                                         if self.layer_row(ui, &doc, i) {
                                             isolate = Some(i);
                                         }
                                     }
-                                });
-                        }
-                    });
+                                    None => {
+                                        let open = self.empty_layers_open || !filter.is_empty();
+                                        let text = format!(
+                                            "{} Empty layers ({n_empty})",
+                                            if open { "▾" } else { "▸" }
+                                        );
+                                        if ui.selectable_label(false, text).clicked() {
+                                            self.empty_layers_open = !self.empty_layers_open;
+                                        }
+                                    }
+                                }
+                            }
+                        });
                     if let Some(i) = isolate {
                         for (j, v) in self.layer_visible.iter_mut().enumerate() {
                             *v = j == i;
