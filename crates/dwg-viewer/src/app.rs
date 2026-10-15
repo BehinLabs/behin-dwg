@@ -1039,6 +1039,10 @@ impl App {
                     // Through the Shaded button's path (which rebuilds the drawing).
                     self.set_shaded(true);
                 }
+                if frame == 40 && std::env::var_os("DWGVIEW_ZOOMSEL").is_some() {
+                    let b = self.selected.and_then(|h| self.bounds_of(h));
+                    self.zoom_to(b);
+                }
                 if frame == 40
                     && let Ok(at) = std::env::var("DWGVIEW_AT")
                 {

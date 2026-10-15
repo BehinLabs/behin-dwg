@@ -309,6 +309,27 @@ pub struct HatchData {
 }
 
 impl HatchData {
+    /// Fill by the even-odd rule over all the rings together, which is what
+    /// AutoCAD's normal style does: loops that overlap or only partly lie in
+    /// one another then fill the same however the view is turned (grouping
+    /// them as outer and islands depends on how much of each lies inside the
+    /// other, which is a guess for such loops).
+    pub fn even_odd(mut self) -> HatchData {
+        let rings: Vec<&Vec<P>> = self
+            .polys
+            .iter()
+            .flat_map(|p| std::iter::once(&p.outer).chain(p.holes.iter()))
+            .collect();
+        let edges: usize = rings.iter().map(|r| r.len()).sum();
+        let soup = rings.iter().any(|r| r.iter().any(|p| p[0].is_nan() || p[1].is_nan()));
+        if rings.len() > 1 && !soup && edges <= SLAB_FILL_MAX_EDGES {
+            let mut tris = Vec::new();
+            slab_fill_with(&rings, &mut tris, true);
+            self.tris = tris;
+        }
+        self
+    }
+
     /// Triangulate the polygons. Each polygon is filled by the even-odd rule
     /// over its rings, which is what a boundary that touches itself or has
     /// slits needs; earcut is used for very large boundaries.
@@ -4616,6 +4637,9 @@ impl<'a> Builder<'a> {
         }
         let solid = h.solid_fill || gradient.is_some();
         let mut data = HatchData::new(polys, solid, lines, gradient);
+        if h.style == 0 {
+            data = data.even_odd();
+        }
         data.source = own;
         let Some(bbox) = data.bounds() else { return };
         // A region too degenerate to triangulate still shows its outline.
@@ -6198,6 +6222,13 @@ const SLAB_FILL_MAX_SOUP_EDGES: usize = 40_000;
 /// rule over the ring's edges, so a boundary that touches itself, has slits,
 /// or has overlapping pieces is filled as intended.
 fn slab_fill(rings: &[&Vec<P>], out: &mut Vec<[P; 3]>) {
+    slab_fill_with(rings, out, false)
+}
+
+/// [`slab_fill`]; with `xor` every ring is an equal part of the boundary
+/// (a point is filled when an odd number of rings contain it) instead of
+/// ring 0 minus the others.
+fn slab_fill_with(rings: &[&Vec<P>], out: &mut Vec<[P; 3]>, xor: bool) {
     // Edges as (x_low, y_low, x_high, y_high, direction), per ring.
     let mut edges: Vec<[f64; 5]> = Vec::new();
     let mut ring_of: Vec<usize> = Vec::new();
@@ -6260,7 +6291,14 @@ fn slab_fill(rings: &[&Vec<P>], out: &mut Vec<[P; 3]>) {
         let mut spans = parity_spans(&mut per_ring[0], eps);
         for hole in per_ring.iter_mut().skip(1) {
             let cut = parity_spans(hole, eps);
-            spans = subtract_spans(spans, &cut);
+            if xor {
+                let only_new = subtract_spans(cut.clone(), &spans);
+                spans = subtract_spans(spans, &cut);
+                spans.extend(only_new);
+                spans.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+            } else {
+                spans = subtract_spans(spans, &cut);
+            }
         }
         for ((_, e1), (_, e2)) in spans {
             let (e1, e2) = (&edges[e1], &edges[e2]);
@@ -6338,9 +6376,19 @@ fn hatch_regions(loops: Vec<Vec<P>>, style: i16) -> Vec<HatchPoly> {
             })
             .collect();
     }
-    // Nesting only needs an order by size: the box area does (and works for
-    // a soup, which has no shoelace area).
+    // Nesting only needs an order by size. It must not change when the view
+    // turns, so it is the ring's own area (a box in view coordinates grows
+    // as a thin diagonal ring is rotated, and can pass the ring around it);
+    // a soup, which has no such area, uses its box.
     let area = |l: &[P]| -> f64 {
+        if l.iter().all(|p| p[0].is_finite() && p[1].is_finite()) && l.len() >= 3 {
+            let mut a = 0.0;
+            for k in 0..l.len() {
+                let (p, q) = (l[k], l[(k + 1) % l.len()]);
+                a += p[0] * q[1] - q[0] * p[1];
+            }
+            return (a / 2.0).abs();
+        }
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
         for p in l.iter().filter(|p| p[0].is_finite() && p[1].is_finite()) {
             for k in 0..2 {
@@ -8050,5 +8098,38 @@ mod tests {
                 assert!((back[k] - w[k]).abs() < 1e-9, "{az} {el} {k}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod hatch_azimuth_tests {
+    use super::*;
+
+    /// A hatch of overlapping loops (the roll bar of `issues/2740.dwg`) fills
+    /// the same area at every azimuth of a plan view.
+    #[test]
+    fn a_hatch_fills_the_same_whatever_the_azimuth() {
+        let path = std::path::Path::new("~/Downloads/DWG_Files/New3D/issues/2740.dwg");
+        let Ok(doc) = Document::open(path, &[], None) else {
+            return;
+        };
+        let mut areas = Vec::new();
+        for az in (0..180).step_by(5) {
+            let g = doc.build_view(0, &Affine::view(az as f64, 90.0), false, false, false);
+            let mut area = 0.0;
+            for p in g.prims.iter().filter(|p| p.source == 0x7B5A) {
+                if let Shape::Hatch(h) = &p.shape {
+                    for t in &h.tris {
+                        area += ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1])
+                            - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]))
+                            .abs()
+                            / 2.0;
+                    }
+                }
+            }
+            areas.push(area);
+        }
+        let (lo, hi) = areas.iter().fold((f64::MAX, 0.0f64), |(l, h), &a| (l.min(a), h.max(a)));
+        assert!(hi > 0.0 && (hi - lo) / hi < 1e-3, "{areas:?}");
     }
 }
