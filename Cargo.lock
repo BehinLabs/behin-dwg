@@ -826,6 +826,7 @@ dependencies = [
  "encoding_rs",
  "fontdb",
  "image",
+ "miniz_oxide 0.8.9",
  "rayon",
  "rfd",
  "ttf-parser",

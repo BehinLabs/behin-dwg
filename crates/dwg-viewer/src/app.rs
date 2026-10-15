@@ -3028,13 +3028,9 @@ impl App {
                 };
                 let id = egui::Id::new("command_input");
                 let focused = ui.memory(|m| m.has_focus(id));
+                // Tab completes (the box locks focus, so Tab stays in it).
+                let tab = focused && ui.input(|i| i.key_pressed(Key::Tab));
                 if focused {
-                    // Tab completes; the arrows go through what was run.
-                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab))
-                        && let Some(c) = crate::command::suggestions(&self.cmd_input).first()
-                    {
-                        self.cmd_input = format!("{} ", c.name);
-                    }
                     let up = ui.input(|i| i.key_pressed(Key::ArrowUp));
                     let down = ui.input(|i| i.key_pressed(Key::ArrowDown));
                     if (up || down) && !self.cmd_recall.is_empty() {
@@ -3054,8 +3050,23 @@ impl App {
                         .id(id)
                         .font(egui::TextStyle::Monospace)
                         .hint_text("type a command (HELP lists them)")
+                        .lock_focus(true)
                         .desired_width(w),
                 );
+                if tab {
+                    // The Tab went in as a character: take it out, complete,
+                    // and put the caret at the end.
+                    self.cmd_input.retain(|c| c != '\t');
+                    if let Some(c) = crate::command::suggestions(&self.cmd_input).first() {
+                        self.cmd_input = format!("{} ", c.name);
+                    }
+                    if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
+                        let end = egui::text::CCursor::new(self.cmd_input.chars().count());
+                        st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                        st.store(ui.ctx(), id);
+                    }
+                    r.request_focus();
+                }
                 if std::mem::take(&mut self.cmd_focus) {
                     r.request_focus();
                 }
