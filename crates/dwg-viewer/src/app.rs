@@ -664,6 +664,8 @@ pub struct App {
     cmd_recall: Vec<String>,
     cmd_at: Option<usize>,
     cmd_focus: bool,
+    /// The command pane's height, in points (dragged by its top edge).
+    cmd_height: f32,
     cmd_select_pending: bool,
     export_paper: usize,
     /// A short message for the status bar.
@@ -865,6 +867,7 @@ impl App {
             cmd_recall: Vec::new(),
             cmd_at: None,
             cmd_focus: false,
+            cmd_height: 100.0,
             cmd_select_pending: false,
             export_paper: 0,
             note: None,
@@ -3005,13 +3008,31 @@ impl App {
     /// (or its short form) and Enter runs it; Enter on an empty line repeats
     /// the last one; Up and Down recall; Tab completes.
     fn command_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("command").show(ctx, |ui| {
-            // The last lines said: three, and the rest by scrolling.
-            let row = ui.text_style_height(&egui::TextStyle::Monospace) + ui.spacing().item_spacing.y;
+        let row = ctx.style().text_styles[&egui::TextStyle::Monospace].size + ctx.style().spacing.item_spacing.y + 2.0;
+        let h = self.cmd_height.clamp(row * 2.0 + 14.0, row * 30.0);
+        egui::TopBottomPanel::bottom("command")
+            .resizable(false)
+            .exact_height(h)
+            .show(ctx, |ui| {
+            // The top edge is a handle: drag it to make the pane taller.
+            let grip = ui.allocate_response(Vec2::new(ui.available_width(), 5.0), Sense::drag());
+            let grip = grip.on_hover_cursor(egui::CursorIcon::ResizeVertical);
+            if grip.dragged() {
+                self.cmd_height = (h - grip.drag_delta().y).clamp(row * 2.0 + 14.0, row * 30.0);
+            }
+            let line_y = grip.rect.center().y;
+            ui.painter().line_segment(
+                [egui::pos2(grip.rect.left(), line_y), egui::pos2(grip.rect.right(), line_y)],
+                egui::Stroke::new(
+                    if grip.hovered() || grip.dragged() { 2.0_f32 } else { 1.0_f32 },
+                    ui.visuals().widgets.noninteractive.bg_stroke.color,
+                ),
+            );
+            let log_h = (h - 5.0 - row - 3.0 * ui.spacing().item_spacing.y - 8.0).max(row);
             egui::ScrollArea::vertical()
                 .id_salt("command_log")
-                .max_height(row * 3.0)
-                .min_scrolled_height(row * 3.0)
+                .max_height(log_h)
+                .min_scrolled_height(log_h)
                 .auto_shrink([false, false])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
