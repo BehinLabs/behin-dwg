@@ -1042,9 +1042,24 @@ impl App {
                     // Through the Shaded button's path (which rebuilds the drawing).
                     self.set_shaded(true);
                 }
-                if frame == 40 && std::env::var_os("DWGVIEW_ZOOMSEL").is_some() {
+                if frame == 40 && std::env::var_os("DWGVIEW_FIT").is_some() {
+                    self.intro = None;
+                    self.fit_all = true;
+                    self.snap = true;
+                }
+                static ZOOMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if frame >= 40
+                    && !self.want_saved
+                    && !self.fit_all
+                    && std::env::var_os("DWGVIEW_ZOOMSEL").is_some()
+                    && !ZOOMED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
                     let b = self.selected.and_then(|h| self.bounds_of(h));
                     self.zoom_to(b);
+                    self.snap = true;
+                    if std::env::var("DWGVIEW_ZOOMSEL").is_ok_and(|v| v == "2") {
+                        self.selected = None;
+                    }
                 }
                 if frame == 40
                     && let Ok(at) = std::env::var("DWGVIEW_AT")
@@ -1061,7 +1076,19 @@ impl App {
                         self.fit_pending = None;
                     }
                 }
-                if frame == 90 {
+                if frame == 150 {
+                    if std::env::var_os("DWGVIEW_FITDBG").is_some() {
+                        eprintln!(
+                            "view {:?} scale {} geom.bounds {:?} sel {:?} bounds_of {:?} angle {:?} world.k {:?}",
+                            self.view.center,
+                            self.view.scale,
+                            self.geom.bounds,
+                            self.selected,
+                            self.selected.and_then(|h| self.bounds_of(h)),
+                            self.view_angle,
+                            self.geom.world.as_ref().map(|w| w.offset([0.0, 0.0]))
+                        );
+                    }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
                         egui::UserData::default(),
                     ));
@@ -4262,6 +4289,9 @@ impl App {
                 if self.fit_all && !self.building && (self.geom.world.is_none() || self.cpu_ready()) {
                     self.fit_all = false;
                     if let Some(b) = self.visible_bounds().or(self.geom.bounds) {
+                        if std::env::var_os("DWGVIEW_FITDBG").is_some() {
+                            eprintln!("fit {:?} vis {:?} geom {:?} rect {:?}", b, self.visible_bounds(), self.geom.bounds, rect);
+                        }
                         self.go_to(View::fit(rect, b));
                     }
                 }
@@ -4475,6 +4505,7 @@ impl App {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(&self.layer_visible, &mut hasher);
         let key = PaintKey {
+            metallic: self.metallic,
             view: [
                 self.view.center[0].to_bits(),
                 self.view.center[1].to_bits(),
@@ -5446,6 +5477,7 @@ fn build_chunk<'a>(cx: &BuildCx, prims: impl Iterator<Item = &'a crate::scene::P
 /// What the cached shapes were built for.
 #[derive(PartialEq)]
 struct PaintKey {
+    metallic: bool,
     view: [u64; 3],
     rect: [u32; 4],
     dark: bool,

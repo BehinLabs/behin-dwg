@@ -817,6 +817,7 @@ in vec3 v_n;
 in vec3 v_base;
 in float v_plain;
 uniform float u_metal;
+uniform mat3 u_rot;
 out vec4 f_color;
 void main() {
     if (v_cut > 0.0) {
@@ -826,21 +827,25 @@ void main() {
         f_color = v_color;
         return;
     }
-    // Brushed metal: the normal is interpolated per pixel (smooth across a
-    // curved face), lit by a key light, a broad highlight and a reflection of
-    // a sky / ground / horizon band, the viewer looking along -z.
+    // Metal: the normal is interpolated per pixel (smooth across a curved
+    // face). Two lights: one that stays with the camera, and a sun fixed in
+    // the drawing, so turning the view moves the highlights over the model;
+    // the reflected sky / ground / horizon band is the drawing's too (+z up).
     vec3 n = normalize(v_n);
     if (n.z < 0.0) {
         n = -n;
     }
-    vec3 L = normalize(vec3(-0.37, 0.46, 0.81));
-    float diff = max(dot(n, L), 0.0);
-    vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-    float hl = max(dot(n, H), 0.0);
-    float spec = pow(hl, 40.0) * 0.55 + pow(hl, 8.0) * 0.12;
-    vec3 R = reflect(vec3(0.0, 0.0, -1.0), n);
-    float e = R.y * 0.5 + 0.5;
-    float band = smoothstep(0.40, 0.58, e) * (1.0 - 0.35 * smoothstep(0.80, 1.0, e));
+    vec3 Lc = normalize(vec3(-0.37, 0.46, 0.81));
+    vec3 Ls = normalize(u_rot * normalize(vec3(0.45, -0.55, 0.70)));
+    vec3 V = vec3(0.0, 0.0, 1.0);
+    float diff = 0.45 * max(dot(n, Lc), 0.0) + 0.55 * max(dot(n, Ls), 0.0);
+    float hc = max(dot(n, normalize(Lc + V)), 0.0);
+    float hs = max(dot(n, normalize(Ls + V)), 0.0);
+    float spec = 0.35 * pow(hc, 40.0) + 0.55 * pow(hs, 40.0) + 0.12 * pow(hs, 8.0);
+    vec3 Rv = reflect(-V, n);
+    float up = dot(Rv, u_rot * vec3(0.0, 0.0, 1.0));
+    float e = up * 0.5 + 0.5;
+    float band = smoothstep(0.42, 0.56, e) * (1.0 - 0.35 * smoothstep(0.80, 1.0, e));
     vec3 env = mix(vec3(0.08, 0.08, 0.10), vec3(0.95, 0.97, 1.0), band);
     float fres = pow(1.0 - n.z, 3.0);
     vec3 c = v_base * (0.16 + 0.52 * diff) + v_base * env * 0.50
