@@ -3469,8 +3469,28 @@ impl<'a> Builder<'a> {
             ObjectData::LwPolyline(p) => {
                 let pts: Vec<P> = p.points.iter().map(|q| [q.x, q.y]).collect();
                 let closed = p.flags & 512 != 0;
-                let pts = bulged(&pts, &p.bulges, closed);
-                self.poly_ocs(pts, p.extrusion, p.elevation, closed, look);
+                // The width at each end of each segment, when each vertex
+                // has its own and no arcs get in the way.
+                let own_widths = p.flags & 32 != 0
+                    && p.widths.len() == p.points.len()
+                    && p.bulges.iter().all(|&b| b == 0.0);
+                let seg_widths: Vec<[f64; 2]> = if own_widths {
+                    p.widths.iter().map(|w| [w.x, w.y]).collect()
+                } else {
+                    Vec::new()
+                };
+                let flat = bulged(&pts, &p.bulges, closed);
+                self.poly_width(
+                    &flat,
+                    closed,
+                    p.const_width,
+                    &seg_widths,
+                    p.thickness,
+                    p.extrusion,
+                    p.elevation,
+                    look,
+                );
+                self.poly_ocs(flat, p.extrusion, p.elevation, closed, look);
             }
             ObjectData::Polyline2d(pl) => {
                 let mut pts = Vec::new();
@@ -4905,6 +4925,107 @@ impl<'a> Builder<'a> {
                 .collect()
         };
         self.poly3(p3, closed, look);
+    }
+
+    /// The width and thickness of a 2D polyline: each segment a strip of
+    /// its width (filled in plan, a surface in the shaded view), and the
+    /// strips and the line itself extruded by the thickness along the
+    /// extrusion. `widths` holds a (start, end) pair per vertex when the
+    /// vertices have their own, else `constant` goes everywhere.
+    #[allow(clippy::too_many_arguments)]
+    fn poly_width(
+        &mut self,
+        pts: &[P],
+        closed: bool,
+        constant: f64,
+        widths: &[[f64; 2]],
+        thickness: f64,
+        ext: Point3,
+        z: f64,
+        look: &Look,
+    ) {
+        let wide = constant > 0.0 || widths.iter().any(|w| w[0] > 0.0 || w[1] > 0.0);
+        if (!wide && thickness == 0.0) || pts.len() < 2 {
+            return;
+        }
+        if !self.shaded && !wide {
+            return;
+        }
+        // OCS to world: the axes of the extrusion.
+        let (ax, ay) = ocs_axes(ext);
+        let nl = (ext.x * ext.x + ext.y * ext.y + ext.z * ext.z).sqrt();
+        let n = if nl > 0.0 {
+            [ext.x / nl, ext.y / nl, ext.z / nl]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
+        let world = |p: P, h: f64| -> [f64; 3] {
+            let zz = z + h;
+            [
+                ax[0] * p[0] + ay[0] * p[1] + n[0] * zz,
+                ax[1] * p[0] + ay[1] * p[1] + n[1] * zz,
+                ax[2] * p[0] + ay[2] * p[1] + n[2] * zz,
+            ]
+        };
+        let count = if closed { pts.len() } else { pts.len() - 1 };
+        for i in 0..count {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len = dx.hypot(dy);
+            if len < 1e-12 {
+                continue;
+            }
+            // Per vertex widths apply to the original vertices, which are
+            // all of them when there are no arcs.
+            let (w0, w1) = match widths.get(i) {
+                Some(w) => (w[0], w[1]),
+                None => (constant, constant),
+            };
+            let (nx, ny) = (-dy / len, dx / len);
+            let strip = [
+                [a[0] + nx * w0 / 2.0, a[1] + ny * w0 / 2.0],
+                [b[0] + nx * w1 / 2.0, b[1] + ny * w1 / 2.0],
+                [b[0] - nx * w1 / 2.0, b[1] - ny * w1 / 2.0],
+                [a[0] - nx * w0 / 2.0, a[1] - ny * w0 / 2.0],
+            ];
+            let has_strip = w0 > 0.0 || w1 > 0.0;
+            if !self.shaded {
+                // Plan: the strip, filled, in the polyline's plane.
+                if has_strip {
+                    let q: Vec<P> = strip.iter().map(|&p| look.xf.apply(world(p, 0.0)[..2].try_into().unwrap())).collect();
+                    self.push(Shape::Fill(q.clone()), &q, look);
+                }
+                continue;
+            }
+            let mut faces: Vec<Vec<[f64; 3]>> = Vec::new();
+            if has_strip {
+                faces.push(strip.iter().map(|&p| world(p, 0.0)).collect());
+            }
+            if thickness != 0.0 {
+                if has_strip {
+                    faces.push(strip.iter().map(|&p| world(p, thickness)).collect());
+                    for k in 0..4 {
+                        let (p, q) = (strip[k], strip[(k + 1) % 4]);
+                        faces.push(vec![
+                            world(p, 0.0),
+                            world(q, 0.0),
+                            world(q, thickness),
+                            world(p, thickness),
+                        ]);
+                    }
+                } else {
+                    faces.push(vec![
+                        world(a, 0.0),
+                        world(b, 0.0),
+                        world(b, thickness),
+                        world(a, thickness),
+                    ]);
+                }
+            }
+            for f in faces {
+                self.shade_polygon(&f, look);
+            }
+        }
     }
 
     fn poly(&mut self, pts: Vec<P>, closed: bool, look: &Look) {

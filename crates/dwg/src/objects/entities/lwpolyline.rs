@@ -37,6 +37,13 @@ impl Body for LwPolyline {
         }
         if f & 1 != 0 {
             s.bd3(&mut self.extrusion)?;
+        } else if s.is_reading() {
+            // Not stored: the Z axis.
+            self.extrusion = Point3 {
+                x: 0.0,
+                y: 0.0,
+                z: 1.0,
+            };
         }
         let np = fields::count_bl(s, self.points.len())?;
         let nb = if f & 16 != 0 {
