@@ -18,7 +18,7 @@ driver (for example GDAL's `CAD`) may claim a `.dwg` first: add `-if DWGLIB`.
 
 One layer, `entities`, with the drawing seen from above, as the viewer draws
 it: blocks expanded, layers that are off or frozen left out, geometry type
-unknown (mixed).
+unknown (mixed), 3D.
 
 | Drawn as | Geometry |
 |---|---|
@@ -35,7 +35,9 @@ reference: DWG files do not carry one.
 
 ## Limits
 
-- Heights are dropped (plan view). 3D solids appear as their edges only.
+- Lines, polylines and points carry their height (Z). Hatches, fills and text
+  sit at Z = 0, and so do splines, leaders and multilines (drawn flat). 3D
+  solids appear as their edges only.
 - Dimensions, leaders and the like come out as the lines and text they draw.
 - Pattern hatches are polygons without the pattern lines.
 - Model space only; read only.

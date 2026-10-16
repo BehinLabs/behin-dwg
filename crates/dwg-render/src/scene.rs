@@ -717,6 +717,9 @@ pub struct Document {
 #[derive(Default)]
 pub struct Geometry {
     pub prims: Vec<Prim>,
+    /// With [`Document::build_heights`]: the height of each point of the
+    /// 3D lines and points, by index into `prims` (one value for a point).
+    pub heights: Vec<(usize, Vec<f64>)>,
     pub bounds: Option<[f64; 4]>,
     /// The range of depths (toward the viewer) of the 3D geometry, in the
     /// view it was built for: where to put the pivot when the angle changes.
@@ -2225,7 +2228,7 @@ impl Document {
 
     /// Flatten one layout (block record) into primitives.
     pub fn build(&self, layout: usize) -> Geometry {
-        self.build_inner(layout, true, None, &Affine::IDENTITY, false, false, false)
+        self.build_inner(layout, true, None, &Affine::IDENTITY, false, false, false, false)
     }
 
     /// [`Document::build`] seen through `view` (see [`Affine::view`]); with
@@ -2242,13 +2245,19 @@ impl Document {
         fast: bool,
         gpu: bool,
     ) -> Geometry {
-        self.build_inner(layout, true, None, view, shaded, fast, gpu)
+        self.build_inner(layout, true, None, view, shaded, fast, gpu, false)
+    }
+
+    /// [`Document::build_view`] of the plan, with the height of every point
+    /// of the 3D lines and points kept in [`Geometry::heights`].
+    pub fn build_heights(&self, layout: usize) -> Geometry {
+        self.build_inner(layout, true, None, &Affine::view(0.0, 90.0), false, false, false, true)
     }
 
     /// [`Document::build`] of layout `layout`, reporting how many of its
     /// entities are done to `progress`.
     pub fn build_with_progress(&self, layout: usize, progress: &LoadProgress) -> Geometry {
-        self.build_inner(layout, true, Some(progress), &Affine::IDENTITY, false, false, false)
+        self.build_inner(layout, true, Some(progress), &Affine::IDENTITY, false, false, false, false)
     }
 
     /// `viewports`: show model space through the layout's viewports (off
@@ -2285,7 +2294,7 @@ impl Document {
     /// a paper layout's load, which reports its progress).
     fn model_prims(&self, progress: Option<&LoadProgress>) -> (Arc<Vec<Prim>>, Vec<Diagnostic>) {
         let build = || {
-            let m = self.build_inner(0, false, progress, &Affine::IDENTITY, false, false, false);
+            let m = self.build_inner(0, false, progress, &Affine::IDENTITY, false, false, false, false);
             (Arc::new(m.prims), m.diagnostics)
         };
         // Isolating: the model is built as it is now, not kept.
@@ -2306,10 +2315,11 @@ impl Document {
         shaded: bool,
         fast: bool,
         gpu: bool,
+        keep_z: bool,
     ) -> Geometry {
         match self.layouts.get(layout) {
             Some(l) => {
-                self.build_block_inner(l.block, viewports, progress, view, shaded, fast, gpu)
+                self.build_block_inner(l.block, viewports, progress, view, shaded, fast, gpu, keep_z)
             }
             None => Geometry {
                 layer_counts: vec![0; self.layers.len()],
@@ -2359,6 +2369,8 @@ impl Document {
             shaded,
             tris: Vec::new(),
             line_z: Vec::new(),
+            keep_z: false,
+            heights: Vec::new(),
             cur_material: None,
         };
         let top = Ctx {
@@ -2390,6 +2402,7 @@ impl Document {
         shaded: bool,
         fast: bool,
         gpu: bool,
+        keep_z: bool,
     ) -> Geometry {
         // The surfaces in drawing coordinates, made once (alongside this walk,
         // which draws the rest). Without a depth buffer the long ones are cut,
@@ -2434,6 +2447,8 @@ impl Document {
                 shaded,
                 tris: Vec::new(),
                 line_z: Vec::new(),
+                keep_z,
+                heights: Vec::new(),
                 cur_material: None,
             };
             b.block_entities(block, view, &top);
@@ -3032,6 +3047,9 @@ struct Builder<'a> {
     /// The depth of each point of the polylines (by primitive index) in the
     /// shaded view, to hide what lies behind a surface.
     line_z: Vec<(usize, Vec<f64>)>,
+    /// Keep the heights of lines and points (see [`Geometry::heights`]).
+    keep_z: bool,
+    heights: Vec<(usize, Vec<f64>)>,
     /// The material of the entity being drawn (a MATERIAL handle).
     cur_material: Option<u64>,
     g: Geometry,
@@ -3182,6 +3200,7 @@ impl<'a> Builder<'a> {
     }
 
     fn finish(mut self) -> Geometry {
+        self.g.heights = std::mem::take(&mut self.heights);
         if let Some(d) = self.vp_warning.take() {
             self.g.diagnostics.push(d);
         }
@@ -3369,6 +3388,8 @@ impl<'a> Builder<'a> {
             shaded: self.shaded,
             tris: Vec::new(),
             line_z: Vec::new(),
+            keep_z: self.keep_z,
+            heights: Vec::new(),
             cur_material: self.cur_material,
             g: Geometry {
                 layer_counts: vec![0; self.g.layer_counts.len()],
@@ -3391,6 +3412,8 @@ impl<'a> Builder<'a> {
         self.tris.append(&mut part.tris);
         self.line_z
             .extend(part.line_z.drain(..).map(|(i, z)| (i + base, z)));
+        self.heights
+            .extend(part.heights.drain(..).map(|(i, z)| (i + base, z)));
         self.capture.append(&mut part.capture);
         self.capture_lines.append(&mut part.capture_lines);
         self.dims_without_block.append(&mut part.dims_without_block);
@@ -3424,6 +3447,7 @@ impl<'a> Builder<'a> {
             // The parts each stop at the cap; the drawing stops at it too.
             self.g.prims.truncate(MAX_PRIMS);
             self.line_z.retain(|(i, _)| *i < MAX_PRIMS);
+            self.heights.retain(|(i, _)| *i < MAX_PRIMS);
             self.truncated = true;
         }
     }
@@ -3715,7 +3739,12 @@ impl<'a> Builder<'a> {
             }
             ObjectData::Point(p) => {
                 let q = look.xf.apply(xy(p.position));
+                let at = self.g.prims.len();
                 self.push(Shape::Point(q), &[q], look);
+                if self.keep_z && self.g.prims.len() > at {
+                    let z = look.xf.apply3([p.position.x, p.position.y, p.position.z])[2];
+                    self.heights.push((at, vec![z]));
+                }
             }
             ObjectData::LwPolyline(p) => {
                 let pts: Vec<P> = p.points.iter().map(|q| [q.x, q.y]).collect();
@@ -5145,6 +5174,9 @@ impl<'a> Builder<'a> {
             &pts,
             look,
         );
+        if self.keep_z && self.g.prims.len() > at {
+            self.heights.push((at, zs.clone()));
+        }
         if self.shaded && self.g.prims.len() > at && zs.iter().all(|z| z.is_finite()) {
             self.line_z.push((at, zs));
         }

@@ -2,12 +2,13 @@
 //! (well-known binary geometry plus the attributes OGR shows), for the GDAL
 //! driver in `gdal-plugin/`. Read only. The geometry is the drawing seen from
 //! above, as the viewer draws it: blocks expanded, hatches as polygons,
-//! text as a point, heights dropped.
+//! text as a point. Lines and points carry their heights (hatches, fills
+//! and text sit at 0).
 
 #![allow(unsafe_code)]
 
 use dwg_render::export::background_pool;
-use dwg_render::scene::{Affine, Document, Shape, P};
+use dwg_render::scene::{Document, Shape, P};
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
@@ -49,20 +50,29 @@ fn cstring(s: &str) -> CString {
 }
 
 // Well-known binary, little endian.
+/// ISO well-known binary with Z: the type plus 1000.
 fn head(w: &mut Vec<u8>, kind: u32) {
     w.push(1);
-    w.extend_from_slice(&kind.to_le_bytes());
+    w.extend_from_slice(&(kind + 1000).to_le_bytes());
 }
 
-fn point(w: &mut Vec<u8>, p: P) {
+fn point(w: &mut Vec<u8>, p: P, z: f64) {
     w.extend_from_slice(&p[0].to_le_bytes());
     w.extend_from_slice(&p[1].to_le_bytes());
+    w.extend_from_slice(&z.to_le_bytes());
 }
 
-fn line(w: &mut Vec<u8>, pts: &[P]) {
+/// The height of point `i`: 0 when unknown.
+fn height(z: Option<&[f64]>, i: usize) -> f64 {
+    z.and_then(|z| z.get(i)).copied().filter(|v| v.is_finite()).unwrap_or(0.0)
+}
+
+fn line(w: &mut Vec<u8>, pts: &[P], z: Option<&[f64]>) {
     w.extend_from_slice(&(pts.len() as u32).to_le_bytes());
-    for &p in pts {
-        point(w, p);
+    for (i, &p) in pts.iter().enumerate() {
+        // A closing point repeats the first.
+        let k = if i >= z.map_or(0, |z| z.len()) { 0 } else { i };
+        point(w, p, height(z, k));
     }
 }
 
@@ -82,11 +92,11 @@ fn polygon(w: &mut Vec<u8>, rings: &[Vec<P>]) {
     head(w, 3);
     w.extend_from_slice(&(rings.len() as u32).to_le_bytes());
     for r in rings {
-        line(w, r);
+        line(w, r, None);
     }
 }
 
-fn wkb_of(shape: &Shape) -> Option<Vec<u8>> {
+fn wkb_of(shape: &Shape, z: Option<&[f64]>) -> Option<Vec<u8>> {
     let mut w = Vec::new();
     match shape {
         Shape::Poly { pts, closed } => {
@@ -98,7 +108,7 @@ fn wkb_of(shape: &Shape) -> Option<Vec<u8>> {
                 v.push(v[0]);
             }
             head(&mut w, 2);
-            line(&mut w, &v);
+            line(&mut w, &v, z);
         }
         Shape::Fill(pts) => polygon(&mut w, &[ring(pts)?]),
         Shape::Point(q) => {
@@ -106,11 +116,11 @@ fn wkb_of(shape: &Shape) -> Option<Vec<u8>> {
                 return None;
             }
             head(&mut w, 1);
-            point(&mut w, *q);
+            point(&mut w, *q, height(z, 0));
         }
         Shape::Text(t) => {
             head(&mut w, 1);
-            point(&mut w, t.pos);
+            point(&mut w, t.pos, 0.0);
         }
         Shape::Hatch(h) => {
             let polys: Vec<Vec<Vec<P>>> = h
@@ -142,14 +152,15 @@ fn wkb_of(shape: &Shape) -> Option<Vec<u8>> {
 
 fn read(path: &Path) -> Result<DwgDs, String> {
     let doc = Document::open(path, &[], None)?;
-    let g = background_pool().install(|| doc.build_view(0, &Affine::view(0.0, 90.0), false, false, false));
+    let g = background_pool().install(|| doc.build_heights(0));
     let shown: Vec<bool> = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
+    let heights: std::collections::HashMap<usize, &Vec<f64>> = g.heights.iter().map(|(i, z)| (*i, z)).collect();
     let mut features = Vec::new();
-    for p in &g.prims {
+    for (index, p) in g.prims.iter().enumerate() {
         if !shown.get(p.layer as usize).copied().unwrap_or(true) {
             continue;
         }
-        let Some(wkb) = wkb_of(&p.shape) else { continue };
+        let Some(wkb) = wkb_of(&p.shape, heights.get(&index).map(|z| z.as_slice())) else { continue };
         let handle = if p.source != 0 { p.source } else { p.entity };
         let (text, height, rotation) = match &p.shape {
             Shape::Text(t) => (Some(cstring(&t.text)), t.height, t.rotation.to_degrees()),
@@ -262,14 +273,17 @@ mod tests {
 
     #[test]
     fn a_closed_polyline_is_a_closed_line_string() {
-        let w = wkb_of(&Shape::Poly { pts: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], closed: true }).unwrap();
-        assert_eq!(&w[..5], &[1, 2, 0, 0, 0]);
+        let w = wkb_of(&Shape::Poly { pts: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], closed: true }, Some(&[5.0, 6.0, 7.0])).unwrap();
+        assert_eq!(u32::from_le_bytes(w[1..5].try_into().unwrap()), 1002);
         assert_eq!(u32::from_le_bytes(w[5..9].try_into().unwrap()), 4);
-        assert_eq!(w.len(), 9 + 4 * 16);
+        assert_eq!(w.len(), 9 + 4 * 24);
+        // The closing point repeats the first, height included.
+        let z = |i: usize| f64::from_le_bytes(w[9 + i * 24 + 16..9 + i * 24 + 24].try_into().unwrap());
+        assert_eq!((z(0), z(1), z(2), z(3)), (5.0, 6.0, 7.0, 5.0));
     }
 
     #[test]
     fn nan_points_are_dropped() {
-        assert!(wkb_of(&Shape::Point([f64::NAN, 0.0])).is_none());
+        assert!(wkb_of(&Shape::Point([f64::NAN, 0.0]), None).is_none());
     }
 }

@@ -24,7 +24,7 @@ class DwgLayer final : public OGRLayer {
     DwgLayer(DwgDs *ds, const char *name, const char *crs) : m_ds(ds), m_count(dwg_ds_count(ds)) {
         m_defn = new OGRFeatureDefn(name);
         m_defn->Reference();
-        m_defn->SetGeomType(wkbUnknown);
+        m_defn->SetGeomType(wkbSetZ(wkbUnknown));
         auto add = [&](const char *n, OGRFieldType t) {
             OGRFieldDefn f(n, t);
             m_defn->AddFieldDefn(&f);
