@@ -1920,6 +1920,7 @@ fn material_from_tags(tags: &[Tag]) -> Option<crate::objects::entities::Material
             .find(|t| t.code == 140)
             .and_then(|t| t.value.as_f64())
             .unwrap_or(1.0),
+        gloss: None,
     })
 }
 

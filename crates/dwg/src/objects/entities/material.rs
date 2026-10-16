@@ -6,10 +6,19 @@
 //! - 0: ambient colour and 2-10: its factor, then the `BL` colour when the
 //!   method is 1 (an override, `0xC2RRGGBB`); diffuse colour follows (44 bits
 //!   for each colour that is overridden)
-//! - 88: diffuse map blend, a `BD` (ODA group 42)
-//! - 146: diffuse map flag, an `RC` (ODA group 72)
-//! - 332: opacity, a `BD` (ODA group 140; 1.0 when opaque)
-//! - 399 (after any opacity literal): the group-175 flag
+//! - 88: diffuse map block: blend `BD` (ODA group 42), three `RC`s, and a
+//!   16-`BD` transform (the identity is 32 bits)
+//! - 146: an `RC`, the diffuse map flag (ODA group 72)
+//! - the specular colour (`RC` method, `BD` factor, `BL` when the method is
+//!   1) and its map block, an `RC`, a `BD` (the shininess), the reflection
+//!   map block, an `RC`, then the opacity `BD` (ODA group 140) and the
+//!   opacity map block
+//! - seven bits after that block: the group-175 flag
+//!
+//! A `BD` is two bits when it is 0 or 1 and 66 when it is anything else (a
+//! float stored as a double), so every field after one moves. The positions
+//! above are those of a material whose values are all 0 or 1, as in the
+//! camion drawing; the fields are read in order, not from fixed bits.
 //!
 //! The rest is the same bits in every standard material of a drawing, and the
 //! built-in ByLayer, ByBlock and Global materials have their own; those bits
@@ -41,6 +50,9 @@ pub struct Material {
     pub flag_175: bool,
     /// The opacity (ODA group 140): 1 for an opaque material.
     pub opacity: f64,
+    /// The shininess (a `BD` before the reflection map; 0.52 for glass), when
+    /// the material was read from a DWG. `None` keeps the template's value.
+    pub gloss: Option<f64>,
 }
 
 /// Where the standard layout holds the diffuse blend (a `BD`, bit 88) and the
@@ -51,6 +63,8 @@ const MAP_FLAG_AT: u64 = 146;
 /// where the opacity (a `BD`, 1.0 when opaque) starts.
 const FLAG_175_AT: u64 = 399;
 const OPACITY_AT: u64 = 332;
+/// Where the template holds the shininess (a `BD`).
+const GLOSS_AT: u64 = 264;
 
 /// The data bits after the colours, for the standard materials (`TAIL_STD`),
 /// and for the three built-in ones, which have no colour overrides (ByLayer,
@@ -105,20 +119,38 @@ impl Material {
         let (ambient, factor_a) = colour(&mut d)?;
         let (diffuse, factor_d) = colour(&mut d)?;
         let standard = tail_of(&name).0 == TAIL_STD.0 && bits > FLAG_175_AT;
-        let (mut diffuse_blend, mut map_flag, mut flag_175, mut opacity) =
-            (0.0, false, true, 1.0);
+        let (mut diffuse_blend, mut map_flag, mut flag_175, mut opacity, mut gloss) =
+            (0.0, false, true, 1.0, None);
         if standard {
-            d.data.set_position(BLEND_AT).ok()?;
-            d.bd(&mut diffuse_blend).ok()?;
-            d.data.set_position(MAP_FLAG_AT).ok()?;
+            // A map block: blend, three RCs, a transform of 16 BDs.
+            let block = |d: &mut Decoder| -> Option<f64> {
+                let mut blend = 0f64;
+                d.bd(&mut blend).ok()?;
+                let mut rc = 0u8;
+                for _ in 0..3 {
+                    d.rc(&mut rc).ok()?;
+                }
+                let mut v = 0f64;
+                for _ in 0..16 {
+                    d.bd(&mut v).ok()?;
+                }
+                Some(blend)
+            };
+            diffuse_blend = block(&mut d)?;
             let mut flag = 0u8;
             d.rc(&mut flag).ok()?;
             map_flag = flag == 1;
-            // The opacity is a BD; a literal one (64 bits) moves what follows.
-            d.data.set_position(OPACITY_AT).ok()?;
+            colour(&mut d)?;
+            block(&mut d)?;
+            d.rc(&mut flag).ok()?;
+            let mut g = 0f64;
+            d.bd(&mut g).ok()?;
+            gloss = Some(g);
+            block(&mut d)?;
+            d.rc(&mut flag).ok()?;
             d.bd(&mut opacity).ok()?;
-            let shift = d.data.position() - (OPACITY_AT + 2);
-            d.data.set_position(FLAG_175_AT + shift).ok()?;
+            block(&mut d)?;
+            d.data.set_position(d.data.position() + 7).ok()?;
             let mut bit = false;
             d.b(&mut bit).ok()?;
             flag_175 = bit;
@@ -147,6 +179,7 @@ impl Material {
             diffuse_map,
             flag_175,
             opacity,
+            gloss,
         })
     }
 
@@ -175,7 +208,18 @@ impl Material {
                 e.data.b(bit(i));
             }
             e.data.rc(map as u8);
-            for i in at(MAP_FLAG_AT) + 8..at(OPACITY_AT) {
+            for i in at(MAP_FLAG_AT) + 8..at(GLOSS_AT) {
+                e.data.b(bit(i));
+            }
+            match self.gloss {
+                Some(g) => e.data.bd(g),
+                None => {
+                    for i in at(GLOSS_AT)..at(GLOSS_AT) + 2 {
+                        e.data.b(bit(i));
+                    }
+                }
+            }
+            for i in at(GLOSS_AT) + 2..at(OPACITY_AT) {
                 e.data.b(bit(i));
             }
             e.data.bd(self.opacity);
@@ -277,6 +321,28 @@ mod tests {
             diffuse_map: None,
             flag_175: true,
             opacity: 1.0,
+            gloss: None,
+        };
+        let ctx = Ctx::new(Version::R2018);
+        let back = Material::from_rest(&m.to_rest(ctx), ctx).unwrap();
+        // The template's shininess is 1.
+        assert_eq!(back, Material { gloss: Some(1.0), ..m });
+    }
+
+    /// Values that are not 0 or 1 take 66 bits each and move what follows:
+    /// opacity and shininess still read back after them.
+    #[test]
+    fn glass_opacity_survives_encoding_and_decoding() {
+        let m = Material {
+            name: "GREEN GLASS".into(),
+            ambient: Some(0x67C854),
+            diffuse: Some(0x67C854),
+            factors: [1.0, 0.98],
+            diffuse_blend: 0.5,
+            diffuse_map: None,
+            flag_175: false,
+            opacity: 0.2,
+            gloss: Some(0.52),
         };
         let ctx = Ctx::new(Version::R2018);
         let back = Material::from_rest(&m.to_rest(ctx), ctx).unwrap();
