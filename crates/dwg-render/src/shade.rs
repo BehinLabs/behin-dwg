@@ -716,10 +716,19 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
         }
     };
     let normal_at = {
-        let at = at.clone();
+        let (at, nb) = (at.clone(), nb.clone());
+        let periodic = nb.periodic;
         move |uv: [f64; 2]| -> V3 {
             let (hu, hv) = (su * 1e-4, TAU * 1e-4);
             let (u, v) = (uv[0].clamp(hu, su - hu), uv[1].clamp(hv, TAU - hv));
+            // From the derivatives of the surface; where they vanish (a
+            // pole of the parametrisation) from a small step around.
+            let (ur, vr) = (if periodic[0] { u.rem_euclid(su) } else { u }, if periodic[1] { v.rem_euclid(TAU) } else { v });
+            let n = nb.normal(u0 + ur * ku, v0 + vr * kv);
+            let len = dot(n, n).sqrt();
+            if len.is_finite() && len > 1e-18 {
+                return mul(n, 1.0 / len);
+            }
             let du = sub(at(u + hu, v), at(u - hu, v));
             let dv = sub(at(u, v + hv), at(u, v - hv));
             unit(cross(du, dv))

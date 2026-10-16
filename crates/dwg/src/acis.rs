@@ -749,10 +749,18 @@ impl NurbsSurface {
     /// the `degree + 1` values (the rest of the array is unused; `N` is more
     /// than the degree, which is at most 25 when the surface is read).
     fn basis<const N: usize>(&self, axis: usize, t: f64) -> (usize, [f64; N]) {
-        let (p, n, k) = (self.degree[axis], self.n[axis], &self.knots[axis]);
-        let t = t.clamp(k[p], k[n]);
-        // The span: the last knot not above `t`, within [p, n - 1].
-        let span = (k.partition_point(|&x| x <= t).max(1) - 1).clamp(p, n - 1);
+        let (iu, out, _) = self.basis_to::<N>(axis, t, self.degree[axis]);
+        (iu, out)
+    }
+
+    /// The basis functions of degree `p` (at most the surface's) at `t`: the
+    /// first index (for the surface's degree), the values, and the span.
+    fn basis_to<const N: usize>(&self, axis: usize, t: f64, p: usize) -> (usize, [f64; N], usize) {
+        let (n, k) = (self.n[axis], &self.knots[axis]);
+        let full = self.degree[axis];
+        let t = t.clamp(k[full], k[n]);
+        // The span: the last knot not above `t`, within [full, n - 1].
+        let span = (k.partition_point(|&x| x <= t).max(1) - 1).clamp(full, n - 1);
         let mut out = [0.0f64; N];
         out[0] = 1.0;
         let mut left = [0.0f64; N];
@@ -769,7 +777,77 @@ impl NurbsSurface {
             }
             out[j] = saved;
         }
-        (span - p, out)
+        (span - full, out, span)
+    }
+
+    /// The surface normal at (u, v), not unit: the cross product of the two
+    /// partial derivatives, from the derivatives of the basis functions.
+    pub fn normal(&self, u: f64, v: f64) -> V3 {
+        if self.degree[0] < 8 && self.degree[1] < 8 {
+            self.normal_n::<8>(u, v)
+        } else {
+            self.normal_n::<26>(u, v)
+        }
+    }
+
+    /// Values and derivatives of the degree `p` basis at `t` along an axis,
+    /// for the control points from the returned index on.
+    fn basis_d<const N: usize>(&self, axis: usize, t: f64) -> (usize, [f64; N], [f64; N]) {
+        let p = self.degree[axis];
+        let (i0, b, span) = self.basis_to::<N>(axis, t, p);
+        let mut d = [0.0f64; N];
+        if p > 0 {
+            let k = &self.knots[axis];
+            let t = t.clamp(k[p], k[self.n[axis]]);
+            let (_, lower, _) = self.basis_to::<N>(axis, t, p - 1);
+            for j in 0..=p {
+                let i = span - p + j;
+                let a = if j >= 1 {
+                    let den = k[i + p] - k[i];
+                    if den.abs() < 1e-300 { 0.0 } else { lower[j - 1] / den }
+                } else {
+                    0.0
+                };
+                let c = if j < p {
+                    let den = k[i + p + 1] - k[i + 1];
+                    if den.abs() < 1e-300 { 0.0 } else { lower[j] / den }
+                } else {
+                    0.0
+                };
+                d[j] = p as f64 * (a - c);
+            }
+        }
+        (i0, b, d)
+    }
+
+    fn normal_n<const N: usize>(&self, u: f64, v: f64) -> V3 {
+        let (iu, bu, du) = self.basis_d::<N>(0, u);
+        let (iv, bv, dv) = self.basis_d::<N>(1, v);
+        let (pu, pv) = (self.degree[0], self.degree[1]);
+        // A = sum N M w P, W = sum N M w and their derivatives.
+        let (mut a, mut au, mut av) = ([0.0f64; 3], [0.0f64; 3], [0.0f64; 3]);
+        let (mut w, mut wu, mut wv) = (0.0, 0.0, 0.0);
+        for b in 0..=pv {
+            for x in 0..=pu {
+                let c = self.ctrl[(iv + b) * self.n[0] + iu + x];
+                let (f, fu, fv) = (bu[x] * bv[b] * c[3], du[x] * bv[b] * c[3], bu[x] * dv[b] * c[3]);
+                for k in 0..3 {
+                    a[k] += f * c[k];
+                    au[k] += fu * c[k];
+                    av[k] += fv * c[k];
+                }
+                w += f;
+                wu += fu;
+                wv += fv;
+            }
+        }
+        if w.abs() < 1e-300 {
+            return [0.0; 3];
+        }
+        let s = [a[0] / w, a[1] / w, a[2] / w];
+        let su: V3 = std::array::from_fn(|k| (au[k] - wu * s[k]) / w);
+        let sv: V3 = std::array::from_fn(|k| (av[k] - wv * s[k]) / w);
+        cross(su, sv)
     }
 
     pub fn eval(&self, u: f64, v: f64) -> V3 {
@@ -1513,6 +1591,36 @@ fn isolines(recs: &[Rec]) -> Vec<Vec<V3>> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn analytic_normal_matches_finite_differences() {
+        let k = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let mut ctrl = Vec::new();
+        for j in 0..3 {
+            for i in 0..3 {
+                let (x, y) = (i as f64, j as f64);
+                ctrl.push([x, y, (x * 1.7 + y * 0.9).sin() + 0.3 * x * y, 1.0 + 0.4 * ((i + 2 * j) % 3) as f64]);
+            }
+        }
+        let nb = NurbsSurface {
+            degree: [2, 2],
+            knots: [k.clone(), k],
+            n: [3, 3],
+            ctrl,
+            periodic: [false, false],
+        };
+        for &(u, v) in &[(0.2f64, 0.3f64), (0.5, 0.5), (0.9, 0.1), (0.0, 0.0), (1.0, 1.0)] {
+            let (uu, vv) = (u.clamp(1e-4, 1.0 - 1e-4), v.clamp(1e-4, 1.0 - 1e-4));
+            let h = 1e-6;
+            let diff = |a: V3, b: V3| -> V3 { std::array::from_fn(|k| a[k] - b[k]) };
+            let du = diff(nb.eval(uu + h, vv), nb.eval(uu - h, vv));
+            let dv = diff(nb.eval(uu, vv + h), nb.eval(uu, vv - h));
+            let want = unit(cross(du, dv));
+            let got = unit(nb.normal(u, v));
+            let dot = want[0] * got[0] + want[1] * got[1] + want[2] * got[2];
+            assert!(dot > 1.0 - 1e-5, "({u}, {v}): {got:?} against {want:?}");
+        }
+    }
     #[test]
     fn a_circle_swept_along_a_line_is_a_cylinder() {
         let toks = vec![
