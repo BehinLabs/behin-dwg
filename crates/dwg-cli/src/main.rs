@@ -1,8 +1,9 @@
 use std::process::ExitCode;
 
+mod export;
 mod progress;
 
-const USAGE: &str = "usage:
+const USAGE: &str = concat!("usage:
   dwgdump convert <input.dwg|dxf> <output.dwg|dxf> [--version V] [--binary]
       DWG ⇄ DXF (and DWG/DXF version changes). V: R13, R14, R2000, R2004,
       R2007, R2010, R2013, R2018 (or AC10xx); default: the input's version.
@@ -16,13 +17,13 @@ const USAGE: &str = "usage:
       The objects added, removed and changed from a to b, matched by handle.
       Counts by type; --list prints each object's type and handle.
       A DWG and its DXF export differ in encoding, so compare like with like.
-  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
+",include_str!("export_help.txt"),"  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
       Converts many files (a folder's .dwg files to DXF, or its .dxf files to
       DWG) into the folder, one by one, with a progress bar on a terminal.
   dwgdump materials <file.dwg>
       MATERIAL objects: handle, name, diffuse and ambient colour.
   dwgdump bits <file.dwg> <handle-hex>
-      An object's unparsed data, string and handle streams, as bits.";
+      An object's unparsed data, string and handle streams, as bits.");
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -31,6 +32,15 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("batch: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().is_some_and(|a| a == "export") {
+        return match export::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("export: {e}");
                 ExitCode::FAILURE
             }
         };

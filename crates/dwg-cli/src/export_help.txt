@@ -1,0 +1,14 @@
+  dwgdump export <input.dwg|dxf> <output.svg|pdf|geojson|kml|kmz|dwg|dxf> [options]
+      The format follows the output's extension. Options:
+        --layout N|NAME   the layout to draw (default: Model)
+        --angle AZ,EL     view angle in degrees for a 3D model (default 0,90: plan)
+        --dark            dark background and colours (SVG/PDF; default light)
+        --paper SIZE      PDF page: A4, A3, A2, A1, A0, Letter or Fit (default A3)
+        --layers A,B      only these layers
+        --select H,H      only these objects (hex handles)
+        --crs CODE        GeoJSON/KML: the drawing's system (EPSG:32639 or PROJ string)
+        --to-crs CODE     GeoJSON: reproject to this system (default EPSG:4326)
+        --keep-crs        GeoJSON: no reprojection; coordinates stay as drawn
+        --scale K         GeoJSON/KML: drawing units to the system's units (default 1)
+        --no-polygons     GeoJSON/KML: closed polylines stay lines
+        --version V, --binary   DWG/DXF output, as for convert

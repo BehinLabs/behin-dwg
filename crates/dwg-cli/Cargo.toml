@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 dwg = { path = "../dwg" }
+dwg-render = { path = "../dwg-render" }
 
 [lints]
 workspace = true
