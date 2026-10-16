@@ -930,6 +930,8 @@ pub struct App {
     /// A view is being built on a worker (heavy drawings): the geometry
     /// shown is the previous one until it arrives.
     building: bool,
+    /// The height the View angle pane took when it was last shown.
+    view_pane_height: f32,
     /// Which theme (dark or not) the style was last set for.
     themed: Option<bool>,
     /// The view (layout, angle, centre, scale) before an isolate or hide:
@@ -1108,6 +1110,7 @@ impl App {
             saved_angle: PLAN_VIEW,
             want_saved: false,
             building: false,
+            view_pane_height: 330.0,
             themed: None,
             pre_isolate: None,
             turn_center: None,
@@ -4480,20 +4483,17 @@ impl App {
             .show(ctx, |ui| {
                 // The pane under the details claims its space first.
                 if show_view {
-                    // At most about three quarters of the panel, scrolling when
-                    // it needs more (a short window, a tall command pane): the
-                    // details above it scroll by themselves.
-                    let most = (ui.available_height() * 0.75).max(140.0);
-                    egui::TopBottomPanel::bottom("view_pane")
-                        .resizable(false)
-                        .show_inside(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("view_pane_scroll")
-                                .max_height(most)
-                                .min_scrolled_height(most.min(300.0))
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| self.view_pane(ui));
-                        });
+                    // The pane is never scrolled: when the window is too short
+                    // for it (it would take more than three quarters of the
+                    // panel, which the details above need) it is not shown. Its
+                    // height is what it measured last time.
+                    let most = ui.available_height() * 0.75;
+                    if self.view_pane_height <= most {
+                        let shown = egui::TopBottomPanel::bottom("view_pane")
+                            .resizable(false)
+                            .show_inside(ui, |ui| self.view_pane(ui));
+                        self.view_pane_height = shown.response.rect.height();
+                    }
                 }
                 if !self.show_details {
                     return;
@@ -5093,6 +5093,8 @@ impl App {
                 }
             });
         });
+        // A line under the heading, as under "Details".
+        ui.separator();
         if self.layout != 0 {
             ui.label("Paper space is flat: the angle is for model space.");
             return;
@@ -7157,12 +7159,15 @@ impl eframe::App for App {
         self.refresh_selection();
         self.sync_fonts(ctx);
         self.top_bar(ctx);
+        // The details panel is laid out before the status and command bars,
+        // so it runs down to the bottom of the window (and the bars are as
+        // wide as what is left); the left panel reaches the command bar, and
+        // both are laid out before the diagnostics bar, so they reach down to
+        // it.
+        self.details_panel(ctx);
         self.status_bar(ctx);
         self.command_bar(ctx);
-        // The details panel is laid out before the diagnostics bar, so the
-        // side panels (and the View angle pane at their foot) reach down to it.
         self.layers_panel(ctx);
-        self.details_panel(ctx);
         self.diagnostics_panel(ctx);
         self.layout_tabs(ctx);
         self.canvas(ctx);
