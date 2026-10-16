@@ -2467,33 +2467,33 @@ struct Ctx {
 /// A triangle of a surface in drawing coordinates, before it is projected
 /// and lit.
 #[derive(Clone)]
-pub(crate) struct WorldTri {
-    pub(crate) p: [[f64; 3]; 3],
+pub struct WorldTri {
+    pub p: [[f64; 3]; 3],
     /// The surface normal (not necessarily of unit length).
-    pub(crate) n: [f64; 3],
+    pub n: [f64; 3],
     /// The surface normal at each corner (the GPU lights per corner, so a
     /// curved surface shades smoothly).
-    pub(crate) vn: [[f64; 3]; 3],
+    pub vn: [[f64; 3]; 3],
     /// The colour before shading, 0xRRGGBB.
-    pub(crate) base: u32,
-    pub(crate) layer: u32,
-    pub(crate) top: u64,
-    pub(crate) source: u64,
+    pub base: u32,
+    pub layer: u32,
+    pub top: u64,
+    pub source: u64,
     /// Indices into [`WorldScene::ids`] of `top` and `source`.
-    pub(crate) ent: [u32; 2],
+    pub ent: [u32; 2],
 }
 
 /// A straight piece of a 3D line of the shaded view, in drawing coordinates.
 #[derive(Clone)]
-pub(crate) struct WorldLine {
-    pub(crate) a: [f64; 3],
-    pub(crate) b: [f64; 3],
-    pub(crate) color: u32,
-    pub(crate) layer: u32,
-    pub(crate) top: u64,
-    pub(crate) source: u64,
-    pub(crate) dashing: Option<Dashing>,
-    pub(crate) ent: [u32; 2],
+pub struct WorldLine {
+    pub a: [f64; 3],
+    pub b: [f64; 3],
+    pub color: u32,
+    pub layer: u32,
+    pub top: u64,
+    pub source: u64,
+    pub dashing: Option<Dashing>,
+    pub ent: [u32; 2],
 }
 
 static NEXT_WORLD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -2505,12 +2505,12 @@ static NEXT_WORLD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 pub struct WorldScene {
     /// Identifies this scene (for the GPU's buffers).
     pub id: u64,
-    pub(crate) tris: Vec<WorldTri>,
-    pub(crate) lines: Vec<WorldLine>,
+    pub tris: Vec<WorldTri>,
+    pub lines: Vec<WorldLine>,
     /// The top-level entities drawn, each once.
     pub tops: Vec<u64>,
     /// Every handle the selection can name (tops and sources).
-    pub(crate) ids: Vec<u64>,
+    pub ids: Vec<u64>,
     /// `[min x, min y, min z, max x, max y, max z]`.
     pub bbox: [f64; 6],
     /// The boxes (min, max) of each [`PICK_CHUNK`] of `tris` and of `lines`,
@@ -2740,7 +2740,7 @@ impl WorldView {
     }
 
     /// The 3D line segments that can be within `reach` of `p`.
-    pub(crate) fn lines_near(&self, p: P, reach: f64) -> impl Iterator<Item = &WorldLine> + '_ {
+    pub fn lines_near(&self, p: P, reach: f64) -> impl Iterator<Item = &WorldLine> + '_ {
         let all = &self.scene.lines;
         let ranges = if self.scene.line_chunks.len() * PICK_CHUNK >= all.len()
             && !self.scene.line_chunks.is_empty()

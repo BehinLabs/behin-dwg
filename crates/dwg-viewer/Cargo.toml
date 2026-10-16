@@ -14,6 +14,7 @@ path = "src/main.rs"
 ar-reshaper = "1.5.0"
 bytemuck = { version = "1", features = ["derive"] }
 dwg = { path = "../dwg" }
+dwg-render = { path = "../dwg-render" }
 earcutr = "0.5"
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 # eframe's own `winit/default` went with its default features; these two keep

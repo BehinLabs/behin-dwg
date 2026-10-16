@@ -7,19 +7,11 @@
 // No console window when started from Explorer (the viewer prints nothing).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+use dwg_render::{fonts, geojson, kml, label, scene};
+
 mod app;
 mod command;
-mod fonts;
-mod geojson;
-mod kml;
 mod gpu;
-mod label;
-mod scene;
-mod shade;
-mod shaping;
-mod pdf;
-mod svg;
-mod shx;
 
 fn main() -> eframe::Result {
     fonts::warm_up();

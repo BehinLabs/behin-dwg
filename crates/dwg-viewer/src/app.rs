@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use dwg_render::export::{background_pool, geojson_text, kml_text, vector_export};
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, PointerButton, Pos2, Rect, Sense, Shape as EShape, Stroke,
@@ -11,7 +12,7 @@ use eframe::egui::{
 };
 
 use crate::scene::{
-    BACKGROUND, Diagnostic, Document, FOREGROUND, FontSpec, Geometry, HatchData, LoadProgress, LoadStep,
+    Diagnostic, Document, FontSpec, Geometry, HatchData, LoadProgress, LoadStep,
     NO_LAYER, P, Severity, Shape, TextShape, pattern_segments, ring_edges,
 };
 
@@ -536,21 +537,6 @@ fn restore_button(ui: &mut egui::Ui, hover: &str, glyph: &str) -> bool {
 /// What a list of selected primitives was found for: the selection, the users
 /// of a selected block, the geometry version.
 type SelKey = (Option<u64>, (Option<u64>, u64), u64, u64);
-
-/// The threads for builds that run while the window is in use (a view being
-/// rebuilt, the CPU copy of it): half of the cores, so the UI thread and the
-/// graphics driver are never starved by them.
-fn background_pool() -> &'static rayon::ThreadPool {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| {
-        let n = (std::thread::available_parallelism().map_or(2, |n| n.get()) / 2).max(1);
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(n)
-            .thread_name(|i| format!("background-{i}"))
-            .build()
-            .expect("thread pool")
-    })
-}
 
 /// What the CPU build of the view was made for: layout, view angle, shading.
 type CpuKey = (usize, (f64, f64), bool);
@@ -6098,39 +6084,8 @@ struct FontSlot {
 }
 
 fn screen_color_for(dark: bool, rgb: u32, fill: bool) -> Color32 {
-    let (r, g, b) = ((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
-    if rgb == FOREGROUND {
-        return if dark { Color32::WHITE } else { Color32::BLACK };
-    }
-    if rgb == BACKGROUND {
-        return if dark {
-            Color32::from_rgb(20, 22, 26)
-        } else {
-            Color32::from_rgb(250, 250, 248)
-        };
-    }
-    // A dark area (a black tyre, a dark material) would vanish into the dark
-    // background: lift it toward grey, the more the darker it is.
-    if dark && fill {
-        let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
-        if luma < 64.0 {
-            let t = (64.0 - luma) / 64.0;
-            let lift = |c: u8| (c as f32 * (1.0 - t) + 128.0 * t) as u8;
-            return Color32::from_rgb(lift(r), lift(g), lift(b));
-        }
-    }
-    if !dark && !fill {
-        let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
-        if luma > 190.0 {
-            let k = 0.55;
-            return Color32::from_rgb(
-                (r as f32 * k) as u8,
-                (g as f32 * k) as u8,
-                (b as f32 * k) as u8,
-            );
-        }
-    }
-    Color32::from_rgb(r, g, b)
+    let c = dwg_render::export::screen_rgb(dark, rgb, fill);
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
 
 /// What building the shapes of a primitive needs, shareable between threads.
@@ -7189,70 +7144,6 @@ fn export_bytes(
 /// The paper sizes of the PDF export.
 const PAPERS: [&str; 7] = ["Fit to drawing", "A4", "A3", "A2", "A1", "A0", "Letter"];
 
-fn screen_rgb(dark: bool, rgb: u32, fill: bool) -> u32 {
-    let c = screen_color_for(dark, rgb, fill);
-    ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | c.b() as u32
-}
-
-/// A layout seen from `angle` as lines and fills (no GPU surfaces), written
-/// as an SVG, or as a PDF on `paper`; with the number of shapes. `None` if
-/// nothing is drawn. With `group`, only those entities.
-#[allow(clippy::too_many_arguments)]
-fn vector_export(
-    doc: &Document,
-    layout: usize,
-    angle: (f64, f64),
-    group: Option<&std::collections::HashSet<u64>>,
-    dark: bool,
-    layer_visible: Vec<bool>,
-    fonts: Vec<FontSpec>,
-    paper: Option<&str>,
-) -> Option<(Vec<u8>, usize)> {
-    let g = background_pool()
-        .install(|| doc.build_view(layout, &crate::scene::Affine::view(angle.0, angle.1), false, false, false));
-    let prims: Vec<crate::scene::Prim> = g
-        .prims
-        .iter()
-        .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
-        .cloned()
-        .collect();
-    let bounds = prims
-        .iter()
-        .map(|p| p.bbox)
-        .filter(|b| b.iter().all(|v| v.is_finite()))
-        .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
-    let n = prims.len();
-    let bytes = match paper {
-        None => crate::svg::write(
-            &prims,
-            bounds,
-            &crate::svg::SvgOptions {
-                width: 1600.0,
-                dark,
-                background: true,
-                layer_visible,
-                fonts,
-                color: screen_rgb,
-            },
-        )
-        .into_bytes(),
-        Some(name) => crate::pdf::write(
-            &prims,
-            bounds,
-            &crate::pdf::PdfOptions {
-                page: crate::pdf::paper(name),
-                margin: 28.0,
-                dark,
-                background: true,
-                layer_visible,
-                fonts,
-                color: screen_rgb,
-            },
-        ),
-    };
-    Some((bytes, n))
-}
-
 /// The order of the layer list.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LayerSort {
@@ -7273,39 +7164,4 @@ impl LayerSort {
             LayerSort::Count => "By count",
         }
     }
-}
-
-/// The model of a document, seen from above, as GeoJSON text and its number
-/// of features; with `group`, only those entities.
-fn geojson_text(
-    doc: &Document,
-    group: Option<&std::collections::HashSet<u64>>,
-    opts: &crate::geojson::GeoOptions,
-) -> Result<(String, usize), String> {
-    let g = background_pool()
-        .install(|| doc.build_view(0, &crate::scene::Affine::view(0.0, 90.0), false, false, false));
-    let prims: Vec<&crate::scene::Prim> = g
-        .prims
-        .iter()
-        .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
-        .collect();
-    crate::geojson::write(&prims, opts)
-}
-
-/// The model of a document, seen from above, as KML text and its number of
-/// placemarks; with `group`, only those entities.
-fn kml_text(
-    doc: &Document,
-    group: Option<&std::collections::HashSet<u64>>,
-    opts: &crate::geojson::GeoOptions,
-    name: &str,
-) -> Result<(String, usize), String> {
-    let g = background_pool()
-        .install(|| doc.build_view(0, &crate::scene::Affine::view(0.0, 90.0), false, false, false));
-    let prims: Vec<&crate::scene::Prim> = g
-        .prims
-        .iter()
-        .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
-        .collect();
-    crate::kml::write(&prims, opts, name)
 }

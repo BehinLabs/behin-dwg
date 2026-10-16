@@ -1,0 +1,15 @@
+//! Everything between a decoded drawing and pixels or vector files, with no
+//! window system: the scene (primitives per view), shading, text outlines and
+//! the SVG, PDF, GeoJSON and KML writers. Used by the viewer and by `dwgdump`.
+
+pub mod export;
+pub mod fonts;
+pub mod geojson;
+pub mod kml;
+pub mod label;
+pub mod pdf;
+pub mod scene;
+pub mod shade;
+pub mod shaping;
+pub mod shx;
+pub mod svg;

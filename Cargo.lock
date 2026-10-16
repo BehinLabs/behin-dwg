@@ -500,12 +500,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "dwg-render"
+version = "0.1.0"
+dependencies = [
+ "ar-reshaper",
+ "bytemuck",
+ "dwg",
+ "earcutr",
+ "encoding_rs",
+ "fontdb",
+ "miniz_oxide 0.8.9",
+ "proj4rs",
+ "rayon",
+ "ttf-parser",
+ "unicode-bidi",
+]
+
+[[package]]
 name = "dwg-viewer"
 version = "0.1.0"
 dependencies = [
  "ar-reshaper",
  "bytemuck",
  "dwg",
+ "dwg-render",
  "earcutr",
  "eframe",
  "encoding_rs",
