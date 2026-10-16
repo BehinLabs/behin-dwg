@@ -24,6 +24,7 @@ dwgdump export drawing.dwg out.svg                       # also .pdf, .png (soft
 dwgdump export drawing.dwg out.pdf --paper A3 --dark --layers 0,WALLS
 dwgdump export drawing.dwg out.geojson --crs EPSG:32639  # reprojected to WGS 84 (--to-crs, --keep-crs)
 dwgdump export model.dwg view.png --angle 35,25 --width 1600
+dwgdump render model.dwg                                 # shorthand: model.png next to it
 dwgdump face solids.dwg --unsupported                    # ACIS faces drawn as flat patches, by surface type
 dwgdump find drawing.dwg --type HATCH --layer WALLS      # handles by type, layer, text or position (--near X,Y,R)
 dwgdump refs drawing.dwg 7B5A                            # what an object points to, and what points to it

@@ -182,3 +182,31 @@ pub fn run(args: &[String]) -> Result<(), String> {
     eprintln!("{output}: {n} {what}, {} bytes", bytes.len());
     Ok(())
 }
+
+/// `render <input> [output.png] [options]`: `export` to a PNG; the output
+/// defaults to the input's name with `.png`.
+pub fn render(args: &[String]) -> Result<(), String> {
+    // The positional arguments are the ones that are not options or their values.
+    let takes_value = ["--layout", "--angle", "--paper", "--layers", "--select", "--crs", "--to-crs", "--scale", "--view", "--width"];
+    let mut positional = Vec::new();
+    let mut skip = false;
+    for a in args {
+        if skip {
+            skip = false;
+        } else if takes_value.contains(&a.as_str()) {
+            skip = true;
+        } else if !a.starts_with("--") {
+            positional.push(a.clone());
+        }
+    }
+    let mut args = args.to_vec();
+    match positional.as_slice() {
+        [input] => {
+            let out = Path::new(input).with_extension("png");
+            args.push(out.to_string_lossy().into_owned());
+        }
+        [_, out] if out.to_ascii_lowercase().ends_with(".png") => {}
+        _ => return Err("render wants an input file and optionally an output ending in .png".into()),
+    }
+    run(&args)
+}

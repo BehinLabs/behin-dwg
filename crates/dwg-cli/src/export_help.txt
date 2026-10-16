@@ -14,3 +14,6 @@
         --keep-crs        GeoJSON: no reprojection; coordinates stay as drawn
         --scale K         GeoJSON/KML: drawing units to the system's units (default 1)
         --no-polygons     GeoJSON/KML: closed polylines stay lines
+  dwgdump render <input.dwg|dxf> [output.png] [options]
+      Shorthand for export to a PNG (output defaults to the input's name with
+      .png); takes the same options (--angle, --width, --wireframe, --dark, ...).

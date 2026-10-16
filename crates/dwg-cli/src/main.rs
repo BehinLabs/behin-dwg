@@ -63,6 +63,7 @@ fn main() -> ExitCode {
         Some("refs") => Some(inspect::refs),
         Some("hatch") => Some(inspect::hatch),
         Some("stats") => Some(stats::run),
+        Some("render") => Some(export::render),
         Some("roundtrip") => Some(roundtrip::run),
         _ => None,
     };
