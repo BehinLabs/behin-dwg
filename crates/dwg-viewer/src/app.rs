@@ -948,6 +948,8 @@ pub struct App {
     /// off the UI thread next time.
     last_build_ms: f64,
     min_view: bool,
+    /// Whether model space has depth (None: not built yet).
+    model_3d: Option<bool>,
     /// An orbit in progress: the angle to build next, and when one was last built.
     orbit_pending: Option<(f64, f64)>,
     orbit_built: std::time::Instant,
@@ -1119,6 +1121,7 @@ impl App {
             build_gen: 0,
             last_build_ms: 0.0,
             min_view: false,
+            model_3d: None,
             orbit_pending: None,
             orbit_built: std::time::Instant::now(),
             drag_travel: egui::Vec2::ZERO,
@@ -1538,6 +1541,7 @@ impl App {
                 self.tree = None;
                 self.tree_open.clear();
                 self.layout = start;
+                self.model_3d = (start == 0).then(|| geom.is_3d());
                 self.selected = None;
                 self.view_angle = PLAN_VIEW;
                 self.angle_draft = None;
@@ -1751,6 +1755,9 @@ impl App {
             self.layout_extents.resize(self.layout + 1, None);
         }
         self.layout_extents[self.layout] = geom.bounds;
+        if self.layout == 0 {
+            self.model_3d = Some(geom.is_3d());
+        }
         self.geom = geom;
         *self.cpu_cache.borrow_mut() = None;
         self.top_entities = self.geom.prims.iter().map(|p| p.entity).collect();
@@ -5097,6 +5104,14 @@ impl App {
         ui.separator();
         if self.layout != 0 {
             ui.label("Paper space is flat: the angle is for model space.");
+            if self.model_3d != Some(false)
+                && ui
+                    .button("Switch to model space")
+                    .on_hover_text("The drawing has 3D objects; the view angle works in model space")
+                    .clicked()
+            {
+                self.switch_layout(0);
+            }
             return;
         }
         if self.min_view {
