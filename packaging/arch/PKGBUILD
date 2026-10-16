@@ -43,6 +43,9 @@ package() {
   cd "$srcdir/$pkgname"
   install -Dm755 target/release/dwgview "$pkgdir/usr/bin/dwgview"
   install -Dm755 target/release/dwgdump "$pkgdir/usr/bin/dwgdump"
+  install -Dm755 target/release/dwg-thumbnailer "$pkgdir/usr/bin/dwg-thumbnailer"
+  install -Dm644 "$startdir/dwg-thumbnailer.thumbnailer" \
+    "$pkgdir/usr/share/thumbnailers/dwg-thumbnailer.thumbnailer"
   install -Dm644 "$startdir/dwgview.desktop" \
     "$pkgdir/usr/share/applications/dwgview.desktop"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"

@@ -47,6 +47,25 @@ pub struct Drawing {
     index: HashMap<u64, usize>,
 }
 
+/// The raw bytes of a named section, from a container's sections.
+fn named_section<'a>(sections: &'a Sections, name: &str) -> Option<&'a [u8]> {
+    match &sections.layout {
+        container::Layout::R13(l) => {
+            let n = match name {
+                "AcDb:Template" => 4,
+                "AcDb:AuxHeader" => 5,
+                "AcDb:Preview" => return (!l.image.is_empty()).then_some(&l.image[..]),
+                _ => return None,
+            };
+            l.raw_locators.iter().find(|r| r.0 == n).map(|r| &r.1[..])
+        }
+        container::Layout::R2004(c) => {
+            c.sections.iter().find(|s| s.0 == name).map(|s| &s.1[..])
+        }
+        container::Layout::R2007(c) => c.data.iter().find(|s| s.0 == name).map(|s| &s.1[..]),
+    }
+}
+
 impl Drawing {
     pub fn open(path: impl AsRef<Path>) -> Result<Drawing> {
         Drawing::from_bytes(&std::fs::read(path)?)
@@ -189,21 +208,7 @@ impl Drawing {
     /// `AcDb:AuxHeader` and `AcDb:Template` are the locator-5 and locator-4 data,
     /// and `AcDb:Preview` the image at the image seeker.
     pub fn section(&self, name: &str) -> Option<&[u8]> {
-        match &self.sections.layout {
-            container::Layout::R13(l) => {
-                let n = match name {
-                    "AcDb:Template" => 4,
-                    "AcDb:AuxHeader" => 5,
-                    "AcDb:Preview" => return (!l.image.is_empty()).then_some(&l.image[..]),
-                    _ => return None,
-                };
-                l.raw_locators.iter().find(|r| r.0 == n).map(|r| &r.1[..])
-            }
-            container::Layout::R2004(c) => {
-                c.sections.iter().find(|s| s.0 == name).map(|s| &s.1[..])
-            }
-            container::Layout::R2007(c) => c.data.iter().find(|s| s.0 == name).map(|s| &s.1[..]),
-        }
+        named_section(&self.sections, name)
     }
 
     /// The thumbnail images (§14).
@@ -383,4 +388,20 @@ fn object_bytes(b: &[u8], version: Version) -> Option<&[u8]> {
         r.umc().ok()?;
     }
     b.get(..(r.position() / 8) as usize + size + 2)
+}
+
+/// The thumbnail images of a file, read without decoding its drawing. Empty if
+/// the file has none (R12 files have no preview).
+pub fn preview_images(file: &[u8]) -> Result<Vec<crate::sections::preview::PreviewImage>> {
+    if crate::r12::is_r12(file) {
+        return Ok(Vec::new());
+    }
+    let sections = container::read(file)?;
+    let Some(data) = named_section(&sections, "AcDb:Preview") else {
+        return Ok(Vec::new());
+    };
+    match crate::sections::preview::base_of(data) {
+        Some(base) => crate::sections::preview::read(data, base),
+        None => Ok(Vec::new()),
+    }
 }

@@ -426,6 +426,8 @@ fn preview_images() {
         let d = dwg::Drawing::from_bytes(&file).unwrap();
         let Some(images) = d.preview() else { continue };
         let images = images.unwrap_or_else(|e| panic!("{name}: {e}"));
+        // The same images, read without decoding the drawing.
+        assert_eq!(dwg::drawing::preview_images(&file).unwrap(), images, "{name}");
         let seeker = u32::from_le_bytes(file[0x0D..0x11].try_into().unwrap());
         assert_eq!(
             dwg::sections::preview::base_of(d.section("AcDb:Preview").unwrap()),

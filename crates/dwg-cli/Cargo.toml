@@ -10,9 +10,14 @@ rust-version.workspace = true
 name = "dwgdump"
 path = "src/main.rs"
 
+[[bin]]
+name = "dwg-thumbnailer"
+path = "src/thumbnailer.rs"
+
 [dependencies]
 dwg = { path = "../dwg" }
 dwg-render = { path = "../dwg-render" }
+image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
 
 [lints]
 workspace = true
