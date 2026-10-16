@@ -582,8 +582,14 @@ fn find_nurbs_surface(r: &Rec) -> Option<NurbsSurface> {
         .iter()
         .any(|t| matches!(t, Tok::Str(s) if s == "sweep_spl_sur"))
     {
-        return find_sweep_surface(r);
+        // The surface's own approximation when it was stored, else build it
+        // from the profile and the path.
+        return find_spline_surface(r).or_else(|| find_sweep_surface(r));
     }
+    find_spline_surface(r)
+}
+
+fn find_spline_surface(r: &Rec) -> Option<NurbsSurface> {
     // `nubs|nurbs <deg u> <deg v> <form u> <form v> <sing u> <sing v>
     // <distinct u> <distinct v>`, the knots of u then v as (value,
     // multiplicity) pairs, then the control points (u fastest): three reals
@@ -624,6 +630,13 @@ fn find_nurbs_surface(r: &Rec) -> Option<NurbsSurface> {
         }
     };
     let degree = [int(it.next())? as usize, int(it.next())? as usize];
+    // A `nurbs` names which directions are rational first.
+    if rational {
+        let mut peek = it.clone();
+        if matches!(peek.next(), Some(Tok::Str(s)) if matches!(s.as_str(), "both" | "u" | "v" | "none")) {
+            it.next();
+        }
+    }
     let mut form = [false; 2];
     for (k, f) in form.iter_mut().enumerate() {
         match it.next()? {

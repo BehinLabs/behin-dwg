@@ -58,7 +58,7 @@ fn solids(d: &dwg::Drawing) -> Vec<(u64, String, Vec<(dwg::acis::Face, String)>)
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut paths = Vec::new();
-    let (mut handle, mut unsupported) = (None, false);
+    let (mut handle, mut unsupported, mut dump) = (None, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -69,6 +69,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 );
             }
             "--unsupported" => unsupported = true,
+            "--dump" => dump = true,
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n{HELP}")),
             p => dwg_files(p, &mut paths)?,
         }
@@ -131,6 +132,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
             for (name, &(n, f)) in &here {
                 if !unsupported || f > 0 {
                     println!("    {name:34} {n:6} faces{}", if f > 0 { format!(", {f} flat") } else { String::new() });
+                }
+            }
+        }
+    }
+    if dump {
+        let h = handle.ok_or("--dump needs --handle")?;
+        for path in &paths {
+            let d = dwg::Drawing::open(path).map_err(|e| e.to_string())?;
+            let ds = d.data_storage().and_then(|r| r.ok());
+            for o in d.objects.iter().filter(|o| o.handle.value == h) {
+                let Some(bytes) = d.modeller_data(o, ds.as_ref()) else { continue };
+                let recs = dwg::acis::parse(&bytes).map_err(|e| e.to_string())?;
+                for (i, r) in recs.iter().enumerate() {
+                    if r.name.contains("surface") || r.name.contains("curve") {
+                        println!("{i:5} {} {:?}", r.name, r.toks);
+                    }
                 }
             }
         }
