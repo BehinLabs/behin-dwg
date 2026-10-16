@@ -5144,6 +5144,8 @@ impl App {
             }
             ui.end_row();
         });
+        // A little air between the sliders and the cube.
+        ui.add_space(8.0);
         ui.horizontal_top(|ui| {
             self.cube(ui, &mut angle, &mut live, &mut apply);
             // The presets wrap in the space beside the cube.
