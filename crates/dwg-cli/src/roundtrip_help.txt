@@ -1,0 +1,5 @@
+  dwgdump roundtrip <file.dwg|dxf> [--version V] [--list]
+      Writes the drawing as DWG in every version (or V) and as DXF text,
+      reads each back and compares it with the original by handle. --list
+      names the object types that were added, removed or changed;
+      --show H prints one object's fields before and after.
