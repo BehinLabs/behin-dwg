@@ -1136,6 +1136,10 @@ impl App {
             app.min_details = ui.contains("min-right");
             app.min_diagnostics = ui.contains("min-bottom");
             app.show_about = ui.contains("about");
+            if ui.contains("findhelp") {
+                app.left_tab = LeftTab::Objects;
+                app.find_help = true;
+            }
             if ui.contains("light") {
                 app.dark = false;
             }
@@ -4023,23 +4027,37 @@ impl App {
             }
         });
         // The syntax, while the box is in use (or opened with "?").
-        // The syntax, under the find row, fading in while the box is in use (or
-        // opened with "?"). Its filters are in blue. It is wrapped to the panel's
-        // width, which it is bounded by, so the panel does not grow with it.
+        // The syntax, under the find row, opening (and fading in) while the box
+        // is in use (or opened with "?"). Its filters are in blue. It is
+        // wrapped to the panel's width, which it is bounded by, so the panel
+        // does not grow with it. The room it takes grows with the fade, so
+        // what is below slides instead of jumping.
         let show = find_has_focus || self.find_help;
-        let fade = ui
-            .ctx()
-            .animate_bool_with_time(egui::Id::new("find_hint"), show, 0.2);
+        let fade = ui.ctx().animate_bool_with_time_and_easing(
+            egui::Id::new("find_hint"),
+            show,
+            0.22,
+            egui::emath::easing::cubic_out,
+        );
         if fade > 0.0 {
-            // A box as wide as the panel is now: the text wraps inside it, so
-            // the panel is never asked for more room than it has.
+            let height_id = egui::Id::new("find_hint_height");
+            // The full height, as laid out last time (a guess the first time).
+            let full: f32 = ui.ctx().data(|d| d.get_temp(height_id)).unwrap_or(48.0);
             let width = ui.available_width();
-            ui.scope(|ui| {
-                ui.set_width(width);
-                let text = ui.visuals().strong_text_color().linear_multiply(fade);
-                let filter = egui::Color32::from_rgb(90, 160, 255).linear_multiply(fade);
-                ui.add(egui::Label::new(find_hint_job(text, filter)).wrap());
-            });
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(width, full * fade), egui::Sense::hover());
+            let mut hint = ui.new_child(
+                egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(rect.min, egui::vec2(width, 600.0))),
+            );
+            hint.set_clip_rect(rect.intersect(ui.clip_rect()));
+            hint.set_width(width);
+            let text = hint.visuals().strong_text_color().linear_multiply(fade);
+            let filter = egui::Color32::from_rgb(90, 160, 255).linear_multiply(fade);
+            let laid = hint.add(egui::Label::new(find_hint_job(text, filter)).wrap());
+            let measured = laid.rect.height();
+            if (measured - full).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(height_id, measured));
+                ui.ctx().request_repaint();
+            }
         }
         // The rows to show: the open part of the tree, or, while searching,
         // every matching object.
