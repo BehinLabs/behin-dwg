@@ -525,6 +525,29 @@ fn view_name(angle: (f64, f64)) -> &'static str {
         .map_or("Custom", |(n, _)| n)
 }
 
+/// A window's title: smaller than a heading, so the title bar of a small
+/// window is slim.
+fn window_title(text: &str) -> egui::RichText {
+    egui::RichText::new(text).size(13.0).strong()
+}
+
+/// A filter toggle in the colour of what it filters: on, a tint of the colour
+/// with an outline of it; off, the plain bordered button. (The selected look
+/// of a toggle is a solid accent, which coloured text does not read on.)
+fn severity_chip(ui: &mut egui::Ui, on: &mut bool, text: String, color: egui::Color32) {
+    let label = egui::RichText::new(text).color(color);
+    let button = if *on {
+        egui::Button::new(label)
+            .fill(color.gamma_multiply(0.16))
+            .stroke(egui::Stroke::new(1.0_f32, color.gamma_multiply(0.7)))
+    } else {
+        egui::Button::new(label)
+    };
+    if ui.add(button).clicked() {
+        *on = !*on;
+    }
+}
+
 fn minimize_button(ui: &mut egui::Ui, hover: &str) -> bool {
     ui.small_button("–").on_hover_text(hover).clicked()
 }
@@ -1978,7 +2001,7 @@ impl App {
         };
         let mut open = true;
         let mut pick: Option<u64> = None;
-        egui::Window::new("Compare")
+        egui::Window::new(window_title("Compare"))
             .open(&mut open)
             .default_width(360.0)
             .show(ctx, |ui| {
@@ -2040,7 +2063,7 @@ impl App {
         };
         let mut open = true;
         let mut go = false;
-        egui::Window::new(if self.export_selection { "Export selection" } else { "Export" })
+        egui::Window::new(window_title(if self.export_selection { "Export selection" } else { "Export" }))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -2600,7 +2623,7 @@ impl App {
             .map(|wv| wv.scene.bbox)
             .unwrap_or([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
         let mut open = true;
-        egui::Window::new("Section")
+        egui::Window::new(window_title("Section"))
             .open(&mut open)
             .resizable(false)
             .show(ctx, |ui| {
@@ -3752,20 +3775,9 @@ impl App {
                     ui.strong("Diagnostics");
                     ui.separator();
                     let sev_color = |s| severity_color(s, self.dark);
-                    ui.toggle_value(
-                        &mut self.sev_filter[2],
-                        egui::RichText::new(format!("{ne} errors"))
-                            .color(sev_color(Severity::Error)),
-                    );
-                    ui.toggle_value(
-                        &mut self.sev_filter[1],
-                        egui::RichText::new(format!("{nw} warnings"))
-                            .color(sev_color(Severity::Warning)),
-                    );
-                    ui.toggle_value(
-                        &mut self.sev_filter[0],
-                        egui::RichText::new(format!("{ni} info")).color(sev_color(Severity::Info)),
-                    );
+                    severity_chip(ui, &mut self.sev_filter[2], format!("{ne} errors"), sev_color(Severity::Error));
+                    severity_chip(ui, &mut self.sev_filter[1], format!("{nw} warnings"), sev_color(Severity::Warning));
+                    severity_chip(ui, &mut self.sev_filter[0], format!("{ni} info"), sev_color(Severity::Info));
                     if ne == 0 && nw == 0 && self.doc.is_some() {
                         ui.label("— no problems found");
                     }
@@ -5026,7 +5038,7 @@ impl App {
             return;
         }
         let mut open = true;
-        egui::Window::new("About DWG viewer")
+        egui::Window::new(window_title("About DWG viewer"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -5086,7 +5098,7 @@ impl App {
             ("F1 / ?", "This list"),
         ];
         let mut open = true;
-        egui::Window::new("Keyboard shortcuts")
+        egui::Window::new(window_title("Keyboard shortcuts"))
             .open(&mut open)
             .resizable(false)
             .collapsible(false)

@@ -18,8 +18,9 @@ struct Palette {
     press: Color32,
     /// Hairlines between areas and around controls.
     line: Color32,
+    /// The outline of an idle control.
+    border: Color32,
     text: Color32,
-    #[allow(dead_code)]
     weak: Color32,
     accent: Color32,
 }
@@ -39,6 +40,7 @@ fn palette(dark: bool) -> Palette {
             hover: rgb(0x2c313c),
             press: rgb(0x363c49),
             line: rgb(0x2a2e38),
+            border: rgb(0x3b4150),
             text: rgb(0xd9dce3),
             weak: rgb(0x8d95a3),
             accent: rgb(0x4c8dff),
@@ -53,6 +55,7 @@ fn palette(dark: bool) -> Palette {
             hover: rgb(0xdadee6),
             press: rgb(0xcdd3dd),
             line: rgb(0xd5d9e0),
+            border: rgb(0xbcc3ce),
             text: rgb(0x1f2430),
             weak: rgb(0x6b7385),
             accent: rgb(0x2563eb),
@@ -75,8 +78,10 @@ pub fn visuals(dark: bool) -> egui::Visuals {
     v.menu_corner_radius = CornerRadius::same(8);
     v.window_shadow = Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
     v.popup_shadow = Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(if dark { 100 } else { 36 }) };
-    v.selection.bg_fill = p.accent.gamma_multiply(if dark { 0.45 } else { 0.28 });
-    v.selection.stroke = Stroke::new(1.0_f32, p.accent);
+    // Selected toggles and tabs: a solid accent with light text (egui draws
+    // their text in the selection stroke colour).
+    v.selection.bg_fill = if dark { rgb(0x2f6fe0) } else { rgb(0x2563eb) };
+    v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     v.hyperlink_color = p.accent;
     v.slider_trailing_fill = true;
     v.striped = false;
@@ -91,13 +96,13 @@ pub fn visuals(dark: bool) -> egui::Visuals {
 
     w.inactive.bg_fill = p.idle;
     w.inactive.weak_bg_fill = p.idle;
-    w.inactive.bg_stroke = Stroke::NONE;
+    w.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
     w.inactive.fg_stroke = Stroke::new(1.0_f32, p.text);
     w.inactive.corner_radius = round;
 
     w.hovered.bg_fill = p.hover;
     w.hovered.weak_bg_fill = p.hover;
-    w.hovered.bg_stroke = Stroke::new(1.0_f32, p.line);
+    w.hovered.bg_stroke = Stroke::new(1.0_f32, p.weak);
     w.hovered.fg_stroke = Stroke::new(1.5_f32, p.text);
     w.hovered.corner_radius = round;
     w.hovered.expansion = 0.0;
@@ -127,7 +132,8 @@ pub fn style(dark: bool) -> egui::Style {
     s.spacing.item_spacing = Vec2::new(8.0, 3.0);
     s.spacing.button_padding = Vec2::new(8.0, 1.5);
     s.spacing.menu_margin = Margin::same(6);
-    s.spacing.window_margin = Margin::same(12);
+    // The top and bottom also make the title bar's padding.
+    s.spacing.window_margin = Margin { left: 10, right: 10, top: 3, bottom: 7 };
     s.spacing.interact_size = Vec2::new(32.0, 18.0);
     s.spacing.indent = 16.0;
     s.spacing.scroll.bar_width = 8.0;
@@ -138,7 +144,7 @@ pub fn style(dark: bool) -> egui::Style {
     s.interaction.tooltip_delay = 0.4;
     let prop = |size: f32| FontId::new(size, FontFamily::Proportional);
     s.text_styles = [
-        (TextStyle::Heading, prop(18.0)),
+        (TextStyle::Heading, prop(15.0)),
         (TextStyle::Body, prop(13.0)),
         (TextStyle::Button, prop(13.0)),
         (TextStyle::Small, prop(11.5)),
