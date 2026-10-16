@@ -816,6 +816,9 @@ pub struct App {
     /// A view is being built on a worker (heavy drawings): the geometry
     /// shown is the previous one until it arrives.
     building: bool,
+    /// The view (layout, angle, centre, scale) before an isolate or hide:
+    /// showing everything again returns to it.
+    pre_isolate: Option<(usize, (f64, f64), [f64; 2], f64)>,
     /// Where the view centre goes once the build of a turned view arrives:
     /// until then the old angle is still drawn, and moving the centre now
     /// would make it jump.
@@ -989,6 +992,7 @@ impl App {
             saved_angle: PLAN_VIEW,
             want_saved: false,
             building: false,
+            pre_isolate: None,
             turn_center: None,
             empty_layers_open: false,
             repaint: None,
@@ -2851,6 +2855,20 @@ impl App {
         if self.isolated {
             doc.set_only(None);
             self.isolated = false;
+            // Back to exactly where it was, when it can be: the same layout
+            // and angle (the drawing is built for them).
+            if let Some((layout, angle, center, scale)) = self.pre_isolate.take()
+                && layout == self.layout
+                && angle == self.view_angle
+            {
+                self.rebuild();
+                self.view.center = center;
+                self.view.scale = scale;
+                self.goal = Goal { scale, center, anchor: None };
+                self.fit_pending = None;
+                self.turn_center = None;
+                return;
+            }
         } else {
             let Some(sel) = self.selected else {
                 let what = if except { "hide" } else { "isolate" };
@@ -2873,6 +2891,8 @@ impl App {
             }
             doc.set_only(Some(keep));
             self.isolated = true;
+            // The goal: where the view is heading when a zoom is still animating.
+            self.pre_isolate = Some((self.layout, self.view_angle, self.goal.center, self.goal.scale));
         }
         self.rebuild();
         self.fit_all = true;
