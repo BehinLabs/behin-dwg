@@ -190,6 +190,12 @@ enum ToolIcon {
     Section,
     /// A frame around a smaller solid square: a part inside a group.
     Inside,
+    /// Four corner brackets round a square: zoom to the extents.
+    Fit,
+    /// A bookmark: the view the file was saved with.
+    SavedView,
+    /// A cube with a shaded face: surfaces drawn filled.
+    Shaded,
 }
 
 /// A toolbar button with an icon and a label. `on` shows it pressed; `enabled`
@@ -283,6 +289,44 @@ fn draw_tool_icon(painter: &egui::Painter, r: egui::Rect, icon: ToolIcon, ink: C
                 1.0,
                 ink,
             );
+        }
+        ToolIcon::Fit => {
+            // Corner brackets.
+            let k = 4.5;
+            for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+                let corner = egui::pos2(c.x + sx * 7.0, c.y + sy * 7.0);
+                painter.line_segment([corner, corner - egui::vec2(sx * k, 0.0)], stroke);
+                painter.line_segment([corner, corner - egui::vec2(0.0, sy * k)], stroke);
+            }
+            painter.rect_filled(egui::Rect::from_center_size(c, egui::vec2(4.0, 4.0)), 0.5, ink);
+        }
+        ToolIcon::SavedView => {
+            // A bookmark ribbon with a notch at the foot.
+            let (x0, x1) = (c.x - 4.0, c.x + 4.0);
+            let (y0, y1) = (t + 1.0, b - 1.0);
+            let pts = vec![
+                egui::pos2(x0, y0),
+                egui::pos2(x1, y0),
+                egui::pos2(x1, y1),
+                egui::pos2(c.x, y1 - 3.5),
+                egui::pos2(x0, y1),
+            ];
+            painter.add(egui::Shape::closed_line(pts, stroke));
+        }
+        ToolIcon::Shaded => {
+            // A cube seen from a corner: hexagon outline, the top face filled.
+            let h = 7.0;
+            let top = egui::pos2(c.x, c.y - h);
+            let ur = egui::pos2(c.x + h * 0.87, c.y - h * 0.5);
+            let lr = egui::pos2(c.x + h * 0.87, c.y + h * 0.5);
+            let bot = egui::pos2(c.x, c.y + h);
+            let ll = egui::pos2(c.x - h * 0.87, c.y + h * 0.5);
+            let ul = egui::pos2(c.x - h * 0.87, c.y - h * 0.5);
+            painter.add(egui::Shape::convex_polygon(vec![top, ur, c, ul], ink.gamma_multiply(0.55), egui::Stroke::NONE));
+            painter.add(egui::Shape::closed_line(vec![top, ur, lr, bot, ll, ul], stroke));
+            painter.line_segment([c, bot], stroke);
+            painter.line_segment([c, ul], stroke);
+            painter.line_segment([c, ur], stroke);
         }
     }
 }
@@ -3220,50 +3264,6 @@ impl App {
                 if ui.button("Open").clicked() {
                     self.pick_file(ctx);
                 }
-                if ui
-                    .button("Fit")
-                    .on_hover_text("Zoom extents (F / Home)")
-                    .clicked()
-                {
-                    self.fit_all = true;
-                }
-                if ui
-                    .add_enabled(self.saved_view.is_some(), egui::Button::new("Saved view"))
-                    .on_hover_text("Go back to the view the file was saved with (angle and extent)")
-                    .on_disabled_hover_text("The file has no saved view")
-                    .clicked()
-                {
-                    self.restore_saved_view();
-                }
-                if self.doc.is_some() {
-                    let mut shaded = self.shaded;
-                    let mut shaded_btn = toggle_button(ui, shaded, "Shaded");
-                    if shaded_btn.clicked() {
-                        shaded = !shaded;
-                        shaded_btn.mark_changed();
-                    }
-                    if shaded_btn
-                        .on_hover_text("Draw surfaces (solids, regions, 3D faces) filled and shaded instead of as edges")
-                        .changed()
-                    {
-                        self.set_shaded(shaded);
-                    }
-                }
-                if let Some(doc) = self.doc.clone()
-                    && doc.layouts.len() > 1
-                {
-                    let mut sel = self.layout;
-                    egui::ComboBox::from_id_salt("layout")
-                        .selected_text(&doc.layouts[self.layout.min(doc.layouts.len() - 1)].name)
-                        .show_ui(ui, |ui| {
-                            for (i, l) in doc.layouts.iter().enumerate() {
-                                ui.selectable_value(&mut sel, i, &l.name);
-                            }
-                        });
-                    if sel != self.layout {
-                        self.switch_layout(sel);
-                    }
-                }
                 if self.doc.is_some() {
                     let mut pick: Option<(f64, f64)> = None;
                     // Paper space is flat; the angle is for model space.
@@ -3319,6 +3319,29 @@ impl App {
                         .clicked()
                     {
                         self.view_redo();
+                    }
+                    ui.separator();
+                    if tool_button(ui, ToolIcon::Fit, "Fit", false, true)
+                        .on_hover_text("Zoom extents (F / Home)")
+                        .clicked()
+                    {
+                        self.fit_all = true;
+                    }
+                    let has_saved = self.saved_view.is_some();
+                    let mut saved = tool_button(ui, ToolIcon::SavedView, "Saved view", false, has_saved);
+                    saved = if has_saved {
+                        saved.on_hover_text("Go back to the view the file was saved with (angle and extent)")
+                    } else {
+                        saved.on_hover_text("The file has no saved view")
+                    };
+                    if has_saved && saved.clicked() {
+                        self.restore_saved_view();
+                    }
+                    if tool_button(ui, ToolIcon::Shaded, "Shaded", self.shaded, true)
+                        .on_hover_text("Draw surfaces (solids, regions, 3D faces) filled and shaded instead of as edges")
+                        .clicked()
+                    {
+                        self.set_shaded(!self.shaded);
                     }
                     ui.separator();
                     let can_isolate = self.selected.is_some() || self.isolated;
@@ -4449,7 +4472,7 @@ impl App {
                     return;
                 };
                 let Some(handle) = self.selected else {
-                    egui::Grid::new("file").num_columns(2).show(ui, |ui| {
+                    egui::Grid::new("file").num_columns(2).striped(true).show(ui, |ui| {
                         ui.label("Format");
                         ui.label(format!("{} {:?}", doc.format, doc.drawing.version));
                         ui.end_row();
