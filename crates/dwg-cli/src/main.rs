@@ -1,6 +1,7 @@
 use std::process::ExitCode;
 
 mod export;
+mod face;
 mod progress;
 
 const USAGE: &str = concat!("usage:
@@ -17,7 +18,7 @@ const USAGE: &str = concat!("usage:
       The objects added, removed and changed from a to b, matched by handle.
       Counts by type; --list prints each object's type and handle.
       A DWG and its DXF export differ in encoding, so compare like with like.
-",include_str!("export_help.txt"),"  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
+",include_str!("export_help.txt"),include_str!("face_help.txt"),"  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
       Converts many files (a folder's .dwg files to DXF, or its .dxf files to
       DWG) into the folder, one by one, with a progress bar on a terminal.
   dwgdump materials <file.dwg>
@@ -41,6 +42,15 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("export: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if args.first().is_some_and(|a| a == "face") {
+        return match face::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("face: {e}");
                 ExitCode::FAILURE
             }
         };

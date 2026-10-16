@@ -1214,6 +1214,26 @@ fn resolve_refs(recs: &[Rec]) -> std::borrow::Cow<'_, [Rec]> {
 
 /// The faces of the body, with their boundaries, in world coordinates.
 pub fn faces(recs: &[Rec]) -> Vec<Face> {
+    faces_described(recs).into_iter().map(|(f, _)| f).collect()
+}
+
+/// What a face's surface is called in the file: the record's name
+/// (`plane-surface`, ...), and for a spline the type of its definition
+/// (`rb_blend_spl_sur`, `exact_spl_sur`, ...; `unnamed` when it has none).
+fn surface_name(s: &Rec) -> String {
+    if s.name != "spline-surface" {
+        return s.name.clone();
+    }
+    let kind = s.toks.iter().find_map(|t| match t {
+        Tok::Str(n) if n.ends_with("_spl_sur") => Some(n.as_str()),
+        _ => None,
+    });
+    format!("spline-surface/{}", kind.unwrap_or("unnamed"))
+}
+
+/// [`faces`], each with the name of its surface in the file (see
+/// [`surface_name`]), `none` for a face that has no surface record.
+pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
     let recs = &*resolve_refs(recs);
     let xf = body_transform(recs);
     let place = |p: V3| xf.map_or(p, |x| x.apply(p));
@@ -1343,11 +1363,15 @@ pub fn faces(recs: &[Rec]) -> Vec<Face> {
         if loops.is_empty() && !matches!(surface, Surface::Sphere { .. } | Surface::Torus { .. }) {
             continue;
         }
-        out.push(Face {
-            loops,
-            surface,
-            reversed: sense_of(f),
-        });
+        let name = rec_at(recs, surf).map_or("none".to_string(), surface_name);
+        out.push((
+            Face {
+                loops,
+                surface,
+                reversed: sense_of(f),
+            },
+            name,
+        ));
     }
     out
 }
