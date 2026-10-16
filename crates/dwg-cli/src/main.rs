@@ -2,6 +2,7 @@ use std::process::ExitCode;
 
 mod export;
 mod face;
+mod inspect;
 mod progress;
 
 const USAGE: &str = concat!("usage:
@@ -18,7 +19,7 @@ const USAGE: &str = concat!("usage:
       The objects added, removed and changed from a to b, matched by handle.
       Counts by type; --list prints each object's type and handle.
       A DWG and its DXF export differ in encoding, so compare like with like.
-",include_str!("export_help.txt"),include_str!("face_help.txt"),"  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
+",include_str!("export_help.txt"),include_str!("face_help.txt"),include_str!("inspect_help.txt"),"  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
       Converts many files (a folder's .dwg files to DXF, or its .dxf files to
       DWG) into the folder, one by one, with a progress bar on a terminal.
   dwgdump materials <file.dwg>
@@ -51,6 +52,21 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("face: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let inspect: Option<fn(&[String]) -> Result<(), String>> = match args.first().map(|s| s.as_str()) {
+        Some("find") => Some(inspect::find),
+        Some("refs") => Some(inspect::refs),
+        Some("hatch") => Some(inspect::hatch),
+        _ => None,
+    };
+    if let Some(f) = inspect {
+        return match f(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{}: {e}", args[0]);
                 ExitCode::FAILURE
             }
         };
