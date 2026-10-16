@@ -4480,9 +4480,10 @@ impl App {
             .show(ctx, |ui| {
                 // The pane under the details claims its space first.
                 if show_view {
-                    // At most about 60% of the panel, scrolling when it needs
-                    // more (a short window, a tall command pane).
-                    let most = (ui.available_height() * 0.6).max(140.0);
+                    // At most about three quarters of the panel, scrolling when
+                    // it needs more (a short window, a tall command pane): the
+                    // details above it scroll by themselves.
+                    let most = (ui.available_height() * 0.75).max(140.0);
                     egui::TopBottomPanel::bottom("view_pane")
                         .resizable(false)
                         .show_inside(ui, |ui| {
