@@ -3012,7 +3012,17 @@ impl App {
                 self.note = Some(("That is everything drawn: nothing would be left".into(), std::time::Instant::now()));
                 return;
             }
+            // Isolating a part of an INSERT keeps that part only, not the
+            // rest of the INSERT: the INSERT is walked (to place the part)
+            // but its other entities are not.
+            let tops = doc.layout_entities(self.layout);
+            let members: std::collections::HashSet<u64> = self.selection_members().into_iter().collect();
+            let whole: std::collections::HashSet<u64> = members.iter().copied().filter(|h| tops.contains(h)).collect();
+            let parts: std::collections::HashSet<u64> = members.difference(&whole).copied().collect();
             doc.set_only(Some(keep));
+            if !except && !parts.is_empty() {
+                doc.set_only_parts(parts, whole);
+            }
             self.isolated = true;
             // The goal: where the view is heading when a zoom is still animating.
             self.pre_isolate = Some((self.layout, self.view_angle, self.goal.center, self.goal.scale));

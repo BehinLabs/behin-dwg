@@ -696,6 +696,10 @@ pub struct Document {
     world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
     /// The top-level entities to draw, when isolating (`None`: all of them).
     only: std::sync::Mutex<Option<Arc<HashSet<u64>>>>,
+    /// When isolating parts of INSERTs: (the entities of a block definition to
+    /// draw, the top-level entities drawn whole). Inside an INSERT that is not
+    /// drawn whole, only those parts are walked.
+    only_parts: std::sync::Mutex<Option<Arc<(HashSet<u64>, HashSet<u64>)>>>,
     /// The model space's primitives (and their diagnostics), built once for
     /// every paper layout's viewports.
     model_cache: std::sync::OnceLock<(Arc<Vec<Prim>>, Vec<Diagnostic>)>,
@@ -1226,6 +1230,7 @@ impl Document {
             wire_cache: Default::default(),
             world_cache: Default::default(),
             only: Default::default(),
+            only_parts: Default::default(),
             model_cache: Default::default(),
             layer_by_handle,
             mesh_lines,
@@ -2283,9 +2288,30 @@ impl Document {
         if let Ok(mut o) = self.only.lock() {
             *o = set.map(Arc::new);
         }
+        // Showing everything again also shows whole INSERTs again.
+        if let Ok(mut o) = self.only_parts.lock() {
+            *o = None;
+        }
         if let Ok(mut m) = self.world_cache.lock() {
             m.clear();
         }
+    }
+
+    /// Isolate parts inside INSERTs (after [`Document::set_only`] named the
+    /// INSERTs): inside an INSERT that is not in `whole`, only the entities
+    /// in `parts` (and nested INSERTs, which draw nothing themselves) are
+    /// walked.
+    pub fn set_only_parts(&self, parts: HashSet<u64>, whole: HashSet<u64>) {
+        if let Ok(mut o) = self.only_parts.lock() {
+            *o = Some(Arc::new((parts, whole)));
+        }
+        if let Ok(mut m) = self.world_cache.lock() {
+            m.clear();
+        }
+    }
+
+    fn only_parts(&self) -> Option<Arc<(HashSet<u64>, HashSet<u64>)>> {
+        self.only_parts.lock().ok().and_then(|o| o.clone())
     }
 
     /// The handles of the entities directly in a layout's block (what
@@ -3538,6 +3564,23 @@ impl<'a> Builder<'a> {
             None => Vec::new(),
         };
         let list: &[usize] = if only.is_some() { &kept } else { all };
+        // Isolating a part of an INSERT: the rest of its block is not walked.
+        let part_kept: Vec<usize>;
+        let list: &[usize] = match doc.only_parts() {
+            Some(p) if ctx.depth >= 1 && !p.1.contains(&ctx.top) => {
+                part_kept = list
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        let o = &doc.drawing.objects[i];
+                        p.0.contains(&o.handle.value)
+                            || matches!(o.data, ObjectData::Insert(_) | ObjectData::Minsert(_))
+                    })
+                    .collect();
+                &part_kept
+            }
+            _ => list,
+        };
         // A large block (a layout's, or an insert's) is built in parallel:
         // one insert with many entities would otherwise hold up its chunk.
         if list.len() >= PARALLEL_MIN {
