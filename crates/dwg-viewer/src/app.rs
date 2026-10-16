@@ -3442,7 +3442,15 @@ impl App {
                     }
                 }
                 if args.trim().is_empty() {
-                    self.say("HANDLE hex [hex ...], for example HANDLE 1A2F");
+                    let mut all: Vec<u64> = self.also.iter().copied().collect();
+                    all.sort_unstable();
+                    all.extend(self.selected);
+                    if all.is_empty() {
+                        self.say("Nothing is selected. HANDLE hex [hex ...] selects by handle");
+                    } else {
+                        let list: Vec<String> = all.iter().map(|h| format!("{h:X}")).collect();
+                        self.say(&format!("Handle: {}", list.join(" ")));
+                    }
                 } else if !found.is_empty() {
                     self.say(&format!("{} selected", found.len()));
                     self.set_selection(found);
