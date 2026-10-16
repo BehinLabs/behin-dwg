@@ -527,6 +527,32 @@ fn view_name(angle: (f64, f64)) -> &'static str {
         .map_or("Custom", |(n, _)| n)
 }
 
+/// One layout tab: the current one is raised, in the window colour, under a
+/// line in the accent colour; the others are plain text that lights on hover.
+fn layout_tab(ui: &mut egui::Ui, name: &str, current: bool) -> egui::Response {
+    let font = egui::FontId::proportional(13.0);
+    let ink = if current { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+    let galley = ui.painter().layout_no_wrap(name.to_owned(), font, ink);
+    let size = egui::vec2(galley.size().x + 28.0, ui.available_height());
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let painter = ui.painter();
+    let v = ui.visuals();
+    if current {
+        painter.rect_filled(rect, egui::CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 }, v.window_fill);
+        let top = egui::Rect::from_min_size(rect.left_top(), egui::vec2(rect.width(), 2.0));
+        painter.rect_filled(top, 0.0, v.hyperlink_color);
+    } else if resp.hovered() {
+        painter.rect_filled(rect, 0.0, v.widgets.hovered.weak_bg_fill);
+    }
+    let ink = if current || resp.hovered() { v.text_color() } else { v.weak_text_color() };
+    painter.galley(
+        egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0 + 1.0),
+        galley,
+        ink,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A toggle button: bordered whether it is on or off (egui's own selectable
 /// button has no frame when off).
 fn toggle_button<'a>(ui: &mut egui::Ui, on: bool, text: impl egui::IntoAtoms<'a>) -> egui::Response {
@@ -3235,11 +3261,7 @@ impl App {
                             }
                         });
                     if sel != self.layout {
-                        self.layout = sel;
-                        self.selected = None;
-                        self.rebuild();
-                        self.fit_all = true;
-                        self.snap = true;
+                        self.switch_layout(sel);
                     }
                 }
                 if self.doc.is_some() {
@@ -3680,13 +3702,7 @@ impl App {
                         .or_else(|| doc.layouts.iter().position(|l| l.name.eq_ignore_ascii_case(args)))
                 };
                 match target {
-                    Some(l) => {
-                        self.layout = l;
-                        self.selected = None;
-                        self.rebuild();
-                        self.fit_all = true;
-                        self.snap = true;
-                    }
+                    Some(l) => self.switch_layout(l),
                     None => {
                         let lines: Vec<String> = doc
                             .layouts
@@ -3750,6 +3766,47 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Go to layout `i` (0 is model space), fitted.
+    fn switch_layout(&mut self, i: usize) {
+        if i == self.layout {
+            return;
+        }
+        self.layout = i;
+        self.selected = None;
+        self.rebuild();
+        self.fit_all = true;
+        self.snap = true;
+    }
+
+    /// Tabs under the drawing, as in AutoCAD: Model and the paper space
+    /// layouts, the current one raised.
+    fn layout_tabs(&mut self, ctx: &egui::Context) {
+        let Some(doc) = self.doc.clone() else {
+            return;
+        };
+        if doc.layouts.len() < 2 {
+            return;
+        }
+        let mut go = None;
+        egui::TopBottomPanel::bottom("layout_tabs")
+            .exact_height(26.0)
+            .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(6.0);
+                    for (i, l) in doc.layouts.iter().enumerate() {
+                        if layout_tab(ui, &l.name, i == self.layout).clicked() {
+                            go = Some(i);
+                        }
+                    }
+                });
+            });
+        if let Some(i) = go {
+            self.switch_layout(i);
+        }
     }
 
     fn diagnostics_panel(&mut self, ctx: &egui::Context) {
@@ -7036,6 +7093,7 @@ impl eframe::App for App {
         self.layers_panel(ctx);
         self.details_panel(ctx);
         self.diagnostics_panel(ctx);
+        self.layout_tabs(ctx);
         self.canvas(ctx);
         self.help_window(ctx);
         self.about_window(ctx);
