@@ -1654,6 +1654,8 @@ impl App {
         if self.layout != 0 {
             self.layout = 0;
             changed = true;
+            // Another layout holds other objects.
+            self.selected = None;
         }
         if self.view_angle != self.saved_angle {
             self.view_angle = self.saved_angle;
@@ -1661,7 +1663,8 @@ impl App {
             changed = true;
         }
         if changed {
-            self.selected = None;
+            // A turn alone keeps the selection: it is an object, not a place
+            // on the screen.
             self.rebuild();
         }
         self.angle_draft = None;
