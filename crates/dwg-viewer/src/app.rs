@@ -331,9 +331,6 @@ fn draw_tool_icon(painter: &egui::Painter, r: egui::Rect, icon: ToolIcon, ink: C
     }
 }
 
-/// The width of the find hint's box.
-const FIND_HINT_WIDTH: f32 = 200.0;
-
 /// The filter terms shown in the find hint.
 const FIND_TERMS: [&str; 8] = [
     "type:LINE",
@@ -4003,23 +4000,26 @@ impl App {
             }
         };
         let mut find_has_focus = false;
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - 92.0).max(40.0);
-            let find = ui.add(
-                egui::TextEdit::singleline(&mut self.tree_filter)
-                    .id_salt("tree_find")
-                    .hint_text("find…")
-                    .desired_width(w),
-            );
-            find_has_focus = find.has_focus();
-            if std::mem::take(&mut self.focus_find) {
-                find.request_focus();
+        // The buttons take their own width from the right; the box fills what
+        // is left (a fixed allowance for the buttons overflowed once their
+        // padding changed, and the panel grew to fit).
+        let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("Collapse").clicked() {
+                self.tree_open.clear();
             }
             if ui.small_button("?").on_hover_text(FIND_HELP.join("\n")).clicked() {
                 self.find_help = !self.find_help;
             }
-            if ui.small_button("Collapse").clicked() {
-                self.tree_open.clear();
+            let find = ui.add(
+                egui::TextEdit::singleline(&mut self.tree_filter)
+                    .id_salt("tree_find")
+                    .hint_text("find…")
+                    .desired_width(ui.available_width().max(40.0)),
+            );
+            find_has_focus = find.has_focus();
+            if std::mem::take(&mut self.focus_find) {
+                find.request_focus();
             }
         });
         // The syntax, while the box is in use (or opened with "?").
@@ -4031,10 +4031,11 @@ impl App {
             .ctx()
             .animate_bool_with_time(egui::Id::new("find_hint"), show, 0.2);
         if fade > 0.0 {
-            // A box of a fixed width: the text wraps inside it, so the panel is
-            // never asked for more room than the box.
+            // A box as wide as the panel is now: the text wraps inside it, so
+            // the panel is never asked for more room than it has.
+            let width = ui.available_width();
             ui.scope(|ui| {
-                ui.set_width(FIND_HINT_WIDTH);
+                ui.set_width(width);
                 let text = ui.visuals().strong_text_color().linear_multiply(fade);
                 let filter = egui::Color32::from_rgb(90, 160, 255).linear_multiply(fade);
                 ui.add(egui::Label::new(find_hint_job(text, filter)).wrap());
