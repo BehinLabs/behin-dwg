@@ -208,6 +208,17 @@ impl Affine {
         ]
     }
 
+    /// The point at world height `z` that this transform takes to the screen
+    /// position `c`: where the line of sight through `c` meets the plane
+    /// `Z = z`. `None` when the view runs along that plane.
+    pub fn unproject_at_height(&self, c: [f64; 2], z: f64) -> Option<[f64; 3]> {
+        if self.k.abs() < 1e-6 {
+            return None;
+        }
+        let depth = (z - c[0] * self.g - c[1] * self.h) / self.k;
+        Some(self.unproject(c, depth))
+    }
+
     /// The full transform of an INSERT: the block's points are scaled and
     /// rotated about its base point, placed at `insertion` in the insert's
     /// OCS (axes `ocs_x`, `ocs_y`, `normal`), and taken to the world.
@@ -720,6 +731,9 @@ pub struct Geometry {
     /// With [`Document::build_heights`]: the height of each point of the
     /// 3D lines and points, by index into `prims` (one value for a point).
     pub heights: Vec<(usize, Vec<f64>)>,
+    /// The lowest and highest world height of the 3D lines drawn (`None`
+    /// when there are none: a flat drawing).
+    pub z_range: Option<[f64; 2]>,
     pub bounds: Option<[f64; 4]>,
     /// The range of depths (toward the viewer) of the 3D geometry, in the
     /// view it was built for: where to put the pivot when the angle changes.
@@ -2371,6 +2385,7 @@ impl Document {
             line_z: Vec::new(),
             keep_z: false,
             heights: Vec::new(),
+            z_range: None,
             cur_material: None,
         };
         let top = Ctx {
@@ -2449,6 +2464,7 @@ impl Document {
                 line_z: Vec::new(),
                 keep_z,
                 heights: Vec::new(),
+                z_range: None,
                 cur_material: None,
             };
             b.block_entities(block, view, &top);
@@ -3050,6 +3066,7 @@ struct Builder<'a> {
     /// Keep the heights of lines and points (see [`Geometry::heights`]).
     keep_z: bool,
     heights: Vec<(usize, Vec<f64>)>,
+    z_range: Option<[f64; 2]>,
     /// The material of the entity being drawn (a MATERIAL handle).
     cur_material: Option<u64>,
     g: Geometry,
@@ -3201,6 +3218,7 @@ impl<'a> Builder<'a> {
 
     fn finish(mut self) -> Geometry {
         self.g.heights = std::mem::take(&mut self.heights);
+        self.g.z_range = self.z_range;
         if let Some(d) = self.vp_warning.take() {
             self.g.diagnostics.push(d);
         }
@@ -3390,6 +3408,7 @@ impl<'a> Builder<'a> {
             line_z: Vec::new(),
             keep_z: self.keep_z,
             heights: Vec::new(),
+            z_range: None,
             cur_material: self.cur_material,
             g: Geometry {
                 layer_counts: vec![0; self.g.layer_counts.len()],
@@ -3414,6 +3433,10 @@ impl<'a> Builder<'a> {
             .extend(part.line_z.drain(..).map(|(i, z)| (i + base, z)));
         self.heights
             .extend(part.heights.drain(..).map(|(i, z)| (i + base, z)));
+        if let Some(r) = part.z_range {
+            self.note_z(r[0]);
+            self.note_z(r[1]);
+        }
         self.capture.append(&mut part.capture);
         self.capture_lines.append(&mut part.capture_lines);
         self.dims_without_block.append(&mut part.dims_without_block);
@@ -4067,6 +4090,13 @@ impl<'a> Builder<'a> {
             top: look.top,
             source: look.source,
             ent: [0, 0],
+        });
+    }
+
+    fn note_z(&mut self, z: f64) {
+        self.z_range = Some(match self.z_range {
+            None => [z, z],
+            Some(r) => [r[0].min(z), r[1].max(z)],
         });
     }
 
@@ -5161,6 +5191,10 @@ impl<'a> Builder<'a> {
             .map(|&p| {
                 let q = look.xf.apply3(p);
                 self.note_depth(q[2]);
+                let wz = self.view.unproject([q[0], q[1]], q[2])[2];
+                if wz.is_finite() {
+                    self.note_z(wz);
+                }
                 zs.push(q[2]);
                 [q[0], q[1]]
             })
@@ -8140,6 +8174,21 @@ mod tests {
         // Right (camera on +x): the world's y points right.
         let right = Affine::view(90.0, 0.0);
         assert!(near(right.apply3([0.0, 1.0, 0.0]), [1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn unproject_at_height_finds_the_point_on_the_plane() {
+        // A point far from the origin on the plane Z = 2, seen tilted: the
+        // line of sight through its screen position meets the plane there.
+        for (az, el) in [(0.0, 90.0), (315.0, 35.264), (123.0, 20.0)] {
+            let v = Affine::view(az, el);
+            let w = [38000.0, 32000.0, 2.0];
+            let p = v.apply3(w);
+            let back = v.unproject_at_height([p[0], p[1]], 2.0).unwrap();
+            assert!(back.iter().zip(w).all(|(x, y)| (x - y).abs() < 1e-6), "{az} {el}: {back:?}");
+        }
+        // Looking along the plane there is no intersection.
+        assert!(Affine::view(0.0, 0.0).unproject_at_height([0.0, 0.0], 2.0).is_none());
     }
 
     #[test]

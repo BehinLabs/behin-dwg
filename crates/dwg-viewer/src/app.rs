@@ -816,6 +816,10 @@ pub struct App {
     /// A view is being built on a worker (heavy drawings): the geometry
     /// shown is the previous one until it arrives.
     building: bool,
+    /// Where the view centre goes once the build of a turned view arrives:
+    /// until then the old angle is still drawn, and moving the centre now
+    /// would make it jump.
+    turn_center: Option<[f64; 2]>,
     /// The group of layers with nothing in the layout is unfolded.
     empty_layers_open: bool,
     build_gen: u64,
@@ -985,6 +989,7 @@ impl App {
             saved_angle: PLAN_VIEW,
             want_saved: false,
             building: false,
+            turn_center: None,
             empty_layers_open: false,
             repaint: None,
             build_gen: 0,
@@ -1495,6 +1500,7 @@ impl App {
             return;
         }
         self.building = false;
+        self.turn_center = None;
         let geom = doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, fast, gpu);
         let t1 = t0.elapsed();
         self.last_build_ms = t1.as_secs_f64() * 1e3;
@@ -1556,7 +1562,26 @@ impl App {
         use crate::scene::Affine;
         let old = Affine::view(self.view_angle.0, self.view_angle.1);
         let mid = self.geom.depth.map_or(0.0, |d| (d[0] + d[1]) / 2.0);
-        let world = old.unproject(self.view.center, mid);
+        // The pivot is where the line of sight through the screen centre
+        // meets the drawing, at its middle height: a flat drawing far from
+        // the origin, seen tilted, is not at the middle of the depth range
+        // (that point is off the sheet and the drawing would swing round it).
+        // Without a height range the drawing is flat at Z = 0.
+        let (zlo, zhi) = match (&self.geom.world, self.geom.z_range) {
+            (Some(w), r) => {
+                let b = w.scene.bbox;
+                let (lo, hi) = r.map_or((b[2], b[5]), |r| (r[0].min(b[2]), r[1].max(b[5])));
+                (lo, hi)
+            }
+            (None, Some(r)) => (r[0], r[1]),
+            (None, None) => (0.0, 0.0),
+        };
+        // A turn still being built has its centre waiting: that is where
+        // the view is going, and in the angle asked for last.
+        let centre = self.turn_center.unwrap_or(self.view.center);
+        let world = old
+            .unproject_at_height(centre, 0.5 * (zlo + zhi))
+            .unwrap_or_else(|| old.unproject(centre, mid));
         // A measurement is of the view it was made in.
         if angle != self.view_angle {
             self.measure.clear();
@@ -1567,13 +1592,22 @@ impl App {
         if self.layout == 0 {
             let p = Affine::view(angle.0, angle.1).apply3(world);
             let c = [p[0], p[1]];
-            self.view.center = c;
-            self.goal = Goal {
-                scale: self.view.scale,
-                center: c,
-                anchor: None,
-            };
+            if self.building {
+                // Built on a worker: the old angle stays drawn until then.
+                self.turn_center = Some(c);
+            } else {
+                self.apply_center(c);
+            }
         }
+    }
+
+    fn apply_center(&mut self, c: [f64; 2]) {
+        self.view.center = c;
+        self.goal = Goal {
+            scale: self.view.scale,
+            center: c,
+            anchor: None,
+        };
     }
 
     /// Take a built layout: the canvas's shapes, what can be selected, and
@@ -6850,6 +6884,9 @@ impl eframe::App for App {
                         self.last_build_ms = ms;
                         self.building = false;
                         self.set_geometry(*g);
+                        if let Some(c) = self.turn_center.take() {
+                            self.apply_center(c);
+                        }
                     }
                 }
                 Msg::CpuBuilt(key, g) => {
