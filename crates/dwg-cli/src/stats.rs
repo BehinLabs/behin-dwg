@@ -63,14 +63,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "build shaded (GPU path)         {t_shaded:>10.2?}   {tris} triangles, {lines} lines, {} other primitives",
             g.prims.len()
         );
-        // Turning the view: the surfaces are cached, the rest is walked again.
-        let t = Instant::now();
-        let g2 = doc.build_view(start, &Affine::view(angle.0 + 20.0, (angle.1 - 15.0).max(5.0)), true, false, true);
-        println!(
-            "build shaded, another angle     {:>10.2?}   {} other primitives",
-            t.elapsed(),
-            g2.prims.len()
-        );
         // The heaviest solids.
         let mut heavy: Vec<(usize, u64, String)> = Vec::new();
         for o in &doc.drawing.objects {
