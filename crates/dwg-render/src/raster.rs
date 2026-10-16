@@ -314,6 +314,7 @@ mod tests {
     #[test]
     fn a_line_and_a_filled_square_are_drawn() {
         let g = Geometry {
+            heights: Vec::new(),
             prims: vec![
                 Prim {
                     shape: Shape::Poly { pts: vec![[0.0, 0.0], [10.0, 10.0]], closed: false },
