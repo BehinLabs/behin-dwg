@@ -4991,12 +4991,14 @@ impl App {
         painter.rect_filled(
             rect,
             10.0,
-            if dark { Color32::from_black_alpha(40) } else { Color32::from_black_alpha(14) },
+            // Dark: a lighter tile than the panel (black on near-black is
+            // not seen), so the shadow on it shows.
+            if dark { Color32::from_white_alpha(12) } else { Color32::from_black_alpha(14) },
         );
         painter.add(egui::Shape::ellipse_filled(
             egui::pos2(center.x, center.y + half * 1.45),
             egui::vec2(half * 0.95, half * 0.18),
-            Color32::from_black_alpha(if dark { 70 } else { 35 }),
+            Color32::from_black_alpha(if dark { 190 } else { 35 }),
         ));
         let base = if dark {
             Color32::from_rgb(78, 88, 108)
