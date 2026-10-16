@@ -4,6 +4,7 @@ mod export;
 mod face;
 mod inspect;
 mod progress;
+mod stats;
 
 const USAGE: &str = concat!("usage:
   dwgdump convert <input.dwg|dxf> <output.dwg|dxf> [--version V] [--binary]
@@ -19,7 +20,7 @@ const USAGE: &str = concat!("usage:
       The objects added, removed and changed from a to b, matched by handle.
       Counts by type; --list prints each object's type and handle.
       A DWG and its DXF export differ in encoding, so compare like with like.
-",include_str!("export_help.txt"),include_str!("face_help.txt"),include_str!("inspect_help.txt"),"  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
+",include_str!("export_help.txt"),include_str!("face_help.txt"),include_str!("inspect_help.txt"),include_str!("stats_help.txt"),"  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
       Converts many files (a folder's .dwg files to DXF, or its .dxf files to
       DWG) into the folder, one by one, with a progress bar on a terminal.
   dwgdump materials <file.dwg>
@@ -60,6 +61,7 @@ fn main() -> ExitCode {
         Some("find") => Some(inspect::find),
         Some("refs") => Some(inspect::refs),
         Some("hatch") => Some(inspect::hatch),
+        Some("stats") => Some(stats::run),
         _ => None,
     };
     if let Some(f) = inspect {
