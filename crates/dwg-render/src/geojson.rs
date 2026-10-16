@@ -266,7 +266,7 @@ mod tests {
     use crate::scene::Prim;
 
     fn prim(shape: Shape) -> Prim {
-        Prim { shape, layer: 0, color: 0xFF0000, entity: 0x1A, source: 0, bbox: [0.0; 4], dashing: None }
+        Prim { shape, layer: 0, color: 0xFF0000, entity: 0x1A, source: 0, bbox: [0.0; 4], dashing: None, alpha: 255 }
     }
 
     fn opts(source: &str, wgs: bool) -> GeoOptions {

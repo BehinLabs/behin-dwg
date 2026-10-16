@@ -91,7 +91,15 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
             Shape::Fill(pts) => {
                 let d = path(&f, pts, true);
                 if !d.is_empty() {
-                    let _ = writeln!(body, r#"<path d="{d}" fill="{fill}" stroke="none"/>"#);
+                    if p.alpha < 255 {
+                        let _ = writeln!(
+                            body,
+                            r#"<path d="{d}" fill="{fill}" fill-opacity="{:.3}" stroke="none"/>"#,
+                            p.alpha as f64 / 255.0
+                        );
+                    } else {
+                        let _ = writeln!(body, r#"<path d="{d}" fill="{fill}" stroke="none"/>"#);
+                    }
                 }
             }
             Shape::Point(q) => {

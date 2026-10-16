@@ -613,6 +613,8 @@ pub struct Prim {
     pub bbox: [f64; 4],
     /// The linetype pattern (`None`: continuous).
     pub dashing: Option<Dashing>,
+    /// The opacity of a filled surface: 255 for solid, less for glass.
+    pub alpha: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -686,6 +688,8 @@ pub struct Document {
     materials: HashMap<u64, u32>,
     /// The names of the materials (by handle), for the tree's search.
     material_names: HashMap<u64, String>,
+    /// The opacity (1..=254) of the materials that are not opaque.
+    material_alpha: HashMap<u64, u8>,
     /// The AcDs section (R2013+: the modeller data of solids), read on
     /// first use.
     data_storage: std::sync::OnceLock<Option<dwg::sections::datastorage::DataStorage>>,
@@ -1210,7 +1214,11 @@ impl Document {
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(1.0);
         let psltscale = drawing.header.int("PSLTSCALE").is_none_or(|v| v != 0);
-        let (materials, material_names): (HashMap<u64, u32>, HashMap<u64, String>) = {
+        let (materials, material_names, material_alpha): (
+            HashMap<u64, u32>,
+            HashMap<u64, String>,
+            HashMap<u64, u8>,
+        ) = {
             let ctx = dwg::bits::Ctx::new(drawing.version);
             let read: Vec<(u64, ent::Material)> = drawing
                 .objects
@@ -1219,8 +1227,13 @@ impl Document {
                 .filter_map(|o| Some((o.handle.value, ent::Material::from_rest(&o.rest, ctx)?)))
                 .collect();
             let colours = read.iter().filter_map(|(h, m)| Some((*h, m.diffuse?))).collect();
+            let alpha = read
+                .iter()
+                .filter(|(_, m)| m.opacity.is_finite() && (0.0..1.0).contains(&m.opacity))
+                .map(|(h, m)| (*h, (m.opacity * 255.0).round().clamp(1.0, 254.0) as u8))
+                .collect();
             let names = read.into_iter().map(|(h, m)| (h, m.name)).collect();
-            (colours, names)
+            (colours, names, alpha)
         };
         let mesh_lines = mesh_duplicate_lines(&drawing, &by_owner);
         Document {
@@ -1232,6 +1245,7 @@ impl Document {
             diagnostics,
             materials,
             material_names,
+            material_alpha,
             data_storage: std::sync::OnceLock::new(),
             tess_cache: Default::default(),
             wire_cache: Default::default(),
@@ -2450,6 +2464,7 @@ impl Document {
             heights: Vec::new(),
             z_range: None,
             cur_material: None,
+            cur_alpha: 255,
             rec: None,
         };
         let top = Ctx {
@@ -2580,6 +2595,7 @@ impl Document {
                 heights: Vec::new(),
                 z_range: None,
                 cur_material: None,
+                cur_alpha: 255,
                 rec: record.then(Vec::new),
             };
             b.block_entities(block, view, &top);
@@ -2646,6 +2662,8 @@ pub struct WorldTri {
     pub vn: [[f64; 3]; 3],
     /// The colour before shading, 0xRRGGBB.
     pub base: u32,
+    /// The opacity: 255 for a solid surface, less for glass.
+    pub alpha: u8,
     pub layer: u32,
     pub top: u64,
     pub source: u64,
@@ -3135,6 +3153,7 @@ struct ShadedTri {
     z: [f64; 3],
     pts: [P; 3],
     rgb: u32,
+    alpha: u8,
     layer: u32,
     top: u64,
     source: u64,
@@ -3185,6 +3204,8 @@ struct Builder<'a> {
     z_range: Option<[f64; 2]>,
     /// The material of the entity being drawn (a MATERIAL handle).
     cur_material: Option<u64>,
+    /// The entity's own opacity (0..=255), from its transparency.
+    cur_alpha: u8,
     /// Recording for [`crate::turn::Template`]: the transform each primitive
     /// was made with (entity to view), one per primitive.
     rec: Option<Vec<Affine>>,
@@ -3430,10 +3451,32 @@ impl<'a> Builder<'a> {
         } else {
             // Hidden surfaces (the insides of solids behind their skin) go.
             let tv = std::time::Instant::now();
-            let (keep, depth) = crate::shade::visible(
-                &corners(&tris),
-                if self.fast { 600_000 } else { 3_000_000 },
-            );
+            // Glass hides nothing: only the solid surfaces go in the depth
+            // buffer, and glass is kept where it is not behind one.
+            let budget = if self.fast { 600_000 } else { 3_000_000 };
+            let (keep, depth) = if tris.iter().any(|t| t.alpha < 255) {
+                let solid: Vec<&ShadedTri> = tris.iter().filter(|t| t.alpha == 255).collect();
+                let c: Vec<[[f64; 3]; 3]> = solid
+                    .iter()
+                    .map(|t| std::array::from_fn(|k| [t.pts[k][0], t.pts[k][1], t.z[k]]))
+                    .collect();
+                let (kept, depth) = crate::shade::visible(&c, budget);
+                let mut kept = kept.into_iter();
+                let keep: Vec<bool> = tris
+                    .iter()
+                    .map(|t| {
+                        if t.alpha == 255 {
+                            kept.next().unwrap_or(true)
+                        } else {
+                            let m = |i: usize| (t.pts[0][i] + t.pts[1][i] + t.pts[2][i]) / 3.0;
+                            !depth.hidden([m(0), m(1), (t.z[0] + t.z[1] + t.z[2]) / 3.0])
+                        }
+                    })
+                    .collect();
+                (keep, depth)
+            } else {
+                crate::shade::visible(&corners(&tris), budget)
+            };
             if std::env::var_os("DWGVIEW_PROFILE").is_some() {
                 eprintln!("  split {:?} ({} tris), visible {:?}", t_split, tris.len(), tv.elapsed());
             }
@@ -3451,6 +3494,11 @@ impl<'a> Builder<'a> {
                     dashing: None,
                 };
                 self.push(Shape::Fill(t.pts.to_vec()), &t.pts, &look);
+                if t.alpha < 255
+                    && let Some(p) = self.g.prims.last_mut()
+                {
+                    p.alpha = t.alpha;
+                }
             }
         }
         if self.g.tri_z.is_empty() {
@@ -3529,6 +3577,7 @@ impl<'a> Builder<'a> {
             heights: Vec::new(),
             z_range: None,
             cur_material: self.cur_material,
+            cur_alpha: self.cur_alpha,
             rec: self.rec.as_ref().map(|_| Vec::new()),
             g: Geometry {
                 layer_counts: vec![0; self.g.layer_counts.len()],
@@ -3744,6 +3793,10 @@ impl<'a> Builder<'a> {
             1 => ctx.material,
             _ => None,
         };
+        // Its own transparency (by value: 0x02/0x03 in the top byte, the
+        // opacity in the low one).
+        let t = e.color.transparency;
+        self.cur_alpha = if matches!(t >> 24, 2 | 3) { (t & 0xFF) as u8 } else { 255 };
         // Parts of a composite entity are drawn through their parent.
         if matches!(
             o.data,
@@ -4237,11 +4290,16 @@ impl<'a> Builder<'a> {
             None if look.color == FOREGROUND || look.color == BACKGROUND => 0xB4BCCC,
             None => look.color,
         };
+        let alpha = match self.cur_material.and_then(|h| self.doc.material_alpha.get(&h)) {
+            Some(&m) => (m as u32 * self.cur_alpha as u32 / 255) as u8,
+            None => self.cur_alpha,
+        };
         self.capture.push(WorldTri {
             p: q,
             n: nv,
             vn: vn.map(lin),
             base,
+            alpha,
             layer: look.layer,
             top: look.top,
             source: look.source,
@@ -5624,6 +5682,7 @@ impl<'a> Builder<'a> {
             source: look.source,
             bbox,
             dashing: look.dashing.clone(),
+            alpha: 255,
         });
         if let Some(r) = &mut self.rec {
             r.push(*xf);
@@ -5658,6 +5717,7 @@ fn project_tri(t: &WorldTri, v: &Affine) -> ShadedTri {
         z: [q[0][2], q[1][2], q[2][2]],
         pts: [[q[0][0], q[0][1]], [q[1][0], q[1][1]], [q[2][0], q[2][1]]],
         rgb: (ch(16) << 16) | (ch(8) << 8) | ch(0),
+        alpha: t.alpha,
         layer: t.layer,
         top: t.top,
         source: t.source,
@@ -5684,6 +5744,7 @@ fn fill_prim(t: &ShadedTri) -> Option<Prim> {
         source: t.source,
         bbox,
         dashing: None,
+        alpha: t.alpha,
     })
 }
 
@@ -7541,6 +7602,7 @@ mod tests {
             source: 1,
             bbox: [-33.6, -9.6, 33.6, 9.6],
             dashing: None,
+            alpha: 255,
         };
         // A circle's outline close to the text, to its right.
         let circle = Prim {
@@ -7559,6 +7621,7 @@ mod tests {
             source: 2,
             bbox: [11.0, 17.0, 17.0, 23.0],
             dashing: None,
+            alpha: 255,
         };
         let g = Geometry {
             prims: vec![text, circle],
@@ -7584,6 +7647,7 @@ mod tests {
             source: entity,
             bbox: [0.0, 0.0, 10.0, 10.0],
             dashing: None,
+            alpha: 255,
         };
         // Entity 1 is drawn first but is nearer (smaller clip depth).
         let g = Geometry {
@@ -7609,6 +7673,7 @@ mod tests {
             n: [0.0, 0.0, 1.0],
             vn: [[0.0, 0.0, 1.0]; 3],
             base: 0,
+            alpha: 255,
             layer: 0,
             top: 1,
             source: 1,
@@ -7650,6 +7715,7 @@ mod tests {
             source: 20,
             bbox: [0.0, 0.0, 10.0, 0.0],
             dashing: None,
+            alpha: 255,
         };
         let g = Geometry {
             prims: vec![part],
@@ -7673,6 +7739,7 @@ mod tests {
             source: entity,
             bbox: [0.0, y, 10.0, y],
             dashing: None,
+            alpha: 255,
         };
         let g = Geometry {
             prims: vec![mk(1, 0.0), mk(2, 1.0)],

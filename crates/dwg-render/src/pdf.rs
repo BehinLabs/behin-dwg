@@ -285,6 +285,7 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
     let mut fonts_ = Fonts::new();
     let mut shadings = Shadings { list: Vec::new() };
     let mut alpha_used = false;
+    let mut glass: std::collections::BTreeSet<u8> = std::collections::BTreeSet::new();
     for p in prims {
         if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) {
             continue;
@@ -311,7 +312,12 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
             Shape::Fill(pts) => {
                 let mut d = String::new();
                 if path(&mut d, &f, pts, true) {
-                    let _ = write!(c, "{} rg\n{d}f*\n", rgb(fill));
+                    if p.alpha < 255 {
+                        glass.insert(p.alpha);
+                        let _ = write!(c, "q /GsA{} gs {} rg\n{d}f*\nQ\n", p.alpha, rgb(fill));
+                    } else {
+                        let _ = write!(c, "{} rg\n{d}f*\n", rgb(fill));
+                    }
                 }
             }
             Shape::Point(q) => {
@@ -439,8 +445,15 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
     objs.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
     objs.push(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec());
     let mut res = String::from("<< ");
-    if alpha_used {
-        res.push_str("/ExtGState << /Gs1 << /ca 0.4 >> >> ");
+    if alpha_used || !glass.is_empty() {
+        res.push_str("/ExtGState << ");
+        if alpha_used {
+            res.push_str("/Gs1 << /ca 0.4 >> ");
+        }
+        for a in &glass {
+            res.push_str(&format!("/GsA{a} << /ca {:.3} >> ", *a as f64 / 255.0));
+        }
+        res.push_str(">> ");
     }
     if !shadings.list.is_empty() {
         res.push_str("/Shading << ");
@@ -498,6 +511,7 @@ mod tests {
             source: 1,
             bbox: [0.0, 0.0, 10.0, 5.0],
             dashing: None,
+            alpha: 255,
         }];
         let o = PdfOptions {
             page: paper("A4"),

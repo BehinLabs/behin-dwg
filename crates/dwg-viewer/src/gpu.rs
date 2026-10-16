@@ -345,6 +345,8 @@ pub struct WorldGpu {
     /// Triangles, three vertices each, ordered along a space-filling curve
     /// so that each [`CHUNK`] of them lies in a small box.
     tris: Vec<WVtx>,
+    /// Whether any triangle is see-through (it needs a second pass).
+    has_glass: bool,
     /// The box (min, max, scene-relative) of each chunk of `tris`.
     chunks: Vec<([f32; 3], [f32; 3])>,
     lines: Vec<WVtx>,
@@ -396,7 +398,8 @@ pub fn build_world(
         .par_iter()
         .flat_map_iter(|&i| {
             let t = &scene.tris[i as usize];
-            let col = rgba(color(t.base, true));
+            let mut col = rgba(color(t.base, true));
+            col[3] = t.alpha;
             let layer = layer_index(t.layer, n_layers);
             (0..3).map(move |k| WVtx {
                 pos: rel(t.p[k]),
@@ -431,8 +434,10 @@ pub fn build_world(
             ent: l.ent,
         })
         .collect();
+    let has_glass = scene.tris.iter().any(|t| t.alpha < 255);
     WorldGpu {
         version,
+        has_glass,
         tris,
         chunks,
         lines,
@@ -818,9 +823,14 @@ in vec3 v_base;
 in float v_plain;
 uniform float u_metal;
 uniform mat3 u_rot;
+// 0: solid surfaces only; 1: the see-through ones only.
+uniform float u_pass;
 out vec4 f_color;
 void main() {
     if (v_cut > 0.0) {
+        discard;
+    }
+    if ((v_color.a < 0.999) != (u_pass > 0.5)) {
         discard;
     }
     if (u_metal < 0.5 || v_plain > 0.5) {
@@ -850,7 +860,7 @@ void main() {
     float fres = pow(1.0 - n.z, 3.0);
     vec3 c = v_base * (0.16 + 0.52 * diff) + v_base * env * 0.50
            + vec3(spec) * mix(vec3(1.0), v_base, 0.35) + env * fres * 0.18;
-    f_color = vec4(min(c, vec3(1.0)), 1.0);
+    f_color = vec4(min(c, vec3(1.0)), v_color.a);
 }
 "#;
 
@@ -916,7 +926,7 @@ void main() {
     } else if (sel > 0.3) {
         base = mix(base, vec3(0.35, 0.75, 1.0), 0.5);
     }
-    v_color = vec4(base * f, 1.0);
+    v_color = vec4(base * f, a_color.a);
     v_n = nv;
     v_base = base;
     v_plain = (l > 1e-12 && sel < 0.9) ? 0.0 : 1.0;
@@ -1012,6 +1022,7 @@ struct WProgram {
     sel: Option<glow::UniformLocation>,
     clip: Option<glow::UniformLocation>,
     metal: Option<glow::UniformLocation>,
+    pass: Option<glow::UniformLocation>,
 }
 
 fn compile_world(gl: &glow::Context, vs: &str, fs: &str) -> Result<WProgram, String> {
@@ -1029,6 +1040,7 @@ fn compile_world(gl: &glow::Context, vs: &str, fs: &str) -> Result<WProgram, Str
         sel: u("u_sel"),
         clip: u("u_clip"),
         metal: u("u_metal"),
+        pass: u("u_pass"),
     })
 }
 
@@ -1054,6 +1066,7 @@ struct Resources {
     wtri_count: i32,
     /// The boxes of the chunks of the surface buffer (see [`WorldGpu`]).
     wtri_chunks: Vec<([f32; 3], [f32; 3])>,
+    wtri_glass: bool,
     wline_count: i32,
     world_uploaded: u64,
     sel_gen: u64,
@@ -1154,6 +1167,7 @@ impl GlShared {
                 sel_tex,
                 wtri_count: 0,
                 wtri_chunks: Vec::new(),
+                wtri_glass: false,
                 wline_count: 0,
                 world_uploaded: u64::MAX,
                 sel_gen: u64::MAX,
@@ -1490,6 +1504,7 @@ unsafe fn upload_world(gl: &glow::Context, res: &mut Resources, d: &WorldGpu) {
         gl.bind_buffer(glow::ARRAY_BUFFER, None);
         res.wtri_count = d.tris.len() as i32;
         res.wtri_chunks = d.chunks.clone();
+        res.wtri_glass = d.has_glass;
         res.wline_count = d.lines.len() as i32;
         res.world_uploaded = d.version;
     }
@@ -1540,26 +1555,16 @@ unsafe fn set_world_uniforms(gl: &glow::Context, p: &WProgram, d: &WorldDraw, ha
         gl.uniform_1_i32(p.sel.as_ref(), 2);
         gl.uniform_4_f32(p.clip.as_ref(), d.clip[0], d.clip[1], d.clip[2], d.clip[3]);
         gl.uniform_1_f32(p.metal.as_ref(), if d.metal { 1.0 } else { 0.0 });
+        gl.uniform_1_f32(p.pass.as_ref(), 0.0);
     }
 }
 
-unsafe fn draw_world(gl: &glow::Context, res: &Resources, d: &WorldDraw, half: [f32; 2], ppp: f32) {
+/// The surfaces of the shaded view, the chunks that reach the screen:
+/// `pass` 0 draws the solid ones, 1 the see-through ones.
+unsafe fn draw_world_tris(gl: &glow::Context, res: &Resources, d: &WorldDraw, half: [f32; 2], ppp: f32, pass: f32) {
     unsafe {
-        if d.surfaces {
-            gl.depth_mask(true);
-            if d.clear {
-                gl.clear_depth_f32(1.0);
-                gl.clear(glow::DEPTH_BUFFER_BIT);
-            }
-            gl.enable(glow::DEPTH_TEST);
-            gl.depth_func(glow::LEQUAL);
-        }
-        gl.active_texture(glow::TEXTURE1);
-        gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
-        gl.active_texture(glow::TEXTURE2);
-        gl.bind_texture(glow::TEXTURE_2D, Some(res.sel_tex));
-        if d.surfaces && res.wtri_count > 0 {
             set_world_uniforms(gl, &res.wtri, d, half, ppp);
+            gl.uniform_1_f32(res.wtri.pass.as_ref(), pass);
             gl.bind_vertex_array(Some(res.vao_wtri));
             // Only the chunks that reach the screen, and are not smaller
             // than a pixel; neighbours are drawn as one range.
@@ -1622,11 +1627,41 @@ unsafe fn draw_world(gl: &glow::Context, res: &Resources, d: &WorldDraw, half: [
                 let b = (n * CHUNK * 3).min(res.wtri_count as usize);
                 gl.draw_arrays(glow::TRIANGLES, a as i32, (b - a) as i32);
             }
+    }
+}
+
+unsafe fn draw_world(gl: &glow::Context, res: &Resources, d: &WorldDraw, half: [f32; 2], ppp: f32) {
+    unsafe {
+        if d.surfaces {
+            gl.depth_mask(true);
+            if d.clear {
+                gl.clear_depth_f32(1.0);
+                gl.clear(glow::DEPTH_BUFFER_BIT);
+            }
+            gl.enable(glow::DEPTH_TEST);
+            gl.depth_func(glow::LEQUAL);
+        }
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
+        gl.active_texture(glow::TEXTURE2);
+        gl.bind_texture(glow::TEXTURE_2D, Some(res.sel_tex));
+        if d.surfaces && res.wtri_count > 0 {
+            draw_world_tris(gl, res, d, half, ppp, 0.0);
         }
         if res.wline_count > 0 {
             set_world_uniforms(gl, &res.wline, d, half, ppp);
             gl.bind_vertex_array(Some(res.vao_wline));
             gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, res.wline_count);
+        }
+        // The see-through surfaces last, blended over what is behind them
+        // (depth tested, not written).
+        if d.surfaces && res.wtri_count > 0 && res.wtri_glass {
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.depth_mask(false);
+            draw_world_tris(gl, res, d, half, ppp, 1.0);
+            gl.depth_mask(true);
+            gl.disable(glow::BLEND);
         }
         gl.bind_vertex_array(None);
         gl.disable(glow::DEPTH_TEST);

@@ -31,6 +31,8 @@ struct Canvas {
     h: usize,
     px: Vec<[u8; 3]>,
     depth: Vec<f32>,
+    /// The opacity a fill is blended with (255: it replaces).
+    alpha: u8,
 }
 
 fn unpack(c: u32) -> [u8; 3] {
@@ -39,7 +41,7 @@ fn unpack(c: u32) -> [u8; 3] {
 
 impl Canvas {
     fn new(w: usize, h: usize, bg: [u8; 3]) -> Canvas {
-        Canvas { w, h, px: vec![bg; w * h], depth: vec![f32::INFINITY; w * h] }
+        Canvas { w, h, px: vec![bg; w * h], depth: vec![f32::INFINITY; w * h], alpha: 255 }
     }
 
     /// Fills a polygon (all rings together, even-odd) with a colour.
@@ -82,7 +84,15 @@ impl Canvas {
                     continue;
                 }
                 for x in x0..=(x1 as usize) {
-                    self.px[y * self.w + x] = c;
+                    let q = &mut self.px[y * self.w + x];
+                    if self.alpha == 255 {
+                        *q = c;
+                    } else {
+                        let a = self.alpha as u32;
+                        for k in 0..3 {
+                            q[k] = ((c[k] as u32 * a + q[k] as u32 * (255 - a) + 127) / 255) as u8;
+                        }
+                    }
                 }
             }
         }
@@ -133,7 +143,9 @@ impl Canvas {
 
     /// A triangle with depths at its corners, drawn where it is nearer than
     /// what is there.
-    fn tri(&mut self, p: [[f64; 2]; 3], z: [f32; 3], c: [u8; 3]) {
+    /// A triangle with its depth; one with `alpha` under 255 is blended over
+    /// what is there and leaves the depth alone.
+    fn tri(&mut self, p: [[f64; 2]; 3], z: [f32; 3], c: [u8; 3], alpha: u8) {
         let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
         if area.abs() < 1e-12 || !area.is_finite() {
             return;
@@ -158,8 +170,15 @@ impl Canvas {
                 let d = (w0 * z[0] as f64 + w1 * z[1] as f64 + w2 * z[2] as f64) as f32;
                 let i = y * self.w + x;
                 if d < self.depth[i] {
-                    self.depth[i] = d;
-                    self.px[i] = c;
+                    if alpha == 255 {
+                        self.depth[i] = d;
+                        self.px[i] = c;
+                    } else {
+                        let a = alpha as u32;
+                        for k in 0..3 {
+                            self.px[i][k] = ((c[k] as u32 * a + self.px[i][k] as u32 * (255 - a) + 127) / 255) as u8;
+                        }
+                    }
                 }
             }
         }
@@ -181,16 +200,22 @@ pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&
     let hair = SS as f64 * 1.0;
     let n = g.tri_start.min(g.prims.len());
     // Surfaces first, depth tested; everything else over them.
-    for (k, p) in g.prims[n..].iter().enumerate() {
-        if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) || !keep(p) {
-            continue;
-        }
-        if let Shape::Fill(pts) = &p.shape
-            && pts.len() == 3
-            && let Some(z) = g.tri_z.get(k * 3..k * 3 + 3)
-        {
-            let c = unpack((o.color)(o.dark, p.color, true));
-            cv.tri([pt(pts[0]), pt(pts[1]), pt(pts[2])], [z[0], z[1], z[2]], c);
+    // Glass (blended, not written to the depth buffer) after the solid ones.
+    for glass in [false, true] {
+        for (k, p) in g.prims[n..].iter().enumerate() {
+            if (p.alpha < 255) != glass
+                || !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true)
+                || !keep(p)
+            {
+                continue;
+            }
+            if let Shape::Fill(pts) = &p.shape
+                && pts.len() == 3
+                && let Some(z) = g.tri_z.get(k * 3..k * 3 + 3)
+            {
+                let c = unpack((o.color)(o.dark, p.color, true));
+                cv.tri([pt(pts[0]), pt(pts[1]), pt(pts[2])], [z[0], z[1], z[2]], c, p.alpha);
+            }
         }
     }
     let mut fonts = Fonts::new();
@@ -216,7 +241,11 @@ pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&
                     phase += (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
                 }
             }
-            Shape::Fill(pts) => cv.fill(&[pts.iter().map(|&q| pt(q)).collect()], fill),
+            Shape::Fill(pts) => {
+                cv.alpha = p.alpha;
+                cv.fill(&[pts.iter().map(|&q| pt(q)).collect()], fill);
+                cv.alpha = 255;
+            }
             Shape::Point(q) => {
                 let c = pt(*q);
                 let r = 2.5 * SS as f64;
@@ -325,6 +354,7 @@ mod tests {
                     source: 1,
                     bbox: [0.0, 0.0, 10.0, 10.0],
                     dashing: None,
+                    alpha: 255,
                 },
                 Prim {
                     shape: Shape::Fill(vec![[0.0, 8.0], [2.0, 8.0], [2.0, 10.0], [0.0, 10.0]]),
@@ -334,6 +364,7 @@ mod tests {
                     source: 2,
                     bbox: [0.0, 8.0, 2.0, 10.0],
                     dashing: None,
+                    alpha: 255,
                 },
             ],
             bounds: Some([0.0, 0.0, 10.0, 10.0]),
@@ -355,5 +386,14 @@ mod tests {
         let reddest = (49..=51).flat_map(|y| (49..=51).map(move |x| (x, y))).map(|(x, y)| at(x, y)[1]).min().unwrap();
         assert!(reddest < 150, "{reddest}");
         assert_eq!(at(18, 18), [0, 0, 255]);
+    }
+
+    #[test]
+    fn a_see_through_fill_is_blended_with_what_is_under_it() {
+        let mut cv = Canvas::new(4, 4, [0, 0, 0]);
+        cv.alpha = 128;
+        cv.fill(&[vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]], [255, 255, 255]);
+        let p = cv.px[5];
+        assert!((126..=130).contains(&p[0]) && p[0] == p[1] && p[1] == p[2], "{p:?}");
     }
 }

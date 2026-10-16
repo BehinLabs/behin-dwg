@@ -301,6 +301,7 @@ fn turned(p: &Prim, t: &Tx) -> Prim {
         source: p.source,
         bbox,
         dashing: p.dashing.clone(),
+        alpha: p.alpha,
     }
 }
 
