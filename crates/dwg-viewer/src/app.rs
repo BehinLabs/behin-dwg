@@ -816,6 +816,8 @@ pub struct App {
     /// A view is being built on a worker (heavy drawings): the geometry
     /// shown is the previous one until it arrives.
     building: bool,
+    /// Which theme (dark or not) the style was last set for.
+    themed: Option<bool>,
     /// The view (layout, angle, centre, scale) before an isolate or hide:
     /// showing everything again returns to it.
     pre_isolate: Option<(usize, (f64, f64), [f64; 2], f64)>,
@@ -992,6 +994,7 @@ impl App {
             saved_angle: PLAN_VIEW,
             want_saved: false,
             building: false,
+            themed: None,
             pre_isolate: None,
             turn_center: None,
             empty_layers_open: false,
@@ -6966,11 +6969,10 @@ impl eframe::App for App {
         if self.progress.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
-        ctx.set_visuals(if self.dark {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        });
+        if self.themed != Some(self.dark) {
+            ctx.set_style(crate::theme::style(self.dark));
+            self.themed = Some(self.dark);
+        }
 
         self.profile_step(ctx);
         self.refresh_selection();

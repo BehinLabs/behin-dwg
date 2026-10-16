@@ -12,6 +12,7 @@ use dwg_render::{fonts, geojson, kml, label, scene};
 mod app;
 mod command;
 mod gpu;
+mod theme;
 
 fn main() -> eframe::Result {
     fonts::warm_up();
