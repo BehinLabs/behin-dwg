@@ -117,7 +117,7 @@ impl Affine {
         ]
     }
 
-    fn rows(&self) -> [[f64; 4]; 3] {
+    pub(crate) fn rows(&self) -> [[f64; 4]; 3] {
         [
             [self.a, self.c, self.g, self.e],
             [self.b, self.d, self.h, self.f],
@@ -125,7 +125,7 @@ impl Affine {
         ]
     }
 
-    fn from_rows(r: [[f64; 4]; 3]) -> Affine {
+    pub(crate) fn from_rows(r: [[f64; 4]; 3]) -> Affine {
         Affine {
             a: r[0][0],
             c: r[0][1],
@@ -694,6 +694,10 @@ pub struct Document {
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
     world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
+    /// The flat shapes of each layout seen from a fixed angle, from which any
+    /// angle is made without walking the entities again (see `turn`). `None`:
+    /// the layout cannot be turned that way.
+    turn_cache: std::sync::Mutex<HashMap<(u64, bool), Option<Arc<crate::turn::Template>>>>,
     /// The top-level entities to draw, when isolating (`None`: all of them).
     only: std::sync::Mutex<Option<Arc<HashSet<u64>>>>,
     /// When isolating parts of INSERTs: (the entities of a block definition to
@@ -732,7 +736,7 @@ pub struct Document {
 }
 
 /// The primitives of one layout.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Geometry {
     pub prims: Vec<Prim>,
     /// With [`Document::build_heights`]: the height of each point of the
@@ -1232,6 +1236,7 @@ impl Document {
             tess_cache: Default::default(),
             wire_cache: Default::default(),
             world_cache: Default::default(),
+            turn_cache: Default::default(),
             only: Default::default(),
             only_parts: Default::default(),
             hidden_parts: Default::default(),
@@ -2302,6 +2307,9 @@ impl Document {
         if let Ok(mut m) = self.world_cache.lock() {
             m.clear();
         }
+        if let Ok(mut m) = self.turn_cache.lock() {
+            m.clear();
+        }
     }
 
     /// Isolate parts inside INSERTs (after [`Document::set_only`] named the
@@ -2315,6 +2323,9 @@ impl Document {
         if let Ok(mut m) = self.world_cache.lock() {
             m.clear();
         }
+        if let Ok(mut m) = self.turn_cache.lock() {
+            m.clear();
+        }
     }
 
     /// Hide parts inside INSERTs (after [`Document::set_only`] named what is
@@ -2325,6 +2336,9 @@ impl Document {
             *o = Some(Arc::new((parts, scope)));
         }
         if let Ok(mut m) = self.world_cache.lock() {
+            m.clear();
+        }
+        if let Ok(mut m) = self.turn_cache.lock() {
             m.clear();
         }
     }
@@ -2436,6 +2450,7 @@ impl Document {
             heights: Vec::new(),
             z_range: None,
             cur_material: None,
+            rec: None,
         };
         let top = Ctx {
             layer: NO_LAYER,
@@ -2468,6 +2483,56 @@ impl Document {
         gpu: bool,
         keep_z: bool,
     ) -> Geometry {
+        // Turning the view of a drawing the GPU draws: the flat shapes are
+        // projected again from a recording of the first walk, which is much
+        // faster than walking every entity.
+        // (Model space shows no viewports, so asking for them changes nothing there.)
+        let is_model = self.layouts.first().is_some_and(|l| l.block == block && l.name == "Model");
+        if gpu && (!viewports || is_model) && !keep_z && progress.is_none() {
+            if let Some(t) = self.turn_template(block, shaded) {
+                let scene = self.world_scene(block, viewports, shaded);
+                return t.project(scene, view);
+            }
+        }
+        self.build_block_walk(block, viewports, progress, view, shaded, fast, gpu, keep_z, false).0
+    }
+
+    /// The recording of a layout's flat shapes (see [`crate::turn::Template`]),
+    /// made on first use; `None` when the layout cannot be turned that way.
+    fn turn_template(&self, block: u64, shaded: bool) -> Option<Arc<crate::turn::Template>> {
+        if let Some(t) = self.turn_cache.lock().ok().and_then(|m| m.get(&(block, shaded)).cloned()) {
+            return t;
+        }
+        let mut made = None;
+        for view0 in crate::turn::CAPTURE_VIEWS {
+            let v = Affine::view(view0.0, view0.1);
+            let (g, rec) = self.build_block_walk(block, false, None, &v, shaded, false, true, false, true);
+            if let Some(rec) = rec {
+                if let Some(t) = crate::turn::Template::new(g, rec, &v) {
+                    made = Some(Arc::new(t));
+                    break;
+                }
+            }
+        }
+        if let Ok(mut m) = self.turn_cache.lock() {
+            m.insert((block, shaded), made.clone());
+        }
+        made
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_block_walk(
+        &self,
+        block: u64,
+        viewports: bool,
+        progress: Option<&LoadProgress>,
+        view: &Affine,
+        shaded: bool,
+        fast: bool,
+        gpu: bool,
+        keep_z: bool,
+        record: bool,
+    ) -> (Geometry, Option<Vec<Affine>>) {
         // The surfaces in drawing coordinates, made once (alongside this walk,
         // which draws the rest). Without a depth buffer the long ones are cut,
         // so that what is hidden can be told.
@@ -2515,6 +2580,7 @@ impl Document {
                 heights: Vec::new(),
                 z_range: None,
                 cur_material: None,
+                rec: record.then(Vec::new),
             };
             b.block_entities(block, view, &top);
             b
@@ -2538,11 +2604,12 @@ impl Document {
         if b.uses_model {
             b.g.diagnostics.extend(self.model_prims(None).1);
         }
+        let rec = b.rec.take();
         let g = b.finish();
         if std::env::var_os("DWGVIEW_PROFILE").is_some() {
             eprintln!("  entities {:?}, finish {:?}", t1, t0.elapsed() - t1);
         }
-        g
+        (g, rec)
     }
 }
 
@@ -3118,6 +3185,9 @@ struct Builder<'a> {
     z_range: Option<[f64; 2]>,
     /// The material of the entity being drawn (a MATERIAL handle).
     cur_material: Option<u64>,
+    /// Recording for [`crate::turn::Template`]: the transform each primitive
+    /// was made with (entity to view), one per primitive.
+    rec: Option<Vec<Affine>>,
     g: Geometry,
     unsupported: BTreeMap<String, usize>,
     missing_layer: usize,
@@ -3459,6 +3529,7 @@ impl<'a> Builder<'a> {
             heights: Vec::new(),
             z_range: None,
             cur_material: self.cur_material,
+            rec: self.rec.as_ref().map(|_| Vec::new()),
             g: Geometry {
                 layer_counts: vec![0; self.g.layer_counts.len()],
                 ..Default::default()
@@ -3477,6 +3548,9 @@ impl<'a> Builder<'a> {
     fn absorb(&mut self, mut part: Builder<'a>) {
         let base = self.g.prims.len();
         self.g.prims.append(&mut part.g.prims);
+        if let (Some(r), Some(p)) = (&mut self.rec, &mut part.rec) {
+            r.append(p);
+        }
         self.tris.append(&mut part.tris);
         self.line_z
             .extend(part.line_z.drain(..).map(|(i, z)| (i + base, z)));
@@ -3518,6 +3592,9 @@ impl<'a> Builder<'a> {
         if self.g.prims.len() > MAX_PRIMS {
             // The parts each stop at the cap; the drawing stops at it too.
             self.g.prims.truncate(MAX_PRIMS);
+            if let Some(r) = &mut self.rec {
+                r.truncate(MAX_PRIMS);
+            }
             self.line_z.retain(|(i, _)| *i < MAX_PRIMS);
             self.heights.retain(|(i, _)| *i < MAX_PRIMS);
             self.truncated = true;
@@ -4806,7 +4883,7 @@ impl<'a> Builder<'a> {
         // A region too degenerate to triangulate still shows its outline.
         if data.tris.is_empty() {
             for poly in &data.polys {
-                self.push(
+                self.push_xf(
                     Shape::Poly {
                         pts: poly.outer.clone(),
                         closed: true,
@@ -4816,17 +4893,19 @@ impl<'a> Builder<'a> {
                         xf: &Affine::IDENTITY,
                         ..look.clone_look()
                     },
+                    look.xf,
                 );
             }
             return;
         }
-        self.push_bbox(
+        self.push_bbox_xf(
             Shape::Hatch(Arc::new(data)),
             bbox,
             &Look {
                 xf: &Affine::IDENTITY,
                 ..look.clone_look()
             },
+            look.xf,
         );
     }
 
@@ -5496,6 +5575,12 @@ impl<'a> Builder<'a> {
     }
 
     fn push(&mut self, shape: Shape, pts: &[P], look: &Look) {
+        self.push_xf(shape, pts, look, look.xf);
+    }
+
+    /// [`Builder::push`] for points made with `xf` (when that is not the
+    /// look's own: a hatch maps its points itself).
+    fn push_xf(&mut self, shape: Shape, pts: &[P], look: &Look, xf: &Affine) {
         let mut bb = [
             f64::INFINITY,
             f64::INFINITY,
@@ -5510,10 +5595,14 @@ impl<'a> Builder<'a> {
                 bb[3].max(p[1]),
             ];
         }
-        self.push_bbox(shape, bb, look);
+        self.push_bbox_xf(shape, bb, look, xf);
     }
 
     fn push_bbox(&mut self, shape: Shape, bbox: [f64; 4], look: &Look) {
+        self.push_bbox_xf(shape, bbox, look, look.xf);
+    }
+
+    fn push_bbox_xf(&mut self, shape: Shape, bbox: [f64; 4], look: &Look, xf: &Affine) {
         if !bbox.iter().all(|v| v.is_finite()) {
             self.degenerate += 1;
             return;
@@ -5536,6 +5625,9 @@ impl<'a> Builder<'a> {
             bbox,
             dashing: look.dashing.clone(),
         });
+        if let Some(r) = &mut self.rec {
+            r.push(*xf);
+        }
     }
 }
 
@@ -8314,5 +8406,119 @@ mod hatch_azimuth_tests {
         }
         let (lo, hi) = areas.iter().fold((f64::MAX, 0.0f64), |(l, h), &a| (l.min(a), h.max(a)));
         assert!(hi > 0.0 && (hi - lo) / hi < 1e-3, "{areas:?}");
+    }
+
+    /// The flat shapes made by turning a recording match a walk at the new
+    /// angle (`DWG_TURN_DIR` adds a folder of drawings to the corpus).
+    #[test]
+    fn turned_shapes_match_a_walk() {
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/libredwg")];
+        if let Some(d) = std::env::var_os("DWG_TURN_DIR") {
+            dirs.push(d.into());
+        }
+        let near = |a: f64, b: f64, tol: f64| (a - b).abs() <= tol || (a.is_nan() && b.is_nan());
+        for dir in dirs {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for f in rd.flatten() {
+                let path = f.path();
+                if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dwg")) {
+                    continue;
+                }
+                let Ok(doc) = Document::open(&path, &[], None) else { continue };
+                let Some(l) = doc.layouts.first() else { continue };
+                let block = l.block;
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                for shaded in [true, false] {
+                    let Some(t) = doc.turn_template(block, shaded) else {
+                        eprintln!("{name}: no template (shaded {shaded})");
+                        continue;
+                    };
+                    for (az, el) in [(0.0, 90.0), (120.0, 25.0), (200.0, 60.0), (10.0, -30.0)] {
+                        let v = Affine::view(az, el);
+                        let direct = doc.build_block_walk(block, false, None, &v, shaded, false, true, false, false).0;
+                        let scene = doc.world_scene(block, false, shaded);
+                        let turned = t.project(scene, &v);
+                        assert_eq!(direct.prims.len(), turned.prims.len(), "{name} {az},{el}: prim count");
+                        let ext = direct.bounds.map_or(1.0, |b| (b[2] - b[0]).max(b[3] - b[1])).max(1.0);
+                        let tol = 1e-6 * ext;
+                        let mut worst = 0.0f64;
+                        for (i, (a, b)) in direct.prims.iter().zip(&turned.prims).enumerate() {
+                            let ctx = format!("{name} {az},{el} prim {i} ({}, entity {:X}, source {:X})", match &a.shape { Shape::Poly { pts, .. } => format!("poly of {}", pts.len()), Shape::Fill(_) => "fill".into(), Shape::Point(_) => "point".into(), Shape::Text(t) => format!("text {:?}", t.text), Shape::Hatch(_) => "hatch".into(), Shape::Ray { .. } => "ray".into() }, a.entity, a.source);
+                            let mut pts_eq = |x: &[P], y: &[P]| {
+                                assert_eq!(x.len(), y.len(), "{ctx}: point count");
+                                for (p, q) in x.iter().zip(y) {
+                                    for k in 0..2 {
+                                        worst = worst.max((p[k] - q[k]).abs());
+                                        assert!(near(p[k], q[k], tol), "{ctx}: {p:?} vs {q:?}");
+                                    }
+                                }
+                            };
+                            match (&a.shape, &b.shape) {
+                                (Shape::Poly { pts: x, closed: c1 }, Shape::Poly { pts: y, closed: c2 }) => {
+                                    assert_eq!(c1, c2, "{ctx}");
+                                    pts_eq(x, y)
+                                }
+                                (Shape::Fill(x), Shape::Fill(y)) => pts_eq(x, y),
+                                (Shape::Point(x), Shape::Point(y)) => pts_eq(&[*x], &[*y]),
+                                (Shape::Ray { origin: o1, dir: d1, .. }, Shape::Ray { origin: o2, dir: d2, .. }) => {
+                                    pts_eq(&[*o1], &[*o2]);
+                                    pts_eq(&[*d1], &[*d2]);
+                                }
+                                (Shape::Text(x), Shape::Text(y)) => {
+                                    pts_eq(&[x.pos], &[y.pos]);
+                                    assert!(near(x.height, y.height, tol), "{ctx}: height {} vs {}", x.height, y.height);
+                                    let dr = (x.rotation - y.rotation).rem_euclid(std::f64::consts::TAU);
+                                    assert!(dr < 1e-6 || std::f64::consts::TAU - dr < 1e-6, "{ctx}: rotation {} vs {}", x.rotation, y.rotation);
+                                }
+                                (Shape::Hatch(x), Shape::Hatch(y)) => {
+                                    // Triangulating in the view and moving the triangles
+                                    // may split a degenerate region differently: the
+                                    // area covered is what has to agree.
+                                    let area = |h: &HatchData| -> f64 {
+                                        h.tris
+                                            .iter()
+                                            .map(|t| ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs() / 2.0)
+                                            .sum()
+                                    };
+                                    let (ax, ay) = (area(x), area(y));
+                                    if x.tris.len() != y.tris.len() {
+                                        eprintln!("{ctx}: {} vs {} triangles, area {ax:.4e} vs {ay:.4e}", x.tris.len(), y.tris.len());
+                                    }
+                                    if (ax - ay).abs() > 0.05 * ax.max(ay) + 1e-5 * ext * ext {
+                                        // Overlapping loops: even-odd regions are a judgement.
+                                        eprintln!("{ctx}: hatch area {ax} vs {ay}");
+                                    }
+                                    assert!(x.lines.len() == y.lines.len(), "{ctx}: families {:?} vs {:?}", x.lines, y.lines);
+                                    // Grouping loops into outer and islands is a guess for
+                                    // overlapping loops: compared only when it agrees.
+                                    if x.polys.len() == y.polys.len() {
+                                        // Each view cleans and drops loops its own way
+                                        // (thresholds are in view units, and a plane seen
+                                        // at a slant is small): the extent is only reported.
+                                        if (0..4).any(|k| !near(a.bbox[k], b.bbox[k], 1e-3 * ext)) {
+                                            eprintln!("{ctx}: hatch box {:?} vs {:?}", a.bbox, b.bbox);
+                                        }
+                                    } else {
+                                        eprintln!("{ctx}: {} vs {} regions", x.polys.len(), y.polys.len());
+                                    }
+                                    for (p, q) in x.lines.iter().zip(&y.lines) {
+                                        pts_eq(&[p.origin, p.dir, p.step], &[q.origin, q.dir, q.step]);
+                                    }
+                                }
+                                // A hatch too degenerate to triangulate shows its
+                                // outline instead, in one view and not in another.
+                                (Shape::Hatch(_), Shape::Poly { .. }) | (Shape::Poly { .. }, Shape::Hatch(_)) => {
+                                    eprintln!("{ctx}: hatch against its outline");
+                                    continue;
+                                }
+                                _ => panic!("{ctx}: different shapes"),
+                            }
+                            assert_eq!((a.layer, a.color, a.entity, a.source), (b.layer, b.color, b.entity, b.source), "{ctx}");
+                        }
+                        eprintln!("{name:<32} shaded {shaded:<5} {az:>5},{el:>4}: {} prims, worst {worst:.2e}", direct.prims.len());
+                    }
+                }
+            }
+        }
     }
 }

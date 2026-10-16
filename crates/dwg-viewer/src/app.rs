@@ -793,6 +793,10 @@ pub struct App {
     /// were made from (entities in block definitions, and the blocks
     /// themselves). These can be highlighted and zoomed to.
     top_entities: std::collections::HashSet<u64>,
+    /// The scene and the (entity, source) of every shape `top_entities`,
+    /// `shown` and the scripts were worked out from: a turn of the view
+    /// makes the same shapes again, and those are not worked out again.
+    shown_key: Option<(Option<u64>, Vec<(u64, u64)>)>,
     shown: std::collections::HashSet<u64>,
     /// For a selected block: the top-level entities that draw it. Kept for
     /// one selection and view.
@@ -1013,6 +1017,7 @@ impl App {
             show_help: false,
             fullscreen: false,
             top_entities: std::collections::HashSet::new(),
+            shown_key: None,
             shown: std::collections::HashSet::new(),
             sel_users: std::collections::HashSet::new(),
             sel_users_key: (None, u64::MAX),
@@ -1750,7 +1755,14 @@ impl App {
     fn set_geometry(&mut self, geom: Geometry) {
         self.geom_version += 1;
         self.scene_version += 1;
-        self.fonts_dirty = true;
+        let key = (
+            geom.world.as_ref().map(|w| w.scene.id),
+            geom.prims.iter().map(|p| (p.entity, p.source)).collect::<Vec<_>>(),
+        );
+        let same_shapes = self.shown_key.as_ref() == Some(&key);
+        if !same_shapes {
+            self.fonts_dirty = true;
+        }
         if self.layout_extents.len() <= self.layout {
             self.layout_extents.resize(self.layout + 1, None);
         }
@@ -1760,6 +1772,10 @@ impl App {
         }
         self.geom = geom;
         *self.cpu_cache.borrow_mut() = None;
+        if same_shapes {
+            return;
+        }
+        self.shown_key = Some(key);
         self.top_entities = self.geom.prims.iter().map(|p| p.entity).collect();
         if let Some(w) = &self.geom.world {
             self.top_entities.extend(w.scene.tops.iter().copied());
@@ -7099,6 +7115,9 @@ impl eframe::App for App {
                     ctx.request_repaint();
                 }
                 Msg::Built(gen_, g, ms) => {
+                    if std::env::var_os("DWGVIEW_PROFILE").is_some() {
+                        eprintln!("built on a worker: {ms:.0} ms");
+                    }
                     if gen_ == self.build_gen {
                         self.last_build_ms = ms;
                         self.building = false;
