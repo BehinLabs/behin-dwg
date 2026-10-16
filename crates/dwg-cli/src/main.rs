@@ -7,27 +7,36 @@ mod progress;
 mod roundtrip;
 mod stats;
 
-const USAGE: &str = concat!("usage:
+const USAGE: &str = concat!("usage: dwgdump <command> ...
+
+Everyday commands
+  dwgdump info <file.dwg>
+      The file's version, container and size.
   dwgdump convert <input.dwg|dxf> <output.dwg|dxf> [--version V] [--binary]
       DWG ⇄ DXF (and DWG/DXF version changes). V: R13, R14, R2000, R2004,
       R2007, R2010, R2013, R2018 (or AC10xx); default: the input's version.
       --binary writes binary DXF.
-  dwgdump <info|header|objects|errors> <file.dwg>
+  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
+      Converts many files (a folder's .dwg files to DXF, or its .dxf files to
+      DWG) into the folder, one by one, with a progress bar on a terminal.
+",include_str!("export_help.txt"),"
+Debugging commands (for finding out why a drawing decodes, draws or converts wrongly)
+  dwgdump <header|objects|errors> <file.dwg>
+      The header variables, the object list, the decoding errors.
   dwgdump trace <file.dwg> <handle-hex>
-  dwgdump mesh <file.dwg> [handle-hex]
+      How one object is decoded, field by field.
+  dwgdump bits <file.dwg> <handle-hex>
+      An object's unparsed data, string and handle streams, as bits.
+",include_str!("inspect_help.txt"),"  dwgdump mesh <file.dwg> [handle-hex]
       MESH objects: the cage, edges, creases and per-face overrides (all
       MESHes when no handle is given; a summary per mesh).
+  dwgdump materials <file.dwg>
+      MATERIAL objects: handle, name, diffuse and ambient colour.
   dwgdump compare <a.dwg|dxf> <b.dwg|dxf> [--list]
       The objects added, removed and changed from a to b, matched by handle.
       Counts by type; --list prints each object's type and handle.
       A DWG and its DXF export differ in encoding, so compare like with like.
-",include_str!("export_help.txt"),include_str!("face_help.txt"),include_str!("inspect_help.txt"),include_str!("stats_help.txt"),include_str!("roundtrip_help.txt"),"  dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
-      Converts many files (a folder's .dwg files to DXF, or its .dxf files to
-      DWG) into the folder, one by one, with a progress bar on a terminal.
-  dwgdump materials <file.dwg>
-      MATERIAL objects: handle, name, diffuse and ambient colour.
-  dwgdump bits <file.dwg> <handle-hex>
-      An object's unparsed data, string and handle streams, as bits.");
+",include_str!("face_help.txt"),include_str!("stats_help.txt"),include_str!("roundtrip_help.txt"));
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
