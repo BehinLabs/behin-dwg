@@ -4,15 +4,30 @@
 library: `ogrinfo`, `ogr2ogr`, QGIS, GeoPandas and so on.
 
 ```sh
-make                                  # builds crates/dwg-gdal, then the plugin
-export GDAL_DRIVER_PATH=$PWD          # or copy the .so to GDAL's plugin directory
-ogrinfo -ro -so -al drawing.dwg
+./build.sh                            # builds crates/dwg-gdal, then the plugin
+GDAL_DRIVER_PATH=$PWD/build/gdal-$(gdal-config --version) ogrinfo -ro -so -al drawing.dwg
 ogr2ogr -f GPKG out.gpkg -oo CRS=EPSG:32639 drawing.dwg
 ```
 
-Needs GDAL's headers (`gdal-config`) and g++. A plugin must be built against
-the GDAL minor version it runs in; rebuild it after a GDAL upgrade. Another
-driver (for example GDAL's `CAD`) may claim a `.dwg` first: add `-if DWGLIB`.
+`build.sh` builds for the installed GDAL (`gdal-config`) and writes
+`build/gdal-<version>/gdal_DWGLIB.so`. To build for another release:
+
+```sh
+./build.sh --gdal-version 3.10.3      # downloads that release's source (cached in .cache/)
+./build.sh --gdal-src ~/src/gdal-3.9.2 --gdal-version 3.9.2   # or use an unpacked tree
+```
+
+For another version the script only configures GDAL's source to generate its
+headers (needs CMake and PROJ's development files, and the network the first
+time); GDAL itself is not built. Options: `--out DIR`, `--cxx COMPILER`,
+`--no-rust` (reuse the existing `libdwg_gdal.a`), `--debug`, `--clean`,
+`--help`. `make` and `make GDAL_VERSION=3.10.3` call the script.
+
+A plugin must run in the GDAL minor version it was built for (GDAL does not
+check: a mismatch can crash), so rebuild it after a GDAL upgrade. The driver
+compiles against GDAL 3.10 to 3.13 (the query methods became `const` in 3.12;
+`ogr_dwglib.cpp` handles both). Another driver (for example GDAL's `CAD`) may
+claim a `.dwg` first: add `-if DWGLIB`.
 
 ## What it gives
 

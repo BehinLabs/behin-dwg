@@ -13,6 +13,14 @@
 
 #include "dwg_gdal.h"
 
+// GDAL 3.12 made the layer and dataset query methods const; older releases
+// declare them without.
+#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 12, 0)
+#define DWG_CONST const
+#else
+#define DWG_CONST
+#endif
+
 namespace {
 
 constexpr const char *DRIVER_NAME = "DWGLIB";
@@ -56,11 +64,11 @@ class DwgLayer final : public OGRLayer {
         m_defn->Release();
     }
 
-    const OGRFeatureDefn *GetLayerDefn() const override { return m_defn; }
-    const OGRSpatialReference *GetSpatialRef() const override { return m_srs; }
+    DWG_CONST OGRFeatureDefn *GetLayerDefn() DWG_CONST override { return m_defn; }
+    DWG_CONST OGRSpatialReference *GetSpatialRef() DWG_CONST override { return m_srs; }
     void ResetReading() override { m_next = 0; }
 
-    int TestCapability(const char *cap) const override {
+    int TestCapability(const char *cap) DWG_CONST override {
         if (EQUAL(cap, OLCFastFeatureCount)) return !m_poFilterGeom && !m_poAttrQuery;
         if (EQUAL(cap, OLCRandomRead)) return TRUE;
         if (EQUAL(cap, OLCStringsAsUTF8)) return TRUE;
@@ -142,9 +150,9 @@ class DwgDataset final : public GDALDataset {
         return true;
     }
 
-    int GetLayerCount() const override { return 1; }
-    const OGRLayer *GetLayer(int i) const override { return i == 0 ? m_layer.get() : nullptr; }
-    int TestCapability(const char *) const override { return FALSE; }
+    int GetLayerCount() DWG_CONST override { return 1; }
+    DWG_CONST OGRLayer *GetLayer(int i) DWG_CONST override { return i == 0 ? m_layer.get() : nullptr; }
+    int TestCapability(const char *) DWG_CONST override { return FALSE; }
 
   private:
     DwgDs *m_ds = nullptr;

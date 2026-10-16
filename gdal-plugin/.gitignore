@@ -1,1 +1,3 @@
+build/
+.cache/
 gdal_DWGLIB.so
