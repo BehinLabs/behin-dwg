@@ -727,7 +727,7 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
     };
     // Points the grid made keep their parameters, so a corner's normal
     // does not need the search.
-    let made: std::rc::Rc<RefCell<HashMap<[u64; 3], [f64; 2], FxBuild>>> = Default::default();
+    let made: std::rc::Rc<RefCell<HashMap<[u64; 3], ([f64; 2], Option<V3>), FxBuild>>> = Default::default();
     let key = |p: V3| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
     Some(Param {
         uv: Box::new(closest.clone()),
@@ -735,15 +735,25 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
             let (at, made) = (at.clone(), made.clone());
             Box::new(move |u, v| {
                 let p = at(u, v);
-                made.borrow_mut().insert(key(p), [u, v]);
+                made.borrow_mut().insert(key(p), ([u, v], None));
                 p
             })
         },
         normal: {
             let made = made.clone();
             Box::new(move |p| {
-                let uv = made.borrow().get(&key(p)).copied().unwrap_or_else(|| closest(p));
-                normal_at(uv)
+                // Each corner is asked for many times (by every triangle
+                // that meets there): the normal is made once.
+                let known = made.borrow().get(&key(p)).copied();
+                match known {
+                    Some((_, Some(n))) => n,
+                    Some((uv, None)) => {
+                        let n = normal_at(uv);
+                        made.borrow_mut().insert(key(p), (uv, Some(n)));
+                        n
+                    }
+                    None => normal_at(closest(p)),
+                }
             })
         },
         periodic_u: nb.periodic[0],
