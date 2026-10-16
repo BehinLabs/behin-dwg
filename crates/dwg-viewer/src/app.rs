@@ -215,17 +215,19 @@ fn tool_button(
     };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let visuals = ui.visuals().clone();
-    let (fill, ink) = if !enabled {
-        (Color32::TRANSPARENT, visuals.weak_text_color())
+    // Off buttons are outlined too, so they read as buttons, not labels.
+    let idle = &visuals.widgets.inactive;
+    let (fill, ink, outline) = if !enabled {
+        (Color32::TRANSPARENT, visuals.weak_text_color(), visuals.widgets.noninteractive.bg_stroke)
     } else if on {
-        (visuals.selection.bg_fill, Color32::WHITE)
+        (visuals.selection.bg_fill, Color32::WHITE, egui::Stroke::NONE)
     } else if resp.hovered() {
-        (visuals.widgets.hovered.weak_bg_fill, visuals.text_color())
+        (visuals.widgets.hovered.weak_bg_fill, visuals.text_color(), visuals.widgets.hovered.bg_stroke)
     } else {
-        (Color32::TRANSPARENT, visuals.text_color())
+        (idle.weak_bg_fill, visuals.text_color(), idle.bg_stroke)
     };
     let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, fill);
+    painter.rect(rect, 4.0, fill, outline, egui::StrokeKind::Inside);
     let icon_rect = egui::Rect::from_min_size(
         rect.left_center() + egui::vec2(6.0, -8.0),
         egui::vec2(16.0, 16.0),
@@ -523,6 +525,28 @@ fn view_name(angle: (f64, f64)) -> &'static str {
         .iter()
         .find(|(_, a)| (a.0 - angle.0).abs() < 0.01 && (a.1 - angle.1).abs() < 0.01)
         .map_or("Custom", |(n, _)| n)
+}
+
+/// A toggle button: bordered whether it is on or off (egui's own selectable
+/// button has no frame when off).
+fn toggle_button<'a>(ui: &mut egui::Ui, on: bool, text: impl egui::IntoAtoms<'a>) -> egui::Response {
+    ui.add(egui::Button::selectable(on, text).frame_when_inactive(true))
+}
+
+/// [`toggle_button`] for one choice among several: selected when `*current`
+/// is `value`.
+fn choice_button<'a, V: PartialEq>(
+    ui: &mut egui::Ui,
+    current: &mut V,
+    value: V,
+    text: impl egui::IntoAtoms<'a>,
+) -> egui::Response {
+    let mut r = toggle_button(ui, *current == value, text);
+    if r.clicked() && *current != value {
+        *current = value;
+        r.mark_changed();
+    }
+    r
 }
 
 /// A window's title: smaller than a heading, so the title bar of a small
@@ -2079,7 +2103,7 @@ impl App {
                                 if f.is_image() && self.export_selection {
                                     continue;
                                 }
-                                ui.selectable_value(&mut self.export_format, f, f.label());
+                                choice_button(ui, &mut self.export_format, f, f.label());
                             }
                         });
                 });
@@ -2099,8 +2123,8 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label("UTM zone");
                         ui.add(egui::DragValue::new(&mut self.export_utm_zone).range(1..=60));
-                        ui.selectable_value(&mut self.export_utm_south, false, "N");
-                        ui.selectable_value(&mut self.export_utm_south, true, "S");
+                        choice_button(ui, &mut self.export_utm_south, false, "N");
+                        choice_button(ui, &mut self.export_utm_south, true, "S");
                         if ui.small_button("Use").on_hover_text("WGS 84 / UTM: EPSG:326xx north, 327xx south").clicked() {
                             self.export_crs = format!(
                                 "EPSG:{}{:02}",
@@ -2111,7 +2135,7 @@ impl App {
                     });
                     match crate::geojson::parse_crs(&self.export_crs) {
                         Ok(p) => {
-                            ui.weak(format!("✓ {}", crate::geojson::describe_crs(&p)));
+                            ui.weak(format!("✔ {}", crate::geojson::describe_crs(&p)));
                         }
                         Err(e) => {
                             ui.colored_label(ui.visuals().warn_fg_color, e);
@@ -2153,7 +2177,7 @@ impl App {
                             match crate::geojson::parse_crs(&self.export_geo_out) {
                                 Ok(p) => {
                                     ui.weak(format!(
-                                        "✓ {}{}",
+                                        "✔ {}{}",
                                         crate::geojson::describe_crs(&p),
                                         if crate::geojson::is_wgs84(&self.export_geo_out) {
                                             " — standard GeoJSON"
@@ -2630,7 +2654,7 @@ impl App {
                 ui.horizontal(|ui| {
                     for (k, name) in ["X", "Y", "Z"].into_iter().enumerate() {
                         let on = self.section.is_some_and(|s| s.axis == k);
-                        if ui.selectable_label(on, name).clicked() {
+                        if toggle_button(ui, on, name).clicked() {
                             let at = (b[k] + b[k + 3]) / 2.0;
                             let flip = self.section.is_some_and(|s| s.flip);
                             self.section = Some(Section { axis: k, at, flip });
@@ -3187,8 +3211,12 @@ impl App {
                 }
                 if self.doc.is_some() {
                     let mut shaded = self.shaded;
-                    if ui
-                        .toggle_value(&mut shaded, "Shaded")
+                    let mut shaded_btn = toggle_button(ui, shaded, "Shaded");
+                    if shaded_btn.clicked() {
+                        shaded = !shaded;
+                        shaded_btn.mark_changed();
+                    }
+                    if shaded_btn
                         .on_hover_text("Draw surfaces (solids, regions, 3D faces) filled and shaded instead of as edges")
                         .changed()
                     {
@@ -4119,8 +4147,8 @@ impl App {
                         return;
                     };
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.left_tab, LeftTab::Layers, "Layers");
-                        ui.selectable_value(&mut self.left_tab, LeftTab::Objects, "Objects");
+                        choice_button(ui, &mut self.left_tab, LeftTab::Layers, "Layers");
+                        choice_button(ui, &mut self.left_tab, LeftTab::Objects, "Objects");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if minimize_button(ui, "Minimize the Layers panel") {
                                 self.min_layers = true;
@@ -4218,11 +4246,23 @@ impl App {
                                     }
                                     None => {
                                         let open = self.empty_layers_open || !filter.is_empty();
-                                        let text = format!(
-                                            "{} Empty layers ({n_empty})",
-                                            if open { "▾" } else { "▸" }
-                                        );
-                                        if ui.selectable_label(false, text).clicked() {
+                                        // The arrow is painted (the triangle glyphs are not in
+                                        // the proportional font).
+                                        let clicked = ui
+                                            .horizontal(|ui| {
+                                                let (rect, arrow) =
+                                                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+                                                let _ = rect;
+                                                egui::collapsing_header::paint_default_icon(
+                                                    ui,
+                                                    if open { 1.0 } else { 0.0 },
+                                                    &arrow,
+                                                );
+                                                let label = ui.selectable_label(false, format!("Empty layers ({n_empty})"));
+                                                arrow.clicked() || label.clicked()
+                                            })
+                                            .inner;
+                                        if clicked {
                                             self.empty_layers_open = !self.empty_layers_open;
                                         }
                                     }
@@ -4985,8 +5025,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.horizontal_wrapped(|ui| {
                     for (name, a) in VIEW_PRESETS {
-                        if ui
-                            .selectable_label(self.view_angle == *a, *name)
+                        if toggle_button(ui, self.view_angle == *a, *name)
                             .clicked()
                         {
                             angle = *a;
@@ -5460,7 +5499,7 @@ impl App {
                         (Some(_), _) => "Loading…".to_string(),
                         (None, Some(e)) => format!("Could not open the file:\n{e}"),
                         _ => {
-                            "Open a .dwg or .dxf file (File ▸ Open, Ctrl+O, or drop it here)".into()
+                            "Open a .dwg or .dxf file (File > Open, Ctrl+O, or drop it here)".into()
                         }
                     };
                     // Wrapped and centred in a box the width of the canvas (less a
