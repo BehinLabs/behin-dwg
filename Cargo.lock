@@ -501,6 +501,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dwg-gdal"
+version = "0.1.0"
+dependencies = [
+ "dwg",
+ "dwg-render",
+]
+
+[[package]]
 name = "dwg-render"
 version = "0.1.0"
 dependencies = [

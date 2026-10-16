@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/dwg", "crates/dwg-cli", "crates/dwg-render", "crates/dwg-viewer"]
+members = ["crates/dwg", "crates/dwg-cli", "crates/dwg-render", "crates/dwg-viewer", "crates/dwg-gdal"]
 
 [workspace.package]
 edition = "2024"
