@@ -17,6 +17,7 @@ pub const COMMANDS: &[Command] = &[
     Command { name: "VIEW", aliases: &["V"], usage: "VIEW name", help: "TOP, BOTTOM, FRONT, BACK, LEFT, RIGHT, SWISO, SEISO, NEISO, NWISO" },
     Command { name: "VPOINT", aliases: &["ORBIT", "VP"], usage: "VPOINT azimuth elevation", help: "Look from this angle, in degrees" },
     Command { name: "SELECT", aliases: &["SEL", "FIND"], usage: "SELECT text | type:LINE layer:0 color:7", help: "Select every object that matches (the Objects tab's find terms)" },
+    Command { name: "HANDLE", aliases: &["HA", "GOTO"], usage: "HANDLE hex [hex ...]", help: "Select the objects with these handles (hexadecimal) and zoom to them" },
     Command { name: "SELECTALL", aliases: &["ALL", "AI_SELALL"], usage: "SELECTALL", help: "Select every object that is drawn" },
     Command { name: "DESELECT", aliases: &["DES", "NONE"], usage: "DESELECT", help: "Clear the selection" },
     Command { name: "ISOLATE", aliases: &["ISO", "ISOLATEOBJECTS"], usage: "ISOLATE", help: "Show only the selection" },

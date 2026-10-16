@@ -3428,6 +3428,29 @@ impl App {
                     self.cmd_select_pending = true;
                 }
             }
+            "HANDLE" => {
+                let Some(doc) = self.doc.clone() else {
+                    return;
+                };
+                let mut found = Vec::new();
+                for t in args.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()) {
+                    let digits = t.trim_start_matches('#').trim_start_matches("0x").trim_start_matches("0X");
+                    match u64::from_str_radix(digits, 16) {
+                        Ok(h) if doc.describe(h).is_some() => found.push(h),
+                        Ok(h) => self.say(&format!("No object with handle {h:X}")),
+                        Err(_) => self.say(&format!("{t} is not a hexadecimal handle")),
+                    }
+                }
+                if args.trim().is_empty() {
+                    self.say("HANDLE hex [hex ...], for example HANDLE 1A2F");
+                } else if !found.is_empty() {
+                    self.say(&format!("{} selected", found.len()));
+                    self.set_selection(found);
+                    if let Some(b) = self.selection_bounds() {
+                        self.zoom_to(Some(b));
+                    }
+                }
+            }
             "SELECTALL" => {
                 let mut all: Vec<u64> = self.top_entities.iter().copied().filter(|&h| h != 0).collect();
                 all.sort_unstable();
