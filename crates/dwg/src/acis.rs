@@ -222,9 +222,11 @@ fn parse_sat(data: &[u8]) -> Result<Vec<Rec>> {
     let mut it = text.split_whitespace().peekable();
     // Header: version, record count, entity count, flags; then three
     // length-prefixed strings; then two reals ("units", tolerances).
-    it.next()
+    let version = it
+        .next()
         .and_then(|t| t.parse::<i64>().ok())
         .ok_or_else(|| bad("not an ACIS file"))?;
+    let old = version < 700;
     for _ in 0..3 {
         it.next();
     }
@@ -234,9 +236,12 @@ fn parse_sat(data: &[u8]) -> Result<Vec<Rec>> {
         let Some(t) = it.next() else {
             return Err(bad("truncated header"));
         };
+        // ACIS 4 writes the length without the `@`.
         let n: usize = t
             .strip_prefix('@')
-            .and_then(|n| n.parse().ok())
+            .unwrap_or(t)
+            .parse()
+            .ok()
             .ok_or_else(|| bad("bad header string"))?;
         let mut got = 0usize;
         while got < n {
@@ -294,6 +299,17 @@ fn parse_sat(data: &[u8]) -> Result<Vec<Rec>> {
                     Tok::Str(t.to_string())
                 };
                 r.toks.push(tok);
+            }
+        }
+    }
+    // ACIS 4 geometry has no id integer after its attribute pointer, which
+    // `Rec::reals` skips: put one in.
+    if old {
+        for r in &mut recs {
+            if (r.name.ends_with("-surface") || r.name.ends_with("-curve") || r.name == "point")
+                && matches!(r.toks.first(), Some(Tok::Ptr(_)))
+            {
+                r.toks.insert(1, Tok::Int(-1));
             }
         }
     }
@@ -1006,6 +1022,58 @@ fn body_transform(recs: &[Rec]) -> Option<Xf> {
 
 /// The points of an `edge` record, from its start vertex to its end vertex,
 /// in the body's own coordinates.
+/// The parameter range of an edge from its end points, for a curve that is
+/// an ellipse (or circle) or a spline; `reversed` swaps the ends (the edge
+/// runs against its curve).
+fn params_from_vertices(c: &Rec, a: V3, b: V3, closed: bool, reversed: bool) -> (f64, f64) {
+    let tau = std::f64::consts::TAU;
+    let (pa, pb) = if reversed { (b, a) } else { (a, b) };
+    match c.name.as_str() {
+        "ellipse-curve" => {
+            let r = c.reals();
+            if r.len() < 10 {
+                return (0.0, tau);
+            }
+            let (ctr, n, maj, ratio) = ([r[0], r[1], r[2]], [r[3], r[4], r[5]], [r[6], r[7], r[8]], r[9]);
+            let min = cross(n, maj);
+            let dot = |x: V3, y: V3| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+            let ml = dot(maj, maj).max(1e-300);
+            let nl = dot(min, min).max(1e-300);
+            let ang = |p: V3| {
+                let d = [p[0] - ctr[0], p[1] - ctr[1], p[2] - ctr[2]];
+                (dot(d, min) / (nl * ratio)).atan2(dot(d, maj) / ml)
+            };
+            let t0 = ang(pa);
+            if closed {
+                return (t0, t0 + tau);
+            }
+            (t0, t0 + (ang(pb) - t0).rem_euclid(tau))
+        }
+        "intcurve-curve" => {
+            let Some(nb) = find_nurbs(c) else { return (0.0, 1.0) };
+            let (lo, hi) = nb.range();
+            let near = |p: V3| {
+                let mut best = (f64::MAX, lo);
+                for i in 0..=1024 {
+                    let u = lo + (hi - lo) * i as f64 / 1024.0;
+                    let q = nb.eval(u);
+                    let d = (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>();
+                    if d < best.0 {
+                        best = (d, u);
+                    }
+                }
+                best.1
+            };
+            if closed {
+                return (lo, hi);
+            }
+            let (x, y) = (near(pa), near(pb));
+            if x <= y { (x, y) } else { (y, x) }
+        }
+        _ => (0.0, 1.0),
+    }
+}
+
 fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
     let ptrs = e.ptrs();
     // attrib, [history,] start vertex, end vertex, coedge, curve.
@@ -1015,11 +1083,12 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
     let k = ptrs.len() - 5;
     let (sv, ev, curve) = (ptrs[k + 1], ptrs[k + 2], ptrs[k + 4]);
     let reals = e.reals();
+    let (a, b) = (point_of(recs, sv)?, point_of(recs, ev)?);
     let (t0, t1) = match reals[..] {
         [a, b, ..] => (a, b),
-        _ => (0.0, 1.0),
+        // ACIS 4 edges carry no parameters: they follow from the vertices.
+        _ => rec_at(recs, curve).map_or((0.0, 1.0), |c| params_from_vertices(c, a, b, sv == ev, sense_of(e))),
     };
-    let (a, b) = (point_of(recs, sv)?, point_of(recs, ev)?);
     let mut pts: Vec<V3> = vec![a, b];
     // Set when the edge's parameters, negated, already run it backwards.
     let mut run_back = false;
