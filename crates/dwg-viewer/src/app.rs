@@ -561,6 +561,22 @@ fn in_quad(p: egui::Pos2, q: &[egui::Pos2; 4]) -> bool {
     !(signs[0] && signs[1])
 }
 
+/// Turn the cached 3D scene of `geom` to the view angle `(az, el)` for the
+/// GPU, which only needs a matrix. False when there is no such scene.
+fn shaded_live(geom: &mut Geometry, az: f64, el: f64) -> bool {
+    let Some(w) = &geom.world else {
+        return false;
+    };
+    let wv = crate::scene::WorldView::new(w.scene.clone(), &crate::scene::Affine::view(az, el));
+    if wv.rot == w.rot {
+        // Already at this angle: nothing turns, so the shapes stay valid.
+        return false;
+    }
+    geom.depth = Some(wv.depth);
+    geom.world = Some(wv);
+    true
+}
+
 fn view_name(angle: (f64, f64)) -> &'static str {
     VIEW_PRESETS
         .iter()
@@ -948,6 +964,10 @@ pub struct App {
     /// off the UI thread next time.
     last_build_ms: f64,
     min_view: bool,
+    /// The shaded scene already turns to `view_angle` on the GPU while the
+    /// other shapes (text, 2D lines, fills) wait for the build: they are not
+    /// drawn until then.
+    prims_stale: bool,
     /// Whether model space has depth (None: not built yet).
     model_3d: Option<bool>,
     /// An orbit in progress: the angle to build next, and when one was last built.
@@ -1121,6 +1141,7 @@ impl App {
             build_gen: 0,
             last_build_ms: 0.0,
             min_view: false,
+            prims_stale: false,
             model_3d: None,
             orbit_pending: None,
             orbit_built: std::time::Instant::now(),
@@ -1616,7 +1637,18 @@ impl App {
             self.gpu.is_some(),
         );
         self.build_gen += 1;
-        if self.last_build_ms > 120.0 && !fast {
+        // The shaded scene is turned at once on the GPU (a matrix): only the
+        // shapes drawn on the CPU wait for the build. While the mouse still
+        // drags, that is all there is: the build comes when it is let go.
+        if gpu && layout == 0 && shaded_live(&mut self.geom, az, el) {
+            self.prims_stale = true;
+            self.turn_center = None;
+            if fast {
+                self.building = false;
+                return;
+            }
+        }
+        if (self.last_build_ms > 120.0 || self.prims_stale) && !fast {
             let gen_ = self.build_gen;
             let (tx, ctx) = (self.tx.clone(), self.repaint.clone());
             self.building = true;
@@ -1633,6 +1665,7 @@ impl App {
         }
         self.building = false;
         self.turn_center = None;
+        self.prims_stale = false;
         let geom = doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, fast, gpu);
         let t1 = t0.elapsed();
         self.last_build_ms = t1.as_secs_f64() * 1e3;
@@ -1748,6 +1781,7 @@ impl App {
     /// Take a built layout: the canvas's shapes, what can be selected, and
     /// the fonts and scripts the text needs.
     fn set_geometry(&mut self, geom: Geometry) {
+        self.prims_stale = false;
         self.geom_version += 1;
         self.scene_version += 1;
         self.fonts_dirty = true;
@@ -6103,6 +6137,9 @@ impl App {
                 },
                 rect,
             ));
+        }
+        if self.prims_stale {
+            return all;
         }
         if !self.geom.tri_z.is_empty() {
             let m = 2.0 / cx.view.scale;
