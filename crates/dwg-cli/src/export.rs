@@ -1,11 +1,11 @@
-//! `dwgdump export`: a drawing's view as SVG, PDF, GeoJSON, KML or KMZ (or a
-//! DWG/DXF, through `convert`), with the options of the viewer's Export dialog.
+//! `dwgdump export`: a drawing's view as SVG, PDF, PNG, GeoJSON, KML or KMZ,
+//! with the options of the viewer's Export dialog.
 
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use dwg_render::export::{geojson_text, kml_text, vector_export};
+use dwg_render::export::{geojson_text, kml_text, png_export, vector_export};
 use dwg_render::geojson::GeoOptions;
 use dwg_render::scene::Document;
 
@@ -24,8 +24,9 @@ struct Opts {
     keep_crs: bool,
     scale: Option<f64>,
     no_polygons: bool,
-    version: Option<dwg::Version>,
-    binary: bool,
+    width: Option<usize>,
+    wireframe: bool,
+    all: bool,
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -64,11 +65,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 o.scale = Some(v.parse().map_err(|_| format!("bad --scale {v:?}"))?);
             }
             "--no-polygons" => o.no_polygons = true,
-            "--version" => {
-                let v = value("--version")?;
-                o.version = Some(dwg::Version::parse(&v).ok_or_else(|| format!("unknown version {v:?}"))?);
+            "--width" => {
+                let v = value("--width")?;
+                o.width = Some(v.parse().map_err(|_| format!("bad --width {v:?}"))?);
             }
-            "--binary" => o.binary = true,
+            "--wireframe" => o.wireframe = true,
+            "--view" => match value("--view")?.as_str() {
+                "all" => o.all = true,
+                "saved" => o.all = false,
+                v => return Err(format!("--view is saved or all, not {v:?}")),
+            },
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n{HELP}")),
             _ => paths.push(a),
         }
@@ -81,16 +87,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     if matches!(ext.as_str(), "dwg" | "dxf") {
-        let opts = super::ConvertOpts { binary: o.binary, version: o.version };
-        let mut bar = super::progress::Bar::new();
-        let summary = super::convert_file(input, output, opts, &mut bar, 0.0, 1.0)?;
-        bar.finish();
-        eprintln!("{summary}");
-        return Ok(());
+        return Err(format!("{output}: DWG and DXF files are written by `dwgdump convert`"));
     }
     let geo = matches!(ext.as_str(), "geojson" | "json" | "kml" | "kmz");
-    if !geo && !matches!(ext.as_str(), "svg" | "pdf") {
-        return Err(format!("{output}: cannot write {ext:?} (svg, pdf, geojson, kml, kmz, dwg, dxf)"));
+    if !geo && !matches!(ext.as_str(), "svg" | "pdf" | "png") {
+        return Err(format!("{output}: cannot write {ext:?} (svg, pdf, png, geojson, kml, kmz)"));
+    }
+    if matches!(ext.as_str(), "pdf" | "png") {
+        // Text is drawn as glyph outlines, so the installed fonts are needed.
+        dwg_render::fonts::load_now();
     }
     let doc = Arc::new(Document::open(Path::new(input), &[], None)?);
     let visible: Vec<bool> = doc
@@ -123,7 +128,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
         },
     };
     let group = o.select.as_ref();
+    // What the drawing shows when opened (its saved plan view), unless asked
+    // for everything, a selection or another angle.
+    let plan = o.angle.is_none_or(|a| a == (0.0, 90.0)) || layout != 0;
+    let window = if o.all || group.is_some() || !plan || layout != 0 { None } else { doc.saved_window() };
     let (bytes, n, what) = match ext.as_str() {
+        "png" => {
+            let angle = if layout == 0 { o.angle.unwrap_or((0.0, 90.0)) } else { (0.0, 90.0) };
+            let b = png_export(&doc, layout, angle, group, o.dark, visible, doc.font_specs(), o.width.unwrap_or(1600), !o.wireframe, window)
+                .ok_or("nothing to draw")?;
+            (b, 1, "image")
+        }
         "svg" | "pdf" => {
             let pdf = ext == "pdf";
             let angle = if layout == 0 { o.angle.unwrap_or((0.0, 90.0)) } else { (0.0, 90.0) };
@@ -133,7 +148,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             {
                 return Err(format!("unknown paper {p:?}: A4, A3, A2, A1, A0, Letter or Fit"));
             }
-            let (b, n) = vector_export(&doc, layout, angle, group, o.dark, visible, doc.font_specs(), paper)
+            let (b, n) = vector_export(&doc, layout, angle, group, o.dark, visible, doc.font_specs(), paper, window)
                 .ok_or("nothing to draw")?;
             (b, n, "shapes")
         }

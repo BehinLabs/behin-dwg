@@ -1,0 +1,357 @@
+//! A software renderer for a built view: lines, fills, hatches, text outlines
+//! and depth-tested surfaces, as an RGB image. No window or GPU, so it runs
+//! in a terminal (`dwgdump render`). The look is plainer than the viewer's:
+//! no metallic shading, hairline weights, and surfaces take the colour the
+//! view builder lit them with.
+
+use crate::pdf::{Fonts, text_polygons};
+use crate::scene::{FOREGROUND, FontSpec, Geometry, P, Prim, Shape};
+
+/// Drawing oversampled this much in each direction, then averaged down.
+const SS: usize = 2;
+
+pub struct RasterOptions {
+    /// Image width in pixels; the height follows the drawing.
+    pub width: usize,
+    pub dark: bool,
+    pub layer_visible: Vec<bool>,
+    pub fonts: Vec<FontSpec>,
+    pub color: fn(dark: bool, rgb: u32, fill: bool) -> u32,
+}
+
+pub struct Image {
+    pub width: usize,
+    pub height: usize,
+    /// Row-major, three bytes a pixel.
+    pub rgb: Vec<u8>,
+}
+
+struct Canvas {
+    w: usize,
+    h: usize,
+    px: Vec<[u8; 3]>,
+    depth: Vec<f32>,
+}
+
+fn unpack(c: u32) -> [u8; 3] {
+    [(c >> 16) as u8, (c >> 8) as u8, c as u8]
+}
+
+impl Canvas {
+    fn new(w: usize, h: usize, bg: [u8; 3]) -> Canvas {
+        Canvas { w, h, px: vec![bg; w * h], depth: vec![f32::INFINITY; w * h] }
+    }
+
+    /// Fills a polygon (all rings together, even-odd) with a colour.
+    fn fill(&mut self, rings: &[Vec<[f64; 2]>], c: [u8; 3]) {
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for r in rings {
+            for p in r {
+                if p[1].is_finite() {
+                    lo = lo.min(p[1]);
+                    hi = hi.max(p[1]);
+                }
+            }
+        }
+        if lo > hi {
+            return;
+        }
+        let y0 = (lo.floor().max(0.0)) as usize;
+        let y1 = (hi.ceil().min(self.h as f64 - 1.0)).max(0.0) as usize;
+        let mut xs: Vec<f64> = Vec::new();
+        for y in y0..=y1 {
+            let sy = y as f64 + 0.5;
+            xs.clear();
+            for r in rings {
+                let n = r.len();
+                for i in 0..n {
+                    let (a, b) = (r[i], r[(i + 1) % n]);
+                    if !(a[0].is_finite() && a[1].is_finite() && b[0].is_finite() && b[1].is_finite()) {
+                        continue;
+                    }
+                    if (a[1] <= sy) != (b[1] <= sy) {
+                        xs.push(a[0] + (sy - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+                    }
+                }
+            }
+            xs.sort_by(|a, b| a.total_cmp(b));
+            for pair in xs.chunks_exact(2) {
+                let x0 = (pair[0] - 0.5).ceil().max(0.0) as usize;
+                let x1 = ((pair[1] - 0.5).floor().min(self.w as f64 - 1.0)).max(-1.0);
+                if x1 < 0.0 {
+                    continue;
+                }
+                for x in x0..=(x1 as usize) {
+                    self.px[y * self.w + x] = c;
+                }
+            }
+        }
+    }
+
+    /// A line of `width` pixels, optionally dashed (`dash`: on/off lengths in
+    /// pixels, `phase` the distance already along the pattern).
+    fn line(&mut self, a: [f64; 2], b: [f64; 2], width: f64, c: [u8; 3], dash: Option<&[f64]>, phase: f64) {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if !len.is_finite() || len > 1e7 {
+            return;
+        }
+        let stroke = |me: &mut Canvas, t0: f64, t1: f64| {
+            let (p, q) = ([a[0] + dx * t0, a[1] + dy * t0], [a[0] + dx * t1, a[1] + dy * t1]);
+            let l = ((q[0] - p[0]).hypot(q[1] - p[1])).max(1e-9);
+            let (nx, ny) = (-(q[1] - p[1]) / l * width / 2.0, (q[0] - p[0]) / l * width / 2.0);
+            me.fill(&[vec![[p[0] + nx, p[1] + ny], [q[0] + nx, q[1] + ny], [q[0] - nx, q[1] - ny], [p[0] - nx, p[1] - ny]]], c);
+        };
+        if len < 1e-9 {
+            return;
+        }
+        match dash {
+            None => stroke(self, 0.0, 1.0),
+            Some(pat) => {
+                let total: f64 = pat.iter().sum();
+                if total < 0.5 {
+                    return stroke(self, 0.0, 1.0);
+                }
+                let mut pos = -(phase.rem_euclid(total));
+                let mut i = 0;
+                let mut guard = 0;
+                while pos < len && guard < 200_000 {
+                    let seg = pat[i % pat.len()].max(0.0);
+                    if i % 2 == 0 {
+                        let (s, e) = (pos.max(0.0), (pos + seg).min(len));
+                        if e > s || seg == 0.0 {
+                            stroke(self, s / len, (e.max(s + 0.5)).min(len) / len);
+                        }
+                    }
+                    pos += seg;
+                    i += 1;
+                    guard += 1;
+                }
+            }
+        }
+    }
+
+    /// A triangle with depths at its corners, drawn where it is nearer than
+    /// what is there.
+    fn tri(&mut self, p: [[f64; 2]; 3], z: [f32; 3], c: [u8; 3]) {
+        let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        if area.abs() < 1e-12 || !area.is_finite() {
+            return;
+        }
+        let lo_x = p.iter().map(|q| q[0]).fold(f64::MAX, f64::min).floor().max(0.0) as usize;
+        let hi_x = p.iter().map(|q| q[0]).fold(f64::MIN, f64::max).ceil().min(self.w as f64 - 1.0);
+        let lo_y = p.iter().map(|q| q[1]).fold(f64::MAX, f64::min).floor().max(0.0) as usize;
+        let hi_y = p.iter().map(|q| q[1]).fold(f64::MIN, f64::max).ceil().min(self.h as f64 - 1.0);
+        if hi_x < 0.0 || hi_y < 0.0 {
+            return;
+        }
+        for y in lo_y..=(hi_y as usize) {
+            for x in lo_x..=(hi_x as usize) {
+                let (sx, sy) = (x as f64 + 0.5, y as f64 + 0.5);
+                let w0 = ((p[1][0] - sx) * (p[2][1] - sy) - (p[2][0] - sx) * (p[1][1] - sy)) / area;
+                let w1 = ((p[2][0] - sx) * (p[0][1] - sy) - (p[0][0] - sx) * (p[2][1] - sy)) / area;
+                let w2 = 1.0 - w0 - w1;
+                let eps = -1e-6;
+                if w0 < eps || w1 < eps || w2 < eps {
+                    continue;
+                }
+                let d = (w0 * z[0] as f64 + w1 * z[1] as f64 + w2 * z[2] as f64) as f32;
+                let i = y * self.w + x;
+                if d < self.depth[i] {
+                    self.depth[i] = d;
+                    self.px[i] = c;
+                }
+            }
+        }
+    }
+}
+
+/// Renders the primitives of a built view (see [`Geometry`]) into an image
+/// that fits their union box `bounds`. `keep` tells which primitives to draw
+/// (a selection, layers).
+pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&Prim) -> bool) -> Image {
+    let (bw, bh) = ((bounds[2] - bounds[0]).max(1e-9), (bounds[3] - bounds[1]).max(1e-9));
+    let margin = 12.0 * SS as f64;
+    let (w, h) = (o.width.max(16) * SS, ((o.width.max(16) as f64 * bh / bw).ceil().clamp(16.0, 16000.0) as usize) * SS);
+    let s = ((w as f64 - 2.0 * margin) / bw).min((h as f64 - 2.0 * margin) / bh);
+    let (ox, oy) = ((w as f64 - bw * s) / 2.0, (h as f64 - bh * s) / 2.0);
+    let pt = |p: P| [ox + (p[0] - bounds[0]) * s, h as f64 - (oy + (p[1] - bounds[1]) * s)];
+    let bg = if o.dark { 0x14161a } else { 0xffffff };
+    let mut cv = Canvas::new(w, h, unpack(bg));
+    let hair = SS as f64 * 1.0;
+    let n = g.tri_start.min(g.prims.len());
+    // Surfaces first, depth tested; everything else over them.
+    for (k, p) in g.prims[n..].iter().enumerate() {
+        if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) || !keep(p) {
+            continue;
+        }
+        if let Shape::Fill(pts) = &p.shape
+            && pts.len() == 3
+            && let Some(z) = g.tri_z.get(k * 3..k * 3 + 3)
+        {
+            let c = unpack((o.color)(o.dark, p.color, true));
+            cv.tri([pt(pts[0]), pt(pts[1]), pt(pts[2])], [z[0], z[1], z[2]], c);
+        }
+    }
+    let mut fonts = Fonts::new();
+    let reach = (bw.hypot(bh)) * 2.0;
+    for p in &g.prims[..n] {
+        if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) || !keep(p) {
+            continue;
+        }
+        let stroke = unpack((o.color)(o.dark, if p.color == FOREGROUND { FOREGROUND } else { p.color }, false));
+        let fill = unpack((o.color)(o.dark, p.color, true));
+        match &p.shape {
+            Shape::Poly { pts, closed } => {
+                let dash = p.dashing.as_ref().and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * s));
+                let m = pts.len();
+                let mut phase = 0.0;
+                for i in 0..m.saturating_sub(1) + (*closed && m > 2) as usize {
+                    let (a, b) = (pts[i], pts[(i + 1) % m]);
+                    if !(a[0].is_finite() && a[1].is_finite() && b[0].is_finite() && b[1].is_finite()) {
+                        continue;
+                    }
+                    let (pa, pb) = (pt(a), pt(b));
+                    cv.line(pa, pb, hair, stroke, dash.as_deref(), phase);
+                    phase += (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
+                }
+            }
+            Shape::Fill(pts) => cv.fill(&[pts.iter().map(|&q| pt(q)).collect()], fill),
+            Shape::Point(q) => {
+                let c = pt(*q);
+                let r = 2.5 * SS as f64;
+                cv.line([c[0] - r, c[1]], [c[0] + r, c[1]], hair, stroke, None, 0.0);
+                cv.line([c[0], c[1] - r], [c[0], c[1] + r], hair, stroke, None, 0.0);
+            }
+            Shape::Ray { origin, dir, both } => {
+                let a = if *both { [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach] } else { *origin };
+                let b = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
+                cv.line(pt(a), pt(b), hair, stroke, None, 0.0);
+            }
+            Shape::Text(t) => {
+                let polys = text_polygons(t, &o.fonts, &mut fonts);
+                for poly in polys {
+                    cv.fill(&[poly.iter().map(|&q| pt(q)).collect()], stroke);
+                }
+            }
+            Shape::Hatch(hd) => {
+                let rings: Vec<Vec<[f64; 2]>> = hd
+                    .polys
+                    .iter()
+                    .flat_map(|poly| std::iter::once(&poly.outer).chain(poly.holes.iter()))
+                    .flat_map(|r| r.split(|q| q[0].is_nan() || q[1].is_nan()).map(|piece| piece.iter().map(|&q| pt(q)).collect::<Vec<_>>()).collect::<Vec<_>>())
+                    .collect();
+                if hd.solid || hd.gradient.is_some() {
+                    let c = match hd.gradient {
+                        Some((c1, c2, _)) => {
+                            // The middle of the two colours: no ramp here.
+                            let (a, b) = (unpack((o.color)(o.dark, c1, true)), unpack((o.color)(o.dark, c2, true)));
+                            [((a[0] as u16 + b[0] as u16) / 2) as u8, ((a[1] as u16 + b[1] as u16) / 2) as u8, ((a[2] as u16 + b[2] as u16) / 2) as u8]
+                        }
+                        None => fill,
+                    };
+                    cv.fill(&rings, c);
+                } else {
+                    let win = hd.bounds().unwrap_or(p.bbox);
+                    let mut dense = hd.lines.is_empty();
+                    for fam in &hd.lines {
+                        match crate::scene::pattern_segments(hd, fam, win, 3000) {
+                            Some(segs) => {
+                                let dashed = (!fam.dashes.is_empty()).then(|| crate::svg::dash_lengths(&fam.dashes, s)).flatten();
+                                for (seg, phase) in segs {
+                                    cv.line(pt(seg[0]), pt(seg[1]), hair, stroke, dashed.as_deref(), phase * s);
+                                }
+                            }
+                            None => dense = true,
+                        }
+                    }
+                    if dense {
+                        // Too many lines to draw: a light tint of the colour.
+                        let bgc = unpack(bg);
+                        let mix = |a: u8, b: u8| ((a as u16 * 4 + b as u16 * 6) / 10) as u8;
+                        cv.fill(&rings, [mix(fill[0], bgc[0]), mix(fill[1], bgc[1]), mix(fill[2], bgc[2])]);
+                    }
+                }
+            }
+        }
+    }
+    // Average each SS x SS block.
+    let (ow, oh) = (w / SS, h / SS);
+    let mut rgb = Vec::with_capacity(ow * oh * 3);
+    for y in 0..oh {
+        for x in 0..ow {
+            let mut acc = [0u32; 3];
+            for dy in 0..SS {
+                for dx in 0..SS {
+                    let p = cv.px[(y * SS + dy) * w + x * SS + dx];
+                    for k in 0..3 {
+                        acc[k] += p[k] as u32;
+                    }
+                }
+            }
+            for a in acc {
+                rgb.push((a / (SS * SS) as u32) as u8);
+            }
+        }
+    }
+    Image { width: ow, height: oh, rgb }
+}
+
+/// The image as PNG bytes.
+pub fn png(img: &Image) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(&img.rgb, img.width as u32, img.height as u32, image::ExtendedColorType::Rgb8)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_and_a_filled_square_are_drawn() {
+        let g = Geometry {
+            prims: vec![
+                Prim {
+                    shape: Shape::Poly { pts: vec![[0.0, 0.0], [10.0, 10.0]], closed: false },
+                    layer: 0,
+                    color: 0xff0000,
+                    entity: 1,
+                    source: 1,
+                    bbox: [0.0, 0.0, 10.0, 10.0],
+                    dashing: None,
+                },
+                Prim {
+                    shape: Shape::Fill(vec![[0.0, 8.0], [2.0, 8.0], [2.0, 10.0], [0.0, 10.0]]),
+                    layer: 0,
+                    color: 0x0000ff,
+                    entity: 2,
+                    source: 2,
+                    bbox: [0.0, 8.0, 2.0, 10.0],
+                    dashing: None,
+                },
+            ],
+            bounds: Some([0.0, 0.0, 10.0, 10.0]),
+            depth: None,
+            tri_start: 2,
+            tri_z: Vec::new(),
+            world: None,
+            layer_counts: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        let o = RasterOptions { width: 100, dark: false, layer_visible: vec![true], fonts: Vec::new(), color: |_, c, _| c };
+        let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
+        assert_eq!((img.width, img.height), (100, 100));
+        let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
+        // The white background, the red diagonal's middle, the blue corner (top left).
+        assert_eq!(at(90, 10), [255, 255, 255]);
+        // A hairline is partly covering the pixels it crosses: the reddest
+        // of the ones around the middle of the diagonal.
+        let reddest = (49..=51).flat_map(|y| (49..=51).map(move |x| (x, y))).map(|(x, y)| at(x, y)[1]).min().unwrap();
+        assert!(reddest < 150, "{reddest}");
+        assert_eq!(at(18, 18), [0, 0, 255]);
+    }
+}

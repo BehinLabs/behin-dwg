@@ -1096,7 +1096,7 @@ impl App {
                 {
                     let angle = if self.layout == 0 { self.view_angle } else { PLAN_VIEW };
                     let pdf = path.ends_with(".pdf");
-                    let r = vector_export(&doc, self.layout, angle, None, false, self.layer_visible.clone(), doc.font_specs(), pdf.then_some("A3"));
+                    let r = vector_export(&doc, self.layout, angle, None, false, self.layer_visible.clone(), doc.font_specs(), pdf.then_some("A3"), None);
                     if let Some((t, n)) = r {
                         let _ = std::fs::write(&path, t);
                         eprintln!("SVG {n} shapes -> {path}");
@@ -2228,7 +2228,7 @@ impl App {
             };
             let _ = tx.send(Msg::Note(format!("Exporting {}…", path.display())));
             ctx.request_repaint();
-            let note = match vector_export(&doc, layout, angle, group.as_ref(), dark, layer_visible, fonts, pdf.then_some(paper)) {
+            let note = match vector_export(&doc, layout, angle, group.as_ref(), dark, layer_visible, fonts, pdf.then_some(paper), None) {
                 None => "Nothing to export".to_string(),
                 Some((bytes, n)) => match std::fs::write(&path, bytes) {
                     Ok(()) => format!("Saved {} ({n} shapes)", path.display()),

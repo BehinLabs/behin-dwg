@@ -2123,6 +2123,29 @@ impl Document {
         ))
     }
 
+    /// The window of the saved view, in drawing coordinates, when it looks
+    /// straight down (a plan view): what the drawing shows when it is opened.
+    pub fn saved_window(&self) -> Option<[f64; 4]> {
+        let v = self.drawing.objects.iter().find_map(|o| match &o.data {
+            ObjectData::Vport(v) if v.entry.name.eq_ignore_ascii_case("*Active") => Some(v),
+            _ => None,
+        })?;
+        let d = &v.view_direction;
+        let len = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
+        let plan = len > 0.0 && d.z / len > 0.999;
+        let w = if v.aspect_ratio_times_height > 0.0 { v.aspect_ratio_times_height } else { v.view_height * 1.5 };
+        let ok = plan
+            && [v.view_height, w, v.view_center.x, v.view_center.y, v.view_target.x, v.view_target.y]
+                .iter()
+                .all(|x| x.is_finite())
+            && v.view_height > 0.0
+            && w > 0.0;
+        ok.then(|| {
+            let (cx, cy) = (v.view_target.x + v.view_center.x, v.view_target.y + v.view_center.y);
+            [cx - w / 2.0, cy - v.view_height / 2.0, cx + w / 2.0, cy + v.view_height / 2.0]
+        })
+    }
+
     /// The edges of a REGION, 3DSOLID or BODY as 3D polylines: from the
     /// AcDs section for R2013+, else from the object's own modeller data.
     /// The faces of a solid, region or surface (see [`dwg::acis::faces`]).

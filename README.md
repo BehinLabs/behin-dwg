@@ -19,6 +19,17 @@ dwgdump convert drawing.dwg out.dxf --binary             # binary DXF
 
 dwgdump info|header|objects|errors drawing.dwg           # inspection
 dwgdump trace drawing.dwg 1F                             # every field read for one object
+
+dwgdump export drawing.dwg out.svg                       # also .pdf, .png (software renderer), .geojson, .kml, .kmz
+dwgdump export drawing.dwg out.pdf --paper A3 --dark --layers 0,WALLS
+dwgdump export drawing.dwg out.geojson --crs EPSG:32639  # reprojected to WGS 84 (--to-crs, --keep-crs)
+dwgdump export model.dwg view.png --angle 35,25 --width 1600
+dwgdump face solids.dwg --unsupported                    # ACIS faces drawn as flat patches, by surface type
+dwgdump find drawing.dwg --type HATCH --layer WALLS      # handles by type, layer, text or position (--near X,Y,R)
+dwgdump refs drawing.dwg 7B5A                            # what an object points to, and what points to it
+dwgdump hatch drawing.dwg 7B5A                           # a HATCH's style, pattern and boundary paths
+dwgdump stats drawing.dwg                                # time per stage, triangle counts, heaviest solids
+dwgdump roundtrip drawing.dwg --list                     # write every version and DXF, read back, compare
 ```
 
 Versions can be given as `R13`, `R14`, `R2000`, `R2004`, `R2007`, `R2010`,
@@ -110,8 +121,9 @@ scale and PSLTSCALE; patterns too fine to resolve at the current zoom are
 drawn solid.
 The view is a plan view; Z is ignored.
 
-The geometry code is in `crates/dwg-viewer/src/scene.rs` and does not depend
-on the GUI; `app.rs` is the egui front end.
+The geometry code is in `crates/dwg-render/src/scene.rs` and does not depend
+on the GUI (the `dwg-render` crate also holds the SVG/PDF/GeoJSON/KML/PNG
+writers); `crates/dwg-viewer/src/app.rs` is the egui front end.
 
 A progress bar shows the stages of loading (reading, decoding objects with
 counts, indexing, building the first layout) while the file loads in the

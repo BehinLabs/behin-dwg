@@ -83,13 +83,17 @@ struct Shadings {
 /// A loaded font: its data (parsed again per use, which is cheap).
 type Face = Option<std::sync::Arc<(Vec<u8>, u32)>>;
 
-struct Fonts {
+pub(crate) struct Fonts {
     by_spec: HashMap<u16, Face>,
     by_script: HashMap<fonts::Script, Face>,
     fallback_sans: Option<Face>,
 }
 
 impl Fonts {
+    pub(crate) fn new() -> Fonts {
+        Fonts { by_spec: HashMap::new(), by_script: HashMap::new(), fallback_sans: None }
+    }
+
     fn spec_face(&mut self, specs: &[FontSpec], font: u16) -> Face {
         if let Some(f) = self.by_spec.get(&font) {
             return f.clone();
@@ -167,9 +171,12 @@ fn run_outline(fonts_: &mut Fonts, specs: &[FontSpec], font: u16, text: &str) ->
     (contours, x)
 }
 
-fn text(out: &mut String, f: &Frame, t: &TextShape, color: &str, specs: &[FontSpec], fonts_: &mut Fonts) {
+/// A text as filled outlines in drawing coordinates (glyph contours of the
+/// style's font, laid out, turned and moved to the text's position).
+pub(crate) fn text_polygons(t: &TextShape, specs: &[FontSpec], fonts_: &mut Fonts) -> Vec<Vec<P>> {
+    let mut out: Vec<Vec<P>> = Vec::new();
     if !(t.pos[0].is_finite() && t.pos[1].is_finite()) || t.height <= 0.0 {
-        return;
+        return out;
     }
     let (sin, cos) = t.rotation.sin_cos();
     // Lines of the text (each run may hold several), the runs of a line on one baseline.
@@ -199,7 +206,6 @@ fn text(out: &mut String, f: &Frame, t: &TextShape, color: &str, specs: &[FontSp
         }
     }
     let oblique = t.style.oblique.tan();
-    let _ = writeln!(out, "{color} rg");
     for (li, line) in lines.iter().enumerate() {
         let width: f64 = line.iter().map(|r| r.adv as f64 * r.em * r.wf).sum();
         let fx = [0.0, 0.5, 1.0][t.h.min(2) as usize];
@@ -217,17 +223,34 @@ fn text(out: &mut String, f: &Frame, t: &TextShape, color: &str, specs: &[FontSp
                 if c.len() < 3 {
                     continue;
                 }
-                for (k, p) in c.iter().enumerate() {
-                    let lx = x + p[0] as f64 * run.em * run.wf * if t.style.backward { -1.0 } else { 1.0 }
-                        + p[1] as f64 * run.em * oblique;
-                    let ly = dy + p[1] as f64 * run.em * if t.style.upside_down { -1.0 } else { 1.0 };
-                    let w = [t.pos[0] + lx * cos - ly * sin, t.pos[1] + lx * sin + ly * cos];
-                    let _ = writeln!(out, "{:.2} {:.2} {}", f.x(w), f.y(w), if k == 0 { "m" } else { "l" });
-                }
-                out.push_str("h\n");
+                out.push(
+                    c.iter()
+                        .map(|p| {
+                            let lx = x + p[0] as f64 * run.em * run.wf * if t.style.backward { -1.0 } else { 1.0 }
+                                + p[1] as f64 * run.em * oblique;
+                            let ly = dy + p[1] as f64 * run.em * if t.style.upside_down { -1.0 } else { 1.0 };
+                            [t.pos[0] + lx * cos - ly * sin, t.pos[1] + lx * sin + ly * cos]
+                        })
+                        .collect(),
+                );
             }
             x += run.adv as f64 * run.em * run.wf;
         }
+    }
+    out
+}
+
+fn text(out: &mut String, f: &Frame, t: &TextShape, color: &str, specs: &[FontSpec], fonts_: &mut Fonts) {
+    let polys = text_polygons(t, specs, fonts_);
+    if polys.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "{color} rg");
+    for c in &polys {
+        for (k, w) in c.iter().enumerate() {
+            let _ = writeln!(out, "{:.2} {:.2} {}", f.x(*w), f.y(*w), if k == 0 { "m" } else { "l" });
+        }
+        out.push_str("h\n");
     }
     out.push_str("f*\n");
 }
@@ -259,7 +282,7 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
         let _ = writeln!(c, "{} rg\n0 0 {pw:.2} {ph:.2} re f", rgb(bg));
     }
     let _ = writeln!(c, "0.5 w 1 J 1 j");
-    let mut fonts_ = Fonts { by_spec: HashMap::new(), by_script: HashMap::new(), fallback_sans: None };
+    let mut fonts_ = Fonts::new();
     let mut shadings = Shadings { list: Vec::new() };
     let mut alpha_used = false;
     for p in prims {

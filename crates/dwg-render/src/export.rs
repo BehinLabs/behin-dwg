@@ -52,7 +52,8 @@ pub fn screen_rgb(dark: bool, rgb: u32, fill: bool) -> u32 {
 
 /// A layout seen from `angle` as lines and fills (no GPU surfaces), written
 /// as an SVG, or as a PDF on `paper`; with the number of shapes. `None` if
-/// nothing is drawn. With `group`, only those entities.
+/// nothing is drawn. With `group`, only those entities; `window` is the
+/// part of the drawing to show (default: everything drawn).
 #[allow(clippy::too_many_arguments)]
 pub fn vector_export(
     doc: &Document,
@@ -63,6 +64,7 @@ pub fn vector_export(
     layer_visible: Vec<bool>,
     fonts: Vec<FontSpec>,
     paper: Option<&str>,
+    window: Option<[f64; 4]>,
 ) -> Option<(Vec<u8>, usize)> {
     let g = background_pool()
         .install(|| doc.build_view(layout, &Affine::view(angle.0, angle.1), false, false, false));
@@ -72,11 +74,13 @@ pub fn vector_export(
         .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
         .cloned()
         .collect();
-    let bounds = prims
-        .iter()
-        .map(|p| p.bbox)
-        .filter(|b| b.iter().all(|v| v.is_finite()))
-        .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+    let bounds = window.or_else(|| {
+        prims
+            .iter()
+            .map(|p| p.bbox)
+            .filter(|b| b.iter().all(|v| v.is_finite()))
+            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+    })?;
     let n = prims.len();
     let bytes = match paper {
         None => crate::svg::write(
@@ -140,4 +144,40 @@ pub fn kml_text(
         .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
         .collect();
     crate::kml::write(&prims, opts, name)
+}
+
+/// A layout seen from `angle` as a PNG of `width` pixels, drawn by the
+/// software renderer ([`crate::raster`]); `shaded` for lit surfaces. `None`
+/// if nothing is drawn. With `group`, only those entities.
+#[allow(clippy::too_many_arguments)]
+pub fn png_export(
+    doc: &Document,
+    layout: usize,
+    angle: (f64, f64),
+    group: Option<&HashSet<u64>>,
+    dark: bool,
+    layer_visible: Vec<bool>,
+    fonts: Vec<FontSpec>,
+    width: usize,
+    shaded: bool,
+    window: Option<[f64; 4]>,
+) -> Option<Vec<u8>> {
+    let g = background_pool()
+        .install(|| doc.build_view(layout, &Affine::view(angle.0, angle.1), shaded, false, false));
+    let keep = |p: &Prim| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source));
+    let bounds = window.or_else(|| {
+        g.prims
+            .iter()
+            .filter(|p| keep(p))
+            .map(|p| p.bbox)
+            .filter(|b| b.iter().all(|v| v.is_finite()))
+            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+    })?;
+    let img = crate::raster::render(
+        &g,
+        bounds,
+        &crate::raster::RasterOptions { width, dark, layer_visible, fonts, color: screen_rgb },
+        &keep,
+    );
+    crate::raster::png(&img).ok()
 }

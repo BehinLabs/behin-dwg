@@ -20,3 +20,13 @@ opt-level = 2
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# Debug builds: line tables only (enough for backtraces), none for dependencies,
+# and no incremental cache. The full debug info and the incremental directory
+# had grown to about 19 GB.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false

@@ -25,6 +25,17 @@ pub fn warm_up() {
     });
 }
 
+/// Scans the installed fonts and waits for it (for a program with no window
+/// to keep responsive, which needs the fonts before it draws text).
+pub fn load_now() {
+    if !ready() {
+        warm_up();
+        while !ready() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
 /// The font database, once the scan has finished.
 fn database() -> Option<&'static Database> {
     DB.get()

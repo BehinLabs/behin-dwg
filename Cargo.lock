@@ -497,6 +497,7 @@ name = "dwg-cli"
 version = "0.1.0"
 dependencies = [
  "dwg",
+ "dwg-render",
 ]
 
 [[package]]
@@ -509,6 +510,7 @@ dependencies = [
  "earcutr",
  "encoding_rs",
  "fontdb",
+ "image",
  "miniz_oxide 0.8.9",
  "proj4rs",
  "rayon",
