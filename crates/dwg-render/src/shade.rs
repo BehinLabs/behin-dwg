@@ -1198,6 +1198,14 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
     }
     for (ia, ib) in a.iter().zip(&b) {
         let rise = (ia[1] - ia[0]).max(ib[1] - ib[0]);
+        // A cell too narrow to split further where the count still changes
+        // (a hole or an edge begins in it): the intervals do not belong
+        // together, and joining them would draw slivers across the face.
+        if (a.len() != b.len() || c.len() != a.len())
+            && ((ia[0] - ib[0]).abs() > 0.25 * rise || (ia[1] - ib[1]).abs() > 0.25 * rise)
+        {
+            continue;
+        }
         let nv = ((rise * prm.v_steps_per_turn).ceil() as usize).clamp(1, 256);
         let at = |u: f64, i: &[f64; 2], j: usize| {
             (prm.eval)(u, i[0] + (i[1] - i[0]) * j as f64 / nv as f64)
