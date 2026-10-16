@@ -1635,8 +1635,15 @@ pub fn from_sat(lines: &[String]) -> Option<Vec<u8>> {
         out.push(tag::END);
         pending.clear();
     }
-    // No end marker.
-    None
+    // Some writers (Inventor) leave out the closing marker: the records are
+    // all there, so supply it.
+    if !pending.is_empty() {
+        return None;
+    }
+    let end = if asm { "End-of-ASM-data" } else { "End-of-ACIS-data" };
+    let parts: Vec<&str> = end.split('-').collect();
+    put_end(&mut out, &parts);
+    Some(out)
 }
 
 fn put_end(out: &mut Vec<u8>, parts: &[&str]) {

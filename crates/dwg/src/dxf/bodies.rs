@@ -2724,6 +2724,11 @@ impl DxfBody for Acis {
                 let mut more = Vec::new();
                 s.repeated(3, &mut more, |s, m: &mut String| s.str(3, m))?;
                 l.push_str(&more.concat());
+                // A caret is written as "^ " (the DXF control-character
+                // escape), and an encoded 'A' is a caret.
+                if l.contains("^ ") {
+                    *l = l.replace("^ ", "^");
+                }
                 Ok(())
             })?;
             for l in &lines {
@@ -2806,7 +2811,10 @@ impl DxfBody for Acis {
             s.num(70, &mut one)?;
             for l in lines {
                 // Characters are bytes of the encoded text; long lines continue in 3s.
-                let chars: Vec<char> = l.iter().map(|&b| b as char).collect();
+                let chars: Vec<char> = l
+                    .iter()
+                    .flat_map(|&b| if b == b'^' { vec!['^', ' '] } else { vec![b as char] })
+                    .collect();
                 let mut chunks = chars.chunks(255);
                 let mut first: String = chunks
                     .next()
