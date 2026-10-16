@@ -904,6 +904,9 @@ pub struct App {
     measure: Vec<P>,
     /// The cube face a drag began on: it stays lit while the drag lasts.
     cube_drag_face: Option<&'static str>,
+    /// A click on a cube face: the cube turns from the first angle to the
+    /// second over a moment (the drawing itself goes to the view at once).
+    cube_anim: Option<((f64, f64), (f64, f64), std::time::Instant)>,
     /// The cube's labels as triangles (empty until the font is known, or if
     /// there is none: the labels are then drawn as text).
     cube_glyphs: Vec<(&'static str, crate::label::Label)>,
@@ -1101,6 +1104,7 @@ impl App {
             show_compare: false,
             measure: Vec::new(),
             cube_drag_face: None,
+            cube_anim: None,
             cube_glyphs: Vec::new(),
             cube_glyphs_done: false,
             min_layers: false,
@@ -4949,7 +4953,28 @@ impl App {
         let painter = ui.painter_at(rect);
         let center = rect.center();
         let half = side * 0.5 / 1.85;
-        let (r, u, d) = view_axes(angle.0, angle.1);
+        // The angle the cube is drawn at: part way to a clicked face while it
+        // turns. Anything else changing the angle ends the turn.
+        const TURN: f64 = 0.3;
+        let shown = match self.cube_anim {
+            Some((from, to, t0)) if *angle == to && !cresp.dragged() => {
+                let k = (t0.elapsed().as_secs_f64() / TURN).min(1.0);
+                if k >= 1.0 {
+                    self.cube_anim = None;
+                    *angle
+                } else {
+                    ui.ctx().request_repaint();
+                    let e = 1.0 - (1.0 - k).powi(3);
+                    let da = (to.0 - from.0 + 540.0).rem_euclid(360.0) - 180.0;
+                    (from.0 + da * e, from.1 + (to.1 - from.1) * e)
+                }
+            }
+            _ => {
+                self.cube_anim = None;
+                *angle
+            }
+        };
+        let (r, u, d) = view_axes(shown.0, shown.1);
         let project = |p: [f64; 3]| {
             let x = dot3(r, p) as f32;
             let y = dot3(u, p) as f32;
@@ -5091,7 +5116,11 @@ impl App {
         } else if cresp.clicked()
             && let Some(idx) = hovered
         {
-            *angle = faces[idx].view;
+            let to = faces[idx].view;
+            if to != *angle {
+                self.cube_anim = Some((shown, to, std::time::Instant::now()));
+            }
+            *angle = to;
             *apply = true;
         }
         *apply |= cresp.drag_stopped();
