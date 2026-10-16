@@ -2999,29 +2999,40 @@ impl App {
                 return;
             };
             let group = self.selection_group(sel);
+            // What is selected: top-level entities (whole), and parts inside
+            // INSERTs. A part is isolated or hidden alone, not with the
+            // rest of its INSERT: the INSERT is still walked (to place the
+            // part) but its other entities are left out, or kept.
+            let tops = doc.layout_entities(self.layout);
+            let members: std::collections::HashSet<u64> = self.selection_members().into_iter().collect();
+            let whole: std::collections::HashSet<u64> = members.iter().copied().filter(|h| tops.contains(h)).collect();
+            let parts: std::collections::HashSet<u64> = members.difference(&whole).copied().collect();
             let keep: std::collections::HashSet<u64> = if except {
                 // Everything of the layout, so what a layer switched on
                 // later holds is there too.
                 let mut all = doc.layout_entities(self.layout);
                 all.extend(self.top_entities.iter().copied());
-                all.difference(&group).copied().collect()
+                if parts.is_empty() {
+                    all.difference(&group).copied().collect()
+                } else {
+                    all.difference(&whole).copied().collect()
+                }
             } else {
-                group
+                group.clone()
             };
             if keep.is_empty() {
                 self.note = Some(("That is everything drawn: nothing would be left".into(), std::time::Instant::now()));
                 return;
             }
-            // Isolating a part of an INSERT keeps that part only, not the
-            // rest of the INSERT: the INSERT is walked (to place the part)
-            // but its other entities are not.
-            let tops = doc.layout_entities(self.layout);
-            let members: std::collections::HashSet<u64> = self.selection_members().into_iter().collect();
-            let whole: std::collections::HashSet<u64> = members.iter().copied().filter(|h| tops.contains(h)).collect();
-            let parts: std::collections::HashSet<u64> = members.difference(&whole).copied().collect();
             doc.set_only(Some(keep));
-            if !except && !parts.is_empty() {
-                doc.set_only_parts(parts, whole);
+            if !parts.is_empty() {
+                if except {
+                    let scope: std::collections::HashSet<u64> =
+                        group.iter().copied().filter(|h| tops.contains(h) && !whole.contains(h)).collect();
+                    doc.set_hidden_parts(parts, scope);
+                } else {
+                    doc.set_only_parts(parts, whole);
+                }
             }
             self.isolated = true;
             // The goal: where the view is heading when a zoom is still animating.

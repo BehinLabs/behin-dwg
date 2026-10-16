@@ -700,6 +700,9 @@ pub struct Document {
     /// draw, the top-level entities drawn whole). Inside an INSERT that is not
     /// drawn whole, only those parts are walked.
     only_parts: std::sync::Mutex<Option<Arc<(HashSet<u64>, HashSet<u64>)>>>,
+    /// When hiding parts of INSERTs: (the entities of a block definition not
+    /// to draw, the top-level INSERTs they are left out of).
+    hidden_parts: std::sync::Mutex<Option<Arc<(HashSet<u64>, HashSet<u64>)>>>,
     /// The model space's primitives (and their diagnostics), built once for
     /// every paper layout's viewports.
     model_cache: std::sync::OnceLock<(Arc<Vec<Prim>>, Vec<Diagnostic>)>,
@@ -1231,6 +1234,7 @@ impl Document {
             world_cache: Default::default(),
             only: Default::default(),
             only_parts: Default::default(),
+            hidden_parts: Default::default(),
             model_cache: Default::default(),
             layer_by_handle,
             mesh_lines,
@@ -2292,6 +2296,9 @@ impl Document {
         if let Ok(mut o) = self.only_parts.lock() {
             *o = None;
         }
+        if let Ok(mut o) = self.hidden_parts.lock() {
+            *o = None;
+        }
         if let Ok(mut m) = self.world_cache.lock() {
             m.clear();
         }
@@ -2308,6 +2315,22 @@ impl Document {
         if let Ok(mut m) = self.world_cache.lock() {
             m.clear();
         }
+    }
+
+    /// Hide parts inside INSERTs (after [`Document::set_only`] named what is
+    /// drawn): inside the top-level entities of `scope`, the entities in
+    /// `parts` are not walked.
+    pub fn set_hidden_parts(&self, parts: HashSet<u64>, scope: HashSet<u64>) {
+        if let Ok(mut o) = self.hidden_parts.lock() {
+            *o = Some(Arc::new((parts, scope)));
+        }
+        if let Ok(mut m) = self.world_cache.lock() {
+            m.clear();
+        }
+    }
+
+    fn hidden_parts(&self) -> Option<Arc<(HashSet<u64>, HashSet<u64>)>> {
+        self.hidden_parts.lock().ok().and_then(|o| o.clone())
     }
 
     fn only_parts(&self) -> Option<Arc<(HashSet<u64>, HashSet<u64>)>> {
@@ -3578,6 +3601,19 @@ impl<'a> Builder<'a> {
                     })
                     .collect();
                 &part_kept
+            }
+            _ => list,
+        };
+        // Hiding a part of an INSERT: that part is left out of it.
+        let hide_kept: Vec<usize>;
+        let list: &[usize] = match doc.hidden_parts() {
+            Some(p) if ctx.depth >= 1 && p.1.contains(&ctx.top) => {
+                hide_kept = list
+                    .iter()
+                    .copied()
+                    .filter(|&i| !p.0.contains(&doc.drawing.objects[i].handle.value))
+                    .collect();
+                &hide_kept
             }
             _ => list,
         };
