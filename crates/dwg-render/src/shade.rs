@@ -748,7 +748,8 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
         },
         periodic_u: nb.periodic[0],
         periodic_v: false,
-        v_steps_per_turn: 4.0 * nb.spans(1) as f64 / TAU,
+        // A one-span arc (a bent pipe) still needs a round outline.
+        v_steps_per_turn: (4 * nb.spans(1)).max(32) as f64 / TAU,
         poles: Vec::new(),
         u_cols: (8 * nb.spans(0)).max(96),
     })
