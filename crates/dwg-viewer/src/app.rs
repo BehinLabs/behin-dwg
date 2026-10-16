@@ -968,9 +968,6 @@ pub struct App {
     /// other shapes (text, 2D lines, fills) wait for the build: they are not
     /// drawn until then.
     prims_stale: bool,
-    /// When the view last turned live: the shapes stay hidden a moment
-    /// after, so a slider moving on does not flash them between builds.
-    turned_at: std::time::Instant,
     /// Whether model space has depth (None: not built yet).
     model_3d: Option<bool>,
     /// An orbit in progress: the angle to build next, and when one was last built.
@@ -1145,7 +1142,6 @@ impl App {
             last_build_ms: 0.0,
             min_view: false,
             prims_stale: false,
-            turned_at: std::time::Instant::now(),
             model_3d: None,
             orbit_pending: None,
             orbit_built: std::time::Instant::now(),
@@ -1646,7 +1642,6 @@ impl App {
         // drags, that is all there is: the build comes when it is let go.
         if gpu && layout == 0 && shaded_live(&mut self.geom, az, el) {
             self.prims_stale = true;
-            self.turned_at = std::time::Instant::now();
             self.turn_center = None;
             if fast {
                 self.building = false;
@@ -6143,12 +6138,7 @@ impl App {
                 rect,
             ));
         }
-        const SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
-        let settling = self.turned_at.elapsed() < SETTLE;
-        if settling {
-            painter.ctx().request_repaint_after(SETTLE - self.turned_at.elapsed());
-        }
-        if self.prims_stale || settling {
+        if self.prims_stale {
             return all;
         }
         if !self.geom.tri_z.is_empty() {
