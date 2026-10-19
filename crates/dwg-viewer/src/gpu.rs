@@ -27,7 +27,7 @@ use eframe::egui_glow::{self, glow};
 use glow::HasContext as _;
 use rayon::prelude::*;
 
-use crate::scene::{NO_LAYER, Prim, Shape, WorldScene};
+use crate::scene::{NO_LAYER, Prim, Shape, WorldLine, WorldScene};
 
 /// A vertex of the fill pass, and a point of a polyline in the line pass.
 /// 20 bytes: position relative to the scene origin, premultiplied colour,
@@ -429,12 +429,18 @@ pub fn build_world(
     let lines: Vec<WVtx> = scene
         .lines
         .par_iter()
-        .map(|l| WVtx {
-            pos: rel(l.a),
-            aux: rel(l.b),
-            color: rgba(color(l.color, false)),
-            layer: layer_index(l.layer, n_layers),
-            ent: l.ent,
+        .flat_map_iter(|l| {
+            let mk = |(a, b): ([f64; 3], [f64; 3])| WVtx {
+                pos: rel(a),
+                aux: rel(b),
+                color: rgba(color(l.color, false)),
+                layer: layer_index(l.layer, n_layers),
+                ent: l.ent,
+            };
+            match dash_segments(l) {
+                Some(segs) => segs.into_iter().map(mk).collect::<Vec<_>>(),
+                None => vec![mk((l.a, l.b))],
+            }
         })
         .collect();
     let has_glass = scene.tris.iter().any(|t| t.alpha < 255);
@@ -444,6 +450,67 @@ pub fn build_world(
         tris,
         chunks,
         lines,
+    }
+}
+
+/// Dash segments per world line, before drawing a line solid instead.
+const MAX_DASH_SEGMENTS: usize = 8192;
+
+/// A dashed world line as the dash sub-segments the GPU draws in its place:
+/// the pattern's dashes and gaps, scaled into drawing units and laid along
+/// the line from `phase` (where the polyline's earlier segments left it). A
+/// gap contributes nothing. `None` to draw the whole line solid: the pattern
+/// is so dense no dash would show at a useful zoom anyway (the plan's prim
+/// for the same entity draws solid past its dash limit too).
+fn dash_segments(l: &WorldLine) -> Option<Vec<([f64; 3], [f64; 3])>> {
+    let (pat, k) = l.dashing.as_ref()?;
+    let mut lens: Vec<f64> = pat.dashes.iter().map(|&d| (d * k).abs()).collect();
+    // A zero (a dot, or the filler between doubled gaps) still moves the
+    // walk along: a hairline the plan would show as a dot.
+    for len in &mut lens {
+        *len = len.max(1e-6);
+    }
+    let total: f64 = lens.iter().sum();
+    let d = [l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2]];
+    let path = d[0].hypot(d[1]).hypot(d[2]);
+    if path == 0.0
+        || !(total.is_finite() && total > 0.0 && path.is_finite())
+        || path / total * lens.len() as f64 > MAX_DASH_SEGMENTS as f64
+    {
+        return None;
+    }
+    let at = |t: f64| {
+        [
+            l.a[0] + d[0] / path * t,
+            l.a[1] + d[1] / path * t,
+            l.a[2] + d[2] / path * t,
+        ]
+    };
+    // Start `phase` drawing units into the pattern.
+    let mut idx = 0usize;
+    let mut ph = l.phase.rem_euclid(total);
+    while ph >= lens[idx] {
+        ph -= lens[idx];
+        idx = (idx + 1) % lens.len();
+    }
+    let mut left = lens[idx] - ph;
+    let mut on = pat.dashes[idx] >= 0.0;
+    let mut t = 0.0;
+    let mut segs: Vec<([f64; 3], [f64; 3])> = Vec::new();
+    while t < path && segs.len() <= MAX_DASH_SEGMENTS {
+        let step = left.min(path - t);
+        if on {
+            segs.push((at(t), at(t + step)));
+        }
+        t += step;
+        idx = (idx + 1) % lens.len();
+        left = lens[idx];
+        on = pat.dashes[idx] >= 0.0;
+    }
+    if segs.is_empty() || segs.len() > MAX_DASH_SEGMENTS {
+        None
+    } else {
+        Some(segs)
     }
 }
 
@@ -1728,5 +1795,64 @@ unsafe fn bind_lines(gl: &glow::Context, res: &Resources, level: usize, start: u
         }
         gl.disable_vertex_attrib_array(5);
         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn line(phase: f64, dashes: Vec<f64>) -> WorldLine {
+        WorldLine {
+            a: [0.0; 3],
+            b: [10.0, 0.0, 0.0],
+            color: 0,
+            layer: 0,
+            top: 1,
+            source: 1,
+            dashing: Some((
+                Arc::new(crate::scene::Pattern {
+                    total: dashes.iter().map(|d| d.abs()).sum(),
+                    dashes,
+                }),
+                1.0,
+            )),
+            phase,
+            ent: [0, 0],
+        }
+    }
+
+    #[test]
+    fn a_dashed_world_line_becomes_dash_segments() {
+        // A dash of 1 and a gap of 1 over a 10-unit line: 5 dashes.
+        let segs = dash_segments(&line(0.0, vec![1.0, -1.0])).unwrap();
+        assert_eq!(segs.len(), 5);
+        assert_eq!(segs[0], ([0.0; 3], [1.0, 0.0, 0.0]));
+        // The second dash starts after its gap: 2 to 3.
+        assert_eq!(segs[1], ([2.0, 0.0, 0.0], [3.0, 0.0, 0.0]));
+        // The last dash ends at the line's end, not past it.
+        assert_eq!(segs[4], ([8.0, 0.0, 0.0], [9.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn the_phase_shifts_the_pattern() {
+        // Half a period in: the line starts with the rest of the gap
+        // (half a unit), then whole dashes shift by one and a half.
+        let segs = dash_segments(&line(1.5, vec![1.0, -1.0])).unwrap();
+        assert_eq!(segs[0], ([0.5, 0.0, 0.0], [1.5, 0.0, 0.0]));
+        assert_eq!(segs[1], ([2.5, 0.0, 0.0], [3.5, 0.0, 0.0]));
+        // Still 5 dashes of one unit in all.
+        assert_eq!(segs.len(), 5);
+    }
+
+    #[test]
+    fn a_dense_pattern_draws_solid() {
+        // One dot every 0.001 units: 10,000 dashes, past the cap.
+        assert!(dash_segments(&line(0.0, vec![0.0005, -0.0005])).is_none());
+        // A line of no length: solid, not a division by zero.
+        let mut l = line(0.0, vec![1.0]);
+        l.b = [0.0; 3];
+        assert!(dash_segments(&l).is_none());
     }
 }

@@ -2681,6 +2681,11 @@ pub struct WorldLine {
     pub top: u64,
     pub source: u64,
     pub dashing: Option<Dashing>,
+    /// How far along the pattern this segment starts, in drawing units: the
+    /// whole length of the polyline's earlier segments, so that the dashes
+    /// run on from one segment to the next (as the plan's prim for the same
+    /// polyline, dashed as a whole, would).
+    pub phase: f64,
     pub ent: [u32; 2],
 }
 
@@ -5393,11 +5398,16 @@ impl<'a> Builder<'a> {
         }
         if self.capturing {
             let q: Vec<[f64; 3]> = pts.iter().map(|&p| look.xf.apply3(p)).collect();
+            let mut run = 0.0;
             for w in q.windows(2) {
-                self.push_world_line(w[0], w[1], look);
+                self.push_world_line(w[0], w[1], look, run);
+                run += (w[1][0] - w[0][0])
+                    .hypot(w[1][1] - w[0][1])
+                    .hypot(w[1][2] - w[0][2]);
             }
             if closed && q.len() > 2 {
-                self.push_world_line(q[q.len() - 1], q[0], look);
+                let (a, b) = (q[q.len() - 1], q[0]);
+                self.push_world_line(a, b, look, run);
             }
             return;
         }
@@ -5433,7 +5443,9 @@ impl<'a> Builder<'a> {
     }
 
     /// One segment of a 3D line, in drawing coordinates, for the world scene.
-    fn push_world_line(&mut self, a: [f64; 3], b: [f64; 3], look: &Look) {
+    /// `phase` is how far into the dash pattern the segment starts (see
+    /// [`WorldLine::phase`]).
+    fn push_world_line(&mut self, a: [f64; 3], b: [f64; 3], look: &Look, phase: f64) {
         self.capture_lines.push(WorldLine {
             a,
             b,
@@ -5442,6 +5454,7 @@ impl<'a> Builder<'a> {
             top: look.top,
             source: look.source,
             dashing: look.dashing.clone(),
+            phase,
             ent: [0, 0],
         });
     }
@@ -7687,6 +7700,7 @@ mod tests {
             top,
             source: top,
             dashing: None,
+            phase: 0.0,
             ent: [0, 0],
         };
         let scene_of = |lines: Vec<WorldLine>| Arc::new(WorldScene::new(vec![tri.clone()], lines));
