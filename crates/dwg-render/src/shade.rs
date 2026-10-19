@@ -1159,7 +1159,14 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
         None => dom.set_inside(m[0] + side * eps * nl[0], m[1] + side * eps * nl[1]),
     }
 
-    let (u_lo, u_hi) = if winds { (0.0, TAU) } else { (lo[0], hi[0]) };
+    // The first and last columns sit on the loop's extreme u, where its
+    // seam edges lie along the column: the crossing there is a sliver, and
+    // joining it to the full band fans it across the face. Start a hair in.
+    let (u_lo, u_hi) = if winds {
+        (0.0, TAU)
+    } else {
+        (lo[0] + 1e-6 * (hi[0] - lo[0]), hi[0] - 1e-6 * (hi[0] - lo[0]))
+    };
     let du = u_hi - u_lo;
     if du <= 1e-9 {
         return false;
