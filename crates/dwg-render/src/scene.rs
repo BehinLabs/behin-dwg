@@ -4110,9 +4110,16 @@ impl<'a> Builder<'a> {
                     [c[3].x, c[3].y],
                     [c[2].x, c[2].y],
                 ];
-                let pts = self.ocs(pts, s.extrusion, z);
-                let pts: Vec<P> = pts.iter().map(|&p| look.xf.apply(p)).collect();
-                self.push(Shape::Fill(pts.clone()), &pts, look);
+                if self.shaded {
+                    // A planar face at its elevation: depth tested with the
+                    // surfaces (a 2D fill would show over whatever is in front).
+                    let pts3 = Self::ocs_world(&pts, s.extrusion, z);
+                    self.shade_polygon(&pts3, look);
+                } else {
+                    let pts = self.ocs(pts, s.extrusion, z);
+                    let pts: Vec<P> = pts.iter().map(|&p| look.xf.apply(p)).collect();
+                    self.push(Shape::Fill(pts.clone()), &pts, look);
+                }
             }
             ObjectData::Spline(s) => {
                 let pts = spline_points(s);
