@@ -381,8 +381,11 @@ pub fn build_world(
     // (see `WorldScene`): a chunk of them is a compact box that can be
     // skipped when it is off screen.
     // Inside a chunk the triangles are interleaved (a stride coprime with the
-    // chunk size), so that its first few are an even sample of all of it:
-    // zoomed out, only those are drawn.
+    // chunk size), so that any prefix of the chunk is an even sample of all
+    // of it. Nothing draws a prefix today (a sample leaves holes that show,
+    // so a chunk is only worth drawing whole); the order is kept so a true
+    // LOD that replaces triangles, not one that skips them, can pick an even
+    // subset cheaply.
     let n_tris = scene.tris.len();
     let order: Vec<u32> = (0..n_tris.div_ceil(CHUNK))
         .flat_map(|c| {
@@ -1593,22 +1596,6 @@ unsafe fn draw_world_tris(gl: &glow::Context, res: &Resources, d: &WorldDraw, ha
                 // Under a pixel in both directions: nothing a viewer could see.
                 let tiny = (x1 - x0) * k < 1.0 && (y1 - y0) * k < 1.0;
                 let draw = on_screen && !tiny;
-                // A chunk that covers few pixels holds far more triangles
-                // than the pixels need: a sample of them, about four to a
-                // pixel, is drawn.
-                let in_chunk = (n * CHUNK).min(res.wtri_count as usize / 3).saturating_sub(ci * CHUNK).min(CHUNK);
-                let px = ((x1 - x0) * k).max(1.0) * ((y1 - y0) * k).max(1.0);
-                let want = ((px * 4.0) as usize).clamp(1, in_chunk.max(1));
-                if draw && want < in_chunk * 3 / 4 {
-                    // Not merged with its neighbours.
-                    if run.is_some() {
-                        let (a, b) = (first * CHUNK * 3, ci * CHUNK * 3);
-                        gl.draw_arrays(glow::TRIANGLES, a as i32, (b - a) as i32);
-                        run = None;
-                    }
-                    gl.draw_arrays(glow::TRIANGLES, (ci * CHUNK * 3) as i32, (want * 3) as i32);
-                    continue;
-                }
                 match (draw, run) {
                     (true, None) => {
                         run = Some(ci);
