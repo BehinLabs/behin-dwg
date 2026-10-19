@@ -725,6 +725,15 @@ enum LeftTab {
     Objects,
 }
 
+/// A Tab cycle: the matches, the one now in the box, and the first match the
+/// hint row shows.
+#[derive(Clone)]
+struct CmdCycle {
+    names: Vec<&'static str>,
+    at: usize,
+    first: usize,
+}
+
 /// A line of the command output: free text, which wraps, or a table row
 /// (HELP's command and what it does).
 #[derive(Clone)]
@@ -845,6 +854,8 @@ pub struct App {
     cmd_log: Vec<LogLine>,
     cmd_recall: Vec<String>,
     cmd_at: Option<usize>,
+    /// The Tab cycle through the matches of the text it began from.
+    cmd_cycle: Option<CmdCycle>,
     cmd_focus: bool,
     cmd_select_pending: bool,
     export_paper: usize,
@@ -1047,6 +1058,27 @@ pub struct App {
     sev_filter: [bool; 3],
 }
 
+/// The narrowest a side panel is kept, in points.
+const PANEL_MIN_W: f32 = 120.0;
+/// The widest a side panel is allowed, in points.
+const PANEL_MAX_W: f32 = 650.0;
+/// The command bar's Tab highlight: horizontal padding, and corner radius.
+const HINT_PILL_PAD: f32 = 7.0;
+const HINT_PILL_RADIUS: u8 = 6;
+/// The narrowest the view (the canvas between the panels) is kept.
+const CANVAS_MIN_W: f32 = 150.0;
+
+/// The widest a side panel can be: the screen less the other side panel
+/// (`others`, its width last frame) and the view's minimum width.
+fn side_panel_max(ctx: &egui::Context, others: &[&str]) -> f32 {
+    let other = others
+        .iter()
+        .filter_map(|n| egui::containers::panel::PanelState::load(ctx, egui::Id::new(*n)))
+        .map(|st| st.rect.width())
+        .fold(0.0, f32::max);
+    (ctx.content_rect().width() - other - CANVAS_MIN_W).clamp(PANEL_MIN_W, PANEL_MAX_W)
+}
+
 impl App {
     pub fn new(_cc: &eframe::CreationContext<'_>, path: Option<PathBuf>) -> Self {
         // The window's decorations are drawn by winit, which picks light or dark
@@ -1089,6 +1121,7 @@ impl App {
             cmd_log: Vec::new(),
             cmd_recall: Vec::new(),
             cmd_at: None,
+            cmd_cycle: None,
             cmd_focus: false,
             cmd_select_pending: false,
             export_paper: 0,
@@ -3557,6 +3590,9 @@ impl App {
     /// prompt. Typing a name (or its short form) and Enter runs it; Enter on
     /// an empty line repeats the last one; Up and Down recall; Tab completes.
     /// While the prompt is focused, the output opens as a popup above it.
+    /// The command bar's nominal width, in points.
+    const BAR_NOMINAL_W: f32 = 420.0;
+
     fn command_bar(&mut self, ctx: &egui::Context) {
         use egui::{CornerRadius, LayerId, Margin, Order, RectAlign, ScrollArea};
 
@@ -3590,7 +3626,11 @@ impl App {
                 Edge::Right => right = right.min(st.rect.left()),
             }
         }
-        let bar_w = ((right - left) * 0.72).clamp(420.0, 760.0).min((right - left) * 0.92);
+        // Most of the canvas, but never less than the nominal 420 points, and
+        // never more than the canvas itself less a margin each side: the bar
+        // shrinks with the canvas and stays clear of the panels.
+        let canvas_w = (right - left).max(0.0);
+        let bar_w = (canvas_w * 0.72).max(Self::BAR_NOMINAL_W).min((canvas_w - 16.0).max(0.0));
         let stack = screen.bottom() - floor;
 
         let v = &ctx.style().visuals;
@@ -3671,6 +3711,8 @@ impl App {
                     .stroke(stroke)
                     .shadow(shadow)
                     .show(ui, |ui| {
+                        // The pill is `bar_w` wide, inside its 7-point margins.
+                        ui.set_width((bar_w - 14.0).max(0.0));
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(">_").monospace().strong()
@@ -3681,20 +3723,18 @@ impl App {
                             // A typed alias stays: there is still a name to
                             // complete it to.
                             let typed = self.cmd_input.trim().to_ascii_uppercase();
-                            let hint = crate::command::suggestions(&self.cmd_input)
+                            let hint: Vec<&'static str> = crate::command::suggestions(&self.cmd_input)
                                 .into_iter()
                                 .filter(|c| c.name != typed)
-                                .take(6)
                                 .map(|c| c.name)
-                                .collect::<Vec<_>>()
-                                .join("  ");
+                                .collect();
                             // Tab completes (the box locks focus, so Tab stays in it).
                             let focused = ui.memory(|m| m.has_focus(id));
                             let tab = focused && ui.input(|i| i.key_pressed(Key::Tab));
                             // A constant width for the input, with a fixed
                             // slot for the hints after it: showing or clearing
                             // them while typing never moves anything.
-                            let w = (bar_w * 0.55).max(170.0);
+                            let w = bar_w * 0.55;
                             let r = ui.add(
                                 egui::TextEdit::singleline(&mut self.cmd_input)
                                     .id(id)
@@ -3736,8 +3776,30 @@ impl App {
                                 // The Tab went in as a character: take it out, complete,
                                 // and put the caret at the end.
                                 self.cmd_input.retain(|c| c != '\t');
-                                if let Some(c) = crate::command::suggestions(&self.cmd_input).first() {
-                                    self.cmd_input = format!("{} ", c.name);
+                                // Tab again, with the completion still in the
+                                // box, moves to the next match; anything else
+                                // starts a new cycle from what is typed.
+                                let again = self.cmd_cycle.as_ref().is_some_and(|c| {
+                                    c.names.get(c.at).is_some_and(|n| n.eq_ignore_ascii_case(self.cmd_input.trim()))
+                                });
+                                // Shift+Tab goes the other way, and from the start of a
+                                // new cycle it begins at the last match.
+                                let back = ui.input(|i| i.modifiers.shift);
+                                if again {
+                                    if let Some(c) = self.cmd_cycle.as_mut() {
+                                        let n = c.names.len();
+                                        c.at = if back { (c.at + n - 1) % n } else { (c.at + 1) % n };
+                                    }
+                                } else {
+                                    let names: Vec<&'static str> = crate::command::suggestions(&self.cmd_input)
+                                        .into_iter()
+                                        .map(|c| c.name)
+                                        .collect();
+                                    let at = if back { names.len().saturating_sub(1) } else { 0 };
+                                    self.cmd_cycle = (!names.is_empty()).then_some(CmdCycle { names, at, first: 0 });
+                                }
+                                if let Some(c) = &self.cmd_cycle {
+                                    self.cmd_input = format!("{} ", c.names[c.at]);
                                 }
                                 if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
                                     let end = egui::text::CCursor::new(self.cmd_input.chars().count());
@@ -3767,21 +3829,144 @@ impl App {
                                 self.cmd_at = None;
                                 r.surrender_focus();
                             }
-                            // The hint slot: reserved at a constant size;
-                            // the clipped paint stays on the pill.
+                            // The hints, right-aligned in the rest of the pill: as
+                            // many whole names as fit, then how many are left. Tab
+                            // cycles through them and the one chosen is highlighted;
+                            // the window moves on to keep it in view.
                             let rest = ui.available_width().max(0.0);
-                            let (slot, _) = ui.allocate_exact_size(
-                                egui::vec2(rest, ui.spacing().interact_size.y),
-                                egui::Sense::hover(),
-                            );
-                            if !hint.is_empty() {
-                                ui.painter_at(slot).text(
-                                    slot.left_center(),
-                                    Align2::LEFT_CENTER,
-                                    hint,
-                                    egui::TextStyle::Monospace.resolve(ui.style()),
-                                    v.weak_text_color(),
-                                );
+                            let font = egui::TextStyle::Monospace.resolve(ui.style());
+                            let color = v.weak_text_color();
+                            let cycling = self.cmd_cycle.as_ref().filter(|c| {
+                                c.names.get(c.at).is_some_and(|n| n.eq_ignore_ascii_case(self.cmd_input.trim()))
+                            });
+                            let (names, pick, first): (Vec<&'static str>, Option<usize>, usize) = match cycling {
+                                Some(c) => (c.names.clone(), Some(c.at), c.first),
+                                None => (hint.clone(), None, 0),
+                            };
+                            let n = names.len();
+                            // The text for names start..end, with the counts either side.
+                            let plain = |start: usize, end: usize| {
+                                let mut t = String::new();
+                                if start > 0 {
+                                    t.push_str(&format!("+{start}  "));
+                                }
+                                t.push_str(&names[start..end].join("  "));
+                                if end < n {
+                                    t.push_str(&format!("  +{}", n - end));
+                                }
+                                t
+                            };
+                            // The chosen name sits in a pill with padding either side.
+                            let pad = if pick.is_some() { 2.0 * HINT_PILL_PAD } else { 0.0 };
+                            let width = |start: usize, end: usize| {
+                                ui.painter()
+                                    .layout_no_wrap(plain(start, end), font.clone(), color)
+                                    .size()
+                                    .x
+                                    + pad
+                            };
+                            let mut start = first.min(n);
+                            if let Some(p) = pick.filter(|&p| p < start) {
+                                start = p;
+                            }
+                            let mut end = start;
+                            if n > 0 {
+                                while end < n && width(start, end + 1) <= rest {
+                                    end += 1;
+                                }
+                                if let Some(p) = pick.filter(|&p| p >= end) {
+                                    // The chosen one is off the end: the window
+                                    // moves to end on it.
+                                    start = p;
+                                    end = p + 1;
+                                    while end < n && width(start, end + 1) <= rest {
+                                        end += 1;
+                                    }
+                                }
+                                let live = cycling.is_some();
+                                if let Some(c) = self.cmd_cycle.as_mut().filter(|_| live) {
+                                    c.first = start;
+                                }
+                            }
+                            // Painted by hand, so the chosen name can have a
+                            // rounded pill with a border.
+                            // The pill has 2 points of padding above and below the text.
+                            let text_h = ui.text_style_height(&egui::TextStyle::Monospace);
+                            let row_h = text_h + 8.0;
+                            let (area, _) = ui.allocate_exact_size(egui::vec2(rest, row_h), egui::Sense::hover());
+                            if n > 0 {
+                                let painter = ui.painter_at(area);
+                                // The pieces, left to right, then laid against the right edge.
+                                // A count (+N) is smaller and dimmer than the names.
+                                let small = egui::FontId::new(font.size - 2.0, font.family.clone());
+                                let dim = color.gamma_multiply(0.6);
+                                // (text, chosen, count)
+                                let mut pieces: Vec<(String, bool, bool)> = Vec::new();
+                                if start > 0 {
+                                    pieces.push((format!("+{start}"), false, true));
+                                    pieces.push(("  ".to_string(), false, false));
+                                }
+                                for i in start..end {
+                                    if i > start {
+                                        pieces.push(("  ".to_string(), false, false));
+                                    }
+                                    pieces.push((names[i].to_string(), pick == Some(i), false));
+                                }
+                                if end < n {
+                                    pieces.push(("  ".to_string(), false, false));
+                                    pieces.push((format!("+{}", n - end), false, true));
+                                }
+                                let sized: Vec<(String, bool, bool, f32)> = pieces
+                                    .into_iter()
+                                    .map(|(t, on, count)| {
+                                        let f = if count { small.clone() } else { font.clone() };
+                                        let w = painter.layout_no_wrap(t.clone(), f, color).size().x;
+                                        let w = if on { w + pad } else { w };
+                                        (t, on, count, w)
+                                    })
+                                    .collect();
+                                let total: f32 = sized.iter().map(|p| p.3).sum();
+                                let mut x = area.right() - total;
+                                let mid = area.center().y;
+                                for (t, on, count, w) in sized {
+                                    if count {
+                                        painter.text(
+                                            egui::pos2(x + w * 0.5, mid),
+                                            egui::Align2::CENTER_CENTER,
+                                            t,
+                                            small.clone(),
+                                            dim,
+                                        );
+                                    } else if on {
+                                        let pill = egui::Rect::from_center_size(
+                                            egui::pos2(x + w * 0.5, mid),
+                                            egui::vec2(w, text_h + 4.0),
+                                        );
+                                        painter.rect(
+                                            pill,
+                                            egui::CornerRadius::same(HINT_PILL_RADIUS),
+                                            v.hyperlink_color.gamma_multiply(0.28),
+                                            egui::Stroke::new(1.0_f32, v.hyperlink_color),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        painter.text(
+                                            egui::pos2(x + HINT_PILL_PAD, mid),
+                                            egui::Align2::LEFT_CENTER,
+                                            t,
+                                            font.clone(),
+                                            v.strong_text_color(),
+                                        );
+                                    } else {
+                                        painter.text(
+                                            egui::pos2(x, mid),
+                                            egui::Align2::LEFT_CENTER,
+                                            t,
+                                            font.clone(),
+                                            color,
+                                        );
+                                    }
+                                    x += w;
+                                }
                             }
                         });
                     })
@@ -3844,6 +4029,11 @@ impl App {
             )
             .show(|ui| {
                 let view_h = (screen.height() - stack).max(200.0) * 0.45;
+                // The popup's width is the bar's, every frame: an Area keeps the
+                // size it had on first open, and would not follow the bar.
+                // Its frame has 8 points either side, and the popup is two
+                // points wider than the bar.
+                ui.set_width((bar.response.rect.width() - 14.0).max(0.0));
                 // The popup's height follows the log, capped at the viewport.
                 // Claim it here at the top: set_min_height expands the ui
                 // down from the cursor, so after the scroll area it would
@@ -4210,14 +4400,20 @@ impl App {
             .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(6.0);
-                    for (i, l) in doc.layouts.iter().enumerate() {
-                        if layout_tab(ui, &l.name, i == self.layout).clicked() {
-                            go = Some(i);
-                        }
-                    }
-                });
+                // In a narrow panel the tabs scroll sideways rather than run
+                // out of the panel.
+                egui::ScrollArea::horizontal()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.add_space(6.0);
+                            for (i, l) in doc.layouts.iter().enumerate() {
+                                if layout_tab(ui, &l.name, i == self.layout).clicked() {
+                                    go = Some(i);
+                                }
+                            }
+                        });
+                    });
             });
         if let Some(i) = go {
             self.switch_layout(i);
@@ -4268,7 +4464,9 @@ impl App {
             .default_height(150.0)
             .min_height(60.0)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                // Wraps: at a narrow width the chips go onto a second line
+                // instead of running under the panels beside it.
+                ui.horizontal_wrapped(|ui| {
                     if minimize_button(ui, "Minimize the Diagnostics panel") {
                         self.min_diagnostics = true;
                     }
@@ -4630,6 +4828,7 @@ impl App {
         egui::SidePanel::left("layers")
             .resizable(true)
             .default_width(230.0)
+            .width_range(PANEL_MIN_W..=side_panel_max(ctx, &["details", "details_min"]))
             .show(ctx, |ui| {
                 // The Objects tab scrolls as a whole, so a long object never
                 // runs into the pane below; the layer list scrolls by itself
@@ -4868,6 +5067,7 @@ impl App {
         egui::SidePanel::right("details")
             .resizable(true)
             .default_width(300.0)
+            .width_range(PANEL_MIN_W..=side_panel_max(ctx, &["layers", "layers_min"]))
             .show(ctx, |ui| {
                 // The pane under the details claims its space first.
                 if show_view {

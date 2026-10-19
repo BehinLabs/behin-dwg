@@ -64,10 +64,18 @@ pub fn suggestions(prefix: &str) -> Vec<&'static Command> {
     if w.is_empty() || w.contains(' ') {
         return Vec::new();
     }
-    COMMANDS
+    // Names that start with the text first, then those that only contain it
+    // (EL suggests HELP); each group keeps the table's order.
+    let mut found: Vec<(bool, &'static Command)> = COMMANDS
         .iter()
-        .filter(|c| c.name.starts_with(&w) || c.aliases.iter().any(|a| a.starts_with(&w)))
-        .collect()
+        .filter(|c| c.name.contains(&w) || c.aliases.iter().any(|a| a.contains(&w)))
+        .map(|c| {
+            let prefix = c.name.starts_with(&w) || c.aliases.iter().any(|a| a.starts_with(&w));
+            (prefix, c)
+        })
+        .collect();
+    found.sort_by_key(|(prefix, _)| !prefix);
+    found.into_iter().map(|(_, c)| c).collect()
 }
 
 /// The command word and the rest of the line.
@@ -139,5 +147,18 @@ mod tests {
                 assert!(seen.insert(a), "{a}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod suggestion_tests {
+    use super::suggestions;
+
+    #[test]
+    fn a_substring_suggests_the_command_after_the_prefix_matches() {
+        let names = |s: &str| suggestions(s).into_iter().map(|c| c.name).collect::<Vec<_>>();
+        assert!(names("EL").contains(&"HELP"));
+        assert!(names("he").first() == Some(&"HELP"));
+        assert!(names("zzz").is_empty());
     }
 }

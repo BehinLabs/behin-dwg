@@ -20,6 +20,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
+            // The panels and the view need this much room to show anything.
+            .with_min_inner_size([640.0, 480.0])
             .with_title("DWG viewer")
             .with_drag_and_drop(true),
         // The shaded view's surfaces are depth tested.
