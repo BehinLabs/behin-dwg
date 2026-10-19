@@ -725,6 +725,88 @@ enum LeftTab {
     Objects,
 }
 
+/// A line of the command output: free text, which wraps, or a table row
+/// (HELP's command and what it does).
+#[derive(Clone)]
+enum LogLine {
+    Text(String),
+    Row(String, String),
+}
+
+/// A table row as text, `cols` characters wide: the usage in a column of 34,
+/// the help wrapped in the rest, with the lines of either side padded to
+/// meet the other.
+fn table_row(usage: &str, help: &str, cols: usize) -> String {
+    const USAGE: usize = 34;
+    let right = cols.saturating_sub(USAGE + 1).max(10);
+    let left = wrap_words(usage, USAGE - 1);
+    let text = wrap_words(help, right);
+    let n = left.len().max(text.len());
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let u = left.get(i).map_or("", String::as_str);
+        let h = text.get(i).map_or("", String::as_str);
+        out.push(format!("{u:<USAGE$} {h}").trim_end().to_string());
+    }
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::{table_row, wrap_words};
+
+    #[test]
+    fn help_wraps_under_its_column() {
+        let rows = table_row("LAYOUT [number | name]", "Go to a layout (0 is model space); with no argument, list them", 80);
+        let lines: Vec<&str> = rows.lines().collect();
+        assert_eq!(lines[0], format!("{:<34} Go to a layout (0 is model space); with no", "LAYOUT [number | name]"));
+        assert!(lines.len() > 1);
+        for l in &lines[1..] {
+            assert!(l.starts_with(&" ".repeat(35)), "{l:?}");
+        }
+        assert!(lines.iter().all(|l| l.chars().count() <= 80), "{lines:?}");
+    }
+
+    #[test]
+    fn a_long_word_is_cut_and_the_rest_packs() {
+        assert_eq!(wrap_words("abcdefghij k", 4), vec!["abcd", "efgh", "ij k"]);
+    }
+}
+
+/// `text` split into lines of at most `width` characters at its spaces; a
+/// word longer than a line is cut.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let mut word = word.to_string();
+        while word.chars().count() > width {
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            let head: String = word.chars().take(width).collect();
+            word = word.chars().skip(width).collect();
+            lines.push(head);
+        }
+        let grown = if line.is_empty() {
+            word.chars().count()
+        } else {
+            line.chars().count() + 1 + word.chars().count()
+        };
+        if grown > width && !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(&word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
 pub struct App {
     tx: Sender<Msg>,
     /// The egui context, to wake the UI from a worker (set on the first frame).
@@ -760,7 +842,7 @@ pub struct App {
     /// The command line: what is typed, what was said, what was run (for
     /// the arrow keys), and where the arrow keys are in that, focus requested.
     cmd_input: String,
-    cmd_log: Vec<String>,
+    cmd_log: Vec<LogLine>,
     cmd_recall: Vec<String>,
     cmd_at: Option<usize>,
     cmd_focus: bool,
@@ -3452,8 +3534,19 @@ impl App {
     /// Adds a line to what the command line says.
     fn say(&mut self, line: &str) {
         for l in line.lines() {
-            self.cmd_log.push(l.to_string());
+            self.cmd_log.push(LogLine::Text(l.to_string()));
         }
+        self.trim_log();
+    }
+
+    /// A command and what it does, as a table row: the usage in a column of
+    /// its own, the help wrapping beside it.
+    fn say_row(&mut self, usage: &str, help: &str) {
+        self.cmd_log.push(LogLine::Row(usage.to_string(), help.to_string()));
+        self.trim_log();
+    }
+
+    fn trim_log(&mut self) {
         let n = self.cmd_log.len();
         if n > 200 {
             self.cmd_log.drain(..n - 200);
@@ -3549,6 +3642,12 @@ impl App {
             .memory(|m| m.data.get_temp::<f64>(engage_id))
             .is_some_and(|until| now < until);
         let open = focused || press_in_popup || engaged;
+        // The popup's rect is kept from the last frame it was out. Once it is
+        // shut, that rect is gone from the screen: a press where it was must
+        // not count as a press in the popup and open it again.
+        if !open {
+            ctx.memory_mut(|m| m.data.remove::<Rect>(rect_id));
+        }
         // For handle_shortcuts, which runs before this: while the popup is
         // out, plain keys mean command typing, not shortcuts.
         ctx.memory_mut(|m| m.data.insert_temp(open_id, open));
@@ -3698,6 +3797,33 @@ impl App {
 
         // The output: a popup over the bar, out while the bar is focused.
         if open {
+            // A text selection dragged past the top or bottom of the log
+            // scrolls it that way, up to 30 points a frame. egui only scrolls
+            // to a cursor it can see, and the one past the edge is clipped.
+            // The scroll is set here, not by `scroll_with_delta`, which the
+            // log's stick-to-bottom undoes. Last frame's rect and offset.
+            let off_id = out_id.with("offset");
+            let prev_off: Option<f32> = ctx.memory(|m| m.data.get_temp(off_id));
+            let (down, pos) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos()));
+            let past = match (&prev_rect, pos) {
+                (Some(r), Some(p)) if down => {
+                    if p.y > r.bottom() {
+                        p.y - r.bottom()
+                    } else if p.y < r.top() {
+                        p.y - r.top()
+                    } else {
+                        0.0
+                    }
+                }
+                _ => 0.0,
+            };
+            let drag_to = match prev_off {
+                Some(o) if past != 0.0 => {
+                    ctx.request_repaint();
+                    Some((o + past.clamp(-30.0, 30.0)).max(0.0))
+                }
+                _ => None,
+            };
             egui::Popup::new(
                 out_id,
                 ctx.clone(),
@@ -3731,10 +3857,14 @@ impl App {
                 ui.set_min_height(h);
                 // A line too wide to fit does not wrap: it scrolls
                 // (HELP's columns would break).
-                let log = ScrollArea::both()
+                let mut area = ScrollArea::vertical()
                     .auto_shrink([false, true])
                     .max_height(view_h.max(3.0 * ui.spacing().interact_size.y))
-                    .stick_to_bottom(true)
+                    .stick_to_bottom(drag_to.is_none());
+                if let Some(o) = drag_to {
+                    area = area.vertical_scroll_offset(o);
+                }
+                let log = area
                     .show(ui, |ui| {
                         if self.cmd_log.is_empty() {
                             ui.label(
@@ -3743,16 +3873,31 @@ impl App {
                                     .weak(),
                             );
                         } else {
-                            for l in &self.cmd_log {
-                                // Big HELP rows stay one line: they scroll
-                                // horizontally instead of wrapping columns.
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(l).monospace().weak(),
-                                    )
-                                    .extend(),
-                                );
-                            }
+                            // The whole log is one label. egui drops a text
+                            // selection whose ends it did not see this frame,
+                            // and a label scrolled out of view is not seen, so
+                            // separate labels lose the selection on a long
+                            // scroll. One label keeps both ends in one widget.
+                            // Rows are wrapped by hand to the popup's columns,
+                            // with continuation lines under the help column.
+                            let font = egui::TextStyle::Monospace.resolve(ui.style());
+                            let color = ui.visuals().text_color();
+                            let char_w = ui.painter().layout_no_wrap("x".to_string(), font, color).size().x;
+                            let cols = (ui.available_width() / char_w).floor().max(40.0) as usize;
+                            let text: Vec<String> = self
+                                .cmd_log
+                                .iter()
+                                .map(|l| match l {
+                                    LogLine::Text(t) => t.clone(),
+                                    LogLine::Row(usage, help) => table_row(usage, help, cols),
+                                })
+                                .collect();
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(text.join("\n")).monospace().weak(),
+                                )
+                                .wrap(),
+                            );
                         }
                     });
                 // For the press-inside test next frame, and for the popup's
@@ -3760,6 +3905,7 @@ impl App {
                 ctx.memory_mut(|m| {
                     m.data.insert_temp(rect_id, log.inner_rect);
                     m.data.insert_temp(out_id.with("h"), log.content_size.y);
+                    m.data.insert_temp(off_id, log.state.offset.y);
                 });
             });
         }
@@ -3777,7 +3923,7 @@ impl App {
         match cmd.name {
             "HELP" => {
                 for c in crate::command::COMMANDS {
-                    self.say(&format!("{:<34} {}", c.usage, c.help));
+                    self.say_row(c.usage, c.help);
                 }
             }
             "ZOOM" => match arg.as_str() {
