@@ -4268,11 +4268,24 @@ impl App {
         }
         if self.min_layers {
             let mut restore = false;
+            // The strip's button must fit within it: the frame's default 8 px
+            // side margins would leave 12 px for a button that needs some
+            // 20 px wide, and the overflow drew a dark band to the right of
+            // the strip (`details_min` mirrored it off screen). No side
+            // margins; the button is centred in the full 28 px.
             egui::SidePanel::left("layers_min")
                 .resizable(false)
                 .exact_width(28.0)
+                .frame(
+                    egui::Frame::side_top_panel(&ctx.style())
+                        .inner_margin(egui::Margin::symmetric(0, 2)),
+                )
                 .show(ctx, |ui| {
-                    restore = restore_button(ui, "Restore the Layers panel", "+");
+                    restore = ui
+                        .vertical_centered(|ui| {
+                            restore_button(ui, "Restore the Layers panel", "+")
+                        })
+                        .inner;
                 });
             self.min_layers = !restore;
             return;
@@ -4495,11 +4508,22 @@ impl App {
         }
         if self.show_details && self.min_details {
             let mut restore = false;
+            // See the comment in `layers_panel`: the button overflows a
+            // 28 px strip with the default side margins. No side margins;
+            // the button is centred.
             egui::SidePanel::right("details_min")
                 .resizable(false)
                 .exact_width(28.0)
+                .frame(
+                    egui::Frame::side_top_panel(&ctx.style())
+                        .inner_margin(egui::Margin::symmetric(0, 2)),
+                )
                 .show(ctx, |ui| {
-                    restore = restore_button(ui, "Restore the Details panel", "+");
+                    restore = ui
+                        .vertical_centered(|ui| {
+                            restore_button(ui, "Restore the Details panel", "+")
+                        })
+                        .inner;
                 });
             self.min_details = !restore;
             return;
