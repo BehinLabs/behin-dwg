@@ -758,15 +758,12 @@ pub struct App {
     export_light: bool,
     layer_sort: LayerSort,
     /// The command line: what is typed, what was said, what was run (for
-    /// the arrow keys), where the arrow keys are in that, focus requested,
-    /// and a SELECT waiting for the Objects tab to find its matches.
+    /// the arrow keys), and where the arrow keys are in that, focus requested.
     cmd_input: String,
     cmd_log: Vec<String>,
     cmd_recall: Vec<String>,
     cmd_at: Option<usize>,
     cmd_focus: bool,
-    /// The command pane's height, in points (dragged by its top edge).
-    cmd_height: f32,
     cmd_select_pending: bool,
     export_paper: usize,
     /// GeoJSON: the drawing's coordinate system (EPSG code or PROJ string),
@@ -1003,7 +1000,6 @@ impl App {
             cmd_recall: Vec::new(),
             cmd_at: None,
             cmd_focus: false,
-            cmd_height: std::env::var("DWGVIEW_CMDH").ok().and_then(|v| v.parse().ok()).unwrap_or(100.0),
             cmd_select_pending: false,
             export_paper: 0,
             export_crs: String::new(),
@@ -1155,6 +1151,7 @@ impl App {
                 app.left_tab = LeftTab::Objects;
                 app.find_help = true;
             }
+            app.cmd_focus = ui.contains("cmdfocus");
             if ui.contains("light") {
                 app.dark = false;
             }
@@ -3455,123 +3452,309 @@ impl App {
         }
     }
 
-    /// The command line: the last lines said, and the prompt. Typing a name
-    /// (or its short form) and Enter runs it; Enter on an empty line repeats
-    /// the last one; Up and Down recall; Tab completes.
+    /// The command bar, floating over the view near its bottom: a rounded
+    /// prompt. Typing a name (or its short form) and Enter runs it; Enter on
+    /// an empty line repeats the last one; Up and Down recall; Tab completes.
+    /// While the prompt is focused, the output opens as a popup above it.
     fn command_bar(&mut self, ctx: &egui::Context) {
-        let row = ctx.style().text_styles[&egui::TextStyle::Monospace].size + ctx.style().spacing.item_spacing.y + 2.0;
-        let h = self.cmd_height.clamp(row * 2.0 + 14.0, row * 30.0);
-        egui::TopBottomPanel::bottom("command")
-            .resizable(false)
-            .exact_height(h)
-            .show(ctx, |ui| {
-            // The top edge is a handle: drag it to make the pane taller.
-            let grip = ui.allocate_response(Vec2::new(ui.available_width(), 5.0), Sense::drag());
-            let grip = grip.on_hover_cursor(egui::CursorIcon::ResizeVertical);
-            if grip.dragged() {
-                self.cmd_height = (h - grip.drag_delta().y).clamp(row * 2.0 + 14.0, row * 30.0);
+        use egui::{CornerRadius, LayerId, Margin, Order, RectAlign, ScrollArea};
+
+        const GAP: f32 = 12.0; // between the bar and the docked panels below
+        let screen = ctx.content_rect();
+
+        // The drawing ends where the lowest dock at the bottom begins; the
+        // bar floats just above it, centred in what is left between the
+        // side panels. Panels known by the end of the previous frame.
+        let mut floor = screen.bottom();
+        let mut left = screen.left();
+        let mut right = screen.right();
+        enum Edge { Bottom, Left, Right }
+        for (name, edge) in [
+            ("status", Edge::Bottom),
+            ("layout_tabs", Edge::Bottom),
+            ("diagnostics", Edge::Bottom),
+            ("diagnostics_min", Edge::Bottom),
+            ("layers", Edge::Left),
+            ("layers_min", Edge::Left),
+            ("details", Edge::Right),
+            ("details_min", Edge::Right),
+        ] {
+            let Some(st) = egui::containers::panel::PanelState::load(ctx, egui::Id::new(name))
+            else {
+                continue;
+            };
+            match edge {
+                Edge::Bottom => floor = floor.min(st.rect.top()),
+                Edge::Left => left = left.max(st.rect.right()),
+                Edge::Right => right = right.min(st.rect.left()),
             }
-            let line_y = grip.rect.center().y;
-            ui.painter().line_segment(
-                [egui::pos2(grip.rect.left(), line_y), egui::pos2(grip.rect.right(), line_y)],
-                egui::Stroke::new(
-                    if grip.hovered() || grip.dragged() { 2.0_f32 } else { 1.0_f32 },
-                    ui.visuals().widgets.noninteractive.bg_stroke.color,
+        }
+        let bar_w = ((right - left) * 0.72).clamp(420.0, 760.0).min((right - left) * 0.92);
+        let stack = screen.bottom() - floor;
+
+        let v = &ctx.style().visuals;
+        let tint = |c: Color32, a: u8| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a);
+        let fill = tint(v.window_fill, if self.dark { 230 } else { 244 });
+        let out_fill = tint(v.window_fill, if self.dark { 245 } else { 252 });
+        let shadow = egui::Shadow {
+            offset: [0, 6],
+            blur: 20,
+            spread: 0,
+            color: Color32::from_black_alpha(if self.dark { 120 } else { 45 }),
+        };
+        let stroke = Stroke::new(1.0_f32, v.widgets.noninteractive.bg_stroke.color.gamma_multiply(if self.dark { 0.75 } else { 1.0 }));
+
+        let id = egui::Id::new("command_input");
+        let out_id = egui::Id::new("command_output");
+        let rect_id = out_id.with("rect");
+        let engage_id = out_id.with("engage");
+        let open_id = out_id.with("open");
+        let focused = ctx.memory(|m| m.has_focus(id));
+        // The popup is out while the input has focus, and while the user is
+        // pressing in it: a press there (a selection, a scrollbar) takes the
+        // focus from the input, so a plain "while focused" would slam the
+        // popup shut mid-drag. After a release it stays out briefly; a press
+        // anywhere else ends it at once.
+        let prev_rect: Option<Rect> = ctx.memory(|m| m.data.get_temp(rect_id));
+        let now = ctx.input(|i| i.time);
+        let pressing = ctx.input(|i| i.pointer.press_origin());
+        let press_in_popup = matches!((&prev_rect, &pressing),
+            (Some(r), Some(o)) if r.contains(*o));
+        if press_in_popup {
+            ctx.memory_mut(|m| m.data.insert_temp(engage_id, now + 3.0));
+        } else if let Some(o) = pressing {
+            // A press elsewhere returns the keyboard to the drawing: egui's
+            // own "surrender on click" only reaches widgets that get the
+            // click, which a press on empty canvas does not. The focused
+            // input re-opens the popup on the next click into it anyway.
+            let bar_rect = egui::AreaState::load(ctx, egui::Id::new("command_bar"))
+                .map(|s| s.rect());
+            if !bar_rect.is_some_and(|r| r.contains(o)) {
+                ctx.memory_mut(|m| m.surrender_focus(id));
+                ctx.memory_mut(|m| m.data.insert_temp::<f64>(engage_id, f64::NEG_INFINITY));
+            }
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            ctx.memory_mut(|m| m.data.insert_temp::<f64>(engage_id, f64::NEG_INFINITY));
+        }
+        let engaged = ctx
+            .memory(|m| m.data.get_temp::<f64>(engage_id))
+            .is_some_and(|until| now < until);
+        let open = focused || press_in_popup || engaged;
+        // For handle_shortcuts, which runs before this: while the popup is
+        // out, plain keys mean command typing, not shortcuts.
+        ctx.memory_mut(|m| m.data.insert_temp(open_id, open));
+
+        // The input, in its pill.
+        let mut run: Option<String> = None;
+        let bar = egui::Area::new(egui::Id::new("command_bar"))
+            .order(Order::Middle)
+            .anchor(
+                Align2::CENTER_BOTTOM,
+                Vec2::new(
+                    (left + right) * 0.5 - screen.center().x,
+                    -(stack + GAP),
                 ),
-            );
-            let log_h = (h - 5.0 - row - 3.0 * ui.spacing().item_spacing.y - 8.0).max(row);
-            egui::ScrollArea::vertical()
-                .id_salt("command_log")
-                .max_height(log_h)
-                .min_scrolled_height(log_h)
-                .auto_shrink([false, false])
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    for l in &self.cmd_log {
-                        ui.label(egui::RichText::new(l).monospace().weak());
-                    }
-                });
-            let mut run: Option<String> = None;
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Command:").monospace().strong());
-                let hint = {
-                    let s = crate::command::suggestions(&self.cmd_input);
-                    s.iter().take(6).map(|c| c.name).collect::<Vec<_>>().join("  ")
-                };
-                let id = egui::Id::new("command_input");
-                let focused = ui.memory(|m| m.has_focus(id));
-                // Tab completes (the box locks focus, so Tab stays in it).
-                let tab = focused && ui.input(|i| i.key_pressed(Key::Tab));
-                if focused {
-                    let up = ui.input(|i| i.key_pressed(Key::ArrowUp));
-                    let down = ui.input(|i| i.key_pressed(Key::ArrowDown));
-                    if (up || down) && !self.cmd_recall.is_empty() {
-                        let last = self.cmd_recall.len() - 1;
-                        self.cmd_at = match (self.cmd_at, up) {
-                            (None, true) => Some(last),
-                            (Some(i), true) => Some(i.saturating_sub(1)),
-                            (Some(i), false) if i < last => Some(i + 1),
-                            _ => None,
-                        };
-                        self.cmd_input = self.cmd_at.map_or(String::new(), |i| self.cmd_recall[i].clone());
-                    }
-                }
-                let w = (ui.available_width() - 260.0).max(120.0);
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.cmd_input)
-                        .id(id)
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text("type a command (HELP lists them)")
-                        .lock_focus(true)
-                        .desired_width(w),
-                );
-                if tab {
-                    // The Tab went in as a character: take it out, complete,
-                    // and put the caret at the end.
-                    self.cmd_input.retain(|c| c != '\t');
-                    if let Some(c) = crate::command::suggestions(&self.cmd_input).first() {
-                        self.cmd_input = format!("{} ", c.name);
-                    }
-                    if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
-                        let end = egui::text::CCursor::new(self.cmd_input.chars().count());
-                        st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
-                        st.store(ui.ctx(), id);
-                    }
-                    r.request_focus();
-                }
-                if std::mem::take(&mut self.cmd_focus) {
-                    r.request_focus();
-                }
-                if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    let line = self.cmd_input.trim().to_string();
-                    let line = if line.is_empty() {
-                        self.cmd_recall.last().cloned().unwrap_or_default()
-                    } else {
-                        line
-                    };
-                    if !line.is_empty() {
-                        run = Some(line);
-                    }
-                    self.cmd_input.clear();
-                    self.cmd_at = None;
-                    r.request_focus();
-                } else if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
-                    self.cmd_input.clear();
-                    self.cmd_at = None;
-                    r.surrender_focus();
-                }
-                if !hint.is_empty() {
-                    ui.label(egui::RichText::new(hint).monospace().weak());
-                }
+            )
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .corner_radius(CornerRadius::same(9))
+                    .inner_margin(Margin::symmetric(7, 6))
+                    .fill(fill)
+                    .stroke(stroke)
+                    .shadow(shadow)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(">_").monospace().strong()
+                                    .color(v.hyperlink_color),
+                            );
+                            // Hints for what else starts like this; a fully
+                            // typed name needs no completing and drops out.
+                            // A typed alias stays: there is still a name to
+                            // complete it to.
+                            let typed = self.cmd_input.trim().to_ascii_uppercase();
+                            let hint = crate::command::suggestions(&self.cmd_input)
+                                .into_iter()
+                                .filter(|c| c.name != typed)
+                                .take(6)
+                                .map(|c| c.name)
+                                .collect::<Vec<_>>()
+                                .join("  ");
+                            // Tab completes (the box locks focus, so Tab stays in it).
+                            let focused = ui.memory(|m| m.has_focus(id));
+                            let tab = focused && ui.input(|i| i.key_pressed(Key::Tab));
+                            // A constant width for the input, with a fixed
+                            // slot for the hints after it: showing or clearing
+                            // them while typing never moves anything.
+                            let w = (bar_w * 0.55).max(170.0);
+                            let r = ui.add(
+                                egui::TextEdit::singleline(&mut self.cmd_input)
+                                    .id(id)
+                                    .font(egui::TextStyle::Monospace)
+                                    .frame(false)
+                                    .hint_text("type a command (HELP lists them)")
+                                    .lock_focus(true)
+                                    .desired_width(w),
+                            );
+                            // Recall: up/down walk the past commands. This must run
+                            // after the widget: it reprocesses the changed text and
+                            // would leave the caret at the start, so the pin to the
+                            // end has to happen afterwards.
+                            if r.has_focus() {
+                                let up = ui.input(|i| i.key_pressed(Key::ArrowUp));
+                                let down = ui.input(|i| i.key_pressed(Key::ArrowDown));
+                                if (up || down) && !self.cmd_recall.is_empty() {
+                                    let last = self.cmd_recall.len() - 1;
+                                    self.cmd_at = match (self.cmd_at, up) {
+                                        (None, true) => Some(last),
+                                        (Some(i), true) => Some(i.saturating_sub(1)),
+                                        (Some(i), false) if i < last => Some(i + 1),
+                                        _ => None,
+                                    };
+                                    self.cmd_input = self.cmd_at.map_or(String::new(), |i| self.cmd_recall[i].clone());
+                                    // The caret follows to the end of the line.
+                                    if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
+                                        let end =
+                                            egui::text::CCursor::new(self.cmd_input.chars().count());
+                                        st.cursor
+                                            .set_char_range(Some(egui::text::CCursorRange::one(
+                                                end,
+                                            )));
+                                        st.store(ui.ctx(), id);
+                                    }
+                                }
+                            }
+                            if tab {
+                                // The Tab went in as a character: take it out, complete,
+                                // and put the caret at the end.
+                                self.cmd_input.retain(|c| c != '\t');
+                                if let Some(c) = crate::command::suggestions(&self.cmd_input).first() {
+                                    self.cmd_input = format!("{} ", c.name);
+                                }
+                                if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
+                                    let end = egui::text::CCursor::new(self.cmd_input.chars().count());
+                                    st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                                    st.store(ui.ctx(), id);
+                                }
+                                r.request_focus();
+                            }
+                            if std::mem::take(&mut self.cmd_focus) {
+                                r.request_focus();
+                            }
+                            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                let line = self.cmd_input.trim().to_string();
+                                let line = if line.is_empty() {
+                                    self.cmd_recall.last().cloned().unwrap_or_default()
+                                } else {
+                                    line
+                                };
+                                if !line.is_empty() {
+                                    run = Some(line);
+                                }
+                                self.cmd_input.clear();
+                                self.cmd_at = None;
+                                r.request_focus();
+                            } else if r.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                                self.cmd_input.clear();
+                                self.cmd_at = None;
+                                r.surrender_focus();
+                            }
+                            // The hint slot: reserved at a constant size;
+                            // the clipped paint stays on the pill.
+                            let rest = ui.available_width().max(0.0);
+                            let (slot, _) = ui.allocate_exact_size(
+                                egui::vec2(rest, ui.spacing().interact_size.y),
+                                egui::Sense::hover(),
+                            );
+                            if !hint.is_empty() {
+                                ui.painter_at(slot).text(
+                                    slot.left_center(),
+                                    Align2::LEFT_CENTER,
+                                    hint,
+                                    egui::TextStyle::Monospace.resolve(ui.style()),
+                                    v.weak_text_color(),
+                                );
+                            }
+                        });
+                    })
             });
-            if let Some(line) = run {
-                self.say(&format!("Command: {line}"));
-                if self.cmd_recall.last() != Some(&line) {
-                    self.cmd_recall.push(line.clone());
-                }
-                self.run_command(ctx, &line);
+
+        if let Some(line) = run {
+            self.say(&format!("Command: {line}"));
+            if self.cmd_recall.last() != Some(&line) {
+                self.cmd_recall.push(line.clone());
             }
-        });
+            self.run_command(ctx, &line);
+        }
+
+        // The output: a popup over the bar, out while the bar is focused.
+        if open {
+            egui::Popup::new(
+                out_id,
+                ctx.clone(),
+                bar.response.rect,
+                LayerId::new(Order::Foreground, out_id),
+            )
+            .align(RectAlign::TOP_START)
+            .gap(8.0)
+            .width(bar.response.rect.width() + 2.0)
+            .layout(egui::Layout::top_down(egui::Align::Min))
+            .frame(
+                egui::Frame::new()
+                    .corner_radius(CornerRadius::same(9))
+                    .inner_margin(Margin::symmetric(8, 7))
+                    .fill(out_fill)
+                    .stroke(stroke)
+                    .shadow(shadow),
+            )
+            .show(|ui| {
+                let view_h = (screen.height() - stack).max(200.0) * 0.45;
+                // The popup's height follows the log, capped at the viewport.
+                // Claim it here at the top: set_min_height expands the ui
+                // down from the cursor, so after the scroll area it would
+                // push the content up and leave blank space below it. This
+                // raises the popup area's size next frame; the scroll area
+                // then fills it.
+                let h = ctx
+                    .memory(|m| m.data.get_temp::<f32>(out_id.with("h")))
+                    .unwrap_or(3.0 * ui.spacing().interact_size.y)
+                    .min(view_h.max(3.0 * ui.spacing().interact_size.y));
+                ui.set_min_height(h);
+                // A line too wide to fit does not wrap: it scrolls
+                // (HELP's columns would break).
+                let log = ScrollArea::both()
+                    .auto_shrink([false, true])
+                    .max_height(view_h.max(3.0 * ui.spacing().interact_size.y))
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        if self.cmd_log.is_empty() {
+                            ui.label(
+                                egui::RichText::new("The commands print here. Type HELP.")
+                                    .monospace()
+                                    .weak(),
+                            );
+                        } else {
+                            for l in &self.cmd_log {
+                                // Big HELP rows stay one line: they scroll
+                                // horizontally instead of wrapping columns.
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(l).monospace().weak(),
+                                    )
+                                    .extend(),
+                                );
+                            }
+                        }
+                    });
+                // For the press-inside test next frame, and for the popup's
+                // height next frame (capped above).
+                ctx.memory_mut(|m| {
+                    m.data.insert_temp(rect_id, log.inner_rect);
+                    m.data.insert_temp(out_id.with("h"), log.content_size.y);
+                });
+            });
+        }
     }
 
     /// Runs one command line.
@@ -4806,9 +4989,13 @@ impl App {
     }
 
     /// Keyboard shortcuts. Combinations with Ctrl work while typing in a box
-    /// (except those a text box uses itself); plain keys only when not.
+    /// (except those a text box uses itself); plain keys only when not typing,
+    /// and none while the command popup is out: its keys mean typing.
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let typing = ctx.wants_keyboard_input();
+        let typing = ctx.wants_keyboard_input()
+            || ctx
+                .memory(|m| m.data.get_temp::<bool>(egui::Id::new("command_output").with("open")))
+                == Some(true);
         // Each key press with the modifiers it was made with: a quick
         // Ctrl+key tap is down and up within one frame, so the modifier
         // state at the end of the frame would say "no Ctrl".
@@ -7246,11 +7433,11 @@ impl eframe::App for App {
         self.refresh_selection();
         self.sync_fonts(ctx);
         self.top_bar(ctx);
-        // The details panel is laid out before the status and command bars,
-        // so it runs down to the bottom of the window (and the bars are as
-        // wide as what is left); the left panel reaches the command bar, and
-        // both are laid out before the diagnostics bar, so they reach down to
-        // it.
+        // The details panel is laid out before the status bar, so it runs
+        // down to the bottom of the window (and the bar is as wide as what
+        // is left); the left panel is laid out before the diagnostics bar,
+        // so it reaches down to it. The command bar floats over the view,
+        // above the docks.
         self.details_panel(ctx);
         self.status_bar(ctx);
         self.command_bar(ctx);
