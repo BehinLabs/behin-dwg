@@ -3,6 +3,30 @@
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, Vec2};
 
+/// Whether the desktop asks for a dark colour scheme, from the settings portal
+/// (`color-scheme`: 1 dark, 2 light, 0 no preference). `None` when the portal
+/// does not answer in time or there is none. The wait is generous: the
+/// window's own decoration query gives up after 100 ms and falls back to light.
+pub fn system_prefers_dark() -> Option<bool> {
+    let out = std::process::Command::new("dbus-send")
+        .arg("--reply-timeout=1000")
+        .arg("--print-reply=literal")
+        .arg("--dest=org.freedesktop.portal.Desktop")
+        .arg("/org/freedesktop/portal/desktop")
+        .arg("org.freedesktop.portal.Settings.Read")
+        .arg("string:org.freedesktop.appearance")
+        .arg("string:color-scheme")
+        .output()
+        .ok()?;
+    // The reply ends with the value: `   variant       variant          uint32 1`.
+    let text = String::from_utf8(out.stdout).ok()?;
+    match text.trim().rsplit(' ').next()? {
+        "1" => Some(true),
+        "2" => Some(false),
+        _ => None,
+    }
+}
+
 struct Palette {
     /// Behind everything (the canvas surround, text fields, scroll troughs).
     sunken: Color32,

@@ -967,6 +967,14 @@ pub struct App {
 
 impl App {
     pub fn new(_cc: &eframe::CreationContext<'_>, path: Option<PathBuf>) -> Self {
+        // The window's decorations are drawn by winit, which picks light or dark
+        // at creation with a 100 ms query that can miss; set them from the
+        // desktop's own preference once the window exists.
+        if let Some(dark) = crate::theme::system_prefers_dark() {
+            use eframe::egui::{SystemTheme, ViewportCommand};
+            let theme = if dark { SystemTheme::Dark } else { SystemTheme::Light };
+            _cc.egui_ctx.send_viewport_cmd(ViewportCommand::SetTheme(theme));
+        }
         let (tx, rx) = channel();
         let mut app = App {
             tx,
