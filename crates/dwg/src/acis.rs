@@ -733,6 +733,19 @@ fn find_spline_surface(r: &Rec) -> Option<NurbsSurface> {
 }
 
 impl NurbsSurface {
+    /// A surface from its parts: the degrees, the knot vectors, the number of
+    /// control points along each axis, the control points (u first, each as
+    /// `[x, y, z, weight]`, unweighted coordinates) and what closes on itself.
+    pub fn new(
+        degree: [usize; 2],
+        knots: [Vec<f64>; 2],
+        n: [usize; 2],
+        ctrl: Vec<[f64; 4]>,
+        periodic: [bool; 2],
+    ) -> NurbsSurface {
+        NurbsSurface { degree, knots, n, ctrl, periodic }
+    }
+
     /// The bilinear patch through four corners: `c[0]` at (u, v) = (0, 0),
     /// `c[1]` at (1, 0), `c[2]` at (0, 1) and `c[3]` at (1, 1).
     pub fn bilinear(c: [V3; 4]) -> NurbsSurface {

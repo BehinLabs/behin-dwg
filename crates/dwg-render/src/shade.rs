@@ -720,11 +720,14 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
         let periodic = nb.periodic;
         move |uv: [f64; 2]| -> V3 {
             let (hu, hv) = (su * 1e-4, TAU * 1e-4);
-            let (u, v) = (uv[0].clamp(hu, su - hu), uv[1].clamp(hv, TAU - hv));
+            // A periodic parameter is wrapped before it is kept off the seam:
+            // a point reached one turn back (u - TAU) must not clamp to u = 0.
+            let wu = if periodic[0] { uv[0].rem_euclid(su) } else { uv[0] };
+            let wv = if periodic[1] { uv[1].rem_euclid(TAU) } else { uv[1] };
+            let (u, v) = (wu.clamp(hu, su - hu), wv.clamp(hv, TAU - hv));
             // From the derivatives of the surface; where they vanish (a
             // pole of the parametrisation) from a small step around.
-            let (ur, vr) = (if periodic[0] { u.rem_euclid(su) } else { u }, if periodic[1] { v.rem_euclid(TAU) } else { v });
-            let n = nb.normal(u0 + ur * ku, v0 + vr * kv);
+            let n = nb.normal(u0 + u * ku, v0 + v * kv);
             let len = dot(n, n).sqrt();
             if len.is_finite() && len > 1e-18 {
                 return mul(n, 1.0 / len);
@@ -1926,5 +1929,61 @@ mod tests {
         for c in [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]] {
             assert!(t.contains(&c), "{c:?} lost");
         }
+    }
+}
+
+#[cfg(test)]
+mod periodic_normal_tests {
+    use super::*;
+    use dwg::acis::NurbsSurface;
+
+    /// A unit cylinder along z: a rational circle in u (periodic), a line in v.
+    fn tube() -> std::sync::Arc<NurbsSurface> {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let ring = [
+            ([1.0, 0.0], 1.0),
+            ([1.0, 1.0], s),
+            ([0.0, 1.0], 1.0),
+            ([-1.0, 1.0], s),
+            ([-1.0, 0.0], 1.0),
+            ([-1.0, -1.0], s),
+            ([0.0, -1.0], 1.0),
+            ([1.0, -1.0], s),
+            ([1.0, 0.0], 1.0),
+        ];
+        let mut ctrl = Vec::new();
+        for z in [0.0, 1.0] {
+            for (p, w) in ring {
+                ctrl.push([p[0], p[1], z, w]);
+            }
+        }
+        std::sync::Arc::new(NurbsSurface::new(
+            [2, 1],
+            [
+                vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+            ],
+            [9, 2],
+            ctrl,
+            [true, false],
+        ))
+    }
+
+    /// A parameter one turn back is the same point, so it must have the same
+    /// normal: the normal is read at the wrapped parameter, not clamped to the seam.
+    #[test]
+    fn a_parameter_one_turn_back_has_the_same_normal() {
+        let want = {
+            let prm = spline_param(&tube()).expect("a surface");
+            (prm.normal)((prm.eval)(TAU - 1.0, 0.5))
+        };
+        let got = {
+            let prm = spline_param(&tube()).expect("a surface");
+            (prm.normal)((prm.eval)(-1.0, 0.5))
+        };
+        let (a, b) = (unit(want), unit(got));
+        assert!(dot(a, b) > 0.999, "{got:?} against {want:?}");
+        // The cylinder's normal is horizontal and points out from the axis.
+        assert!(b[2].abs() < 1e-6, "{got:?}");
     }
 }
