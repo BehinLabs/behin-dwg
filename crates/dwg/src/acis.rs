@@ -1242,16 +1242,21 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
     Some(pts)
 }
 
-/// The edges of the body as polylines in world coordinates.
-pub fn wires(recs: &[Rec]) -> Vec<Vec<V3>> {
+/// The edges of the body as polylines in world coordinates, each with the
+/// colour the model gives it (an AutoCAD colour index).
+pub fn wires(recs: &[Rec]) -> Vec<(Vec<V3>, Option<u32>)> {
     let recs = &*resolve_refs(recs);
     let xf = body_transform(recs);
     let place = |p: V3| xf.map_or(p, |x| x.apply(p));
-    let mut out: Vec<Vec<V3>> = recs
+    let colors = entity_colors(recs);
+    let mut out: Vec<(Vec<V3>, Option<u32>)> = recs
         .iter()
-        .filter(|r| matches!(r.name.as_str(), "edge" | "tedge-edge"))
-        .filter_map(|e| edge_points(recs, e))
-        .map(|pts| pts.into_iter().map(place).collect())
+        .enumerate()
+        .filter(|(_, r)| matches!(r.name.as_str(), "edge" | "tedge-edge"))
+        .filter_map(|(i, e)| {
+            let pts = edge_points(recs, e)?;
+            Some((pts.into_iter().map(place).collect(), colors.get(&(i as i64)).copied()))
+        })
         .collect();
     if out.is_empty() {
         // A face with no boundary (a whole torus or sphere) has no edges:
@@ -1259,7 +1264,7 @@ pub fn wires(recs: &[Rec]) -> Vec<Vec<V3>> {
         out.extend(
             isolines(recs)
                 .into_iter()
-                .map(|l| l.into_iter().map(place).collect()),
+                .map(|l| (l.into_iter().map(place).collect(), None)),
         );
     }
     out
@@ -1303,13 +1308,16 @@ pub enum Surface {
 }
 
 /// A face: its boundary loops (closed polylines of 3D points, the first and
-/// last point not repeated), the surface, and whether the face's normal is
-/// the surface's reversed.
+/// last point not repeated), the surface, whether the face's normal is the
+/// surface's reversed, and the colour the model gives the face.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Face {
     pub loops: Vec<Vec<V3>>,
     pub surface: Surface,
     pub reversed: bool,
+    /// The face's own colour: an ACIS colour index (0 to 255, 256 for
+    /// "by layer", 257 for "by block"), when the model has one.
+    pub color: Option<u32>,
 }
 
 /// `true` for a SAB `true` or a SAT `reversed` (the first sense token).
@@ -1404,6 +1412,32 @@ fn surface_name(s: &Rec) -> String {
     format!("spline-surface/{}", kind.unwrap_or("unnamed"))
 }
 
+/// The colour the model gives each of its entities: a `color-adesk-attrib`
+/// record names the entity it belongs to (its last pointer) and carries the
+/// colour index (its last number). The index is the AutoCAD colour index
+/// (1 to 255); 256 is "by layer" and 257 "by block".
+fn entity_colors(recs: &[Rec]) -> std::collections::HashMap<i64, u32> {
+    let mut out = std::collections::HashMap::new();
+    for r in recs {
+        if !r.name.starts_with("color-") || !r.name.ends_with("-attrib") {
+            continue;
+        }
+        // The record ends with the entity it belongs to and its colour.
+        let colour = r.toks.iter().rev().find_map(|t| match t {
+            Tok::Int(i) if *i >= 0 => Some(*i as u32),
+            _ => None,
+        });
+        let owner = r.toks.iter().rev().find_map(|t| match t {
+            Tok::Ptr(p) => Some(*p),
+            _ => None,
+        });
+        if let (Some(o), Some(c)) = (owner, colour) {
+            out.insert(o, c);
+        }
+    }
+    out
+}
+
 /// [`faces`], each with the name of its surface in the file (see
 /// [`surface_name`]), `none` for a face that has no surface record.
 pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
@@ -1413,8 +1447,9 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
     // Directions turn and scale with the transform, but do not move.
     let dir = |d: V3| xf.map_or(d, |x| x.apply_dir(d));
     let scale = xf.map_or(1.0, |x| x.s);
+    let colors = entity_colors(recs);
     let mut out = Vec::new();
-    for f in recs.iter().filter(|r| r.name == "face") {
+    for (fi, f) in recs.iter().enumerate().filter(|(_, r)| r.name == "face") {
         let p = f.ptrs();
         if p.len() < 4 {
             continue;
@@ -1537,11 +1572,14 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
             continue;
         }
         let name = rec_at(recs, surf).map_or("none".to_string(), surface_name);
+        // The colour the model gives this face, if it gives one.
+        let color = colors.get(&(fi as i64)).copied();
         out.push((
             Face {
                 loops,
                 surface,
                 reversed: sense_of(f),
+                color,
             },
             name,
         ));
@@ -1829,7 +1867,7 @@ mod tests {
         let recs = parse(SAT.as_bytes()).unwrap();
         assert_eq!(recs.iter().filter(|r| r.name == "edge").count(), 1);
         let w = wires(&recs);
-        assert_eq!(w, vec![vec![[1.0, 2.0, 3.0], [4.0, 6.0, 3.0]]]);
+        assert_eq!(w, vec![(vec![[1.0, 2.0, 3.0], [4.0, 6.0, 3.0]], None)]);
     }
 
     #[test]
@@ -2043,9 +2081,11 @@ mod tests {
         let w = wires(&parse(sat.as_bytes()).unwrap());
         assert_eq!(w.len(), 8);
         // Every isoline point lies on the torus: (sqrt(x²+y²) − 10)² + z² = 4.
-        for p in w.iter().flatten() {
-            let d = ((p[0] * p[0] + p[1] * p[1]).sqrt() - 10.0).powi(2) + p[2] * p[2];
-            assert!((d - 4.0).abs() < 1e-9, "{p:?}");
+        for (pts, _) in w.iter() {
+            for p in pts {
+                let d = ((p[0] * p[0] + p[1] * p[1]).sqrt() - 10.0).powi(2) + p[2] * p[2];
+                assert!((d - 4.0).abs() < 1e-9, "{p:?}");
+            }
         }
     }
 
@@ -2055,6 +2095,57 @@ mod tests {
         assert!(is_modeller_type("LOFTEDSURFACE"));
         assert!(is_modeller_type("3DSOLID"));
         assert!(!is_modeller_type("LINE"));
+    }
+
+    /// A face's colour comes from the `color-adesk-attrib` record that names
+    /// it: the record's last pointer is the face, its last number the colour.
+    #[test]
+    fn a_face_takes_the_colour_the_model_gives_it() {
+        // A body with one triangular face (as in the fixture above), plus the
+        // colour the model gives that face: a `color-adesk-attrib` record
+        // names the face (its last pointer) and gives the colour (its last
+        // number).
+        let tc = |next: i32, prev: i32, edge: i32| {
+            format!("tcoedge-coedge $-1 -1 $-1 ${next} ${prev} $-1 ${edge} forward $4 0 $-1 0 1 $-1 0 null_curve #\n")
+        };
+        let te = |sv: i32, ev: i32, coedge: i32, curve: i32| {
+            format!("tedge-edge $-1 -1 $-1 ${sv} 0 ${ev} 1 ${coedge} ${curve} forward @7 unknown 0 0 #\n")
+        };
+        let tv = |edge: i32, point: i32| format!("tvertex-vertex $-1 -1 $-1 ${edge} 0 ${point} 0.0 #\n");
+        let mut sat = String::from(
+            "700 0 1 0\n@8 Acme CAD @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n1 9.9999999999999995e-07 1e-10\n",
+        );
+        sat += "body $-1 -1 $-1 $1 $-1 $-1 #\n";
+        sat += "lump $-1 -1 $-1 $-1 $-1 $2 #\n";
+        sat += "shell $-1 -1 $-1 $-1 $-1 $3 $-1 $1 #\n";
+        sat += "face $-1 -1 $-1 $-1 $4 $2 $-1 $17 forward single #\n";
+        sat += "loop $-1 -1 $-1 $-1 $5 $3 #\n";
+        sat += &tc(6, 7, 8);
+        sat += &tc(7, 5, 9);
+        sat += &tc(5, 6, 10);
+        sat += &te(11, 12, 5, 18);
+        sat += &te(12, 13, 6, 19);
+        sat += &te(13, 11, 7, 20);
+        sat += &tv(8, 14);
+        sat += &tv(9, 15);
+        sat += &tv(10, 16);
+        sat += "point $-1 -1 $-1 0 0 0 #\npoint $-1 -1 $-1 4 0 0 #\npoint $-1 -1 $-1 0 3 0 #\n";
+        sat += "plane-surface $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n";
+        sat += "straight-curve $-1 -1 $-1 0 0 0 1 0 0 I I #\n";
+        sat += "straight-curve $-1 -1 $-1 4 0 0 -0.8 0.6 0 I I #\n";
+        sat += "straight-curve $-1 -1 $-1 0 3 0 0 -1 0 I I #\n";
+        // The colour the model gives the face (the fourth record).
+        sat += "color-adesk-attrib $-1 -1 $-1 $-1 $3 2 #\n";
+        sat += "End-of-ACIS-data\n";
+        let recs = parse(sat.as_bytes()).unwrap();
+        let coloured = faces(&recs);
+        assert_eq!(coloured.len(), 1);
+        assert_eq!(coloured[0].color, Some(2));
+        // The same body without the colour: the face has none of its own.
+        let plain = sat.replace("color-adesk-attrib $-1 -1 $-1 $-1 $3 2 #\n", "");
+        let plain = faces(&parse(plain.as_bytes()).unwrap());
+        assert_eq!(plain.len(), 1);
+        assert_eq!(plain[0].color, None);
     }
 
     #[test]

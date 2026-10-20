@@ -242,6 +242,10 @@ pub struct Tri {
     pub n: V3,
     /// The surface normal at each corner, for smooth shading (`None`: flat).
     pub vn: Option<[V3; 3]>,
+    /// The colour the model gives the face this triangle came from: an AutoCAD
+    /// colour index (1 to 255), 256 for "by layer" and 257 for "by block".
+    /// `None` when the model gives the face no colour of its own.
+    pub color: Option<u32>,
 }
 
 const TAU: f64 = std::f64::consts::TAU;
@@ -333,6 +337,7 @@ fn earcut_rings(rings2: &[Vec<[f64; 2]>], rings3: &[Vec<V3>], n: V3, out: &mut V
                 p: [pts3[t[0]], pts3[t[1]], pts3[t[2]]],
                 n,
                 vn: None,
+                color: None,
             });
         }
     }
@@ -816,6 +821,7 @@ fn grid_patch(
                     p,
                     n: (prm.normal)(mid),
                     vn: None,
+                    color: None,
                 });
             }
         }
@@ -1042,6 +1048,23 @@ impl Domain {
     }
 }
 
+/// Whether the point is inside the loop, in (u, v): the even-odd rule.
+fn inside_loop(loop_uv: &[[f64; 2]], p: [f64; 2]) -> bool {
+    let mut inside = false;
+    let n = loop_uv.len();
+    for i in 0..n {
+        let a = loop_uv[i];
+        let b = loop_uv[(i + 1) % n];
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let t = (p[1] - a[1]) / (b[1] - a[1]);
+            if a[0] + t * (b[0] - a[0]) > p[0] {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
 /// The midpoint of an edge and its left normal, in (u, v).
 fn edge_frame(g: [f64; 4]) -> ([f64; 2], [f64; 2]) {
     let m = [(g[0] + g[2]) / 2.0, (g[1] + g[3]) / 2.0];
@@ -1092,20 +1115,33 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
             winds = true;
         }
     }
-    // The longest edge of the first loop calibrates the polarity.
-    let first = &dom.segs[..loops_uv[0].len()];
-    let Some(g) = first
+    // The longest edge of the loop that encloses the face calibrates the
+    // polarity.
+    let seg_at = |i: usize| -> usize { loops_uv.iter().take(i).map(|l| l.len()).sum() };
+    let longest = |i: usize| -> Option<[f64; 4]> {
+        let at = seg_at(i);
+        dom.segs[at..at + loops_uv[i].len()]
+            .iter()
+            .max_by(|a, b| {
+                let len = |g: &[f64; 4]| (g[2] - g[0]).abs() + (g[3] - g[1]).abs();
+                len(a).total_cmp(&len(b))
+            })
+            .copied()
+    };
+    // The loop that encloses the face: the one with the largest area. The
+    // others are holes in it.
+    let outer = loops_uv
         .iter()
-        .max_by(|a, b| {
-            let len = |g: &[f64; 4]| (g[2] - g[0]).abs() + (g[3] - g[1]).abs();
-            len(a).total_cmp(&len(b))
-        })
-        .copied()
-    else {
+        .enumerate()
+        .max_by(|(_, a), (_, b)| area2(a).abs().total_cmp(&area2(b).abs()))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let Some(g) = longest(if winds { 0 } else { outer }) else {
         return false;
     };
     let span_u = if winds { TAU } else { (hi[0] - lo[0]).max(1e-9) };
-    let eps = 1e-4 * span_u.max(hi[1] - lo[1]).max(1e-6);
+    // (the distance the polarity probe steps off the face's longest edge
+    // is worked out per direction, below)
     let (m, nl) = edge_frame(g);
     // The side of the loops the face is on. A loop that goes round the
     // surface (or a tube) is oriented by the face's sense: the face is on
@@ -1148,15 +1184,45 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
         };
         !face.reversed ^ flipped
     } else {
-        let outer = loops_uv
-            .iter()
-            .max_by(|a, b| area2(a).abs().total_cmp(&area2(b).abs()));
-        outer.is_some_and(|l| area2(l) > 0.0)
+        area2(&loops_uv[outer]) > 0.0
     };
     let side = if left { 1.0 } else { -1.0 };
+    // The point that fixes the polarity: just inside the face, next to its
+    // longest edge. The offset is a small part of the face's own size in
+    // each direction: a narrow face (a sliver along a curve) has to be
+    // reached by a small step, or the point lands outside the face and the
+    // fill covers everything but the face.
+    let eps_u = 1e-4 * span_u.max(1e-12);
+    let eps_v = 1e-4 * (hi[1] - lo[1]).max(1e-12);
+    let near = |s: f64| -> [f64; 2] {
+        [m[0] + s * eps_u * nl[0], m[1] + s * eps_v * nl[1]]
+    };
+    // Whether the point is in the face: inside the loop that encloses it
+    // and outside the holes in it.
+    let in_face = |p: [f64; 2]| {
+        inside_loop(&loops_uv[outer], p)
+            && !loops_uv
+                .iter()
+                .enumerate()
+                .any(|(i, l)| i != outer && inside_loop(l, p))
+    };
     match between {
         Some(v) => dom.set_inside(0.5 * (lo[0] + hi[0]), v),
-        None => dom.set_inside(m[0] + side * eps * nl[0], m[1] + side * eps * nl[1]),
+        None if winds => dom.set_inside(near(side)[0], near(side)[1]),
+        None => {
+            // The point has to be inside the face. If it is not, the
+            // polarity is left as it is: the even-odd rule of the loop,
+            // which is what a face that does not go round the surface is.
+            let p = near(side);
+            if in_face(p) {
+                dom.set_inside(p[0], p[1]);
+            } else {
+                let p = near(-side);
+                if in_face(p) {
+                    dom.set_inside(p[0], p[1]);
+                }
+            }
+        }
     }
 
     // The first and last columns sit on the loop's extreme u, where its
@@ -1240,7 +1306,12 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
                 if dot(n, n) < 0.25 {
                     n = (prm.normal)(mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0));
                 }
-                out.push(Tri { p, n, vn: None });
+                out.push(Tri {
+                    p,
+                    n,
+                    vn: None,
+                    color: None,
+                });
             }
         }
     }
@@ -1381,6 +1452,7 @@ pub fn grid(pts: &[V3], m: usize, n: usize, m_closed: bool, n_closed: bool, out:
                     p: q,
                     n: flat.unwrap_or(nn[t[0]]),
                     vn: Some([nn[t[0]], nn[t[1]], nn[t[2]]]),
+                    color: None,
                 });
             }
         }
@@ -1395,12 +1467,14 @@ pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
             p: [pts[0], pts[1], pts[2]],
             n: unit(newell(pts)),
             vn: None,
+            color: None,
         }),
         _ => {
             let face = Face {
                 loops: vec![pts.to_vec()],
                 surface: Surface::Other,
                 reversed: false,
+                color: None,
             };
             planar(&face, newell(pts), out);
         }
@@ -1463,6 +1537,15 @@ fn thin_loop(l: &[V3], rel_tol: f64) -> Vec<V3> {
 
 /// Triangles for a face.
 pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
+    let from = out.len();
+    tessellate_face(face, out);
+    // The model's own colour for the face belongs to its triangles.
+    for t in &mut out[from..] {
+        t.color = face.color;
+    }
+}
+
+fn tessellate_face(face: &Face, out: &mut Vec<Tri>) {
     if face.loops.is_empty() {
         if matches!(face.surface, Surface::Sphere { .. } | Surface::Torus { .. }) {
             whole(face, out);
@@ -1481,6 +1564,7 @@ pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
             loops: face.loops.iter().map(|l| thin_loop(l, 1e-4)).collect(),
             surface: face.surface.clone(),
             reversed: face.reversed,
+            color: face.color,
         };
         return tessellate_thinned(&thin, out);
     }
@@ -1499,6 +1583,7 @@ fn tessellate_thinned(face: &Face, out: &mut Vec<Tri>) {
                 loops: face.loops.iter().map(|l| thin_loop(l, 1e-3)).collect(),
                 surface: Surface::Other,
                 reversed: face.reversed,
+                color: face.color,
             };
             let face = &thin;
             let outer = face
@@ -1536,6 +1621,7 @@ mod tests {
                 normal: [0.0, 0.0, 1.0],
             },
             reversed: false,
+            color: None,
         }
     }
 
@@ -1593,6 +1679,7 @@ mod tests {
                 cos: 1.0,
             },
             reversed: false,
+            color: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1616,6 +1703,7 @@ mod tests {
                 pole: [0.0, 0.0, 1.0],
             },
             reversed: false,
+            color: None,
         };
         let mut out = Vec::new();
         tessellate(&sphere, &mut out);
@@ -1631,6 +1719,7 @@ mod tests {
                 uvec: [1.0, 0.0, 0.0],
             },
             reversed: false,
+            color: None,
         };
         let mut out = Vec::new();
         tessellate(&torus, &mut out);
@@ -1659,6 +1748,7 @@ mod tests {
                 cos: 4.0 / hyp,
             },
             reversed: false,
+            color: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1693,6 +1783,7 @@ mod tests {
                 uvec: [1.0, 0.0, 0.0],
             },
             reversed,
+            color: None,
         };
         let want = TAU * 1.0 * 5.0 * (TAU / 4.0);
         let mut out = Vec::new();
@@ -1726,6 +1817,7 @@ mod tests {
                 cos: 1.0,
             },
             reversed: false,
+            color: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1771,6 +1863,7 @@ mod tests {
                 cos: 1.0,
             },
             reversed: false,
+            color: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1810,12 +1903,56 @@ mod tests {
                 uvec: [1.0, 0.0, 0.0],
             },
             reversed: false,
+            color: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
         let whole = 2.0 * TAU * TAU / 2.0 * major * minor;
         assert!(!out.is_empty());
         assert!(area(&out) < 0.2 * whole, "{} of {whole}", area(&out));
+    }
+
+    #[test]
+    fn a_narrow_face_on_a_cylinder_keeps_its_area() {
+        // A sliver along a cylinder: long in the axis, narrow in the angle.
+        // The probe that settles the fill's polarity has to land inside it,
+        // or the fill covers everything but the face.
+        let r = 10.0;
+        let at = |u: f64, v: f64| [r * u.cos(), r * u.sin(), v];
+        let mut pts: Vec<V3> = Vec::new();
+        for i in 0..=32 {
+            let t = i as f64 / 32.0;
+            pts.push(at(0.05 * t, 100.0 * t));
+        }
+        for i in (0..=32).rev() {
+            let t = i as f64 / 32.0;
+            pts.push(at(0.05 * t - 0.001, 100.0 * t));
+        }
+        let f = Face {
+            loops: vec![pts],
+            surface: Surface::Cone {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major: [r, 0.0, 0.0],
+                ratio: 1.0,
+                sin: 0.0,
+                cos: 1.0,
+            },
+            reversed: false,
+            color: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        // The sliver's own area on the cylinder: the radius times the area
+        // of the sliver in the parameters. The grid of the fill is coarse
+        // over a curved surface, so a little less is expected.
+        let want = r * 0.001 * 100.0;
+        assert!(!out.is_empty());
+        assert!(
+            (area(&out) - want).abs() / want < 0.25,
+            "{} of {want}",
+            area(&out)
+        );
     }
 
     #[test]
@@ -1908,6 +2045,7 @@ mod tests {
             loops: vec![vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]]],
             surface: Surface::Spline(std::sync::Arc::new(nb)),
             reversed: false,
+            color: None,
         };
         let mut t = Vec::new();
         tessellate(&face, &mut t);

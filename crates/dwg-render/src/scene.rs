@@ -671,8 +671,9 @@ impl Tree {
     }
 }
 
-/// The edges of a solid: polylines of 3D points.
-type Wires = Vec<Vec<[f64; 3]>>;
+/// The edges of a solid: each polyline of 3D points with the colour the
+/// model gives it.
+type Wires = Vec<(Vec<[f64; 3]>, Option<u32>)>;
 
 /// Everything about a loaded file that does not depend on the chosen layout.
 pub struct Document {
@@ -801,6 +802,13 @@ fn cm_rgb(c: &CmColor) -> u32 {
             }
         }
     }
+}
+
+/// The RGB of a colour index the model gives one of its entities (a face of
+/// a solid): an AutoCAD colour index, 256 for "by layer" and 257 for "by
+/// block" (both of which take the entity's own colour).
+fn aci_rgb(index: u32) -> Option<u32> {
+    (1..=255).contains(&index).then(|| aci::rgb(index as u8))
 }
 
 /// Whether an entity's colour is the one `v` names (see [`Document::has_property`]).
@@ -2254,7 +2262,7 @@ impl Document {
         t
     }
 
-    pub fn solid_wires(&self, o: &Object) -> Vec<Vec<[f64; 3]>> {
+    pub fn solid_wires(&self, o: &Object) -> Vec<(Vec<[f64; 3]>, Option<u32>)> {
         let ds = self
             .data_storage
             .get_or_init(|| self.drawing.data_storage().and_then(|r| r.ok()));
@@ -4274,10 +4282,17 @@ impl<'a> Builder<'a> {
     /// A triangle of a surface, shaded by its normal (in the entity's
     /// coordinates) against a fixed light, for the sorted fill pass.
     fn shade_tri(&mut self, p: [[f64; 3]; 3], n: [f64; 3], look: &Look) {
-        self.shade_tri_smooth(p, n, [n; 3], look);
+        self.shade_tri_smooth(p, n, [n; 3], look, None);
     }
 
-    fn shade_tri_smooth(&mut self, p: [[f64; 3]; 3], n: [f64; 3], vn: [[f64; 3]; 3], look: &Look) {
+    fn shade_tri_smooth(
+        &mut self,
+        p: [[f64; 3]; 3],
+        n: [f64; 3],
+        vn: [[f64; 3]; 3],
+        look: &Look,
+        face_color: Option<u32>,
+    ) {
         if self.skip_world {
             return;
         }
@@ -4296,11 +4311,15 @@ impl<'a> Builder<'a> {
             xf.b * n[0] + xf.d * n[1] + xf.h * n[2],
             xf.i * n[0] + xf.j * n[1] + xf.k * n[2],
         ];
-        // The material's diffuse colour, else the entity's colour.
+        // The material's diffuse colour, else the colour the model gives the
+        // face, else the entity's colour.
         let base = match self.cur_material.and_then(|h| self.doc.materials.get(&h)) {
             Some(&rgb) => rgb,
-            None if look.color == FOREGROUND || look.color == BACKGROUND => 0xB4BCCC,
-            None => look.color,
+            None => match face_color.and_then(aci_rgb) {
+                Some(rgb) => rgb,
+                None if look.color == FOREGROUND || look.color == BACKGROUND => 0xB4BCCC,
+                None => look.color,
+            },
         };
         let alpha = match self.cur_material.and_then(|h| self.doc.material_alpha.get(&h)) {
             Some(&m) => (m as u32 * self.cur_alpha as u32 / 255) as u8,
@@ -4352,7 +4371,7 @@ impl<'a> Builder<'a> {
         let mut tris = Vec::new();
         crate::shade::grid(pts, m, n, m_closed, n_closed, &mut tris);
         for t in tris {
-            self.shade_tri_smooth(t.p, t.n, t.vn.unwrap_or([t.n; 3]), look);
+            self.shade_tri_smooth(t.p, t.n, t.vn.unwrap_or([t.n; 3]), look, None);
         }
     }
 
@@ -4465,7 +4484,7 @@ impl<'a> Builder<'a> {
                     return;
                 }
                 for t in tris.iter() {
-                    self.shade_tri_smooth(t.p, t.n, t.vn.unwrap_or([t.n; 3]), look);
+                    self.shade_tri_smooth(t.p, t.n, t.vn.unwrap_or([t.n; 3]), look, t.color);
                 }
                 return;
             }
@@ -4482,8 +4501,15 @@ impl<'a> Builder<'a> {
             }
             return;
         }
-        for w in wires.iter() {
-            self.poly3(w.clone(), false, look);
+        for (w, color) in wires.iter() {
+            let look = match color.and_then(aci_rgb) {
+                Some(c) => Look {
+                    color: c,
+                    ..look.clone_look()
+                },
+                None => look.clone_look(),
+            };
+            self.poly3(w.clone(), false, &look);
         }
     }
 
