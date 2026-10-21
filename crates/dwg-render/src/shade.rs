@@ -774,7 +774,10 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
             })
         },
         periodic_u: nb.periodic[0],
-        periodic_v: false,
+        // A surface of revolution closes in v: a face across the seam has its
+        // boundary at v = 0 on one side and 2 pi on the other, and unless the
+        // loops are unwrapped the fill covers the whole turn.
+        periodic_v: nb.periodic[1],
         // A one-span arc (a bent pipe) still needs a round outline.
         v_steps_per_turn: (4 * nb.spans(1)).max(32) as f64 / TAU,
         poles: Vec::new(),
@@ -1048,6 +1051,11 @@ impl Domain {
     }
 }
 
+/// How many faces had neither side of their longest edge inside them, so the
+/// fill kept the even-odd polarity of the loop (see `domain_fill`). Reported
+/// by `dwgdump stats`: a face drawn wrongly may be one of them.
+pub static UNPROBED_FACES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Whether the point is inside the loop, in (u, v): the even-odd rule.
 fn inside_loop(loop_uv: &[[f64; 2]], p: [f64; 2]) -> bool {
     let mut inside = false;
@@ -1140,8 +1148,6 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
         return false;
     };
     let span_u = if winds { TAU } else { (hi[0] - lo[0]).max(1e-9) };
-    // (the distance the polarity probe steps off the face's longest edge
-    // is worked out per direction, below)
     let (m, nl) = edge_frame(g);
     // The side of the loops the face is on. A loop that goes round the
     // surface (or a tube) is oriented by the face's sense: the face is on
@@ -1193,7 +1199,9 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     // reached by a small step, or the point lands outside the face and the
     // fill covers everything but the face.
     let eps_u = 1e-4 * span_u.max(1e-12);
-    let eps_v = 1e-4 * (hi[1] - lo[1]).max(1e-12);
+    // A loop of constant v (the rim of a sphere cap) has no extent in v: the
+    // step then follows the u span, or the point stays on the edge.
+    let eps_v = 1e-4 * (hi[1] - lo[1]).max(1e-2 * span_u).max(1e-12);
     let near = |s: f64| -> [f64; 2] {
         [m[0] + s * eps_u * nl[0], m[1] + s * eps_v * nl[1]]
     };
@@ -1208,7 +1216,10 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     };
     match between {
         Some(v) => dom.set_inside(0.5 * (lo[0] + hi[0]), v),
-        None if winds => dom.set_inside(near(side)[0], near(side)[1]),
+        None if winds => {
+            let p = near(side);
+            dom.set_inside(p[0], p[1]);
+        }
         None => {
             // The point has to be inside the face. If it is not, the
             // polarity is left as it is: the even-odd rule of the loop,
@@ -1220,6 +1231,8 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
                 let p = near(-side);
                 if in_face(p) {
                     dom.set_inside(p[0], p[1]);
+                } else {
+                    UNPROBED_FACES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
             }
         }
@@ -1913,6 +1926,87 @@ mod tests {
     }
 
     #[test]
+    fn a_sphere_cap_bounded_by_a_circle_of_latitude_is_not_the_whole_sphere() {
+        // The rim has a constant v, so the loop has no extent in v: the probe
+        // that settles the fill's polarity must still step off the rim.
+        let (r, z) = (2.0_f64, 1.98_f64);
+        let rim = (r * r - z * z).sqrt();
+        let ring = |dir: f64| -> Vec<V3> {
+            (0..64)
+                .map(|i| {
+                    let a = dir * TAU * i as f64 / 64.0;
+                    [rim * a.cos(), rim * a.sin(), z]
+                })
+                .collect()
+        };
+        let sphere = |pts: Vec<V3>, reversed| Face {
+            loops: vec![pts],
+            surface: Surface::Sphere {
+                center: [0.0; 3],
+                radius: r,
+                uvec: [1.0, 0.0, 0.0],
+                pole: [0.0, 0.0, 1.0],
+            },
+            reversed,
+            color: None,
+        };
+        // The cap above the rim and the rest of the sphere below it.
+        let cap = TAU * r * (r - z);
+        let rest = 4.0 * std::f64::consts::PI * r * r - cap;
+        for (dir, reversed, want) in [
+            (1.0, false, cap),
+            (1.0, true, rest),
+            // The loop's winding decides which side of it the face is on.
+            (-1.0, false, rest),
+            (-1.0, true, cap),
+        ] {
+            let mut out = Vec::new();
+            tessellate(&sphere(ring(dir), reversed), &mut out);
+            assert!(
+                (area(&out) - want).abs() / want < 0.1,
+                "dir {dir} reversed {reversed}: {} of {want}",
+                area(&out)
+            );
+        }
+    }
+
+    #[test]
+    fn a_cone_ring_between_two_circles_keeps_its_area() {
+        // A cone frustum's side: two loops of constant v.
+        let circle = |r: f64, z: f64| -> Vec<V3> {
+            (0..64)
+                .map(|i| {
+                    let a = TAU * i as f64 / 64.0;
+                    [r * a.cos(), r * a.sin(), z]
+                })
+                .collect()
+        };
+        let f = Face {
+            loops: vec![circle(4.0, 0.0), circle(2.0, 2.0)],
+            surface: Surface::Cone {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major: [4.0, 0.0, 0.0],
+                ratio: 1.0,
+                sin: 1.0 / 5.0_f64.sqrt(),
+                cos: 2.0 / 5.0_f64.sqrt(),
+            },
+            reversed: false,
+            color: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        // The slant area: pi (r1 + r2) * slant length.
+        let want = std::f64::consts::PI * 6.0 * 8.0_f64.sqrt();
+        assert!(!out.is_empty());
+        assert!(
+            (area(&out) - want).abs() / want < 0.1,
+            "{} of {want}",
+            area(&out)
+        );
+    }
+
+    #[test]
     fn a_narrow_face_on_a_cylinder_keeps_its_area() {
         // A sliver along a cylinder: long in the axis, narrow in the angle.
         // The probe that settles the fill's polarity has to land inside it,
@@ -2130,5 +2224,80 @@ mod periodic_normal_tests {
         assert!(dot(a, b) > 0.999, "{got:?} against {want:?}");
         // The cylinder's normal is horizontal and points out from the axis.
         assert!(b[2].abs() < 1e-6, "{got:?}");
+    }
+
+    /// A unit cylinder along z with the circle in v (closed) and the line in
+    /// u: what a surface of revolution about the z axis is.
+    fn revolved() -> std::sync::Arc<NurbsSurface> {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let ring = [
+            ([1.0, 0.0], 1.0),
+            ([1.0, 1.0], s),
+            ([0.0, 1.0], 1.0),
+            ([-1.0, 1.0], s),
+            ([-1.0, 0.0], 1.0),
+            ([-1.0, -1.0], s),
+            ([0.0, -1.0], 1.0),
+            ([1.0, -1.0], s),
+            ([1.0, 0.0], 1.0),
+        ];
+        let mut ctrl = Vec::new();
+        for (p, w) in ring {
+            for z in [0.0, 1.0] {
+                ctrl.push([p[0], p[1], z, w]);
+            }
+        }
+        std::sync::Arc::new(NurbsSurface::new(
+            [1, 2],
+            [
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0],
+            ],
+            [2, 9],
+            ctrl,
+            [false, true],
+        ))
+    }
+
+    /// A face of a surface closed in v that lies across the seam has its
+    /// boundary at v = 0 on one side and 2 pi on the other. Its fill must be
+    /// the patch the loop bounds, not the turn the loop does not go round.
+    #[test]
+    fn a_face_across_the_seam_of_a_surface_closed_in_v_is_only_the_patch() {
+        // 0.8 rad either side of the seam, z from 0.2 to 0.8.
+        let at = |a: f64, z: f64| [a.cos(), a.sin(), z];
+        let mut loop_: Vec<V3> = Vec::new();
+        for i in 0..=16 {
+            loop_.push(at(-0.4 + 0.8 * i as f64 / 16.0, 0.2));
+        }
+        for i in 0..=8 {
+            loop_.push(at(0.4, 0.2 + 0.6 * i as f64 / 8.0));
+        }
+        for i in (0..=16).rev() {
+            loop_.push(at(-0.4 + 0.8 * i as f64 / 16.0, 0.8));
+        }
+        for i in (0..=8).rev() {
+            loop_.push(at(-0.4, 0.2 + 0.6 * i as f64 / 8.0));
+        }
+        loop_.dedup();
+        loop_.pop();
+        let face = Face {
+            loops: vec![loop_],
+            surface: Surface::Spline(revolved()),
+            reversed: false,
+            color: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&face, &mut out);
+        let area: f64 = out
+            .iter()
+            .map(|t| {
+                let c = cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0]));
+                dot(c, c).sqrt() / 2.0
+            })
+            .sum();
+        let want = 0.8 * 0.6;
+        assert!(!out.is_empty());
+        assert!((area - want).abs() / want < 0.15, "{area} of {want}");
     }
 }

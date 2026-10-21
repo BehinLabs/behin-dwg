@@ -4501,15 +4501,11 @@ impl<'a> Builder<'a> {
             }
             return;
         }
+        // One copy of the look; an edge with a colour of its own changes only that.
+        let mut edge_look = look.clone_look();
         for (w, color) in wires.iter() {
-            let look = match color.and_then(aci_rgb) {
-                Some(c) => Look {
-                    color: c,
-                    ..look.clone_look()
-                },
-                None => look.clone_look(),
-            };
-            self.poly3(w.clone(), false, &look);
+            edge_look.color = color.and_then(aci_rgb).unwrap_or(look.color);
+            self.poly3(w.clone(), false, &edge_look);
         }
     }
 
