@@ -526,20 +526,16 @@ fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 /// The view after a drag of `(dx, dy)` pixels: the canvas orbit's rule.
 fn orbit_step(angle: (f64, f64), dx: f64, dy: f64) -> (f64, f64) {
-    // The elevation wraps round (over the top the view is upside down), and
-    // there a drag to the right must still turn the drawing the same way.
-    let flip = if angle.1.to_radians().cos() < 0.0 {
-        -1.0
-    } else {
-        1.0
-    };
+    // Turntable orbit, as in other CAD programs: the elevation stops at the
+    // poles (the view never turns upside down), so a drag to the right always
+    // turns the drawing the same way.
     (
-        (angle.0 - flip * dx * 0.4).rem_euclid(360.0),
-        wrap_elevation(angle.1 + dy * 0.4),
+        (angle.0 - dx * 0.4).rem_euclid(360.0),
+        (angle.1 + dy * 0.4).clamp(-90.0, 90.0),
     )
 }
 
-/// An elevation brought into -180..180 (turning over the pole keeps going).
+/// An elevation brought into -180..180 (a typed angle may go over the pole).
 fn wrap_elevation(el: f64) -> f64 {
     (el + 180.0).rem_euclid(360.0) - 180.0
 }
@@ -1107,6 +1103,10 @@ pub struct App {
     /// until then the old angle is still drawn, and moving the centre now
     /// would make it jump.
     turn_center: Option<[f64; 2]>,
+    /// The point an orbit drag turns the drawing about, fixed when the drag
+    /// starts so that it cannot wander while the angle changes.
+    orbit_pivot: Option<[f64; 3]>,
+    orbiting: bool,
     /// The group of layers with nothing in the layout is unfolded.
     empty_layers_open: bool,
     build_gen: u64,
@@ -1320,6 +1320,8 @@ impl App {
             themed: None,
             pre_isolate: None,
             turn_center: None,
+            orbit_pivot: None,
+            orbiting: false,
             empty_layers_open: false,
             repaint: None,
             build_gen: 0,
@@ -1997,9 +1999,36 @@ impl App {
         // A turn still being built has its centre waiting: that is where
         // the view is going, and in the angle asked for last.
         let centre = self.turn_center.unwrap_or(self.view.center);
-        let world = old
-            .unproject_at_height(centre, 0.5 * (zlo + zhi))
-            .unwrap_or_else(|| old.unproject(centre, mid));
+        let world = match self.orbit_pivot {
+            Some(p) => p,
+            // Looking along the plane the line of sight never meets it (or
+            // meets it far away): use the middle depth of the drawing instead.
+            // Zoomed in on part of the drawing: turn about what is shown
+            // there, at the depth of the geometry near the screen centre.
+            None if let Some(d) = self
+                .orbiting
+                .then(|| self.depth_near(&old, centre))
+                .flatten() =>
+            {
+                old.unproject(centre, d)
+            }
+            None if old.k.abs() > 0.2 => old
+                .unproject_at_height(centre, 0.5 * (zlo + zhi))
+                .unwrap_or_else(|| old.unproject(centre, mid)),
+            None => {
+                let depth = match &self.geom.world {
+                    Some(w) => {
+                        let b = w.scene.bbox;
+                        old.apply3([(b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0, 0.5 * (zlo + zhi)])[2]
+                    }
+                    None => mid,
+                };
+                old.unproject(centre, depth)
+            }
+        };
+        if self.orbiting {
+            self.orbit_pivot = Some(world);
+        }
         // A measurement is of the view it was made in.
         if angle != self.view_angle {
             self.measure.clear();
@@ -2017,6 +2046,37 @@ impl App {
                 self.apply_center(c);
             }
         }
+    }
+
+    /// The depth, in the view `old`, of the surface under the screen position
+    /// `centre`; else the median of the surface and line points within about
+    /// 120 pixels of it.
+    fn depth_near(&self, old: &crate::scene::Affine, centre: [f64; 2]) -> Option<f64> {
+        let w = self.geom.world.as_ref()?;
+        // What is exactly under the screen centre, when there is something.
+        if let Some(d) = w.depth_at(centre, 6.0 / self.view.scale) {
+            return Some(d);
+        }
+        let r = 120.0 / self.view.scale;
+        let mut depths = Vec::new();
+        let mut take = |p: [f64; 3]| {
+            let q = old.apply3(p);
+            if (q[0] - centre[0]).abs() <= r && (q[1] - centre[1]).abs() <= r {
+                depths.push(q[2]);
+            }
+        };
+        for t in &w.scene.tris {
+            t.p.iter().for_each(|&p| take(p));
+        }
+        for l in &w.scene.lines {
+            take(l.a);
+            take(l.b);
+        }
+        if depths.is_empty() {
+            return None;
+        }
+        let mid = depths.len() / 2;
+        Some(*depths.select_nth_unstable_by(mid, f64::total_cmp).1)
     }
 
     fn apply_center(&mut self, c: [f64; 2]) {
@@ -6625,6 +6685,7 @@ impl App {
                         || resp.dragged_by(PointerButton::Secondary))
                 {
                     let d = drag;
+                    self.orbiting = true;
                     let (az, el) = self.orbit_pending.unwrap_or(self.view_angle);
                     self.orbit_pending = Some(orbit_step((az, el), d.x as f64, d.y as f64));
                     ctx.request_repaint();
@@ -6640,6 +6701,10 @@ impl App {
                         && angle != self.view_angle
                     {
                         self.orbit_to(angle);
+                    }
+                    if released {
+                        self.orbiting = false;
+                        self.orbit_pivot = None;
                     }
                     if !released {
                         ctx.request_repaint();

@@ -3183,6 +3183,55 @@ impl WorldView {
         }
     }
 
+    /// The depth (toward the viewer) of the surface nearest the viewer under
+    /// `p` (a point of the view), else of the nearest 3D line within `tol`.
+    pub fn depth_at(&self, p: P, tol: f64) -> Option<f64> {
+        let origin = self.scene.centre();
+        let to_view = |q: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|r| {
+                (0..3)
+                    .map(|c| self.rot[r][c] * (q[c] - origin[c]))
+                    .sum::<f64>()
+                    + self.k[r]
+            })
+        };
+        let mut best: Option<f64> = None;
+        for t in self.tris_near(p) {
+            let [a, b, c] = std::array::from_fn(|k| to_view(t.p[k]));
+            let den = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+            if den.abs() < 1e-12 {
+                continue;
+            }
+            let l1 = ((b[1] - c[1]) * (p[0] - c[0]) + (c[0] - b[0]) * (p[1] - c[1])) / den;
+            let l2 = ((c[1] - a[1]) * (p[0] - c[0]) + (a[0] - c[0]) * (p[1] - c[1])) / den;
+            let l3 = 1.0 - l1 - l2;
+            if l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9 {
+                continue;
+            }
+            let z = l1 * a[2] + l2 * b[2] + l3 * c[2];
+            best = Some(best.map_or(z, |m| m.max(z)));
+        }
+        if best.is_some() {
+            return best;
+        }
+        for l in self.lines_near(p, tol) {
+            let (a, b) = (to_view(l.a), to_view(l.b));
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0.0 {
+                (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if ((a[0] + t * dx - p[0]).powi(2) + (a[1] + t * dy - p[1]).powi(2)).sqrt() > tol {
+                continue;
+            }
+            let z = a[2] + (b[2] - a[2]) * t;
+            best = Some(best.map_or(z, |m| m.max(z)));
+        }
+        best
+    }
+
     /// The bounds, in this view, of the surfaces and lines whose entity (top
     /// or source handle) `f` accepts: `[min x, min y, max x, max y]`.
     pub fn bounds_matching(&self, f: impl Fn(u64) -> bool) -> Option<[f64; 4]> {
