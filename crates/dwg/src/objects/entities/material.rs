@@ -135,9 +135,20 @@ impl Material {
         let strings = (sbits > 0).then(|| BitReader::with_end(rest.strings.as_bytes(), sbits));
         let mut d = Decoder::split(r, strings, None, ctx);
         // The name leads the strings stream (when there is one).
+        // Before R2007 there is no strings stream: the name, and for a
+        // standard material an empty description, lead the data.
+        let inline = !ctx.version.has_string_stream();
         let mut name = String::new();
-        if d.strings.is_some() {
+        if d.strings.is_some() || inline {
             let _ = d.tv(&mut name);
+        }
+        if inline {
+            // The built-in materials' inline layout is not decoded.
+            if tail_of(&name).0 != TAIL_STD.0 {
+                return None;
+            }
+            let mut description = String::new();
+            d.tv(&mut description).ok()?;
         }
         // One colour: its method, factor, and (for an override) its RGB.
         let colour = |d: &mut Decoder| -> Option<(Option<u32>, f64)> {

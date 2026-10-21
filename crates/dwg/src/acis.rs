@@ -1359,6 +1359,8 @@ pub struct Face {
     /// "by layer", 257 for "by block"), or a true colour (see
     /// [`RGB_FLAG`]), when the model has one.
     pub color: Option<u32>,
+    /// The handle of the MATERIAL the model gives the face, when it does.
+    pub material: Option<u64>,
 }
 
 /// `true` for a SAB `true` or a SAT `reversed` (the first sense token).
@@ -1505,6 +1507,24 @@ fn entity_colors(recs: &[Rec]) -> std::collections::HashMap<i64, u32> {
     out
 }
 
+/// The material the model gives each of its entities: a
+/// `material-adesk-attrib` record names the entity (its last pointer) and
+/// carries the handle of a MATERIAL object (the number after the pointer).
+fn entity_materials(recs: &[Rec]) -> std::collections::HashMap<i64, u64> {
+    let mut out = std::collections::HashMap::new();
+    for r in recs.iter().filter(|r| r.name == "material-adesk-attrib") {
+        let Some(at) = r.toks.iter().rposition(|t| matches!(t, Tok::Ptr(_))) else {
+            continue;
+        };
+        if let (Tok::Ptr(owner), Some(Tok::Int(h))) = (&r.toks[at], r.toks.get(at + 1))
+            && *h > 0
+        {
+            out.insert(*owner, *h as u64);
+        }
+    }
+    out
+}
+
 /// [`faces`], each with the name of its surface in the file (see
 /// [`surface_name`]), `none` for a face that has no surface record.
 pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
@@ -1515,6 +1535,7 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
     let dir = |d: V3| xf.map_or(d, |x| x.apply_dir(d));
     let scale = xf.map_or(1.0, |x| x.s);
     let colors = entity_colors(recs);
+    let materials = entity_materials(recs);
     let mut out = Vec::new();
     for (fi, f) in recs.iter().enumerate().filter(|(_, r)| r.name == "face") {
         let p = f.ptrs();
@@ -1647,6 +1668,7 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                 surface,
                 reversed: sense_of(f),
                 color,
+                material: materials.get(&(fi as i64)).copied(),
             },
             name,
         ));

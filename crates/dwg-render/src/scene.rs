@@ -4708,9 +4708,16 @@ impl<'a> Builder<'a> {
                 if self.skip_world {
                     return;
                 }
+                // A face's own material paints it over the solid's.
+                let entity_material = self.cur_material;
                 for t in tris.iter() {
+                    self.cur_material = t
+                        .material
+                        .filter(|h| self.doc.materials.contains_key(h))
+                        .or(entity_material);
                     self.shade_tri_smooth(t.p, t.n, t.vn.unwrap_or([t.n; 3]), look, t.color);
                 }
+                self.cur_material = entity_material;
                 return;
             }
         }

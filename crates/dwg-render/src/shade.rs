@@ -246,6 +246,8 @@ pub struct Tri {
     /// colour index (1 to 255), 256 for "by layer" and 257 for "by block".
     /// `None` when the model gives the face no colour of its own.
     pub color: Option<u32>,
+    /// The material (MATERIAL handle) the model gives that face.
+    pub material: Option<u64>,
 }
 
 const TAU: f64 = std::f64::consts::TAU;
@@ -338,6 +340,7 @@ fn earcut_rings(rings2: &[Vec<[f64; 2]>], rings3: &[Vec<V3>], n: V3, out: &mut V
                 n,
                 vn: None,
                 color: None,
+                material: None,
             });
         }
     }
@@ -837,6 +840,7 @@ fn grid_patch(
                     n: (prm.normal)(mid),
                     vn: None,
                     color: None,
+                    material: None,
                 });
             }
         }
@@ -1364,6 +1368,7 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
                     n,
                     vn: None,
                     color: None,
+                    material: None,
                 });
             }
         }
@@ -1458,6 +1463,7 @@ fn axis_cap(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut Vec<
             n: mul((prm.normal)(mid), flip),
             vn: None,
             color: None,
+            material: None,
         });
     }
     true
@@ -1568,6 +1574,7 @@ pub fn grid(pts: &[V3], m: usize, n: usize, m_closed: bool, n_closed: bool, out:
                     n: flat.unwrap_or(nn[t[0]]),
                     vn: Some([nn[t[0]], nn[t[1]], nn[t[2]]]),
                     color: None,
+                    material: None,
                 });
             }
         }
@@ -1583,6 +1590,7 @@ pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
             n: unit(newell(pts)),
             vn: None,
             color: None,
+            material: None,
         }),
         _ => {
             let face = Face {
@@ -1590,6 +1598,7 @@ pub fn polygon(pts: &[V3], out: &mut Vec<Tri>) {
                 surface: Surface::Other,
                 reversed: false,
                 color: None,
+                material: None,
             };
             planar(&face, newell(pts), out);
         }
@@ -1661,6 +1670,7 @@ pub fn tessellate(face: &Face, out: &mut Vec<Tri>) {
     // The model's own colour for the face belongs to its triangles.
     for t in &mut out[from..] {
         t.color = face.color;
+        t.material = face.material;
     }
 }
 
@@ -1684,6 +1694,7 @@ fn tessellate_face(face: &Face, out: &mut Vec<Tri>) {
             surface: face.surface.clone(),
             reversed: face.reversed,
             color: face.color,
+            material: face.material,
         };
         return tessellate_thinned(&thin, out);
     }
@@ -1703,6 +1714,7 @@ fn tessellate_thinned(face: &Face, out: &mut Vec<Tri>) {
                 surface: Surface::Other,
                 reversed: face.reversed,
                 color: face.color,
+                material: face.material,
             };
             let face = &thin;
             let outer = face
@@ -1741,6 +1753,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         }
     }
 
@@ -1799,6 +1812,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1823,6 +1837,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&sphere, &mut out);
@@ -1839,6 +1854,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&torus, &mut out);
@@ -1870,6 +1886,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1900,6 +1917,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -1939,6 +1957,7 @@ mod tests {
             },
             reversed,
             color: None,
+            material: None,
         };
         let want = TAU * 1.0 * 5.0 * (TAU / 4.0);
         let mut out = Vec::new();
@@ -1973,6 +1992,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -2019,6 +2039,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -2063,6 +2084,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -2095,6 +2117,7 @@ mod tests {
             },
             reversed,
             color: None,
+            material: None,
         };
         // The cap above the rim and the rest of the sphere below it.
         let cap = TAU * r * (r - z);
@@ -2139,6 +2162,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -2180,6 +2204,7 @@ mod tests {
             },
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&f, &mut out);
@@ -2289,6 +2314,7 @@ mod tests {
             surface: Surface::Spline(std::sync::Arc::new(nb)),
             reversed: false,
             color: None,
+            material: None,
         };
         let mut t = Vec::new();
         tessellate(&face, &mut t);
@@ -2439,6 +2465,7 @@ mod periodic_normal_tests {
             surface: Surface::Spline(revolved()),
             reversed: false,
             color: None,
+            material: None,
         };
         let mut out = Vec::new();
         tessellate(&face, &mut out);
