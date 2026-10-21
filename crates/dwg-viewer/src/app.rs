@@ -852,6 +852,11 @@ pub struct App {
     /// the arrow keys), and where the arrow keys are in that, focus requested.
     cmd_input: String,
     cmd_log: Vec<LogLine>,
+    /// Bumped whenever the log changes, for `cmd_text`.
+    cmd_log_rev: u64,
+    /// The log as the popup's text: the log's revision and the column count it
+    /// was wrapped to, and the text.
+    cmd_text: (u64, usize, String),
     cmd_recall: Vec<String>,
     cmd_at: Option<usize>,
     /// The Tab cycle through the matches of the text it began from.
@@ -1119,6 +1124,8 @@ impl App {
             },
             cmd_input: String::new(),
             cmd_log: Vec::new(),
+            cmd_log_rev: 0,
+            cmd_text: (u64::MAX, 0, String::new()),
             cmd_recall: Vec::new(),
             cmd_at: None,
             cmd_cycle: None,
@@ -3580,19 +3587,20 @@ impl App {
     }
 
     fn trim_log(&mut self) {
+        self.cmd_log_rev += 1;
         let n = self.cmd_log.len();
         if n > 200 {
             self.cmd_log.drain(..n - 200);
         }
     }
 
+    /// The command bar's nominal width, in points.
+    const BAR_NOMINAL_W: f32 = 420.0;
+
     /// The command bar, floating over the view near its bottom: a rounded
     /// prompt. Typing a name (or its short form) and Enter runs it; Enter on
     /// an empty line repeats the last one; Up and Down recall; Tab completes.
     /// While the prompt is focused, the output opens as a popup above it.
-    /// The command bar's nominal width, in points.
-    const BAR_NOMINAL_W: f32 = 420.0;
-
     fn command_bar(&mut self, ctx: &egui::Context) {
         use egui::{CornerRadius, LayerId, Margin, Order, RectAlign, ScrollArea};
 
@@ -3844,26 +3852,24 @@ impl App {
                                 None => (hint.clone(), None, 0),
                             };
                             let n = names.len();
-                            // The text for names start..end, with the counts either side.
-                            let plain = |start: usize, end: usize| {
-                                let mut t = String::new();
-                                if start > 0 {
-                                    t.push_str(&format!("+{start}  "));
-                                }
-                                t.push_str(&names[start..end].join("  "));
-                                if end < n {
-                                    t.push_str(&format!("  +{}", n - end));
-                                }
-                                t
-                            };
+                            // The width of names start..end with the counts either side.
+                            // The font is monospace: the width is the number of
+                            // characters times one character's, so no text is
+                            // built or laid out per candidate window.
+                            let char_w = ui.painter().layout_no_wrap("x".to_string(), font.clone(), color).size().x;
+                            let digits = |n: usize| n.to_string().len();
+                            let lens: Vec<usize> = names.iter().map(|n| n.chars().count()).collect();
                             // The chosen name sits in a pill with padding either side.
                             let pad = if pick.is_some() { 2.0 * HINT_PILL_PAD } else { 0.0 };
                             let width = |start: usize, end: usize| {
-                                ui.painter()
-                                    .layout_no_wrap(plain(start, end), font.clone(), color)
-                                    .size()
-                                    .x
-                                    + pad
+                                let mut chars = lens[start..end].iter().sum::<usize>() + 2 * (end - start).saturating_sub(1);
+                                if start > 0 {
+                                    chars += digits(start) + 3;
+                                }
+                                if end < n {
+                                    chars += digits(n - end) + 3;
+                                }
+                                chars as f32 * char_w + pad
                             };
                             let mut start = first.min(n);
                             if let Some(p) = pick.filter(|&p| p < start) {
@@ -4074,17 +4080,21 @@ impl App {
                             let color = ui.visuals().text_color();
                             let char_w = ui.painter().layout_no_wrap("x".to_string(), font, color).size().x;
                             let cols = (ui.available_width() / char_w).floor().max(40.0) as usize;
-                            let text: Vec<String> = self
-                                .cmd_log
-                                .iter()
-                                .map(|l| match l {
-                                    LogLine::Text(t) => t.clone(),
-                                    LogLine::Row(usage, help) => table_row(usage, help, cols),
-                                })
-                                .collect();
+                            // Wrapped again only when the log or the width changes.
+                            if self.cmd_text.0 != self.cmd_log_rev || self.cmd_text.1 != cols {
+                                let text: Vec<String> = self
+                                    .cmd_log
+                                    .iter()
+                                    .map(|l| match l {
+                                        LogLine::Text(t) => t.clone(),
+                                        LogLine::Row(usage, help) => table_row(usage, help, cols),
+                                    })
+                                    .collect();
+                                self.cmd_text = (self.cmd_log_rev, cols, text.join("\n"));
+                            }
                             ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(text.join("\n")).monospace().weak(),
+                                    egui::RichText::new(self.cmd_text.2.as_str()).monospace().weak(),
                                 )
                                 .wrap(),
                             );
