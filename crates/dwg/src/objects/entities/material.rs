@@ -26,10 +26,13 @@
 //! writes some of them as groups 44, 73, 75, 76, 77, 78, 172, 176, 270, 274
 //! and 94), and an encoded material keeps them as they are.
 //!
-//! The strings stream holds the name, then (for a standard material with the
-//! group-175 flag) an empty description, then the diffuse map's file when the
-//! map flag is set; a six-bit tail ends it. The built-in ones have no
-//! description and a twelve-bit tail.
+//! The strings stream holds the name, then (for a standard material with more
+//! than the name) the description (empty, or text such as "Generic material."
+//! for a library material), then one string per map that is set: the diffuse
+//! map's file first when the diffuse map flag is set (empty when the flag is
+//! set without a file), then the others (specular, reflection, opacity, bump)
+//! as the data's flags say; a six-bit tail ends it. The built-in ones have
+//! no description and a twelve-bit tail.
 
 use crate::bits::{BitIo, BitReader, Ctx, Decoder, Encoder, Rest};
 
@@ -209,8 +212,10 @@ impl Material {
         // file when there is one (the tail is six bits).
         let mut diffuse_map = None;
         if d.strings.is_some() && standard {
-            // The empty description is there when the flag is set.
-            if flag_175 {
+            // The description follows the name whenever there is more than
+            // the name (also with the flag clear: a library material has
+            // "Generic material." there, and its map files come after).
+            if flag_175 || d.strings.as_ref().is_some_and(|s| s.remaining_bits() > 6) {
                 let mut description = String::new();
                 d.tu(&mut description).ok()?;
             }
