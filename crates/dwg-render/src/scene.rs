@@ -811,6 +811,9 @@ fn cm_rgb(c: &CmColor) -> u32 {
 /// a solid): an AutoCAD colour index, 256 for "by layer" and 257 for "by
 /// block" (both of which take the entity's own colour).
 fn aci_rgb(index: u32) -> Option<u32> {
+    if index & dwg::acis::RGB_FLAG != 0 {
+        return Some(index & 0xFF_FFFF);
+    }
     (1..=255).contains(&index).then(|| aci::rgb(index as u8))
 }
 

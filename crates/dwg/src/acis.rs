@@ -1356,7 +1356,8 @@ pub struct Face {
     pub surface: Surface,
     pub reversed: bool,
     /// The face's own colour: an ACIS colour index (0 to 255, 256 for
-    /// "by layer", 257 for "by block"), when the model has one.
+    /// "by layer", 257 for "by block"), or a true colour (see
+    /// [`RGB_FLAG`]), when the model has one.
     pub color: Option<u32>,
 }
 
@@ -1452,21 +1453,47 @@ fn surface_name(s: &Rec) -> String {
     format!("spline-surface/{}", kind.unwrap_or("unnamed"))
 }
 
-/// The colour the model gives each of its entities: a `color-adesk-attrib`
-/// record names the entity it belongs to (its last pointer) and carries the
-/// colour index (its last number). The index is the AutoCAD colour index
-/// (1 to 255); 256 is "by layer" and 257 "by block".
+/// Set in a colour of [`Face::color`] (and of [`wires`]) that is a true
+/// colour: the low 24 bits are 0xRRGGBB. Without it the colour is an
+/// AutoCAD colour index.
+pub const RGB_FLAG: u32 = 1 << 24;
+
+/// The colour the model gives each of its entities. A record names the
+/// entity it belongs to (its last pointer) and carries the colour:
+/// `color-adesk-attrib` an AutoCAD colour index (1 to 255; 256 is "by layer"
+/// and 257 "by block"), `truecolor-adesk-attrib` a colour word (0xC2RRGGBB
+/// for a true colour) and `rgb_color-st-attrib` three components from 0 to 1.
+/// The true colours carry [`RGB_FLAG`].
 fn entity_colors(recs: &[Rec]) -> std::collections::HashMap<i64, u32> {
     let mut out = std::collections::HashMap::new();
     for r in recs {
-        if !r.name.starts_with("color-") || !r.name.ends_with("-attrib") {
-            continue;
-        }
-        // The record ends with the entity it belongs to and its colour.
-        let colour = r.toks.iter().rev().find_map(|t| match t {
-            Tok::Int(i) if *i >= 0 => Some(*i as u32),
-            _ => None,
-        });
+        let colour = match r.name.as_str() {
+            "truecolor-adesk-attrib" => r.toks.iter().rev().find_map(|t| match t {
+                Tok::Int(i) if (*i as u32) >> 24 == 0xC2 => {
+                    Some(RGB_FLAG | (*i as u32 & 0xFF_FFFF))
+                }
+                _ => None,
+            }),
+            "rgb_color-st-attrib" => {
+                let c: Vec<f64> = r
+                    .toks
+                    .iter()
+                    .filter_map(|t| match t {
+                        Tok::Real(x) => Some(*x),
+                        _ => None,
+                    })
+                    .collect();
+                let byte = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u32;
+                (c.len() >= 3).then(|| RGB_FLAG | byte(c[0]) << 16 | byte(c[1]) << 8 | byte(c[2]))
+            }
+            n if n.starts_with("color-") && n.ends_with("-attrib") => {
+                r.toks.iter().rev().find_map(|t| match t {
+                    Tok::Int(i) if *i >= 0 => Some(*i as u32),
+                    _ => None,
+                })
+            }
+            _ => continue,
+        };
         let owner = r.toks.iter().rev().find_map(|t| match t {
             Tok::Ptr(p) => Some(*p),
             _ => None,
@@ -2293,5 +2320,35 @@ mod tests {
             (p[0] - 1.0).abs() < 1e-9 && (p[1] - 1.0).abs() < 1e-9 && p[2].abs() < 1e-9,
             "{p:?}"
         );
+    }
+
+    #[test]
+    fn true_colours_of_the_attribute_records() {
+        let rec = |name: &str, tail: Vec<Tok>| {
+            let mut toks = vec![
+                Tok::Ptr(-1),
+                Tok::Int(-1),
+                Tok::Ptr(-1),
+                Tok::Ptr(-1),
+                Tok::Ptr(7),
+            ];
+            toks.extend(tail);
+            Rec {
+                name: name.into(),
+                toks,
+            }
+        };
+        let c = |recs: &[Rec]| entity_colors(recs).get(&7).copied();
+        let word = 0xC212_3456u32 as i32 as i64;
+        assert_eq!(
+            c(&[rec("truecolor-adesk-attrib", vec![Tok::Int(word)])]),
+            Some(RGB_FLAG | 0x12_3456)
+        );
+        let reals = vec![Tok::Real(1.0), Tok::Real(0.0), Tok::Real(0.5)];
+        assert_eq!(
+            c(&[rec("rgb_color-st-attrib", reals)]),
+            Some(RGB_FLAG | 0xFF_0080)
+        );
+        assert_eq!(c(&[rec("color-adesk-attrib", vec![Tok::Int(5)])]), Some(5));
     }
 }
