@@ -1404,6 +1404,65 @@ fn smooth(prm: &Param, out: &mut [Tri]) {
     }
 }
 
+/// A torus whose tube is wider than its ring goes through its own axis, at
+/// two points where the ring's radius is nil. A face that is only a small
+/// loop round such a point is the cap there: a fan from the point to the
+/// loop. (Its (u, v) region is a band that ends where the ring closes, which
+/// the fill does not know.) `false` when the face is anything else.
+fn axis_cap(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut Vec<Tri>) -> bool {
+    let (
+        Surface::Torus {
+            center,
+            axis,
+            major,
+            minor,
+            ..
+        },
+        [l],
+        [uv],
+    ) = (&face.surface, face.loops.as_slice(), loops_uv)
+    else {
+        return false;
+    };
+    if major.abs() >= minor.abs() || l.len() < 3 {
+        return false;
+    }
+    let turn = uv.iter().map(|p| p[0]).fold(f64::MIN, f64::max)
+        - uv.iter().map(|p| p[0]).fold(f64::MAX, f64::min);
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for p in l {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let d = sub(hi, lo);
+    let n = l.len() as f64;
+    let mid = mul(l.iter().fold([0.0; 3], |a, q| add(a, *q)), 1.0 / n);
+    // Goes round the axis, and is small beside the torus.
+    let rel = sub(mid, *center);
+    let up = dot(rel, *axis);
+    let off = sub(rel, mul(*axis, up));
+    let reach = major.abs() + minor.abs();
+    if turn < 0.9 * TAU || dot(d, d).sqrt() > 0.1 * reach || dot(off, off).sqrt() > 0.1 * reach {
+        return false;
+    }
+    let half = (minor * minor - major * major).sqrt();
+    let apex = add(*center, mul(*axis, half.copysign(up)));
+    let flip = if face.reversed { -1.0 } else { 1.0 };
+    for i in 0..l.len() {
+        let p = [apex, l[i], l[(i + 1) % l.len()]];
+        let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
+        out.push(Tri {
+            p,
+            n: mul((prm.normal)(mid), flip),
+            vn: None,
+            color: None,
+        });
+    }
+    true
+}
+
 fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
     let from = out.len();
     curved_flat(face, prm, out);
@@ -1433,6 +1492,9 @@ fn curved_flat(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
         }
     }
     let mark = out.len();
+    if axis_cap(face, prm, &loops_uv, out) {
+        return;
+    }
     if domain_fill(face, prm, &loops_uv, out) {
         return;
     }
@@ -1782,6 +1844,38 @@ mod tests {
         tessellate(&torus, &mut out);
         let want = TAU * 5.0 * TAU * 1.0;
         assert!((area(&out) - want).abs() / want < 0.02, "{}", area(&out));
+    }
+
+    #[test]
+    fn a_small_ring_round_the_axis_of_a_wide_tube_is_a_cap() {
+        // A tube of radius 3 on a ring of radius 0.15 goes through its axis
+        // at z = -sqrt(9 - 0.0225). A loop of radius 0.1 round that point
+        // bounds a cap, not the rest of the surface.
+        let (major, minor): (f64, f64) = (0.15, 3.0);
+        let apex = -(minor * minor - major * major).sqrt();
+        let ring: Vec<V3> = (0..32)
+            .map(|i| {
+                let t = TAU * i as f64 / 32.0;
+                [0.1 * t.cos(), 0.1 * t.sin(), apex + 0.002]
+            })
+            .collect();
+        let f = Face {
+            loops: vec![ring],
+            surface: Surface::Torus {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major,
+                minor,
+                uvec: [1.0, 0.0, 0.0],
+            },
+            reversed: false,
+            color: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        assert!(!out.is_empty());
+        let want = std::f64::consts::PI * 0.1 * 0.1;
+        assert!((area(&out) - want).abs() / want < 0.1, "{}", area(&out));
     }
 
     #[test]
