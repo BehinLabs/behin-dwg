@@ -4,6 +4,8 @@
   [docs/debugging-tools.md](docs/debugging-tools.md) first. `dwgdump` has
   `find`, `refs`, `trace`, `hatch`, `face`, `stats`, `roundtrip`, `render` and
   `export`, and `tests/viewer-shot.sh` runs the real viewer headless.
+- Builds: release for performance work, debug for visual bugs (fast
+  rebuilds); details in the same file.
 - Layout: `crates/dwg` (decoder, encoder, ACIS, DXF), `crates/dwg-render`
   (scene, shading, SVG/PDF/PNG/GeoJSON/KML writers, no window system),
   `crates/dwg-viewer` (egui/GL front end), `crates/dwg-cli` (`dwgdump`), `crates/dwg-gdal` + `gdal-plugin/` (read-only GDAL/OGR driver).
