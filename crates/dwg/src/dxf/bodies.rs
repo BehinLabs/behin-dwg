@@ -2813,7 +2813,13 @@ impl DxfBody for Acis {
                 // Characters are bytes of the encoded text; long lines continue in 3s.
                 let chars: Vec<char> = l
                     .iter()
-                    .flat_map(|&b| if b == b'^' { vec!['^', ' '] } else { vec![b as char] })
+                    .flat_map(|&b| {
+                        if b == b'^' {
+                            vec!['^', ' ']
+                        } else {
+                            vec![b as char]
+                        }
+                    })
                     .collect();
                 let mut chunks = chars.chunks(255);
                 let mut first: String = chunks

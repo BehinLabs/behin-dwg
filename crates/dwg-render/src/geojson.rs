@@ -2,7 +2,7 @@
 //! the drawing's coordinate system or reprojected to WGS 84 longitude and
 //! latitude.
 
-use crate::scene::{Prim, Shape, P};
+use crate::scene::{P, Prim, Shape};
 use proj4rs::proj::Proj;
 use std::fmt::Write;
 
@@ -33,13 +33,21 @@ pub fn parse_crs(text: &str) -> Result<Proj, String> {
         return Err("enter an EPSG code, for example EPSG:32639".into());
     }
     // A bare number is an EPSG code.
-    let t = if t.chars().all(|c| c.is_ascii_digit()) { format!("EPSG:{t}") } else { t.to_string() };
+    let t = if t.chars().all(|c| c.is_ascii_digit()) {
+        format!("EPSG:{t}")
+    } else {
+        t.to_string()
+    };
     Proj::from_user_string(&t).map_err(|e| format!("not a known coordinate system ({e})"))
 }
 
 fn norm(s: &str) -> String {
     let t = s.trim().to_ascii_uppercase();
-    if t.chars().all(|c| c.is_ascii_digit()) && !t.is_empty() { format!("EPSG:{t}") } else { t }
+    if t.chars().all(|c| c.is_ascii_digit()) && !t.is_empty() {
+        format!("EPSG:{t}")
+    } else {
+        t
+    }
 }
 
 /// Whether two ways of naming a system are the same one.
@@ -49,7 +57,10 @@ pub fn same_system(a: &str, b: &str) -> bool {
 
 /// WGS 84 longitude / latitude (what plain GeoJSON is in).
 pub fn is_wgs84(s: &str) -> bool {
-    matches!(norm(s).as_str(), "EPSG:4326" | "WGS84" | "+PROJ=LONGLAT +DATUM=WGS84 +NO_DEFS")
+    matches!(
+        norm(s).as_str(),
+        "EPSG:4326" | "WGS84" | "+PROJ=LONGLAT +DATUM=WGS84 +NO_DEFS"
+    )
 }
 
 /// What the system is, for the dialog: geographic or projected, and its unit.
@@ -101,7 +112,13 @@ impl Out {
         };
         let geographic = dst.as_ref().map_or(src.is_latlong(), |d| d.is_latlong());
         let written = o.target.clone().unwrap_or_else(|| o.source.clone());
-        Ok(Out { src, dst, scale: o.scale, decimals: if geographic { 8 } else { 3 }, written })
+        Ok(Out {
+            src,
+            dst,
+            scale: o.scale,
+            decimals: if geographic { 8 } else { 3 },
+            written,
+        })
     }
 
     /// A position in the output system; `None` if it cannot be projected.
@@ -131,7 +148,11 @@ impl Out {
     /// A closed ring (the first position repeated), wound counter-clockwise
     /// for an outer boundary and clockwise for a hole.
     pub(crate) fn ring_xy(&self, pts: &[P], outer: bool) -> Option<Vec<[f64; 2]>> {
-        let mut v: Vec<P> = pts.iter().copied().filter(|p| p[0].is_finite() && p[1].is_finite()).collect();
+        let mut v: Vec<P> = pts
+            .iter()
+            .copied()
+            .filter(|p| p[0].is_finite() && p[1].is_finite())
+            .collect();
         if v.len() >= 2 && v.first() == v.last() {
             v.pop();
         }
@@ -152,7 +173,8 @@ impl Out {
     }
 
     fn pos(&self, p: P) -> Option<String> {
-        self.xy(p).map(|q| format!("[{:.d$},{:.d$}]", q[0], q[1], d = self.decimals))
+        self.xy(p)
+            .map(|q| format!("[{:.d$},{:.d$}]", q[0], q[1], d = self.decimals))
     }
 
     fn fmt_line(&self, v: &[[f64; 2]]) -> String {
@@ -180,38 +202,64 @@ pub fn write(prims: &[&Prim], o: &GeoOptions) -> Result<(String, usize), String>
     let written = ctx.written.clone();
     let mut features: Vec<String> = Vec::new();
     for p in prims {
-        if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) {
+        if !o
+            .layer_visible
+            .get(p.layer as usize)
+            .copied()
+            .unwrap_or(true)
+        {
             continue;
         }
         let mut props = String::new();
-        let layer = o.layer_names.get(p.layer as usize).map_or("", |s| s.as_str());
+        let layer = o
+            .layer_names
+            .get(p.layer as usize)
+            .map_or("", |s| s.as_str());
         let _ = write!(
             props,
             r##""layer":{},"handle":"{:X}","type":{},"color":"#{:06x}""##,
             esc(layer),
             if p.source != 0 { p.source } else { p.entity },
-            esc(&(o.type_of)(if p.source != 0 { p.source } else { p.entity })),
+            esc(&(o.type_of)(if p.source != 0 {
+                p.source
+            } else {
+                p.entity
+            })),
             p.color & 0xFF_FFFF
         );
         let geometry: Option<String> = match &p.shape {
             Shape::Poly { pts, closed } => {
                 if *closed && o.polygons && pts.len() >= 3 {
-                    ctx.ring(pts, true).map(|r| format!(r#"{{"type":"Polygon","coordinates":[{r}]}}"#))
+                    ctx.ring(pts, true)
+                        .map(|r| format!(r#"{{"type":"Polygon","coordinates":[{r}]}}"#))
                 } else {
                     let mut v = pts.clone();
-                    if *closed && v.first() != v.last()
+                    if *closed
+                        && v.first() != v.last()
                         && let Some(f) = v.first().copied()
                     {
                         v.push(f);
                     }
-                    ctx.line(&v).map(|l| format!(r#"{{"type":"LineString","coordinates":{l}}}"#))
+                    ctx.line(&v)
+                        .map(|l| format!(r#"{{"type":"LineString","coordinates":{l}}}"#))
                 }
             }
-            Shape::Fill(pts) => ctx.ring(pts, true).map(|r| format!(r#"{{"type":"Polygon","coordinates":[{r}]}}"#)),
-            Shape::Point(q) => ctx.pos(*q).map(|c| format!(r#"{{"type":"Point","coordinates":{c}}}"#)),
+            Shape::Fill(pts) => ctx
+                .ring(pts, true)
+                .map(|r| format!(r#"{{"type":"Polygon","coordinates":[{r}]}}"#)),
+            Shape::Point(q) => ctx
+                .pos(*q)
+                .map(|c| format!(r#"{{"type":"Point","coordinates":{c}}}"#)),
             Shape::Text(t) => {
-                let _ = write!(props, r#","text":{},"height":{:.4},"rotation":{:.3}"#, esc(&t.text), t.height, t.rotation.to_degrees());
-                ctx.pos(t.pos).map(|c| format!(r#"{{"type":"Point","coordinates":{c}}}"#))
+                let _ = write!(
+                    props,
+                    r#","text":{},"height":{:.4},"rotation":{:.3}"#,
+                    esc(&t.text),
+                    t.height,
+                    t.rotation.to_degrees()
+                );
+                ctx.pos(t.pos)
+                    .map(|c| format!(r#"{{"type":"Point","coordinates":{c}}}"#))
             }
             Shape::Hatch(h) => {
                 let polys: Vec<String> = h
@@ -230,14 +278,22 @@ pub fn write(prims: &[&Prim], o: &GeoOptions) -> Result<(String, usize), String>
                     .collect();
                 match polys.len() {
                     0 => None,
-                    1 => Some(format!(r#"{{"type":"Polygon","coordinates":{}}}"#, polys[0])),
-                    _ => Some(format!(r#"{{"type":"MultiPolygon","coordinates":[{}]}}"#, polys.join(","))),
+                    1 => Some(format!(
+                        r#"{{"type":"Polygon","coordinates":{}}}"#,
+                        polys[0]
+                    )),
+                    _ => Some(format!(
+                        r#"{{"type":"MultiPolygon","coordinates":[{}]}}"#,
+                        polys.join(",")
+                    )),
                 }
             }
             Shape::Ray { .. } => None,
         };
         if let Some(g) = geometry {
-            features.push(format!(r#"{{"type":"Feature","properties":{{{props}}},"geometry":{g}}}"#));
+            features.push(format!(
+                r#"{{"type":"Feature","properties":{{{props}}},"geometry":{g}}}"#
+            ));
         }
     }
     let mut out = String::new();
@@ -247,12 +303,19 @@ pub fn write(prims: &[&Prim], o: &GeoOptions) -> Result<(String, usize), String>
         let name = written.trim();
         let name = if name.chars().all(|c| c.is_ascii_digit()) {
             format!("urn:ogc:def:crs:EPSG::{name}")
-        } else if let Some(code) = name.strip_prefix("EPSG:").or_else(|| name.strip_prefix("epsg:")) {
+        } else if let Some(code) = name
+            .strip_prefix("EPSG:")
+            .or_else(|| name.strip_prefix("epsg:"))
+        {
             format!("urn:ogc:def:crs:EPSG::{code}")
         } else {
             name.to_string()
         };
-        let _ = write!(out, r#","crs":{{"type":"name","properties":{{"name":{}}}}}"#, esc(&name));
+        let _ = write!(
+            out,
+            r#","crs":{{"type":"name","properties":{{"name":{}}}}}"#,
+            esc(&name)
+        );
     }
     out.push_str(",\"features\":[\n");
     out.push_str(&features.join(",\n"));
@@ -266,7 +329,16 @@ mod tests {
     use crate::scene::Prim;
 
     fn prim(shape: Shape) -> Prim {
-        Prim { shape, layer: 0, color: 0xFF0000, entity: 0x1A, source: 0, bbox: [0.0; 4], dashing: None, alpha: 255 }
+        Prim {
+            shape,
+            layer: 0,
+            color: 0xFF0000,
+            entity: 0x1A,
+            source: 0,
+            bbox: [0.0; 4],
+            dashing: None,
+            alpha: 255,
+        }
     }
 
     fn opts(source: &str, wgs: bool) -> GeoOptions {
@@ -287,13 +359,19 @@ mod tests {
         let p = prim(Shape::Point([500_000.0, 0.0]));
         let (s, n) = write(&[&p], &opts("EPSG:32639", true)).unwrap();
         assert_eq!(n, 1);
-        assert!(s.contains(r#""coordinates":[51.00000000,0.00000000]"#), "{s}");
+        assert!(
+            s.contains(r#""coordinates":[51.00000000,0.00000000]"#),
+            "{s}"
+        );
         assert!(!s.contains("crs"));
     }
 
     #[test]
     fn kept_in_the_drawing_system_names_it() {
-        let p = prim(Shape::Poly { pts: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 5.0]], closed: false });
+        let p = prim(Shape::Poly {
+            pts: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 5.0]],
+            closed: false,
+        });
         let (s, _) = write(&[&p], &opts("32639", false)).unwrap();
         assert!(s.contains("urn:ogc:def:crs:EPSG::32639"), "{s}");
         assert!(s.contains(r#""type":"LineString""#));
@@ -303,11 +381,17 @@ mod tests {
     #[test]
     fn closed_polylines_are_counter_clockwise_polygons() {
         // Clockwise as drawn.
-        let p = prim(Shape::Poly { pts: vec![[0.0, 0.0], [0.0, 4.0], [4.0, 4.0], [4.0, 0.0]], closed: true });
+        let p = prim(Shape::Poly {
+            pts: vec![[0.0, 0.0], [0.0, 4.0], [4.0, 4.0], [4.0, 0.0]],
+            closed: true,
+        });
         let (s, _) = write(&[&p], &opts("EPSG:32639", false)).unwrap();
         assert!(s.contains(r#""type":"Polygon""#));
         // Starts at the point the reversal begins with, and closes.
-        assert!(s.contains("[4.000,0.000],[4.000,4.000],[0.000,4.000],[0.000,0.000],[4.000,0.000]"), "{s}");
+        assert!(
+            s.contains("[4.000,0.000],[4.000,4.000],[0.000,4.000],[0.000,0.000],[4.000,0.000]"),
+            "{s}"
+        );
     }
 
     #[test]

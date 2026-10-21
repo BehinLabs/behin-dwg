@@ -282,10 +282,26 @@ mod tests {
             blend_crease: true,
             subdivision_level: 1,
             vertices: vec![
-                Point3 { x: 0.0, y: 0.0, z: 0.0 },
-                Point3 { x: 1.0, y: 0.0, z: 0.5 },
-                Point3 { x: 1.0, y: 1.0, z: 0.0 },
-                Point3 { x: 0.0, y: 1.0, z: 0.25 },
+                Point3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                Point3 {
+                    x: 1.0,
+                    y: 0.0,
+                    z: 0.5,
+                },
+                Point3 {
+                    x: 1.0,
+                    y: 1.0,
+                    z: 0.0,
+                },
+                Point3 {
+                    x: 0.0,
+                    y: 1.0,
+                    z: 0.25,
+                },
             ],
             faces: vec![vec![0, 1, 2, 3]],
             edges: vec![[0, 1], [1, 2], [2, 3], [3, 0]],

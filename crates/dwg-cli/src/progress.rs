@@ -27,7 +27,9 @@ impl Bar {
             return;
         }
         let frac = frac.clamp(0.0, 1.0);
-        let due = self.last.is_none_or(|t| t.elapsed() >= Duration::from_millis(40));
+        let due = self
+            .last
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(40));
         if !due && frac < 1.0 {
             return;
         }
@@ -37,13 +39,18 @@ impl Bar {
             .and_then(|c| c.parse::<usize>().ok())
             .unwrap_or(80);
         // The bar fills what the label leaves of the line.
-        let width = cols.saturating_sub(label.chars().count() + 12).clamp(10, 40);
+        let width = cols
+            .saturating_sub(label.chars().count() + 12)
+            .clamp(10, 40);
         let filled = (frac * width as f64).round() as usize;
         let mut line = String::from("\r\x1b[2K[");
         line.push_str(&"#".repeat(filled));
         line.push_str(&"-".repeat(width - filled));
         line.push_str(&format!("] {:>3.0}% ", frac * 100.0));
-        let label: String = label.chars().take(cols.saturating_sub(width + 12)).collect();
+        let label: String = label
+            .chars()
+            .take(cols.saturating_sub(width + 12))
+            .collect();
         line.push_str(&label);
         let mut err = std::io::stderr();
         let _ = err.write_all(line.as_bytes());

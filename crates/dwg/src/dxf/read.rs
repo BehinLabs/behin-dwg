@@ -1887,8 +1887,17 @@ fn mesh_from_tags(tags: &[Tag]) -> Option<Mesh> {
 /// colour override, and group 91 the diffuse one. `None` without a name.
 fn material_from_tags(tags: &[Tag]) -> Option<crate::objects::entities::Material> {
     use crate::objects::entities::Material;
-    let name = tags.iter().find(|t| t.code == 1)?.value.as_str()?.to_string();
-    let find = |code: i16| tags.iter().find(|t| t.code == code).and_then(|t| t.value.as_i64());
+    let name = tags
+        .iter()
+        .find(|t| t.code == 1)?
+        .value
+        .as_str()?
+        .to_string();
+    let find = |code: i16| {
+        tags.iter()
+            .find(|t| t.code == code)
+            .and_then(|t| t.value.as_i64())
+    };
     let ambient = match (find(71), find(90)) {
         (Some(1), Some(v)) => Some((v as u32) & 0xFF_FFFF),
         _ => None,
@@ -1931,9 +1940,16 @@ pub fn is_dxf(data: &[u8]) -> bool {
         return true;
     }
     let data = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(data);
-    let mut lines = data.split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l));
-    let first = lines.next().and_then(|l| std::str::from_utf8(l).ok()).map(str::trim);
-    let code_ok = first.and_then(|t| t.parse::<i16>().ok()).is_some_and(|c| matches!(c, 0 | 9 | 999));
+    let mut lines = data
+        .split(|&b| b == b'\n')
+        .map(|l| l.strip_suffix(b"\r").unwrap_or(l));
+    let first = lines
+        .next()
+        .and_then(|l| std::str::from_utf8(l).ok())
+        .map(str::trim);
+    let code_ok = first
+        .and_then(|t| t.parse::<i16>().ok())
+        .is_some_and(|c| matches!(c, 0 | 9 | 999));
     code_ok && lines.next().is_some()
 }
 
@@ -1943,7 +1959,13 @@ pub fn not_a_drawing(data: &[u8]) -> String {
     let head: String = data
         .iter()
         .take(24)
-        .map(|&b| if b.is_ascii_graphic() || b == b' ' { b as char } else { '.' })
+        .map(|&b| {
+            if b.is_ascii_graphic() || b == b' ' {
+                b as char
+            } else {
+                '.'
+            }
+        })
         .collect();
     format!("not a DWG or DXF file (it starts with \"{head}\")")
 }

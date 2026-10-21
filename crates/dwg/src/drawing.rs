@@ -59,9 +59,7 @@ fn named_section<'a>(sections: &'a Sections, name: &str) -> Option<&'a [u8]> {
             };
             l.raw_locators.iter().find(|r| r.0 == n).map(|r| &r.1[..])
         }
-        container::Layout::R2004(c) => {
-            c.sections.iter().find(|s| s.0 == name).map(|s| &s.1[..])
-        }
+        container::Layout::R2004(c) => c.sections.iter().find(|s| s.0 == name).map(|s| &s.1[..]),
         container::Layout::R2007(c) => c.data.iter().find(|s| s.0 == name).map(|s| &s.1[..]),
     }
 }

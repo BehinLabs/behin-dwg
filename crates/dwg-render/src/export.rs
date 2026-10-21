@@ -28,7 +28,11 @@ pub fn screen_rgb(dark: bool, rgb: u32, fill: bool) -> u32 {
         return if dark { 0xFFFFFF } else { 0x000000 };
     }
     if rgb == BACKGROUND {
-        return if dark { pack(20, 22, 26) } else { pack(250, 250, 248) };
+        return if dark {
+            pack(20, 22, 26)
+        } else {
+            pack(250, 250, 248)
+        };
     }
     // A dark area (a black tyre, a dark material) would vanish into the dark
     // background: lift it toward grey, the more the darker it is.
@@ -44,7 +48,11 @@ pub fn screen_rgb(dark: bool, rgb: u32, fill: bool) -> u32 {
         let luma = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
         if luma > 190.0 {
             let k = 0.55;
-            return pack((r as f32 * k) as u8, (g as f32 * k) as u8, (b as f32 * k) as u8);
+            return pack(
+                (r as f32 * k) as u8,
+                (g as f32 * k) as u8,
+                (b as f32 * k) as u8,
+            );
         }
     }
     pack(r, g, b)
@@ -79,7 +87,14 @@ pub fn vector_export(
             .iter()
             .map(|p| p.bbox)
             .filter(|b| b.iter().all(|v| v.is_finite()))
-            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
     })?;
     let n = prims.len();
     let bytes = match paper {
@@ -120,7 +135,8 @@ pub fn geojson_text(
     group: Option<&HashSet<u64>>,
     opts: &crate::geojson::GeoOptions,
 ) -> Result<(String, usize), String> {
-    let g = background_pool().install(|| doc.build_view(0, &Affine::view(0.0, 90.0), false, false, false));
+    let g = background_pool()
+        .install(|| doc.build_view(0, &Affine::view(0.0, 90.0), false, false, false));
     let prims: Vec<&Prim> = g
         .prims
         .iter()
@@ -137,7 +153,8 @@ pub fn kml_text(
     opts: &crate::geojson::GeoOptions,
     name: &str,
 ) -> Result<(String, usize), String> {
-    let g = background_pool().install(|| doc.build_view(0, &Affine::view(0.0, 90.0), false, false, false));
+    let g = background_pool()
+        .install(|| doc.build_view(0, &Affine::view(0.0, 90.0), false, false, false));
     let prims: Vec<&Prim> = g
         .prims
         .iter()
@@ -162,8 +179,15 @@ pub fn png_export(
     shaded: bool,
     window: Option<[f64; 4]>,
 ) -> Option<Vec<u8>> {
-    let g = background_pool()
-        .install(|| doc.build_view(layout, &Affine::view(angle.0, angle.1), shaded, false, false));
+    let g = background_pool().install(|| {
+        doc.build_view(
+            layout,
+            &Affine::view(angle.0, angle.1),
+            shaded,
+            false,
+            false,
+        )
+    });
     let keep = |p: &Prim| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source));
     let bounds = window.or_else(|| {
         g.prims
@@ -171,12 +195,25 @@ pub fn png_export(
             .filter(|p| keep(p))
             .map(|p| p.bbox)
             .filter(|b| b.iter().all(|v| v.is_finite()))
-            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
     })?;
     let img = crate::raster::render(
         &g,
         bounds,
-        &crate::raster::RasterOptions { width, dark, layer_visible, fonts, color: screen_rgb },
+        &crate::raster::RasterOptions {
+            width,
+            dark,
+            layer_visible,
+            fonts,
+            color: screen_rgb,
+        },
         &keep,
     );
     crate::raster::png(&img).ok()

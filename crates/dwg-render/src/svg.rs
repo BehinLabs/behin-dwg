@@ -1,7 +1,7 @@
 //! The drawing as an SVG: its primitives as paths, fills and text, in the
 //! view they were built for (plan, or a turned wireframe).
 
-use crate::scene::{FontSpec, Prim, Shape, TextShape, FOREGROUND, P};
+use crate::scene::{FOREGROUND, FontSpec, P, Prim, Shape, TextShape};
 use std::fmt::Write;
 
 /// What to write.
@@ -40,7 +40,10 @@ fn hex(c: u32) -> String {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Writes the primitives, whose union box is `bounds`, as an SVG document.
@@ -50,7 +53,12 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
     let margin = o.width * 0.02;
     let s = (o.width - 2.0 * margin) / w;
     let (pw, ph) = (o.width, h * s + 2.0 * margin);
-    let f = Frame { min: [bounds[0], bounds[1]], max_y: bounds[3], s, margin };
+    let f = Frame {
+        min: [bounds[0], bounds[1]],
+        max_y: bounds[3],
+        s,
+        margin,
+    };
     let mut out = String::new();
     let _ = writeln!(out, r#"<?xml version="1.0" encoding="UTF-8"?>"#);
     let _ = writeln!(
@@ -59,7 +67,11 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
     );
     if o.background {
         let bg = if o.dark { 0x14161a } else { 0xffffff };
-        let _ = writeln!(out, r#"<rect width="100%" height="100%" fill="{}"/>"#, hex(bg));
+        let _ = writeln!(
+            out,
+            r#"<rect width="100%" height="100%" fill="{}"/>"#,
+            hex(bg)
+        );
     }
     let _ = writeln!(
         out,
@@ -69,11 +81,19 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
     let mut body = String::new();
     let mut ids = 0usize;
     for p in prims {
-        let shown = o.layer_visible.get(p.layer as usize).copied().unwrap_or(true);
+        let shown = o
+            .layer_visible
+            .get(p.layer as usize)
+            .copied()
+            .unwrap_or(true);
         if !shown {
             continue;
         }
-        let stroke = hex(if p.color == FOREGROUND { (o.color)(o.dark, FOREGROUND, false) } else { (o.color)(o.dark, p.color, false) });
+        let stroke = hex(if p.color == FOREGROUND {
+            (o.color)(o.dark, FOREGROUND, false)
+        } else {
+            (o.color)(o.dark, p.color, false)
+        });
         let fill = hex((o.color)(o.dark, p.color, true));
         match &p.shape {
             Shape::Poly { pts, closed } => {
@@ -81,7 +101,10 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
                 if d.is_empty() {
                     continue;
                 }
-                let dash = p.dashing.as_ref().map(|(pat, k)| dash_array(&pat.dashes, k * f.s));
+                let dash = p
+                    .dashing
+                    .as_ref()
+                    .map(|(pat, k)| dash_array(&pat.dashes, k * f.s));
                 let _ = write!(body, r#"<path d="{d}" stroke="{stroke}""#);
                 if let Some(Some(a)) = dash {
                     let _ = write!(body, r#" stroke-dasharray="{a}""#);
@@ -115,7 +138,11 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
             }
             Shape::Ray { origin, dir, both } => {
                 let reach = (w.hypot(h)) * 2.0;
-                let a = if *both { [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach] } else { *origin };
+                let a = if *both {
+                    [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach]
+                } else {
+                    *origin
+                };
                 let b = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
                 let _ = writeln!(
                     body,
@@ -161,7 +188,9 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
                             let id = format!("g{ids}");
                             let b = hd.bounds().unwrap_or([0.0, 0.0, 1.0, 1.0]);
                             let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
-                            let half = ((b[2] - b[0]) * ang.cos().abs() + (b[3] - b[1]) * ang.sin().abs()) / 2.0;
+                            let half = ((b[2] - b[0]) * ang.cos().abs()
+                                + (b[3] - b[1]) * ang.sin().abs())
+                                / 2.0;
                             let (dx, dy) = (ang.cos() * half, ang.sin() * half);
                             let _ = writeln!(
                                 defs,
@@ -177,7 +206,10 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
                         }
                         None => format!(r#" fill="{fill}""#),
                     };
-                    let _ = writeln!(body, r#"<path d="{ring_path}" fill-rule="evenodd"{paint} stroke="none"/>"#);
+                    let _ = writeln!(
+                        body,
+                        r#"<path d="{ring_path}" fill-rule="evenodd"{paint} stroke="none"/>"#
+                    );
                 } else {
                     // Pattern lines, clipped to the area; too many: a tint.
                     let win = hd.bounds().unwrap_or(p.bbox);
@@ -186,7 +218,9 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
                     for fam in &hd.lines {
                         match crate::scene::pattern_segments(hd, fam, win, 3000) {
                             Some(segs) => {
-                                let dashed = (!fam.dashes.is_empty()).then(|| dash_array(&fam.dashes, f.s)).flatten();
+                                let dashed = (!fam.dashes.is_empty())
+                                    .then(|| dash_array(&fam.dashes, f.s))
+                                    .flatten();
                                 for (seg, phase) in segs {
                                     let _ = write!(
                                         lines,
@@ -197,7 +231,11 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
                                         f.y(seg[1])
                                     );
                                     if let Some(a) = &dashed {
-                                        let _ = write!(lines, r#" stroke-dasharray="{a}" stroke-dashoffset="{:.2}""#, -phase * f.s);
+                                        let _ = write!(
+                                            lines,
+                                            r#" stroke-dasharray="{a}" stroke-dashoffset="{:.2}""#,
+                                            -phase * f.s
+                                        );
                                     }
                                     lines.push_str("/>");
                                 }
@@ -206,7 +244,11 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
                         }
                     }
                     if dense {
-                        let _ = writeln!(body, r#"<path d="{ring_path}" fill-rule="evenodd"{} stroke="none"/>"#, tint(&fill, 0.4));
+                        let _ = writeln!(
+                            body,
+                            r#"<path d="{ring_path}" fill-rule="evenodd"{} stroke="none"/>"#,
+                            tint(&fill, 0.4)
+                        );
                     } else {
                         let _ = writeln!(body, r#"<g stroke="{stroke}">{lines}</g>"#);
                     }
@@ -234,7 +276,13 @@ fn path(f: &Frame, pts: &[P], closed: bool) -> String {
         if !(q[0].is_finite() && q[1].is_finite()) {
             continue;
         }
-        let _ = write!(d, "{}{:.2} {:.2}", if n == 0 { "M" } else { "L" }, f.x(*q), f.y(*q));
+        let _ = write!(
+            d,
+            "{}{:.2} {:.2}",
+            if n == 0 { "M" } else { "L" },
+            f.x(*q),
+            f.y(*q)
+        );
         n += 1;
     }
     if n < 2 {
@@ -249,7 +297,12 @@ fn path(f: &Frame, pts: &[P], closed: bool) -> String {
 /// A linetype's lengths (dash, gap; zero is a dot) as `stroke-dasharray`
 /// (`k` turns them into pixels).
 fn dash_array(dashes: &[f64], k: f64) -> Option<String> {
-    dash_lengths(dashes, k).map(|v| v.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" "))
+    dash_lengths(dashes, k).map(|v| {
+        v.iter()
+            .map(|x| format!("{x:.2}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
 }
 
 /// The alternating dash and gap lengths of a pattern, scaled by `k`.
@@ -296,8 +349,15 @@ fn text(out: &mut String, f: &Frame, t: &TextShape, color: &str, fonts: &[FontSp
         let family = spec
             .map(|s| {
                 let n = s.name.trim();
-                let n = n.rsplit_once('.').filter(|(_, e)| e.len() <= 4).map_or(n, |(a, _)| a);
-                if n.is_empty() { "sans-serif".to_string() } else { format!("'{}', sans-serif", esc(n)) }
+                let n = n
+                    .rsplit_once('.')
+                    .filter(|(_, e)| e.len() <= 4)
+                    .map_or(n, |(a, _)| a);
+                if n.is_empty() {
+                    "sans-serif".to_string()
+                } else {
+                    format!("'{}', sans-serif", esc(n))
+                }
             })
             .unwrap_or_else(|| "sans-serif".into());
         let mut s = format!("font-family:{family};");
@@ -310,12 +370,21 @@ fn text(out: &mut String, f: &Frame, t: &TextShape, color: &str, fonts: &[FontSp
     let _ = write!(
         out,
         r#"<text transform="translate({x:.2} {y:.2}) rotate({rot:.3}) scale({:.3} 1)" y="{dy:.2}" font-size="{em:.2}" text-anchor="{anchor}" fill="{color}" stroke="none" style="{}{}">"#,
-        if t.style.backward { -t.style.width } else { t.style.width },
+        if t.style.backward {
+            -t.style.width
+        } else {
+            t.style.width
+        },
         style_of(t.style.font),
-        if t.style.oblique.abs() > 0.01 { "font-style:italic;" } else { "" },
+        if t.style.oblique.abs() > 0.01 {
+            "font-style:italic;"
+        } else {
+            ""
+        },
     );
     let mut first = true;
-    let runs = std::iter::once((&t.text, t.height, t.style.font)).chain(t.extra.iter().map(|r| (&r.text, r.height, r.style.font)));
+    let runs = std::iter::once((&t.text, t.height, t.style.font))
+        .chain(t.extra.iter().map(|r| (&r.text, r.height, r.style.font)));
     for (text, height, font) in runs {
         for (i, line) in text.split('\n').enumerate() {
             let line_em = height * f.s / 0.72;
@@ -352,8 +421,16 @@ mod tests {
 
     #[test]
     fn a_polyline_is_written_with_the_y_axis_flipped() {
-        let f = Frame { min: [0.0, 0.0], max_y: 10.0, s: 2.0, margin: 0.0 };
-        assert_eq!(path(&f, &[[0.0, 0.0], [5.0, 10.0]], false), "M0.00 20.00L10.00 0.00");
+        let f = Frame {
+            min: [0.0, 0.0],
+            max_y: 10.0,
+            s: 2.0,
+            margin: 0.0,
+        };
+        assert_eq!(
+            path(&f, &[[0.0, 0.0], [5.0, 10.0]], false),
+            "M0.00 20.00L10.00 0.00"
+        );
         assert_eq!(path(&f, &[[0.0, 0.0]], false), "");
     }
 }

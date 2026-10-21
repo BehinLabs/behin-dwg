@@ -659,7 +659,10 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
     let mut grid: Vec<([f64; 2], V3)> = Vec::with_capacity(nu * nv);
     for j in 0..nv {
         for i in 0..nu {
-            let (u, v) = (su * i as f64 / (nu - 1) as f64, TAU * j as f64 / (nv - 1) as f64);
+            let (u, v) = (
+                su * i as f64 / (nu - 1) as f64,
+                TAU * j as f64 / (nv - 1) as f64,
+            );
             grid.push(([u, v], at(u, v)));
         }
     }
@@ -727,8 +730,16 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
             let (hu, hv) = (su * 1e-4, TAU * 1e-4);
             // A periodic parameter is wrapped before it is kept off the seam:
             // a point reached one turn back (u - TAU) must not clamp to u = 0.
-            let wu = if periodic[0] { uv[0].rem_euclid(su) } else { uv[0] };
-            let wv = if periodic[1] { uv[1].rem_euclid(TAU) } else { uv[1] };
+            let wu = if periodic[0] {
+                uv[0].rem_euclid(su)
+            } else {
+                uv[0]
+            };
+            let wv = if periodic[1] {
+                uv[1].rem_euclid(TAU)
+            } else {
+                uv[1]
+            };
             let (u, v) = (wu.clamp(hu, su - hu), wv.clamp(hv, TAU - hv));
             // From the derivatives of the surface; where they vanish (a
             // pole of the parametrisation) from a small step around.
@@ -744,7 +755,8 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
     };
     // Points the grid made keep their parameters, so a corner's normal
     // does not need the search.
-    let made: std::rc::Rc<RefCell<HashMap<[u64; 3], ([f64; 2], Option<V3>), FxBuild>>> = Default::default();
+    let made: std::rc::Rc<RefCell<HashMap<[u64; 3], ([f64; 2], Option<V3>), FxBuild>>> =
+        Default::default();
     let key = |p: V3| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
     Some(Param {
         uv: Box::new(closest.clone()),
@@ -831,7 +843,6 @@ fn grid_patch(
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Trimmed regions by crossing parity
 
@@ -909,7 +920,8 @@ impl Domain {
                 continue;
             }
             // The bins the span covers, going round the turn if need be.
-            let to_bin = |u: f64| ((u.rem_euclid(TAU) / TAU * UBINS as f64) as usize).min(UBINS - 1);
+            let to_bin =
+                |u: f64| ((u.rem_euclid(TAU) / TAU * UBINS as f64) as usize).min(UBINS - 1);
             let (b0, b1) = (to_bin(lo), to_bin(hi));
             if b0 <= b1 && (hi - lo) < TAU / 2.0 {
                 for b in &mut bins[b0..=b1] {
@@ -1101,11 +1113,29 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     let (floor, ceil) = if prm.periodic_v {
         (lo[1] - 1e-7 * vscale, hi[1])
     } else {
-        let below = prm.poles.iter().cloned().filter(|&p| p <= lo[1]).fold(lo[1], f64::min);
-        let above = prm.poles.iter().cloned().filter(|&p| p >= hi[1]).fold(hi[1], f64::max);
+        let below = prm
+            .poles
+            .iter()
+            .cloned()
+            .filter(|&p| p <= lo[1])
+            .fold(lo[1], f64::min);
+        let above = prm
+            .poles
+            .iter()
+            .cloned()
+            .filter(|&p| p >= hi[1])
+            .fold(hi[1], f64::max);
         (
-            if below < lo[1] { below } else { lo[1] - 1e-7 * vscale },
-            if above > hi[1] { above } else { hi[1] + 1e-7 * vscale },
+            if below < lo[1] {
+                below
+            } else {
+                lo[1] - 1e-7 * vscale
+            },
+            if above > hi[1] {
+                above
+            } else {
+                hi[1] + 1e-7 * vscale
+            },
         )
     };
     let mut dom = Domain::new(loops_uv, prm.periodic_u, prm.periodic_v, floor, ceil);
@@ -1147,7 +1177,11 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     let Some(g) = longest(if winds { 0 } else { outer }) else {
         return false;
     };
-    let span_u = if winds { TAU } else { (hi[0] - lo[0]).max(1e-9) };
+    let span_u = if winds {
+        TAU
+    } else {
+        (hi[0] - lo[0]).max(1e-9)
+    };
     let (m, nl) = edge_frame(g);
     // The side of the loops the face is on. A loop that goes round the
     // surface (or a tube) is oriented by the face's sense: the face is on
@@ -1202,9 +1236,7 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     // A loop of constant v (the rim of a sphere cap) has no extent in v: the
     // step then follows the u span, or the point stays on the edge.
     let eps_v = 1e-4 * (hi[1] - lo[1]).max(1e-2 * span_u).max(1e-12);
-    let near = |s: f64| -> [f64; 2] {
-        [m[0] + s * eps_u * nl[0], m[1] + s * eps_v * nl[1]]
-    };
+    let near = |s: f64| -> [f64; 2] { [m[0] + s * eps_u * nl[0], m[1] + s * eps_v * nl[1]] };
     // Whether the point is in the face: inside the loop that encloses it
     // and outside the holes in it.
     let in_face = |p: [f64; 2]| {
@@ -1244,7 +1276,10 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     let (u_lo, u_hi) = if winds {
         (0.0, TAU)
     } else {
-        (lo[0] + 1e-6 * (hi[0] - lo[0]), hi[0] - 1e-6 * (hi[0] - lo[0]))
+        (
+            lo[0] + 1e-6 * (hi[0] - lo[0]),
+            hi[0] - 1e-6 * (hi[0] - lo[0]),
+        )
     };
     let du = u_hi - u_lo;
     if du <= 1e-9 {
@@ -1252,7 +1287,12 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     }
     let nu = ((du / TAU * prm.u_cols as f64).ceil() as usize).clamp(2, 512);
     // How far a boundary may bulge between columns, in v.
-    let tol = 0.004 * if prm.periodic_v { TAU } else { (ceil - floor).max(1e-9) };
+    let tol = 0.004
+        * if prm.periodic_v {
+            TAU
+        } else {
+            (ceil - floor).max(1e-9)
+        };
     let before = out.len();
     for i in 0..nu {
         let a = u_lo + du * i as f64 / nu as f64;
@@ -1528,7 +1568,11 @@ fn thin_loop(l: &[V3], rel_tol: f64) -> Vec<V3> {
         let mut worst = (0.0, i);
         for k in i + 1..j {
             let ap = sub(l[k], a);
-            let t = if len2 > 0.0 { (dot(ap, ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let t = if len2 > 0.0 {
+                (dot(ap, ab) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             let d = sub(ap, mul(ab, t));
             let d2 = dot(d, d);
             if d2 > worst.0 {
@@ -1767,7 +1811,11 @@ mod tests {
         tessellate(&f, &mut out);
         let want = TAU / 2.0 * 3.0 * hyp;
         assert!((area(&out) - want).abs() / want < 0.01, "{}", area(&out));
-        let top = out.iter().flat_map(|t| t.p).map(|p| p[2]).fold(0.0, f64::max);
+        let top = out
+            .iter()
+            .flat_map(|t| t.p)
+            .map(|p| p[2])
+            .fold(0.0, f64::max);
         assert!((top - 4.0).abs() < 1e-9);
     }
 
@@ -1881,7 +1929,11 @@ mod tests {
         let mut out = Vec::new();
         tessellate(&f, &mut out);
         let want = 2.0 * (TAU * 5.0 - 1.0 * 2.0);
-        assert!((area(&out) - want).abs() / want < 0.01, "{} vs {want}", area(&out));
+        assert!(
+            (area(&out) - want).abs() / want < 0.01,
+            "{} vs {want}",
+            area(&out)
+        );
     }
 
     #[test]
@@ -2080,7 +2132,10 @@ mod tests {
             for (p, n) in t.p.iter().zip(t.vn.unwrap()) {
                 // Radial, in or out (the side is the grid's own).
                 let along = n[0] * p[0] + n[1] * p[1];
-                assert!((along.abs() - 1.0).abs() < 1e-9 && n[2].abs() < 1e-9, "{n:?} at {p:?}");
+                assert!(
+                    (along.abs() - 1.0).abs() < 1e-9 && n[2].abs() < 1e-9,
+                    "{n:?} at {p:?}"
+                );
             }
         }
     }
@@ -2199,7 +2254,9 @@ mod periodic_normal_tests {
         std::sync::Arc::new(NurbsSurface::new(
             [2, 1],
             [
-                vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0],
+                vec![
+                    0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+                ],
                 vec![0.0, 0.0, 1.0, 1.0],
             ],
             [9, 2],
@@ -2251,7 +2308,9 @@ mod periodic_normal_tests {
             [1, 2],
             [
                 vec![0.0, 0.0, 1.0, 1.0],
-                vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0],
+                vec![
+                    0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+                ],
             ],
             [2, 9],
             ctrl,

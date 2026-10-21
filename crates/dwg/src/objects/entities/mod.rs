@@ -4,8 +4,6 @@
 //! contain only the type-specific fields.
 
 mod acis;
-mod material;
-mod mesh;
 mod annotation;
 mod basic;
 mod block;
@@ -15,6 +13,8 @@ mod hatch;
 mod image;
 mod insert;
 mod lwpolyline;
+mod material;
+mod mesh;
 mod mleader;
 mod polyline;
 mod table;
@@ -22,8 +22,6 @@ mod text;
 mod viewport;
 
 pub use acis::*;
-pub use material::*;
-pub use mesh::*;
 pub use annotation::*;
 pub use basic::*;
 pub use block::*;
@@ -33,6 +31,8 @@ pub use hatch::*;
 pub use image::*;
 pub use insert::*;
 pub use lwpolyline::*;
+pub use material::*;
+pub use mesh::*;
 pub use mleader::*;
 pub use polyline::*;
 pub use table::*;

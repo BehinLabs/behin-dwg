@@ -12,30 +12,150 @@ pub struct Command {
 }
 
 pub const COMMANDS: &[Command] = &[
-    Command { name: "ZOOM", aliases: &["Z"], usage: "ZOOM [E | S | P | factor]", help: "E: extents, S: the selection, P: the previous view, a number: zoom by that factor" },
-    Command { name: "EXTENTS", aliases: &["FIT", "ZE"], usage: "EXTENTS", help: "Zoom to the whole drawing" },
-    Command { name: "VIEW", aliases: &["V"], usage: "VIEW name", help: "TOP, BOTTOM, FRONT, BACK, LEFT, RIGHT, SWISO, SEISO, NEISO, NWISO" },
-    Command { name: "VPOINT", aliases: &["ORBIT", "VP"], usage: "VPOINT azimuth elevation", help: "Look from this angle, in degrees" },
-    Command { name: "SELECT", aliases: &["SEL", "FIND"], usage: "SELECT text | type:LINE layer:0 color:7", help: "Select every object that matches (the Objects tab's find terms)" },
-    Command { name: "HANDLE", aliases: &["HA", "GOTO"], usage: "HANDLE [hex ...]", help: "With no handle, show the selection's handles. Otherwise select the objects with these handles (hexadecimal) and zoom to them" },
-    Command { name: "SELECTALL", aliases: &["ALL", "AI_SELALL"], usage: "SELECTALL", help: "Select every object that is drawn" },
-    Command { name: "DESELECT", aliases: &["DES", "NONE"], usage: "DESELECT", help: "Clear the selection" },
-    Command { name: "ISOLATE", aliases: &["ISO", "ISOLATEOBJECTS"], usage: "ISOLATE", help: "Show only the selection" },
-    Command { name: "HIDE", aliases: &["HIDEOBJECTS"], usage: "HIDE", help: "Hide the selection" },
-    Command { name: "UNISOLATE", aliases: &["SHOWALL", "UNHIDE", "UNISOLATEOBJECTS"], usage: "UNISOLATE", help: "Show everything again" },
-    Command { name: "LAYER", aliases: &["LA"], usage: "LAYER ON|OFF|ISOLATE|ALL [name]", help: "Switch layers: OFF name, ON name, ISOLATE name (all others off), ALL (all on)" },
-    Command { name: "LIST", aliases: &["LI", "PROPERTIES"], usage: "LIST", help: "Print the properties of the selected object" },
-    Command { name: "DIST", aliases: &["MEASURE", "DI", "MEA"], usage: "DIST", help: "Measure between two clicks" },
-    Command { name: "SHADE", aliases: &["SHADEMODE", "SHA"], usage: "SHADE 2D | SHADED", help: "Draw solids as shaded surfaces or as edges" },
-    Command { name: "METAL", aliases: &["METALLIC"], usage: "METAL ON|OFF", help: "Metallic shading of surfaces" },
-    Command { name: "THEME", aliases: &["BACKGROUND"], usage: "THEME DARK|LIGHT", help: "Dark or light background" },
-    Command { name: "SECTION", aliases: &["SEC"], usage: "SECTION", help: "Open the section plane window" },
-    Command { name: "LAYOUT", aliases: &["LAY"], usage: "LAYOUT [number | name]", help: "Go to a layout (0 is model space); with no argument, list them" },
-    Command { name: "REGEN", aliases: &["RE", "REDRAW", "R"], usage: "REGEN", help: "Build the view again" },
-    Command { name: "EXPORT", aliases: &["EXP", "SAVEAS", "PLOT", "PRINT"], usage: "EXPORT [DWG | DXF | SVG | PDF | GEOJSON | KML | KMZ | PNG]", help: "Open the export dialog" },
-    Command { name: "OPEN", aliases: &["O"], usage: "OPEN", help: "Open a file" },
-    Command { name: "HELP", aliases: &["?", "H"], usage: "HELP", help: "List the commands" },
-    Command { name: "QUIT", aliases: &["EXIT", "Q"], usage: "QUIT", help: "Close the viewer" },
+    Command {
+        name: "ZOOM",
+        aliases: &["Z"],
+        usage: "ZOOM [E | S | P | factor]",
+        help: "E: extents, S: the selection, P: the previous view, a number: zoom by that factor",
+    },
+    Command {
+        name: "EXTENTS",
+        aliases: &["FIT", "ZE"],
+        usage: "EXTENTS",
+        help: "Zoom to the whole drawing",
+    },
+    Command {
+        name: "VIEW",
+        aliases: &["V"],
+        usage: "VIEW name",
+        help: "TOP, BOTTOM, FRONT, BACK, LEFT, RIGHT, SWISO, SEISO, NEISO, NWISO",
+    },
+    Command {
+        name: "VPOINT",
+        aliases: &["ORBIT", "VP"],
+        usage: "VPOINT azimuth elevation",
+        help: "Look from this angle, in degrees",
+    },
+    Command {
+        name: "SELECT",
+        aliases: &["SEL", "FIND"],
+        usage: "SELECT text | type:LINE layer:0 color:7",
+        help: "Select every object that matches (the Objects tab's find terms)",
+    },
+    Command {
+        name: "HANDLE",
+        aliases: &["HA", "GOTO"],
+        usage: "HANDLE [hex ...]",
+        help: "With no handle, show the selection's handles. Otherwise select the objects with these handles (hexadecimal) and zoom to them",
+    },
+    Command {
+        name: "SELECTALL",
+        aliases: &["ALL", "AI_SELALL"],
+        usage: "SELECTALL",
+        help: "Select every object that is drawn",
+    },
+    Command {
+        name: "DESELECT",
+        aliases: &["DES", "NONE"],
+        usage: "DESELECT",
+        help: "Clear the selection",
+    },
+    Command {
+        name: "ISOLATE",
+        aliases: &["ISO", "ISOLATEOBJECTS"],
+        usage: "ISOLATE",
+        help: "Show only the selection",
+    },
+    Command {
+        name: "HIDE",
+        aliases: &["HIDEOBJECTS"],
+        usage: "HIDE",
+        help: "Hide the selection",
+    },
+    Command {
+        name: "UNISOLATE",
+        aliases: &["SHOWALL", "UNHIDE", "UNISOLATEOBJECTS"],
+        usage: "UNISOLATE",
+        help: "Show everything again",
+    },
+    Command {
+        name: "LAYER",
+        aliases: &["LA"],
+        usage: "LAYER ON|OFF|ISOLATE|ALL [name]",
+        help: "Switch layers: OFF name, ON name, ISOLATE name (all others off), ALL (all on)",
+    },
+    Command {
+        name: "LIST",
+        aliases: &["LI", "PROPERTIES"],
+        usage: "LIST",
+        help: "Print the properties of the selected object",
+    },
+    Command {
+        name: "DIST",
+        aliases: &["MEASURE", "DI", "MEA"],
+        usage: "DIST",
+        help: "Measure between two clicks",
+    },
+    Command {
+        name: "SHADE",
+        aliases: &["SHADEMODE", "SHA"],
+        usage: "SHADE 2D | SHADED",
+        help: "Draw solids as shaded surfaces or as edges",
+    },
+    Command {
+        name: "METAL",
+        aliases: &["METALLIC"],
+        usage: "METAL ON|OFF",
+        help: "Metallic shading of surfaces",
+    },
+    Command {
+        name: "THEME",
+        aliases: &["BACKGROUND"],
+        usage: "THEME DARK|LIGHT",
+        help: "Dark or light background",
+    },
+    Command {
+        name: "SECTION",
+        aliases: &["SEC"],
+        usage: "SECTION",
+        help: "Open the section plane window",
+    },
+    Command {
+        name: "LAYOUT",
+        aliases: &["LAY"],
+        usage: "LAYOUT [number | name]",
+        help: "Go to a layout (0 is model space); with no argument, list them",
+    },
+    Command {
+        name: "REGEN",
+        aliases: &["RE", "REDRAW", "R"],
+        usage: "REGEN",
+        help: "Build the view again",
+    },
+    Command {
+        name: "EXPORT",
+        aliases: &["EXP", "SAVEAS", "PLOT", "PRINT"],
+        usage: "EXPORT [DWG | DXF | SVG | PDF | GEOJSON | KML | KMZ | PNG]",
+        help: "Open the export dialog",
+    },
+    Command {
+        name: "OPEN",
+        aliases: &["O"],
+        usage: "OPEN",
+        help: "Open a file",
+    },
+    Command {
+        name: "HELP",
+        aliases: &["?", "H"],
+        usage: "HELP",
+        help: "List the commands",
+    },
+    Command {
+        name: "QUIT",
+        aliases: &["EXIT", "Q"],
+        usage: "QUIT",
+        help: "Close the viewer",
+    },
 ];
 
 /// The command a word means: an exact name or alias first, then a name that
@@ -92,7 +212,9 @@ pub fn factor(s: &str) -> Option<f64> {
     let s = s.trim().trim_end_matches(['x', 'X']);
     if let Some((a, b)) = s.split_once('/') {
         let (a, b) = (a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?);
-        return (b != 0.0).then_some(a / b).filter(|v| v.is_finite() && *v > 0.0);
+        return (b != 0.0)
+            .then_some(a / b)
+            .filter(|v| v.is_finite() && *v > 0.0);
     }
     s.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0)
 }
@@ -156,7 +278,12 @@ mod suggestion_tests {
 
     #[test]
     fn a_substring_suggests_the_command_after_the_prefix_matches() {
-        let names = |s: &str| suggestions(s).into_iter().map(|c| c.name).collect::<Vec<_>>();
+        let names = |s: &str| {
+            suggestions(s)
+                .into_iter()
+                .map(|c| c.name)
+                .collect::<Vec<_>>()
+        };
         assert!(names("EL").contains(&"HELP"));
         assert!(names("he").first() == Some(&"HELP"));
         assert!(names("zzz").is_empty());

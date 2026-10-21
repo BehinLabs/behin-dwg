@@ -25,7 +25,13 @@ fn records(tags: &[dxf::tags::Tag]) -> HashMap<(String, String), Record> {
             .iter()
             .find(|t| t.code == 5 || t.code == 105)
             .map(|t| format!("{:?}", t.value))
-            .or_else(|| slice.iter().skip(1).find(|t| t.code == 2 || t.code == 1).map(|t| format!("{:?}", t.value)))
+            .or_else(|| {
+                slice
+                    .iter()
+                    .skip(1)
+                    .find(|t| t.code == 2 || t.code == 1)
+                    .map(|t| format!("{:?}", t.value))
+            })
             .unwrap_or_else(|| {
                 let n = seen.entry(ty.clone()).or_default();
                 *n += 1;
@@ -45,9 +51,16 @@ fn records(tags: &[dxf::tags::Tag]) -> HashMap<(String, String), Record> {
 
 /// What differs between two tag streams of the same version: records added,
 /// removed or changed, as (type, handle).
-fn diff_tags(a: &[dxf::tags::Tag], b: &[dxf::tags::Tag]) -> (Diff, HashMap<(String, String), (Record, Record)>) {
+fn diff_tags(
+    a: &[dxf::tags::Tag],
+    b: &[dxf::tags::Tag],
+) -> (Diff, HashMap<(String, String), (Record, Record)>) {
     let (ra, rb) = (records(a), records(b));
-    let entry = |k: &(String, String)| Entry { handle: u64::from_str_radix(k.1.trim_start_matches("Handle(").trim_end_matches(')'), 10).unwrap_or(0), type_name: k.0.clone() };
+    let entry = |k: &(String, String)| Entry {
+        handle: u64::from_str_radix(k.1.trim_start_matches("Handle(").trim_end_matches(')'), 10)
+            .unwrap_or(0),
+        type_name: k.0.clone(),
+    };
     let mut d = Diff::default();
     let mut pairs = HashMap::new();
     for (k, v) in &rb {
@@ -75,7 +88,12 @@ fn by_type(list: &[Entry]) -> String {
     }
     let mut v: Vec<_> = m.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-    let mut out = v.iter().take(8).map(|(t, n)| format!("{t} {n}")).collect::<Vec<_>>().join(", ");
+    let mut out = v
+        .iter()
+        .take(8)
+        .map(|(t, n)| format!("{t} {n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     if v.len() > 8 {
         out += &format!(", and {} more types", v.len() - 8);
     }
@@ -87,7 +105,13 @@ fn through(d: &dwg::Drawing, version: dwg::Version, as_dwg: bool) -> Result<dwg:
     let e = |e: dwg::Error| e.to_string();
     let (tags, _) = dxf::write::write_tags_as(d, version).map_err(e)?;
     if as_dwg {
-        let (d2, _) = dxf::read::read_tags(&tags, &dxf::read::ReadOptions { version: Some(version) }).map_err(e)?;
+        let (d2, _) = dxf::read::read_tags(
+            &tags,
+            &dxf::read::ReadOptions {
+                version: Some(version),
+            },
+        )
+        .map_err(e)?;
         dwg::Drawing::from_bytes(&d2.to_bytes().map_err(e)?).map_err(e)
     } else {
         let enc = if version >= dwg::Version::R2007 {
@@ -96,7 +120,9 @@ fn through(d: &dwg::Drawing, version: dwg::Version, as_dwg: bool) -> Result<dwg:
             dxf::tags::TextEncoding::Codepage(dwg::text::Codepage(d.info.codepage))
         };
         let bytes = dxf::tags::write_ascii(&tags, enc);
-        dxf::read::read(&bytes, &dxf::read::ReadOptions::default()).map(|(d, _)| d).map_err(e)
+        dxf::read::read(&bytes, &dxf::read::ReadOptions::default())
+            .map(|(d, _)| d)
+            .map_err(e)
     }
 }
 
@@ -107,12 +133,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
         match a.as_str() {
             "--version" => {
                 let v = it.next().ok_or("--version needs a value")?;
-                only = Some(dwg::Version::parse(v).ok_or_else(|| format!("unknown version {v:?}"))?);
+                only =
+                    Some(dwg::Version::parse(v).ok_or_else(|| format!("unknown version {v:?}"))?);
             }
             "--list" => list = true,
             "--show" => {
                 let h = it.next().ok_or("--show needs a handle")?;
-                show = Some(u64::from_str_radix(h.trim_start_matches("0x"), 16).map_err(|_| format!("bad handle {h:?}"))?);
+                show = Some(
+                    u64::from_str_radix(h.trim_start_matches("0x"), 16)
+                        .map_err(|_| format!("bad handle {h:?}"))?,
+                );
             }
             s if s.starts_with("--") => return Err(format!("unknown option {s}\n{HELP}")),
             p => path = Some(p),
@@ -126,7 +156,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         None => dwg::Version::ALL.to_vec(),
     };
     let mut bad = 0;
-    let mut legs: Vec<(String, dwg::Version, bool)> = versions.iter().map(|&v| (format!("DWG {v:?}"), v, true)).collect();
+    let mut legs: Vec<(String, dwg::Version, bool)> = versions
+        .iter()
+        .map(|&v| (format!("DWG {v:?}"), v, true))
+        .collect();
     legs.push(("DXF text".to_string(), only.unwrap_or(d.version), false));
     for (name, v, as_dwg) in legs {
         let t = std::time::Instant::now();
@@ -139,7 +172,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
         };
         match through(&d, v, as_dwg).and_then(|back| {
-            dxf::write::write_tags_as(&back, v).map(|(t, _)| (back, t)).map_err(|e| e.to_string())
+            dxf::write::write_tags_as(&back, v)
+                .map(|(t, _)| (back, t))
+                .map_err(|e| e.to_string())
         }) {
             Err(e) => {
                 bad += 1;
@@ -164,7 +199,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             println!("      {} {h:X}: groups that differ (before | after)", k.0);
                             for i in 0..x.len().max(y.len()) {
                                 if x.get(i) != y.get(i) {
-                                    let f = |t: Option<&dxf::tags::Tag>| t.map_or("-".into(), |t| format!("{} {:?}", t.code, t.value));
+                                    let f = |t: Option<&dxf::tags::Tag>| {
+                                        t.map_or("-".into(), |t| {
+                                            format!("{} {:?}", t.code, t.value)
+                                        })
+                                    };
                                     println!("        {:<40} | {}", f(x.get(i)), f(y.get(i)));
                                 }
                             }
@@ -173,7 +212,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     }
                 }
                 if !same && list {
-                    for (what, l) in [("added", &df.added), ("removed", &df.removed), ("changed", &df.changed)] {
+                    for (what, l) in [
+                        ("added", &df.added),
+                        ("removed", &df.removed),
+                        ("changed", &df.changed),
+                    ] {
                         if !l.is_empty() {
                             println!("      {what}: {}", by_type(l));
                         }
@@ -183,7 +226,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     if bad > 0 {
-        println!("{bad} of the round trips differ (an older version has no form for some objects, so some differences are expected)");
+        println!(
+            "{bad} of the round trips differ (an older version has no form for some objects, so some differences are expected)"
+        );
     }
     Ok(())
 }

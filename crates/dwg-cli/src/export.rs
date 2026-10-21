@@ -47,13 +47,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             "--dark" => o.dark = true,
             "--paper" => o.paper = Some(value("--paper")?),
-            "--layers" => o.layers = Some(value("--layers")?.split(',').map(|s| s.trim().to_string()).collect()),
+            "--layers" => {
+                o.layers = Some(
+                    value("--layers")?
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .collect(),
+                )
+            }
             "--select" => {
                 let v = value("--select")?;
                 let mut set = HashSet::new();
                 for h in v.split(',') {
                     let h = h.trim().trim_start_matches("0x");
-                    set.insert(u64::from_str_radix(h, 16).map_err(|_| format!("bad handle {h:?}"))?);
+                    set.insert(
+                        u64::from_str_radix(h, 16).map_err(|_| format!("bad handle {h:?}"))?,
+                    );
                 }
                 o.select = Some(set);
             }
@@ -87,11 +96,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     if matches!(ext.as_str(), "dwg" | "dxf") {
-        return Err(format!("{output}: DWG and DXF files are written by `dwgdump convert`"));
+        return Err(format!(
+            "{output}: DWG and DXF files are written by `dwgdump convert`"
+        ));
     }
     let geo = matches!(ext.as_str(), "geojson" | "json" | "kml" | "kmz");
     if !geo && !matches!(ext.as_str(), "svg" | "pdf" | "png") {
-        return Err(format!("{output}: cannot write {ext:?} (svg, pdf, png, geojson, kml, kmz)"));
+        return Err(format!(
+            "{output}: cannot write {ext:?} (svg, pdf, png, geojson, kml, kmz)"
+        ));
     }
     if matches!(ext.as_str(), "pdf" | "png") {
         // Text is drawn as glyph outlines, so the installed fonts are needed.
@@ -131,46 +144,93 @@ pub fn run(args: &[String]) -> Result<(), String> {
     // What the drawing shows when opened (its saved plan view), unless asked
     // for everything, a selection or another angle.
     let plan = o.angle.is_none_or(|a| a == (0.0, 90.0)) || layout != 0;
-    let window = if o.all || group.is_some() || !plan || layout != 0 { None } else { doc.saved_window() };
+    let window = if o.all || group.is_some() || !plan || layout != 0 {
+        None
+    } else {
+        doc.saved_window()
+    };
     let (bytes, n, what) = match ext.as_str() {
         "png" => {
-            let angle = if layout == 0 { o.angle.unwrap_or((0.0, 90.0)) } else { (0.0, 90.0) };
-            let b = png_export(&doc, layout, angle, group, o.dark, visible, doc.font_specs(), o.width.unwrap_or(1600), !o.wireframe, window)
-                .ok_or("nothing to draw")?;
+            let angle = if layout == 0 {
+                o.angle.unwrap_or((0.0, 90.0))
+            } else {
+                (0.0, 90.0)
+            };
+            let b = png_export(
+                &doc,
+                layout,
+                angle,
+                group,
+                o.dark,
+                visible,
+                doc.font_specs(),
+                o.width.unwrap_or(1600),
+                !o.wireframe,
+                window,
+            )
+            .ok_or("nothing to draw")?;
             (b, 1, "image")
         }
         "svg" | "pdf" => {
             let pdf = ext == "pdf";
-            let angle = if layout == 0 { o.angle.unwrap_or((0.0, 90.0)) } else { (0.0, 90.0) };
+            let angle = if layout == 0 {
+                o.angle.unwrap_or((0.0, 90.0))
+            } else {
+                (0.0, 90.0)
+            };
             let paper = pdf.then(|| o.paper.as_deref().unwrap_or("A3"));
             if let Some(p) = paper
-                && !["fit", "a4", "a3", "a2", "a1", "a0", "letter"].contains(&p.to_ascii_lowercase().as_str())
+                && !["fit", "a4", "a3", "a2", "a1", "a0", "letter"]
+                    .contains(&p.to_ascii_lowercase().as_str())
             {
-                return Err(format!("unknown paper {p:?}: A4, A3, A2, A1, A0, Letter or Fit"));
+                return Err(format!(
+                    "unknown paper {p:?}: A4, A3, A2, A1, A0, Letter or Fit"
+                ));
             }
-            let (b, n) = vector_export(&doc, layout, angle, group, o.dark, visible, doc.font_specs(), paper, window)
-                .ok_or("nothing to draw")?;
+            let (b, n) = vector_export(
+                &doc,
+                layout,
+                angle,
+                group,
+                o.dark,
+                visible,
+                doc.font_specs(),
+                paper,
+                window,
+            )
+            .ok_or("nothing to draw")?;
             (b, n, "shapes")
         }
         _ => {
             let d2 = doc.clone();
             let opts = GeoOptions {
                 source: o.crs.clone(),
-                target: (!o.keep_crs).then(|| o.to_crs.clone().unwrap_or_else(|| "EPSG:4326".into())),
+                target: (!o.keep_crs)
+                    .then(|| o.to_crs.clone().unwrap_or_else(|| "EPSG:4326".into())),
                 scale: o.scale.unwrap_or(1.0),
                 polygons: !o.no_polygons,
                 layer_names: doc.layers.iter().map(|l| l.name.clone()).collect(),
                 layer_visible: visible,
-                type_of: Box::new(move |h| d2.object(h).map_or(String::new(), |x| x.type_name.clone())),
+                type_of: Box::new(move |h| {
+                    d2.object(h).map_or(String::new(), |x| x.type_name.clone())
+                }),
             };
             if opts.source.trim().is_empty() {
-                return Err("GeoJSON/KML need the drawing's coordinate system: --crs EPSG:32639".into());
+                return Err(
+                    "GeoJSON/KML need the drawing's coordinate system: --crs EPSG:32639".into(),
+                );
             }
             let kml = matches!(ext.as_str(), "kml" | "kmz");
-            let name = Path::new(input).file_stem().map_or("drawing".into(), |s| s.to_string_lossy().into_owned());
+            let name = Path::new(input)
+                .file_stem()
+                .map_or("drawing".into(), |s| s.to_string_lossy().into_owned());
             if kml {
                 let (t, n) = kml_text(&doc, group, &opts, &name)?;
-                let b = if ext == "kmz" { dwg_render::kml::kmz(t.as_bytes()) } else { t.into_bytes() };
+                let b = if ext == "kmz" {
+                    dwg_render::kml::kmz(t.as_bytes())
+                } else {
+                    t.into_bytes()
+                };
                 (b, n, "placemarks")
             } else {
                 let (t, n) = geojson_text(&doc, group, &opts)?;
@@ -187,7 +247,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
 /// defaults to the input's name with `.png`.
 pub fn render(args: &[String]) -> Result<(), String> {
     // The positional arguments are the ones that are not options or their values.
-    let takes_value = ["--layout", "--angle", "--paper", "--layers", "--select", "--crs", "--to-crs", "--scale", "--view", "--width"];
+    let takes_value = [
+        "--layout", "--angle", "--paper", "--layers", "--select", "--crs", "--to-crs", "--scale",
+        "--view", "--width",
+    ];
     let mut positional = Vec::new();
     let mut skip = false;
     for a in args {
@@ -206,7 +269,9 @@ pub fn render(args: &[String]) -> Result<(), String> {
             args.push(out.to_string_lossy().into_owned());
         }
         [_, out] if out.to_ascii_lowercase().ends_with(".png") => {}
-        _ => return Err("render wants an input file and optionally an output ending in .png".into()),
+        _ => {
+            return Err("render wants an input file and optionally an output ending in .png".into());
+        }
     }
     run(&args)
 }

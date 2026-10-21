@@ -45,7 +45,8 @@ fn run(args: &[String]) -> Result<(), String> {
 /// The drawing itself, drawn in plan (the view it opens with) at `size` pixels
 /// wide. Fonts are not loaded: no text is drawn, which is not legible at this size.
 fn drawn(input: &str, size: u32) -> Result<image::DynamicImage, String> {
-    let doc = Arc::new(Document::open(Path::new(input), &[], None).map_err(|e| format!("{input}: {e}"))?);
+    let doc =
+        Arc::new(Document::open(Path::new(input), &[], None).map_err(|e| format!("{input}: {e}"))?);
     let visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
     let bytes = png_export(
         &doc,
@@ -60,7 +61,8 @@ fn drawn(input: &str, size: u32) -> Result<image::DynamicImage, String> {
         doc.saved_window(),
     )
     .ok_or_else(|| format!("{input}: nothing to draw"))?;
-    image::load_from_memory_with_format(&bytes, ImageFormat::Png).map_err(|e| format!("{input}: {e}"))
+    image::load_from_memory_with_format(&bytes, ImageFormat::Png)
+        .map_err(|e| format!("{input}: {e}"))
 }
 
 /// Decodes one stored preview, or None for the kinds we cannot draw (header
@@ -68,7 +70,9 @@ fn drawn(input: &str, size: u32) -> Result<image::DynamicImage, String> {
 fn decode(preview: &PreviewImage) -> Option<image::DynamicImage> {
     match preview.kind {
         ImageKind::Png => image::load_from_memory_with_format(&preview.data, ImageFormat::Png).ok(),
-        ImageKind::Bmp => image::load_from_memory_with_format(&bmp_file(&preview.data)?, ImageFormat::Bmp).ok(),
+        ImageKind::Bmp => {
+            image::load_from_memory_with_format(&bmp_file(&preview.data)?, ImageFormat::Bmp).ok()
+        }
         _ => None,
     }
 }
@@ -110,7 +114,11 @@ mod tests {
         dib.extend_from_slice(&24u16.to_le_bytes()); // biBitCount
         dib.extend_from_slice(&[0; 24]); // the rest of the header
         dib.extend_from_slice(&[255; 16]); // two rows of pixels
-        let picture = decode(&PreviewImage { kind: ImageKind::Bmp, data: dib }).unwrap();
+        let picture = decode(&PreviewImage {
+            kind: ImageKind::Bmp,
+            data: dib,
+        })
+        .unwrap();
         assert_eq!((picture.width(), picture.height()), (2, 2));
     }
 }

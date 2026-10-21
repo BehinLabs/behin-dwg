@@ -1,7 +1,9 @@
 //! The look of the interface: a neutral slate palette with one blue accent,
 //! softly rounded controls, little border, and more room around things.
 
-use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, Vec2};
+use eframe::egui::{
+    self, Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, Vec2,
+};
 
 /// Whether the desktop asks for a dark colour scheme, from the settings portal
 /// (`color-scheme`: 1 dark, 2 light, 0 no preference). `None` when the portal
@@ -90,7 +92,11 @@ fn palette(dark: bool) -> Palette {
 /// The colours and shapes of the controls.
 pub fn visuals(dark: bool) -> egui::Visuals {
     let p = palette(dark);
-    let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    let mut v = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
     let round = CornerRadius::same(6);
     v.panel_fill = p.panel;
     v.window_fill = p.raised;
@@ -100,8 +106,18 @@ pub fn visuals(dark: bool) -> egui::Visuals {
     v.window_stroke = Stroke::new(1.0_f32, p.line);
     v.window_corner_radius = CornerRadius::same(10);
     v.menu_corner_radius = CornerRadius::same(8);
-    v.window_shadow = Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
-    v.popup_shadow = Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(if dark { 100 } else { 36 }) };
+    v.window_shadow = Shadow {
+        offset: [0, 8],
+        blur: 24,
+        spread: 0,
+        color: Color32::from_black_alpha(if dark { 110 } else { 40 }),
+    };
+    v.popup_shadow = Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(if dark { 100 } else { 36 }),
+    };
     // Selected toggles and tabs: a solid accent with light text (egui draws
     // their text in the selection stroke colour).
     v.selection.bg_fill = if dark { rgb(0x2f6fe0) } else { rgb(0x2563eb) };
@@ -152,12 +168,20 @@ pub fn visuals(dark: bool) -> egui::Visuals {
 
 /// Spacing and text sizes.
 pub fn style(dark: bool) -> egui::Style {
-    let mut s = egui::Style { visuals: visuals(dark), ..Default::default() };
+    let mut s = egui::Style {
+        visuals: visuals(dark),
+        ..Default::default()
+    };
     s.spacing.item_spacing = Vec2::new(8.0, 3.0);
     s.spacing.button_padding = Vec2::new(8.0, 1.5);
     s.spacing.menu_margin = Margin::same(6);
     // The top and bottom also make the title bar's padding.
-    s.spacing.window_margin = Margin { left: 10, right: 10, top: 3, bottom: 7 };
+    s.spacing.window_margin = Margin {
+        left: 10,
+        right: 10,
+        top: 3,
+        bottom: 7,
+    };
     s.spacing.interact_size = Vec2::new(32.0, 18.0);
     s.spacing.indent = 16.0;
     s.spacing.scroll.bar_width = 8.0;
@@ -172,7 +196,10 @@ pub fn style(dark: bool) -> egui::Style {
         (TextStyle::Body, prop(13.0)),
         (TextStyle::Button, prop(13.0)),
         (TextStyle::Small, prop(11.5)),
-        (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
+        (
+            TextStyle::Monospace,
+            FontId::new(12.5, FontFamily::Monospace),
+        ),
     ]
     .into();
     s

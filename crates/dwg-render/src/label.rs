@@ -25,7 +25,11 @@ pub fn label(face: &Face, text: &str) -> Label {
         face.outline_glyph(g, &mut o);
         o.finish();
         for c in o.contours {
-            contours.push(c.iter().map(|p| [(p[0] + x_off) / upem, p[1] / upem]).collect());
+            contours.push(
+                c.iter()
+                    .map(|p| [(p[0] + x_off) / upem, p[1] / upem])
+                    .collect(),
+            );
         }
         x_off += face.glyph_hor_advance(g).unwrap_or(0) as f32;
     }
@@ -182,7 +186,11 @@ mod tests {
         let outer = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
         let hole = vec![[3.0, 3.0], [7.0, 3.0], [7.0, 7.0], [3.0, 7.0]];
         let tris = even_odd(&[outer, hole]);
-        assert!((area(&tris) - (100.0 - 16.0)).abs() < 1e-3, "{}", area(&tris));
+        assert!(
+            (area(&tris) - (100.0 - 16.0)).abs() < 1e-3,
+            "{}",
+            area(&tris)
+        );
     }
 
     #[test]

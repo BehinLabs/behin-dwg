@@ -277,7 +277,9 @@ pub fn build(
         exceptions: Vec::new(),
         text: Vec::new(),
     };
-    let mut prim_line_off: Vec<Vec<u32>> = (0..LEVELS).map(|_| Vec::with_capacity(prims.len() + 1)).collect();
+    let mut prim_line_off: Vec<Vec<u32>> = (0..LEVELS)
+        .map(|_| Vec::with_capacity(prims.len() + 1))
+        .collect();
     for c in chunks {
         let base = data.fill_verts.len() as u32;
         let mut f = data.fill_idx.len() as u32;
@@ -374,9 +376,7 @@ pub fn build_world(
     color: &(dyn Fn(u32, bool) -> Color32 + Sync),
 ) -> WorldGpu {
     let o = scene.centre();
-    let rel = move |p: [f64; 3]| -> [f32; 3] {
-        std::array::from_fn(|k| (p[k] - o[k]) as f32)
-    };
+    let rel = move |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|k| (p[k] - o[k]) as f32) };
     // The scene's triangles are already in Morton order of their centres
     // (see `WorldScene`): a chunk of them is a compact box that can be
     // skipped when it is off screen.
@@ -519,12 +519,7 @@ const TILES: usize = 16;
 
 /// Reorder the line buffers into tiles, so that what is off screen can be
 /// skipped. Inside a tile, primitives stay in drawing order.
-fn tile_lines(
-    prims: &[Prim],
-    index: &mut GpuIndex,
-    data: &mut GpuData,
-    prim_off: &[Vec<u32>],
-) {
+fn tile_lines(prims: &[Prim], index: &mut GpuIndex, data: &mut GpuData, prim_off: &[Vec<u32>]) {
     let n = prims.len();
     // Which primitives have line geometry, and where they are.
     let has_line = |i: usize| prim_off[0][i + 1] > prim_off[0][i];
@@ -587,7 +582,10 @@ fn tile_lines(
         let mut pos = Vec::with_capacity(total + 1);
         for &i in &order {
             pos.push(new.len() as u32);
-            let (a, z) = (prim_off[k][i as usize] as usize, prim_off[k][i as usize + 1] as usize);
+            let (a, z) = (
+                prim_off[k][i as usize] as usize,
+                prim_off[k][i as usize + 1] as usize,
+            );
             new.extend_from_slice(&old[a..z]);
         }
         pos.push(new.len() as u32);
@@ -736,7 +734,12 @@ fn add_prim(
 
 /// Append a polyline to every level of the line buffers, each simplified
 /// from the one before.
-fn push_levels(c: &mut Chunk, line: Vec<[f64; 2]>, tols: &[f64; LEVELS], vtx: impl Fn([f64; 2]) -> Vtx) {
+fn push_levels(
+    c: &mut Chunk,
+    line: Vec<[f64; 2]>,
+    tols: &[f64; LEVELS],
+    vtx: impl Fn([f64; 2]) -> Vtx,
+) {
     if line.is_empty() {
         return;
     }
@@ -1408,7 +1411,13 @@ pub fn callback(
         let Ok(mut g) = shared.inner.lock() else {
             return;
         };
-        let Inner { pending, res, layers, layer_hash, .. } = &mut *g;
+        let Inner {
+            pending,
+            res,
+            layers,
+            layer_hash,
+            ..
+        } = &mut *g;
         let Some(res) = res.as_mut() else {
             return;
         };
@@ -1612,7 +1621,13 @@ unsafe fn upload_selection(gl: &glow::Context, res: &Resources, flags: &[u8]) {
     }
 }
 
-unsafe fn set_world_uniforms(gl: &glow::Context, p: &WProgram, d: &WorldDraw, half: [f32; 2], ppp: f32) {
+unsafe fn set_world_uniforms(
+    gl: &glow::Context,
+    p: &WProgram,
+    d: &WorldDraw,
+    half: [f32; 2],
+    ppp: f32,
+) {
     unsafe {
         gl.use_program(Some(p.id));
         gl.uniform_matrix_3_f32_slice(p.rot.as_ref(), false, &d.rot);
@@ -1631,56 +1646,63 @@ unsafe fn set_world_uniforms(gl: &glow::Context, p: &WProgram, d: &WorldDraw, ha
 
 /// The surfaces of the shaded view, the chunks that reach the screen:
 /// `pass` 0 draws the solid ones, 1 the see-through ones.
-unsafe fn draw_world_tris(gl: &glow::Context, res: &Resources, d: &WorldDraw, half: [f32; 2], ppp: f32, pass: f32) {
+unsafe fn draw_world_tris(
+    gl: &glow::Context,
+    res: &Resources,
+    d: &WorldDraw,
+    half: [f32; 2],
+    ppp: f32,
+    pass: f32,
+) {
     unsafe {
-            set_world_uniforms(gl, &res.wtri, d, half, ppp);
-            gl.uniform_1_f32(res.wtri.pass.as_ref(), pass);
-            gl.bind_vertex_array(Some(res.vao_wtri));
-            // Only the chunks that reach the screen, and are not smaller
-            // than a pixel; neighbours are drawn as one range.
-            let k = d.scale * ppp;
-            let (hx, hy) = (half[0] / k.max(1e-12), half[1] / k.max(1e-12));
-            let r = &d.rot;
-            let mut first = 0usize;
-            let mut run: Option<usize> = None;
-            let n = res.wtri_chunks.len();
-            for (ci, (mn, mx)) in res.wtri_chunks.iter().enumerate() {
-                let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-                for c in 0..8 {
-                    let p = [
-                        if c & 1 == 0 { mn[0] } else { mx[0] },
-                        if c & 2 == 0 { mn[1] } else { mx[1] },
-                        if c & 4 == 0 { mn[2] } else { mx[2] },
-                    ];
-                    let x = r[0] * p[0] + r[3] * p[1] + r[6] * p[2] + d.off[0];
-                    let y = r[1] * p[0] + r[4] * p[1] + r[7] * p[2] + d.off[1];
-                    x0 = x0.min(x);
-                    x1 = x1.max(x);
-                    y0 = y0.min(y);
-                    y1 = y1.max(y);
-                }
-                let on_screen = x1 >= -hx && x0 <= hx && y1 >= -hy && y0 <= hy;
-                // Under a pixel in both directions: nothing a viewer could see.
-                let tiny = (x1 - x0) * k < 1.0 && (y1 - y0) * k < 1.0;
-                let draw = on_screen && !tiny;
-                match (draw, run) {
-                    (true, None) => {
-                        run = Some(ci);
-                        first = ci;
-                    }
-                    (false, Some(_)) => {
-                        let (a, b) = (first * CHUNK * 3, ci * CHUNK * 3);
-                        gl.draw_arrays(glow::TRIANGLES, a as i32, (b - a) as i32);
-                        run = None;
-                    }
-                    _ => {}
-                }
+        set_world_uniforms(gl, &res.wtri, d, half, ppp);
+        gl.uniform_1_f32(res.wtri.pass.as_ref(), pass);
+        gl.bind_vertex_array(Some(res.vao_wtri));
+        // Only the chunks that reach the screen, and are not smaller
+        // than a pixel; neighbours are drawn as one range.
+        let k = d.scale * ppp;
+        let (hx, hy) = (half[0] / k.max(1e-12), half[1] / k.max(1e-12));
+        let r = &d.rot;
+        let mut first = 0usize;
+        let mut run: Option<usize> = None;
+        let n = res.wtri_chunks.len();
+        for (ci, (mn, mx)) in res.wtri_chunks.iter().enumerate() {
+            let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+            for c in 0..8 {
+                let p = [
+                    if c & 1 == 0 { mn[0] } else { mx[0] },
+                    if c & 2 == 0 { mn[1] } else { mx[1] },
+                    if c & 4 == 0 { mn[2] } else { mx[2] },
+                ];
+                let x = r[0] * p[0] + r[3] * p[1] + r[6] * p[2] + d.off[0];
+                let y = r[1] * p[0] + r[4] * p[1] + r[7] * p[2] + d.off[1];
+                x0 = x0.min(x);
+                x1 = x1.max(x);
+                y0 = y0.min(y);
+                y1 = y1.max(y);
             }
-            if run.is_some() {
-                let a = first * CHUNK * 3;
-                let b = (n * CHUNK * 3).min(res.wtri_count as usize);
-                gl.draw_arrays(glow::TRIANGLES, a as i32, (b - a) as i32);
+            let on_screen = x1 >= -hx && x0 <= hx && y1 >= -hy && y0 <= hy;
+            // Under a pixel in both directions: nothing a viewer could see.
+            let tiny = (x1 - x0) * k < 1.0 && (y1 - y0) * k < 1.0;
+            let draw = on_screen && !tiny;
+            match (draw, run) {
+                (true, None) => {
+                    run = Some(ci);
+                    first = ci;
+                }
+                (false, Some(_)) => {
+                    let (a, b) = (first * CHUNK * 3, ci * CHUNK * 3);
+                    gl.draw_arrays(glow::TRIANGLES, a as i32, (b - a) as i32);
+                    run = None;
+                }
+                _ => {}
             }
+        }
+        if run.is_some() {
+            let a = first * CHUNK * 3;
+            let b = (n * CHUNK * 3).min(res.wtri_count as usize);
+            gl.draw_arrays(glow::TRIANGLES, a as i32, (b - a) as i32);
+        }
     }
 }
 

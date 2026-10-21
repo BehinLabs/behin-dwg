@@ -179,7 +179,13 @@ pub fn find(args: &[String]) -> Result<(), String> {
         None => None,
         Some((x, y, r)) => {
             let doc = dwg_render::scene::Document::open(std::path::Path::new(&path), &[], None)?;
-            let g = doc.build_view(0, &dwg_render::scene::Affine::view(0.0, 90.0), false, false, false);
+            let g = doc.build_view(
+                0,
+                &dwg_render::scene::Affine::view(0.0, 90.0),
+                false,
+                false,
+                false,
+            );
             Some(
                 g.prims
                     .iter()
@@ -198,11 +204,16 @@ pub fn find(args: &[String]) -> Result<(), String> {
     };
     let mut n = 0;
     for o in &d.objects {
-        if ty.as_ref().is_some_and(|t| !o.type_name.eq_ignore_ascii_case(t)) {
+        if ty
+            .as_ref()
+            .is_some_and(|t| !o.type_name.eq_ignore_ascii_case(t))
+        {
             continue;
         }
         if let Some(l) = &layer {
-            let ok = layer_of(o).and_then(|h| names.get(&h)).is_some_and(|n| n.eq_ignore_ascii_case(l));
+            let ok = layer_of(o)
+                .and_then(|h| names.get(&h))
+                .is_some_and(|n| n.eq_ignore_ascii_case(l));
             if !ok {
                 continue;
             }
@@ -217,7 +228,9 @@ pub fn find(args: &[String]) -> Result<(), String> {
         {
             continue;
         }
-        let lname = layer_of(o).and_then(|h| names.get(&h)).map_or("", |s| s.as_str());
+        let lname = layer_of(o)
+            .and_then(|h| names.get(&h))
+            .map_or("", |s| s.as_str());
         println!("{:X}\t{}\t{lname}", o.handle.value, o.type_name);
         n += 1;
     }
@@ -242,7 +255,9 @@ pub fn hatch(args: &[String]) -> Result<(), String> {
     };
     let want = parse_handle(handle)?;
     let d = Drawing::open(path).map_err(|e| format!("{path}: {e}"))?;
-    let o = d.object(dwg::bits::Handle(want)).ok_or_else(|| format!("no object {want:X}"))?;
+    let o = d
+        .object(dwg::bits::Handle(want))
+        .ok_or_else(|| format!("no object {want:X}"))?;
     let ObjectData::Hatch(h) = &o.data else {
         return Err(format!("{want:X} is a {}, not a HATCH", o.type_name));
     };
@@ -252,9 +267,19 @@ pub fn hatch(args: &[String]) -> Result<(), String> {
         2 => "ignore (outermost loop only)",
         _ => "unknown",
     };
-    println!("HATCH {want:X}  pattern \"{}\"  {}", h.name, if h.solid_fill { "solid" } else { "pattern" });
-    println!("  style {} {style}; pattern type {}; associative {}", h.style, h.pattern_type, h.associative);
-    println!("  elevation {}, extrusion ({}, {}, {})", h.elevation, h.extrusion.x, h.extrusion.y, h.extrusion.z);
+    println!(
+        "HATCH {want:X}  pattern \"{}\"  {}",
+        h.name,
+        if h.solid_fill { "solid" } else { "pattern" }
+    );
+    println!(
+        "  style {} {style}; pattern type {}; associative {}",
+        h.style, h.pattern_type, h.associative
+    );
+    println!(
+        "  elevation {}, extrusion ({}, {}, {})",
+        h.elevation, h.extrusion.x, h.extrusion.y, h.extrusion.z
+    );
     if h.gradient.is_gradient != 0 {
         println!(
             "  gradient \"{}\" angle {:.1}° shift {} tint {} colours {}",
@@ -274,7 +299,11 @@ pub fn hatch(args: &[String]) -> Result<(), String> {
             h.pattern_lines.len()
         );
     }
-    println!("  seed points {}, boundary objects {}", h.seed_points.len(), h.boundary_handles.len());
+    println!(
+        "  seed points {}, boundary objects {}",
+        h.seed_points.len(),
+        h.boundary_handles.len()
+    );
     if h.truncated {
         println!("  (an unknown boundary segment type stopped decoding)");
     }
@@ -282,13 +311,19 @@ pub fn hatch(args: &[String]) -> Result<(), String> {
         let kinds: String;
         let mut verts: Vec<(f64, f64)> = Vec::new();
         if p.flags & 2 != 0 {
-            kinds = format!("polyline, {} vertices{}", p.polyline.len(), if p.has_bulges { ", bulges" } else { "" });
+            kinds = format!(
+                "polyline, {} vertices{}",
+                p.polyline.len(),
+                if p.has_bulges { ", bulges" } else { "" }
+            );
             verts = p.polyline.iter().map(|(q, _)| (q.x, q.y)).collect();
         } else {
             let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
             for s in &p.segments {
                 let (name, ends) = match s {
-                    Segment::Line { start, end } => ("line", Some(((start.x, start.y), (end.x, end.y)))),
+                    Segment::Line { start, end } => {
+                        ("line", Some(((start.x, start.y), (end.x, end.y))))
+                    }
                     Segment::Arc { .. } => ("arc", None),
                     Segment::Ellipse { .. } => ("ellipse", None),
                     Segment::Spline { .. } => ("spline", None),
@@ -299,7 +334,11 @@ pub fn hatch(args: &[String]) -> Result<(), String> {
                     verts.push(a);
                 }
             }
-            kinds = count.iter().map(|(k, v)| format!("{v} {k}")).collect::<Vec<_>>().join(", ");
+            kinds = count
+                .iter()
+                .map(|(k, v)| format!("{v} {k}"))
+                .collect::<Vec<_>>()
+                .join(", ");
             if count.len() > 1 || count.keys().next() != Some(&"line") {
                 verts.clear(); // the area from line starts alone would be wrong
             }
@@ -309,8 +348,16 @@ pub fn hatch(args: &[String]) -> Result<(), String> {
             "  path {i}: flags {:#x}{}{}  {kinds}{}",
             p.flags,
             if p.flags & 1 != 0 { " external" } else { "" },
-            if p.flags & 0x10 != 0 { " outermost" } else { "" },
-            area.map_or(String::new(), |a| format!("  area {:.4} ({})", a.abs(), if a >= 0.0 { "ccw" } else { "cw" }))
+            if p.flags & 0x10 != 0 {
+                " outermost"
+            } else {
+                ""
+            },
+            area.map_or(String::new(), |a| format!(
+                "  area {:.4} ({})",
+                a.abs(),
+                if a >= 0.0 { "ccw" } else { "cw" }
+            ))
         );
     }
     Ok(())

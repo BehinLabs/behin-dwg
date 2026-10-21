@@ -82,7 +82,10 @@ fn inserts_resolve_their_blocks_and_scales() {
     assert_eq!(real(&ins[2], 42), 3.0);
     assert!((real(&ins[3], 50) - 45.0).abs() < 1e-9);
     // The second block, placed at Z 7 through the elevation.
-    let b2 = ins.iter().find(|e| e[&2][0].as_str() == Some("B2")).unwrap();
+    let b2 = ins
+        .iter()
+        .find(|e| e[&2][0].as_str() == Some("B2"))
+        .unwrap();
     assert_eq!(real(b2, 30), 7.0);
 }
 

@@ -8,24 +8,41 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 fn xml(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// KML writes a colour as `aabbggrr`.
 fn kml_color(rgb: u32, alpha: u8) -> String {
-    format!("{alpha:02x}{:02x}{:02x}{:02x}", rgb & 0xFF, (rgb >> 8) & 0xFF, (rgb >> 16) & 0xFF)
+    format!(
+        "{alpha:02x}{:02x}{:02x}{:02x}",
+        rgb & 0xFF,
+        (rgb >> 8) & 0xFF,
+        (rgb >> 16) & 0xFF
+    )
 }
 
 fn coords(v: &[[f64; 2]]) -> String {
-    v.iter().map(|q| format!("{:.8},{:.8},0", q[0], q[1])).collect::<Vec<_>>().join(" ")
+    v.iter()
+        .map(|q| format!("{:.8},{:.8},0", q[0], q[1]))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn polygon(outer: &[[f64; 2]], holes: &[Vec<[f64; 2]>]) -> String {
-    let mut s = String::from("<Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>");
+    let mut s = String::from(
+        "<Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>",
+    );
     s.push_str(&coords(outer));
     s.push_str("</coordinates></LinearRing></outerBoundaryIs>");
     for h in holes {
-        let _ = write!(s, "<innerBoundaryIs><LinearRing><coordinates>{}</coordinates></LinearRing></innerBoundaryIs>", coords(h));
+        let _ = write!(
+            s,
+            "<innerBoundaryIs><LinearRing><coordinates>{}</coordinates></LinearRing></innerBoundaryIs>",
+            coords(h)
+        );
     }
     s.push_str("</Polygon>");
     s
@@ -48,7 +65,12 @@ pub fn write(prims: &[&Prim], o: &GeoOptions, name: &str) -> Result<(String, usi
     let mut folders: Vec<Vec<String>> = vec![Vec::new(); o.layer_names.len() + 1];
     let mut count = 0usize;
     for p in prims {
-        if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) {
+        if !o
+            .layer_visible
+            .get(p.layer as usize)
+            .copied()
+            .unwrap_or(true)
+        {
             continue;
         }
         let handle = if p.source != 0 { p.source } else { p.entity };
@@ -60,7 +82,8 @@ pub fn write(prims: &[&Prim], o: &GeoOptions, name: &str) -> Result<(String, usi
                     ctx.ring_xy(pts, true).map(|r| polygon(&r, &[]))
                 } else {
                     let mut v = pts.clone();
-                    if *closed && v.first() != v.last()
+                    if *closed
+                        && v.first() != v.last()
                         && let Some(f) = v.first().copied()
                     {
                         v.push(f);
@@ -69,10 +92,20 @@ pub fn write(prims: &[&Prim], o: &GeoOptions, name: &str) -> Result<(String, usi
                 }
             }
             Shape::Fill(pts) => ctx.ring_xy(pts, true).map(|r| polygon(&r, &[])),
-            Shape::Point(q) => ctx.xy(*q).map(|c| format!("<Point><coordinates>{:.8},{:.8},0</coordinates></Point>", c[0], c[1])),
+            Shape::Point(q) => ctx.xy(*q).map(|c| {
+                format!(
+                    "<Point><coordinates>{:.8},{:.8},0</coordinates></Point>",
+                    c[0], c[1]
+                )
+            }),
             Shape::Text(t) => {
                 title = t.text.replace('\n', " ");
-                ctx.xy(t.pos).map(|c| format!("<Point><coordinates>{:.8},{:.8},0</coordinates></Point>", c[0], c[1]))
+                ctx.xy(t.pos).map(|c| {
+                    format!(
+                        "<Point><coordinates>{:.8},{:.8},0</coordinates></Point>",
+                        c[0], c[1]
+                    )
+                })
             }
             Shape::Hatch(h) => {
                 let polys: Vec<String> = h
@@ -83,7 +116,11 @@ pub fn write(prims: &[&Prim], o: &GeoOptions, name: &str) -> Result<(String, usi
                             return None;
                         }
                         let outer = ctx.ring_xy(&poly.outer, true)?;
-                        let holes: Vec<Vec<[f64; 2]>> = poly.holes.iter().filter_map(|r| ctx.ring_xy(r, false)).collect();
+                        let holes: Vec<Vec<[f64; 2]>> = poly
+                            .holes
+                            .iter()
+                            .filter_map(|r| ctx.ring_xy(r, false))
+                            .collect();
                         Some(polygon(&outer, &holes))
                     })
                     .collect();
@@ -100,7 +137,10 @@ pub fn write(prims: &[&Prim], o: &GeoOptions, name: &str) -> Result<(String, usi
         };
         let rgb = p.color & 0xFF_FFFF;
         styles.insert(rgb);
-        let layer = o.layer_names.get(p.layer as usize).map_or("", |s| s.as_str());
+        let layer = o
+            .layer_names
+            .get(p.layer as usize)
+            .map_or("", |s| s.as_str());
         let pm = format!(
             "<Placemark><name>{}</name><styleUrl>#c{rgb:06x}</styleUrl><ExtendedData><Data name=\"layer\"><value>{}</value></Data><Data name=\"handle\"><value>{handle:X}</value></Data><Data name=\"type\"><value>{}</value></Data></ExtendedData>{g}</Placemark>",
             xml(&title),
@@ -145,11 +185,17 @@ fn crc32(data: &[u8]) -> u32 {
     for (i, t) in table.iter_mut().enumerate() {
         let mut c = i as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         *t = c;
     }
-    !data.iter().fold(!0u32, |c, &b| table[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8))
+    !data.iter().fold(!0u32, |c, &b| {
+        table[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8)
+    })
 }
 
 /// A zip file of one deflated entry (a KMZ is a zip whose `doc.kml` is the file).

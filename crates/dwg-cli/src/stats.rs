@@ -50,7 +50,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let t_build = t.elapsed();
     println!(
         "build layout {:<14}        {t_build:>10.2?}   {} primitives",
-        format!("\"{}\"", doc.layouts.get(start).map_or("?", |l| l.name.as_str())),
+        format!(
+            "\"{}\"",
+            doc.layouts.get(start).map_or("?", |l| l.name.as_str())
+        ),
         geom.primitive_count()
     );
     if geom.is_3d() && start == 0 {
@@ -58,18 +61,29 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let t = Instant::now();
         let g = doc.build_view(start, &Affine::view(angle.0, angle.1), true, false, true);
         let t_shaded = t.elapsed();
-        let (tris, lines) = g.world.as_ref().map_or((0, 0), |w| (w.scene.tris.len(), w.scene.lines.len()));
+        let (tris, lines) = g
+            .world
+            .as_ref()
+            .map_or((0, 0), |w| (w.scene.tris.len(), w.scene.lines.len()));
         println!(
             "build shaded (GPU path)         {t_shaded:>10.2?}   {tris} triangles, {lines} lines, {} other primitives",
             g.prims.len()
         );
         let unprobed = dwg_render::shade::UNPROBED_FACES.load(std::sync::atomic::Ordering::Relaxed);
         if unprobed > 0 {
-            println!("faces whose fill polarity could not be probed: {unprobed} (drawn by the even-odd rule)");
+            println!(
+                "faces whose fill polarity could not be probed: {unprobed} (drawn by the even-odd rule)"
+            );
         }
         // Turning the view: the surfaces are cached, the rest is walked again.
         let t = Instant::now();
-        let g2 = doc.build_view(start, &Affine::view(angle.0 + 20.0, (angle.1 - 15.0).max(5.0)), true, false, true);
+        let g2 = doc.build_view(
+            start,
+            &Affine::view(angle.0 + 20.0, (angle.1 - 15.0).max(5.0)),
+            true,
+            false,
+            true,
+        );
         println!(
             "build shaded, another angle     {:>10.2?}   {} other primitives",
             t.elapsed(),

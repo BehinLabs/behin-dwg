@@ -23,11 +23,17 @@ fn dwg_files(arg: &str, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let mut found: Vec<PathBuf> = Vec::new();
         let mut stack = vec![p];
         while let Some(d) = stack.pop() {
-            for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?.flatten() {
+            for e in std::fs::read_dir(&d)
+                .map_err(|e| format!("{}: {e}", d.display()))?
+                .flatten()
+            {
                 let path = e.path();
                 if path.is_dir() {
                     stack.push(path);
-                } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("dwg")) {
+                } else if path
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("dwg"))
+                {
                     found.push(path);
                 }
             }
@@ -51,7 +57,11 @@ fn solids(d: &dwg::Drawing) -> Vec<(u64, String, Vec<(dwg::acis::Face, String)>)
         let Ok(recs) = dwg::acis::parse(&bytes) else {
             continue;
         };
-        out.push((o.handle.value, o.type_name.clone(), dwg::acis::faces_described(&recs)));
+        out.push((
+            o.handle.value,
+            o.type_name.clone(),
+            dwg::acis::faces_described(&recs),
+        ));
     }
     out
 }
@@ -65,7 +75,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--handle" => {
                 let h = it.next().ok_or("--handle needs a value")?;
                 handle = Some(
-                    u64::from_str_radix(h.trim_start_matches("0x"), 16).map_err(|_| format!("bad handle {h:?}"))?,
+                    u64::from_str_radix(h.trim_start_matches("0x"), 16)
+                        .map_err(|_| format!("bad handle {h:?}"))?,
                 );
             }
             "--unsupported" => unsupported = true,
@@ -128,10 +139,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let solids = list.len();
             let faces: usize = here.values().map(|v| v.0).sum();
             let flat: usize = here.values().map(|v| v.1).sum();
-            println!("{}: {solids} solids, {faces} faces, {flat} flat patches", path.display());
+            println!(
+                "{}: {solids} solids, {faces} faces, {flat} flat patches",
+                path.display()
+            );
             for (name, &(n, f)) in &here {
                 if !unsupported || f > 0 {
-                    println!("    {name:34} {n:6} faces{}", if f > 0 { format!(", {f} flat") } else { String::new() });
+                    println!(
+                        "    {name:34} {n:6} faces{}",
+                        if f > 0 {
+                            format!(", {f} flat")
+                        } else {
+                            String::new()
+                        }
+                    );
                 }
             }
         }
@@ -142,7 +163,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let d = dwg::Drawing::open(path).map_err(|e| e.to_string())?;
             let ds = d.data_storage().and_then(|r| r.ok());
             for o in d.objects.iter().filter(|o| o.handle.value == h) {
-                let Some(bytes) = d.modeller_data(o, ds.as_ref()) else { continue };
+                let Some(bytes) = d.modeller_data(o, ds.as_ref()) else {
+                    continue;
+                };
                 let recs = dwg::acis::parse(&bytes).map_err(|e| e.to_string())?;
                 for (i, r) in recs.iter().enumerate() {
                     if r.name.contains("surface") || r.name.contains("curve") {
@@ -154,7 +177,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if many || handle.is_none() {
         println!("\ntotal over {} files:", paths.len());
-        println!("  {:34} {:>7} {:>7} {:>6}", "surface", "faces", "flat", "files");
+        println!(
+            "  {:34} {:>7} {:>7} {:>6}",
+            "surface", "faces", "flat", "files"
+        );
         let mut rows: Vec<_> = total.iter().collect();
         rows.sort_by_key(|(_, v)| std::cmp::Reverse(v.1));
         for (name, (n, flat, files)) in rows {

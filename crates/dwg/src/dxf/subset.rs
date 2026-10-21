@@ -51,7 +51,9 @@ pub fn keep_entities(tags: &[Tag], handles: &HashSet<u64>) -> Vec<Tag> {
                 section.clear();
                 g += 1;
             }
-            n if section == "ENTITIES" || (section == "BLOCKS" && n != "BLOCK" && n != "ENDBLK") => {
+            n if section == "ENTITIES"
+                || (section == "BLOCKS" && n != "BLOCK" && n != "ENDBLK") =>
+            {
                 // One entity, with its sub-entities up to SEQEND.
                 let first = g;
                 let compound = matches!(n, "POLYLINE" | "INSERT");

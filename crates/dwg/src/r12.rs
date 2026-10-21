@@ -11,9 +11,9 @@
 //! colour, linetype, elevation, thickness, handle), then the entity's own
 //! fields (some chosen by the options word), then the checksum.
 
+use crate::drawing::Drawing;
 use crate::dxf::read::{ReadOptions, read_tags};
 use crate::dxf::tags::{Tag, Value};
-use crate::drawing::Drawing;
 use crate::error::{Error, Result};
 use crate::text::Codepage;
 
@@ -63,7 +63,8 @@ impl<'a> Rd<'a> {
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
     fn f64(&mut self) -> Option<f64> {
-        self.bytes(8).map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+        self.bytes(8)
+            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
     }
     fn pt2(&mut self) -> Option<[f64; 2]> {
         Some([self.f64()?, self.f64()?])
@@ -90,7 +91,10 @@ fn real(code: i16, v: f64) -> Tag {
     Tag::new(code, Value::Real(v))
 }
 fn short(code: i16, v: i64) -> Tag {
-    Tag::new(code, Value::Short(v.clamp(i16::MIN as i64, i16::MAX as i64) as i16))
+    Tag::new(
+        code,
+        Value::Short(v.clamp(i16::MIN as i64, i16::MAX as i64) as i16),
+    )
 }
 fn text(code: i16, s: impl Into<String>) -> Tag {
     Tag::str(code, s)
@@ -178,7 +182,10 @@ fn header_and_tables(file: &[u8]) -> Result<(Vec<Tag>, Vec<Tag>, Names, [usize; 
     }
 
     // Header variables (fixed offsets; the first ones of the block).
-    let mut header = vec![Tag::new(9, Value::Str("$ACADVER".into())), text(1, "AC1009")];
+    let mut header = vec![
+        Tag::new(9, Value::Str("$ACADVER".into())),
+        text(1, "AC1009"),
+    ];
     let var3 = |header: &mut Vec<Tag>, name: &str, o: usize| {
         if let Some(p) = Rd::at(file, o).pt3() {
             header.push(text(9, name));
@@ -510,7 +517,8 @@ impl Emit<'_> {
             self.extrusion(r)?;
         }
         if bit(8) {
-            self.out.push(short(if shift == 1 { 74 } else { 73 }, r.u8()? as i64));
+            self.out
+                .push(short(if shift == 1 { 74 } else { 73 }, r.u8()? as i64));
         }
         Some(())
     }
@@ -624,7 +632,8 @@ impl Emit<'_> {
                 if c.flags & 0x80 != 0 {
                     self.out.push(short(66, 1));
                 }
-                self.out.push(text(2, self.names.block(block).unwrap_or("*U0")));
+                self.out
+                    .push(text(2, self.names.block(block).unwrap_or("*U0")));
                 point(&mut self.out, 10, p);
                 for (i, s) in scale.iter().enumerate() {
                     if *s != 1.0 {
@@ -714,7 +723,11 @@ impl Emit<'_> {
             }
             20 => {
                 // Face records of polyface meshes have no coordinates.
-                let p = if c.opts & 0x4000 == 0 { Some(r.pt2()?) } else { None };
+                let p = if c.opts & 0x4000 == 0 {
+                    Some(r.pt2()?)
+                } else {
+                    None
+                };
                 let mut w = (None, None, None);
                 if c.opts & 1 != 0 {
                     w.0 = Some(r.f64()?);
@@ -726,7 +739,11 @@ impl Emit<'_> {
                     w.2 = Some(r.f64()?);
                 }
                 let flag = if c.opts & 8 != 0 { r.u8()? } else { 0 };
-                let tangent = if c.opts & 0x10 != 0 { Some(r.f64()?) } else { None };
+                let tangent = if c.opts & 0x10 != 0 {
+                    Some(r.f64()?)
+                } else {
+                    None
+                };
                 let mut idx = [None; 4];
                 for (i, bit) in [0x20u16, 0x40, 0x80, 0x100].into_iter().enumerate() {
                     if c.opts & bit != 0 {
@@ -786,10 +803,26 @@ impl Emit<'_> {
                 let def = r.pt3()?;
                 let mid = r.pt2()?;
                 let flag = if c.opts & 2 != 0 { r.u8()? } else { 0 };
-                let label = if c.opts & 4 != 0 { Some(r.counted()?) } else { None };
-                let p13 = if c.opts & 8 != 0 { Some(r.pt3()?) } else { None };
-                let p14 = if c.opts & 0x10 != 0 { Some(r.pt3()?) } else { None };
-                let p15 = if c.opts & 0x20 != 0 { Some(r.pt3()?) } else { None };
+                let label = if c.opts & 4 != 0 {
+                    Some(r.counted()?)
+                } else {
+                    None
+                };
+                let p13 = if c.opts & 8 != 0 {
+                    Some(r.pt3()?)
+                } else {
+                    None
+                };
+                let p14 = if c.opts & 0x10 != 0 {
+                    Some(r.pt3()?)
+                } else {
+                    None
+                };
+                let p15 = if c.opts & 0x20 != 0 {
+                    Some(r.pt3()?)
+                } else {
+                    None
+                };
                 // Bit 0x40 holds angles whose layout is not known; what
                 // follows it cannot be placed, and the block draws the
                 // dimension anyway.
@@ -912,7 +945,14 @@ pub fn to_tags(file: &[u8]) -> Result<Vec<Tag>> {
     em.poly = PolyState::default();
     walk(file, ent_start, ent_end, &names, false, &mut em);
     if ext_start != 0 && ext_size != 0 {
-        walk(file, ext_start, ext_start + ext_size, &names, false, &mut em);
+        walk(
+            file,
+            ext_start,
+            ext_start + ext_size,
+            &names,
+            false,
+            &mut em,
+        );
     }
     let entities = std::mem::take(&mut em.out);
 

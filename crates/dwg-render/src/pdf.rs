@@ -2,7 +2,7 @@
 //! glyph outlines (so no font has to be embedded or installed to read it).
 
 use crate::fonts;
-use crate::scene::{FontSpec, Prim, Shape, TextShape, FOREGROUND, P};
+use crate::scene::{FOREGROUND, FontSpec, P, Prim, Shape, TextShape};
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -64,7 +64,13 @@ fn path(out: &mut String, f: &Frame, pts: &[P], closed: bool) -> bool {
         if !(q[0].is_finite() && q[1].is_finite()) {
             continue;
         }
-        let _ = writeln!(out, "{:.2} {:.2} {}", f.x(*q), f.y(*q), if n == 0 { "m" } else { "l" });
+        let _ = writeln!(
+            out,
+            "{:.2} {:.2} {}",
+            f.x(*q),
+            f.y(*q),
+            if n == 0 { "m" } else { "l" }
+        );
         n += 1;
     }
     if n < 2 {
@@ -91,7 +97,11 @@ pub(crate) struct Fonts {
 
 impl Fonts {
     pub(crate) fn new() -> Fonts {
-        Fonts { by_spec: HashMap::new(), by_script: HashMap::new(), fallback_sans: None }
+        Fonts {
+            by_spec: HashMap::new(),
+            by_script: HashMap::new(),
+            fallback_sans: None,
+        }
     }
 
     fn spec_face(&mut self, specs: &[FontSpec], font: u16) -> Face {
@@ -103,10 +113,16 @@ impl Fonts {
         let face = face.or_else(|| {
             self.fallback_sans
                 .get_or_insert_with(|| {
-                    ["Liberation Sans", "Arial", "DejaVu Sans", "Noto Sans"].iter().find_map(|n| {
-                        fonts::resolve(&FontSpec { name: n.to_string(), bold: false, italic: false })
+                    ["Liberation Sans", "Arial", "DejaVu Sans", "Noto Sans"]
+                        .iter()
+                        .find_map(|n| {
+                            fonts::resolve(&FontSpec {
+                                name: n.to_string(),
+                                bold: false,
+                                italic: false,
+                            })
                             .map(|f| std::sync::Arc::new((f.data, f.index)))
-                    })
+                        })
                 })
                 .clone()
         });
@@ -132,7 +148,12 @@ impl Fonts {
 
 /// One string as glyph contours in em units from the left of the run, and
 /// its advance (em).
-fn run_outline(fonts_: &mut Fonts, specs: &[FontSpec], font: u16, text: &str) -> (Vec<Vec<[f32; 2]>>, f32) {
+fn run_outline(
+    fonts_: &mut Fonts,
+    specs: &[FontSpec],
+    font: u16,
+    text: &str,
+) -> (Vec<Vec<[f32; 2]>>, f32) {
     let primary = fonts_.spec_face(specs, font);
     let mut contours = Vec::new();
     let mut x = 0.0f32;
@@ -186,7 +207,8 @@ pub(crate) fn text_polygons(t: &TextShape, specs: &[FontSpec], fonts_: &mut Font
         em: f64,
         wf: f64,
     }
-    let all = std::iter::once((&t.text, t.height, t.style)).chain(t.extra.iter().map(|r| (&r.text, r.height, r.style)));
+    let all = std::iter::once((&t.text, t.height, t.style))
+        .chain(t.extra.iter().map(|r| (&r.text, r.height, r.style)));
     let mut lines: Vec<Vec<Run>> = vec![Vec::new()];
     for (text, height, style) in all {
         let visual = crate::shaping::to_visual(text);
@@ -226,10 +248,20 @@ pub(crate) fn text_polygons(t: &TextShape, specs: &[FontSpec], fonts_: &mut Font
                 out.push(
                     c.iter()
                         .map(|p| {
-                            let lx = x + p[0] as f64 * run.em * run.wf * if t.style.backward { -1.0 } else { 1.0 }
+                            let lx = x
+                                + p[0] as f64
+                                    * run.em
+                                    * run.wf
+                                    * if t.style.backward { -1.0 } else { 1.0 }
                                 + p[1] as f64 * run.em * oblique;
-                            let ly = dy + p[1] as f64 * run.em * if t.style.upside_down { -1.0 } else { 1.0 };
-                            [t.pos[0] + lx * cos - ly * sin, t.pos[1] + lx * sin + ly * cos]
+                            let ly = dy
+                                + p[1] as f64
+                                    * run.em
+                                    * if t.style.upside_down { -1.0 } else { 1.0 };
+                            [
+                                t.pos[0] + lx * cos - ly * sin,
+                                t.pos[1] + lx * sin + ly * cos,
+                            ]
                         })
                         .collect(),
                 );
@@ -240,7 +272,14 @@ pub(crate) fn text_polygons(t: &TextShape, specs: &[FontSpec], fonts_: &mut Font
     out
 }
 
-fn text(out: &mut String, f: &Frame, t: &TextShape, color: &str, specs: &[FontSpec], fonts_: &mut Fonts) {
+fn text(
+    out: &mut String,
+    f: &Frame,
+    t: &TextShape,
+    color: &str,
+    specs: &[FontSpec],
+    fonts_: &mut Fonts,
+) {
     let polys = text_polygons(t, specs, fonts_);
     if polys.is_empty() {
         return;
@@ -248,7 +287,13 @@ fn text(out: &mut String, f: &Frame, t: &TextShape, color: &str, specs: &[FontSp
     let _ = writeln!(out, "{color} rg");
     for c in &polys {
         for (k, w) in c.iter().enumerate() {
-            let _ = writeln!(out, "{:.2} {:.2} {}", f.x(*w), f.y(*w), if k == 0 { "m" } else { "l" });
+            let _ = writeln!(
+                out,
+                "{:.2} {:.2} {}",
+                f.x(*w),
+                f.y(*w),
+                if k == 0 { "m" } else { "l" }
+            );
         }
         out.push_str("h\n");
     }
@@ -287,10 +332,23 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
     let mut alpha_used = false;
     let mut glass: std::collections::BTreeSet<u8> = std::collections::BTreeSet::new();
     for p in prims {
-        if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) {
+        if !o
+            .layer_visible
+            .get(p.layer as usize)
+            .copied()
+            .unwrap_or(true)
+        {
             continue;
         }
-        let stroke = (o.color)(o.dark, if p.color == FOREGROUND { FOREGROUND } else { p.color }, false);
+        let stroke = (o.color)(
+            o.dark,
+            if p.color == FOREGROUND {
+                FOREGROUND
+            } else {
+                p.color
+            },
+            false,
+        );
         let fill = (o.color)(o.dark, p.color, true);
         match &p.shape {
             Shape::Poly { pts, closed } => {
@@ -304,7 +362,14 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
                     .and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * f.s));
                 let _ = write!(c, "q {} RG\n", rgb(stroke));
                 if let Some(v) = dash {
-                    let _ = writeln!(c, "[{}] 0 d", v.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" "));
+                    let _ = writeln!(
+                        c,
+                        "[{}] 0 d",
+                        v.iter()
+                            .map(|x| format!("{x:.2}"))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    );
                 }
                 c.push_str(&d);
                 c.push_str("S\nQ\n");
@@ -338,7 +403,11 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
             }
             Shape::Ray { origin, dir, both } => {
                 let reach = w.hypot(h) * 2.0;
-                let a = if *both { [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach] } else { *origin };
+                let a = if *both {
+                    [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach]
+                } else {
+                    *origin
+                };
                 let b = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
                 let _ = write!(
                     c,
@@ -373,7 +442,8 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
                 if let Some((c1, c2, ang)) = hd.gradient {
                     let b = hd.bounds().unwrap_or([0.0, 0.0, 1.0, 1.0]);
                     let (cx, cy) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
-                    let half = ((b[2] - b[0]) * ang.cos().abs() + (b[3] - b[1]) * ang.sin().abs()) / 2.0;
+                    let half =
+                        ((b[2] - b[0]) * ang.cos().abs() + (b[3] - b[1]) * ang.sin().abs()) / 2.0;
                     let (dx, dy) = (ang.cos() * half, ang.sin() * half);
                     let name = format!("Sh{}", shadings.list.len());
                     let col = |v: u32| rgb((o.color)(o.dark, v, true));
@@ -404,7 +474,10 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
                                         let _ = writeln!(
                                             lines,
                                             "[{}] {:.2} d",
-                                            v.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>().join(" "),
+                                            v.iter()
+                                                .map(|x| format!("{x:.2}"))
+                                                .collect::<Vec<_>>()
+                                                .join(" "),
                                             phase * f.s
                                         );
                                     } else {
@@ -470,7 +543,11 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
         )
         .into_bytes(),
     );
-    let mut stream = format!("<< /Length {} /Filter /FlateDecode >>\nstream\n", content.len()).into_bytes();
+    let mut stream = format!(
+        "<< /Length {} /Filter /FlateDecode >>\nstream\n",
+        content.len()
+    )
+    .into_bytes();
     stream.extend_from_slice(&content);
     stream.extend_from_slice(b"\nendstream");
     objs.push(stream);
@@ -504,7 +581,10 @@ mod tests {
     #[test]
     fn a_page_of_one_line_is_a_pdf() {
         let prims = vec![Prim {
-            shape: Shape::Poly { pts: vec![[0.0, 0.0], [10.0, 5.0]], closed: false },
+            shape: Shape::Poly {
+                pts: vec![[0.0, 0.0], [10.0, 5.0]],
+                closed: false,
+            },
             layer: 0,
             color: 0xFF0000,
             entity: 1,
@@ -526,7 +606,10 @@ mod tests {
         assert!(b.starts_with(b"%PDF-1.5"));
         assert!(b.ends_with(b"%%EOF\n"));
         let s = String::from_utf8_lossy(&b);
-        assert!(s.contains("/MediaBox [0 0 841.89 595.28]"), "landscape A4 for a wide drawing");
+        assert!(
+            s.contains("/MediaBox [0 0 841.89 595.28]"),
+            "landscape A4 for a wide drawing"
+        );
         assert!(s.contains("startxref"));
     }
 }

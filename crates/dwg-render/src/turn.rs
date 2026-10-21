@@ -23,7 +23,8 @@ use std::sync::Arc;
 /// The angles (azimuth, elevation in degrees) the flat shapes are recorded
 /// from: oblique, so that few planes are edge-on; the first one that leaves
 /// none edge-on is used.
-pub const CAPTURE_VIEWS: [(f64, f64); 4] = [(35.0, 50.0), (215.0, 30.0), (120.0, 70.0), (300.0, -40.0)];
+pub const CAPTURE_VIEWS: [(f64, f64); 4] =
+    [(35.0, 50.0), (215.0, 30.0), (120.0, 70.0), (300.0, -40.0)];
 
 /// A plane is edge-on when its projected area falls below this share of the
 /// area its own axes span.
@@ -78,7 +79,11 @@ impl Template {
             }
         };
         if rec.len() != geom.prims.len() || geom.world.is_none() {
-            note(&format!("{} transforms for {} shapes", rec.len(), geom.prims.len()));
+            note(&format!(
+                "{} transforms for {} shapes",
+                rec.len(),
+                geom.prims.len()
+            ));
             return None;
         }
         let view_inv = inverse_of_rotation(view0);
@@ -95,7 +100,10 @@ impl Template {
         }
         let bad = xfs.iter().filter(|xf| !turnable(xf, &view_inv)).count();
         if bad > 0 {
-            note(&format!("{bad} of {} transforms are edge-on or collapsed", xfs.len()));
+            note(&format!(
+                "{bad} of {} transforms are edge-on or collapsed",
+                xfs.len()
+            ));
             return None;
         }
         Some(Template {
@@ -182,7 +190,11 @@ impl Template {
         });
         g.world = Some(wv);
         if std::env::var_os("DWGVIEW_PROFILE").is_some() {
-            eprintln!("turn: {} shapes moved in {t1:?}, assembled in {:?}", g.prims.len(), t0.elapsed() - t1);
+            eprintln!(
+                "turn: {} shapes moved in {t1:?}, assembled in {:?}",
+                g.prims.len(),
+                t0.elapsed() - t1
+            );
         }
         g
     }
@@ -218,9 +230,19 @@ fn turnable(xf0: &Affine, view_inv: &Affine) -> bool {
 }
 
 fn bbox_of(pts: &[P]) -> [f64; 4] {
-    let mut bb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut bb = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
     for p in pts {
-        bb = [bb[0].min(p[0]), bb[1].min(p[1]), bb[2].max(p[0]), bb[3].max(p[1])];
+        bb = [
+            bb[0].min(p[0]),
+            bb[1].min(p[1]),
+            bb[2].max(p[0]),
+            bb[3].max(p[1]),
+        ];
     }
     bb
 }
@@ -231,7 +253,13 @@ fn turned(p: &Prim, t: &Tx) -> Prim {
         Shape::Poly { pts, closed } => {
             let q: Vec<P> = pts.iter().map(|&a| t.pt(a)).collect();
             let bb = bbox_of(&q);
-            (Shape::Poly { pts: q, closed: *closed }, bb)
+            (
+                Shape::Poly {
+                    pts: q,
+                    closed: *closed,
+                },
+                bb,
+            )
         }
         Shape::Fill(pts) => {
             let q: Vec<P> = pts.iter().map(|&a| t.pt(a)).collect();
@@ -246,7 +274,11 @@ fn turned(p: &Prim, t: &Tx) -> Prim {
             let o = t.pt(*origin);
             let d = t.vec(*dir);
             let n = d[0].hypot(d[1]);
-            let d = if n > 0.0 && n.is_finite() { [d[0] / n, d[1] / n] } else { *dir };
+            let d = if n > 0.0 && n.is_finite() {
+                [d[0] / n, d[1] / n]
+            } else {
+                *dir
+            };
             (
                 Shape::Ray {
                     origin: o,
@@ -258,15 +290,14 @@ fn turned(p: &Prim, t: &Tx) -> Prim {
         }
         Shape::Text(s) => {
             let pos = t.pt(s.pos);
-            let r = if t.ys0 > 0.0 && t.ys0.is_finite() { t.ys1 / t.ys0 } else { 1.0 };
+            let r = if t.ys0 > 0.0 && t.ys0.is_finite() {
+                t.ys1 / t.ys0
+            } else {
+                1.0
+            };
             let height = s.height * r;
-            let w = height
-                * 0.6
-                * s.text
-                    .lines()
-                    .map(|l| l.chars().count())
-                    .max()
-                    .unwrap_or(1) as f64;
+            let w =
+                height * 0.6 * s.text.lines().map(|l| l.chars().count()).max().unwrap_or(1) as f64;
             let hh = height * 1.2 * s.text.lines().count().max(1) as f64;
             let shape = Shape::Text(TextShape {
                 pos,

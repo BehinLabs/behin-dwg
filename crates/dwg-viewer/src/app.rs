@@ -1,10 +1,10 @@
 //! The egui application: canvas, layer list, details and diagnostics panels.
 
-use std::path::PathBuf;
+use dwg_render::export::{background_pool, geojson_text, kml_text, vector_export};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use dwg_render::export::{background_pool, geojson_text, kml_text, vector_export};
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, PointerButton, Pos2, Rect, Sense, Shape as EShape, Stroke,
@@ -12,8 +12,8 @@ use eframe::egui::{
 };
 
 use crate::scene::{
-    Diagnostic, Document, FontSpec, Geometry, HatchData, LoadProgress, LoadStep,
-    NO_LAYER, P, Severity, Shape, TextShape, pattern_segments, ring_edges,
+    Diagnostic, Document, FontSpec, Geometry, HatchData, LoadProgress, LoadStep, NO_LAYER, P,
+    Severity, Shape, TextShape, pattern_segments, ring_edges,
 };
 
 /// A file as the worker hands it over.
@@ -224,11 +224,23 @@ fn tool_button(
     // Off buttons are outlined too, so they read as buttons, not labels.
     let idle = &visuals.widgets.inactive;
     let (fill, ink, outline) = if !enabled {
-        (Color32::TRANSPARENT, visuals.weak_text_color(), visuals.widgets.noninteractive.bg_stroke)
+        (
+            Color32::TRANSPARENT,
+            visuals.weak_text_color(),
+            visuals.widgets.noninteractive.bg_stroke,
+        )
     } else if on {
-        (visuals.selection.bg_fill, Color32::WHITE, egui::Stroke::NONE)
+        (
+            visuals.selection.bg_fill,
+            Color32::WHITE,
+            egui::Stroke::NONE,
+        )
     } else if resp.hovered() {
-        (visuals.widgets.hovered.weak_bg_fill, visuals.text_color(), visuals.widgets.hovered.bg_stroke)
+        (
+            visuals.widgets.hovered.weak_bg_fill,
+            visuals.text_color(),
+            visuals.widgets.hovered.bg_stroke,
+        )
     } else {
         (idle.weak_bg_fill, visuals.text_color(), idle.bg_stroke)
     };
@@ -262,7 +274,10 @@ fn draw_tool_icon(painter: &egui::Painter, r: egui::Rect, icon: ToolIcon, ink: C
         ToolIcon::HideSelection => {
             painter.rect_stroke(r.shrink(1.0), 2.0, stroke, egui::StrokeKind::Middle);
             painter.circle_stroke(c, 2.6, stroke);
-            painter.line_segment([egui::pos2(l + 3.0, b - 3.0), egui::pos2(rr - 3.0, t + 3.0)], stroke);
+            painter.line_segment(
+                [egui::pos2(l + 3.0, b - 3.0), egui::pos2(rr - 3.0, t + 3.0)],
+                stroke,
+            );
         }
         ToolIcon::Measure => {
             let (a, z) = (egui::pos2(l + 1.0, b - 1.0), egui::pos2(rr - 1.0, t + 1.0));
@@ -298,7 +313,11 @@ fn draw_tool_icon(painter: &egui::Painter, r: egui::Rect, icon: ToolIcon, ink: C
                 painter.line_segment([corner, corner - egui::vec2(sx * k, 0.0)], stroke);
                 painter.line_segment([corner, corner - egui::vec2(0.0, sy * k)], stroke);
             }
-            painter.rect_filled(egui::Rect::from_center_size(c, egui::vec2(4.0, 4.0)), 0.5, ink);
+            painter.rect_filled(
+                egui::Rect::from_center_size(c, egui::vec2(4.0, 4.0)),
+                0.5,
+                ink,
+            );
         }
         ToolIcon::SavedView => {
             // A bookmark ribbon with a notch at the foot.
@@ -322,8 +341,15 @@ fn draw_tool_icon(painter: &egui::Painter, r: egui::Rect, icon: ToolIcon, ink: C
             let bot = egui::pos2(c.x, c.y + h);
             let ll = egui::pos2(c.x - h * 0.87, c.y + h * 0.5);
             let ul = egui::pos2(c.x - h * 0.87, c.y - h * 0.5);
-            painter.add(egui::Shape::convex_polygon(vec![top, ur, c, ul], ink.gamma_multiply(0.55), egui::Stroke::NONE));
-            painter.add(egui::Shape::closed_line(vec![top, ur, lr, bot, ll, ul], stroke));
+            painter.add(egui::Shape::convex_polygon(
+                vec![top, ur, c, ul],
+                ink.gamma_multiply(0.55),
+                egui::Stroke::NONE,
+            ));
+            painter.add(egui::Shape::closed_line(
+                vec![top, ur, lr, bot, ll, ul],
+                stroke,
+            ));
             painter.line_segment([c, bot], stroke);
             painter.line_segment([c, ul], stroke);
             painter.line_segment([c, ur], stroke);
@@ -502,7 +528,11 @@ fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
 fn orbit_step(angle: (f64, f64), dx: f64, dy: f64) -> (f64, f64) {
     // The elevation wraps round (over the top the view is upside down), and
     // there a drag to the right must still turn the drawing the same way.
-    let flip = if angle.1.to_radians().cos() < 0.0 { -1.0 } else { 1.0 };
+    let flip = if angle.1.to_radians().cos() < 0.0 {
+        -1.0
+    } else {
+        1.0
+    };
     (
         (angle.0 - flip * dx * 0.4).rem_euclid(360.0),
         wrap_elevation(angle.1 + dy * 0.4),
@@ -572,22 +602,42 @@ fn view_name(angle: (f64, f64)) -> &'static str {
 /// line in the accent colour; the others are plain text that lights on hover.
 fn layout_tab(ui: &mut egui::Ui, name: &str, current: bool) -> egui::Response {
     let font = egui::FontId::proportional(13.0);
-    let ink = if current { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+    let ink = if current {
+        ui.visuals().text_color()
+    } else {
+        ui.visuals().weak_text_color()
+    };
     let galley = ui.painter().layout_no_wrap(name.to_owned(), font, ink);
     let size = egui::vec2(galley.size().x + 28.0, ui.available_height());
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter();
     let v = ui.visuals();
     if current {
-        painter.rect_filled(rect, egui::CornerRadius { nw: 0, ne: 0, sw: 0, se: 0 }, v.window_fill);
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: 0,
+                se: 0,
+            },
+            v.window_fill,
+        );
         let top = egui::Rect::from_min_size(rect.left_top(), egui::vec2(rect.width(), 2.0));
         painter.rect_filled(top, 0.0, v.hyperlink_color);
     } else if resp.hovered() {
         painter.rect_filled(rect, 0.0, v.widgets.hovered.weak_bg_fill);
     }
-    let ink = if current || resp.hovered() { v.text_color() } else { v.weak_text_color() };
+    let ink = if current || resp.hovered() {
+        v.text_color()
+    } else {
+        v.weak_text_color()
+    };
     painter.galley(
-        egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0 + 1.0),
+        egui::pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0 + 1.0,
+        ),
         galley,
         ink,
     );
@@ -596,7 +646,11 @@ fn layout_tab(ui: &mut egui::Ui, name: &str, current: bool) -> egui::Response {
 
 /// A toggle button: bordered whether it is on or off (egui's own selectable
 /// button has no frame when off).
-fn toggle_button<'a>(ui: &mut egui::Ui, on: bool, text: impl egui::IntoAtoms<'a>) -> egui::Response {
+fn toggle_button<'a>(
+    ui: &mut egui::Ui,
+    on: bool,
+    text: impl egui::IntoAtoms<'a>,
+) -> egui::Response {
     ui.add(egui::Button::selectable(on, text).frame_when_inactive(true))
 }
 
@@ -766,9 +820,19 @@ mod table_tests {
 
     #[test]
     fn help_wraps_under_its_column() {
-        let rows = table_row("LAYOUT [number | name]", "Go to a layout (0 is model space); with no argument, list them", 80);
+        let rows = table_row(
+            "LAYOUT [number | name]",
+            "Go to a layout (0 is model space); with no argument, list them",
+            80,
+        );
         let lines: Vec<&str> = rows.lines().collect();
-        assert_eq!(lines[0], format!("{:<34} Go to a layout (0 is model space); with no", "LAYOUT [number | name]"));
+        assert_eq!(
+            lines[0],
+            format!(
+                "{:<34} Go to a layout (0 is model space); with no",
+                "LAYOUT [number | name]"
+            )
+        );
         assert!(lines.len() > 1);
         for l in &lines[1..] {
             assert!(l.starts_with(&" ".repeat(35)), "{l:?}");
@@ -1091,8 +1155,13 @@ impl App {
         // desktop's own preference once the window exists.
         if let Some(dark) = crate::theme::system_prefers_dark() {
             use eframe::egui::{SystemTheme, ViewportCommand};
-            let theme = if dark { SystemTheme::Dark } else { SystemTheme::Light };
-            _cc.egui_ctx.send_viewport_cmd(ViewportCommand::SetTheme(theme));
+            let theme = if dark {
+                SystemTheme::Dark
+            } else {
+                SystemTheme::Light
+            };
+            _cc.egui_ctx
+                .send_viewport_cmd(ViewportCommand::SetTheme(theme));
         }
         let (tx, rx) = channel();
         let mut app = App {
@@ -1327,8 +1396,15 @@ impl App {
                     if let [x, y] = v[..] {
                         for inside in [false, true] {
                             self.select_at([x, y], inside);
-                            let info = self.selected.and_then(|h| self.doc.as_ref().and_then(|d| d.object(h).map(|o| o.type_name.clone())));
-                            eprintln!("CLICK inside={inside} selected {:X?} {:?}", self.selected, info);
+                            let info = self.selected.and_then(|h| {
+                                self.doc
+                                    .as_ref()
+                                    .and_then(|d| d.object(h).map(|o| o.type_name.clone()))
+                            });
+                            eprintln!(
+                                "CLICK inside={inside} selected {:X?} {:?}",
+                                self.selected, info
+                            );
                         }
                     }
                 }
@@ -1352,7 +1428,11 @@ impl App {
                     {
                         let k = k as usize;
                         let b = wv.scene.bbox;
-                        self.section = Some(Section { axis: k, at: b[k] + f * (b[k + 3] - b[k]), flip: flip != 0.0 });
+                        self.section = Some(Section {
+                            axis: k,
+                            at: b[k] + f * (b[k + 3] - b[k]),
+                            flip: flip != 0.0,
+                        });
                     }
                 }
                 if frame == 42 && std::env::var_os("DWGVIEW_ISOLATE").is_some() {
@@ -1366,9 +1446,23 @@ impl App {
                     && let Ok(path) = std::env::var("DWGVIEW_SVG")
                     && let Some(doc) = self.doc.clone()
                 {
-                    let angle = if self.layout == 0 { self.view_angle } else { PLAN_VIEW };
+                    let angle = if self.layout == 0 {
+                        self.view_angle
+                    } else {
+                        PLAN_VIEW
+                    };
                     let pdf = path.ends_with(".pdf");
-                    let r = vector_export(&doc, self.layout, angle, None, false, self.layer_visible.clone(), doc.font_specs(), pdf.then_some("A3"), None);
+                    let r = vector_export(
+                        &doc,
+                        self.layout,
+                        angle,
+                        None,
+                        false,
+                        self.layer_visible.clone(),
+                        doc.font_specs(),
+                        pdf.then_some("A3"),
+                        None,
+                    );
                     if let Some((t, n)) = r {
                         let _ = std::fs::write(&path, t);
                         eprintln!("SVG {n} shapes -> {path}");
@@ -1398,12 +1492,21 @@ impl App {
                         polygons: true,
                         layer_names: doc.layers.iter().map(|l| l.name.clone()).collect(),
                         layer_visible: self.layer_visible.clone(),
-                        type_of: Box::new(move |h| d2.object(h).map_or(String::new(), |o| o.type_name.clone())),
+                        type_of: Box::new(move |h| {
+                            d2.object(h).map_or(String::new(), |o| o.type_name.clone())
+                        }),
                     };
                     let kml = path.ends_with(".kml") || path.ends_with(".kmz");
                     let r = if kml {
                         kml_text(&doc, None, &opts, "drawing").map(|(t, n)| {
-                            (if path.ends_with(".kmz") { crate::kml::kmz(t.as_bytes()) } else { t.into_bytes() }, n)
+                            (
+                                if path.ends_with(".kmz") {
+                                    crate::kml::kmz(t.as_bytes())
+                                } else {
+                                    t.into_bytes()
+                                },
+                                n,
+                            )
                         })
                     } else {
                         geojson_text(&doc, None, &opts).map(|(t, n)| (t.into_bytes(), n))
@@ -1421,7 +1524,8 @@ impl App {
                     self.fit_all = true;
                     self.snap = true;
                 }
-                static ZOOMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                static ZOOMED: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
                 if frame >= 40
                     && !self.want_saved
                     && !self.fit_all
@@ -1549,7 +1653,12 @@ impl App {
                             for pr in &self.geom.prims {
                                 let (k, n) = match &pr.shape {
                                     Shape::Poly { pts, .. } => (
-                                        if pr.dashing.is_some() { "poly-dashed" } else { "poly" }.to_string(),
+                                        if pr.dashing.is_some() {
+                                            "poly-dashed"
+                                        } else {
+                                            "poly"
+                                        }
+                                        .to_string(),
                                         pts.len(),
                                     ),
                                     Shape::Fill(p) => ("fill".into(), p.len()),
@@ -1577,7 +1686,11 @@ impl App {
                             "prims={} shapes_in_last_frame={} callbacks={}",
                             self.geom.prims.len(),
                             self.paint_cache.as_ref().map_or(0, |c| c.1.len()),
-                            self.paint_cache.as_ref().map_or(0, |c| c.1.iter().filter(|s| matches!(s, egui::Shape::Callback(_))).count()),
+                            self.paint_cache.as_ref().map_or(0, |c| c
+                                .1
+                                .iter()
+                                .filter(|s| matches!(s, egui::Shape::Callback(_)))
+                                .count()),
                         );
                         std::process::exit(0);
                     }
@@ -1644,7 +1757,13 @@ impl App {
             // Not a file with dozens of layouts: those are built when shown.
             let extents: Vec<Option<[f64; 4]>> = (0..doc.layouts.len().min(8))
                 .into_par_iter()
-                .map(|i| if i == start { None } else { doc.build(i).bounds })
+                .map(|i| {
+                    if i == start {
+                        None
+                    } else {
+                        doc.build(i).bounds
+                    }
+                })
                 .collect();
             let _ = tx.send(Msg::Extents(extents));
             ctx.request_repaint();
@@ -1659,7 +1778,11 @@ impl App {
             Err(e) => {
                 self.load_error = Some(format!("{}: {e}", path.display()));
             }
-            Ok(Loaded { doc, geom, shaded_at }) => {
+            Ok(Loaded {
+                doc,
+                geom,
+                shaded_at,
+            }) => {
                 self.load_error = None;
                 self.layout_extents = Vec::new();
                 self.layer_visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
@@ -1691,7 +1814,11 @@ impl App {
                 self.set_geometry(geom);
                 // A 3D drawing opens shaded (surfaces are what it is made of).
                 // (DWGVIEW_WIREFRAME=1, for testing, keeps a 3D file as wireframe.)
-                if is_3d && !self.shaded && shaded_at.is_none() && std::env::var_os("DWGVIEW_WIREFRAME").is_none() {
+                if is_3d
+                    && !self.shaded
+                    && shaded_at.is_none()
+                    && std::env::var_os("DWGVIEW_WIREFRAME").is_none()
+                {
                     self.shaded = true;
                     self.rebuild();
                 }
@@ -1707,7 +1834,10 @@ impl App {
                 self.want_saved = start == 0;
                 // Debug: DWGVIEW_SELECT=handle (hex) selects that object.
                 if let Ok(v) = std::env::var("DWGVIEW_SELECT") {
-                    let m: Vec<u64> = v.split(',').filter_map(|t| u64::from_str_radix(t.trim(), 16).ok()).collect();
+                    let m: Vec<u64> = v
+                        .split(',')
+                        .filter_map(|t| u64::from_str_radix(t.trim(), 16).ok())
+                        .collect();
                     self.set_selection(m);
                 }
                 // Debug: DWGVIEW_ANGLE=azimuth,elevation starts at that angle.
@@ -1758,9 +1888,20 @@ impl App {
             self.building = true;
             std::thread::spawn(move || {
                 let t = std::time::Instant::now();
-                let g = background_pool()
-                    .install(|| doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, fast, gpu));
-                let _ = tx.send(Msg::Built(gen_, Box::new(g), t.elapsed().as_secs_f64() * 1e3));
+                let g = background_pool().install(|| {
+                    doc.build_view(
+                        layout,
+                        &crate::scene::Affine::view(az, el),
+                        shaded,
+                        fast,
+                        gpu,
+                    )
+                });
+                let _ = tx.send(Msg::Built(
+                    gen_,
+                    Box::new(g),
+                    t.elapsed().as_secs_f64() * 1e3,
+                ));
                 if let Some(c) = ctx {
                     c.request_repaint();
                 }
@@ -1769,7 +1910,13 @@ impl App {
         }
         self.building = false;
         self.turn_center = None;
-        let geom = doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, fast, gpu);
+        let geom = doc.build_view(
+            layout,
+            &crate::scene::Affine::view(az, el),
+            shaded,
+            fast,
+            gpu,
+        );
         let t1 = t0.elapsed();
         self.last_build_ms = t1.as_secs_f64() * 1e3;
         self.set_geometry(geom);
@@ -1888,7 +2035,10 @@ impl App {
         self.scene_version += 1;
         let key = (
             geom.world.as_ref().map(|w| w.scene.id),
-            geom.prims.iter().map(|p| (p.entity, p.source)).collect::<Vec<_>>(),
+            geom.prims
+                .iter()
+                .map(|p| (p.entity, p.source))
+                .collect::<Vec<_>>(),
         );
         let same_shapes = self.shown_key.as_ref() == Some(&key);
         if !same_shapes {
@@ -2135,7 +2285,14 @@ impl App {
         self.selection_members()
             .into_iter()
             .filter_map(|s| self.bounds_of(s))
-            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
     }
 
     /// Whether an object is a block definition record.
@@ -2169,12 +2326,23 @@ impl App {
             && let Some(doc) = self.doc.clone()
         {
             self.cpu_building.set(Some(key));
-            let (az, el) = if self.layout == 0 { self.view_angle } else { PLAN_VIEW };
+            let (az, el) = if self.layout == 0 {
+                self.view_angle
+            } else {
+                PLAN_VIEW
+            };
             let (layout, shaded) = (self.layout, self.shaded);
             let (tx, ctx) = (self.tx.clone(), self.repaint.clone());
             std::thread::spawn(move || {
-                let g = background_pool()
-                    .install(|| doc.build_view(layout, &crate::scene::Affine::view(az, el), shaded, false, false));
+                let g = background_pool().install(|| {
+                    doc.build_view(
+                        layout,
+                        &crate::scene::Affine::view(az, el),
+                        shaded,
+                        false,
+                        false,
+                    )
+                });
                 let _ = tx.send(Msg::CpuBuilt(key, Box::new(g)));
                 if let Some(c) = ctx {
                     c.request_repaint();
@@ -2199,7 +2367,9 @@ impl App {
             return *b;
         }
         let b = self.bounds_of_uncached(h);
-        self.bounds_cache.borrow_mut().insert(h, (self.geom_version, b));
+        self.bounds_cache
+            .borrow_mut()
+            .insert(h, (self.geom_version, b));
         b
     }
 
@@ -2219,7 +2389,12 @@ impl App {
             .as_ref()
             .and_then(|w| w.bounds_matching(|id| id == h || users.contains(&id)));
         match (prims, world) {
-            (Some(a), Some(b)) => Some([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+            (Some(a), Some(b)) => Some([
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]),
             (a, b) => a.or(b),
         }
     }
@@ -2234,10 +2409,12 @@ impl App {
                 .add_filter("CAD drawings", &["dwg", "dxf", "DWG", "DXF"])
                 .pick_file();
             if let Some(path) = picked {
-                let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                let result = dwg::compare::open_drawing(&path).map_err(|e| e.to_string()).map(|other| {
-                    (name, dwg::compare::diff(&open, &other))
-                });
+                let name = path
+                    .file_name()
+                    .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                let result = dwg::compare::open_drawing(&path)
+                    .map_err(|e| e.to_string())
+                    .map(|other| (name, dwg::compare::diff(&open, &other)));
                 let _ = tx.send(Msg::Compared(Box::new(result)));
             }
             ctx.request_repaint();
@@ -2526,7 +2703,14 @@ impl App {
             }
             _ => None,
         };
-        let (layout, angle) = (self.layout, if self.layout == 0 { self.view_angle } else { PLAN_VIEW });
+        let (layout, angle) = (
+            self.layout,
+            if self.layout == 0 {
+                self.view_angle
+            } else {
+                PLAN_VIEW
+            },
+        );
         let dark = !self.export_light && self.dark;
         let pdf = self.export_format == ExportFormat::Pdf;
         let paper = PAPERS[self.export_paper];
@@ -2537,7 +2721,10 @@ impl App {
         std::thread::spawn(move || {
             let Some(path) = rfd::FileDialog::new()
                 .set_file_name(format!("{stem}.{}", if pdf { "pdf" } else { "svg" }))
-                .add_filter(if pdf { "PDF" } else { "SVG" }, &[if pdf { "pdf" } else { "svg" }])
+                .add_filter(
+                    if pdf { "PDF" } else { "SVG" },
+                    &[if pdf { "pdf" } else { "svg" }],
+                )
                 .save_file()
             else {
                 return;
@@ -2547,7 +2734,17 @@ impl App {
             };
             let _ = tx.send(Msg::Note(format!("Exporting {}…", path.display())));
             ctx.request_repaint();
-            let note = match vector_export(&doc, layout, angle, group.as_ref(), dark, layer_visible, fonts, pdf.then_some(paper), None) {
+            let note = match vector_export(
+                &doc,
+                layout,
+                angle,
+                group.as_ref(),
+                dark,
+                layer_visible,
+                fonts,
+                pdf.then_some(paper),
+                None,
+            ) {
                 None => "Nothing to export".to_string(),
                 Some((bytes, n)) => match std::fs::write(&path, bytes) {
                     Ok(()) => format!("Saved {} ({n} shapes)", path.display()),
@@ -2622,12 +2819,20 @@ impl App {
                 polygons,
                 layer_names,
                 layer_visible,
-                type_of: Box::new(move |h| d2.object(h).map_or(String::new(), |o| o.type_name.clone())),
+                type_of: Box::new(move |h| {
+                    d2.object(h).map_or(String::new(), |o| o.type_name.clone())
+                }),
             };
             let result = match format {
-                ExportFormat::GeoJson => geojson_text(&doc, group.as_ref(), &opts).map(|(t, n)| (t.into_bytes(), n)),
+                ExportFormat::GeoJson => {
+                    geojson_text(&doc, group.as_ref(), &opts).map(|(t, n)| (t.into_bytes(), n))
+                }
                 _ => kml_text(&doc, group.as_ref(), &opts, &stem).map(|(t, n)| {
-                    let bytes = if format == ExportFormat::Kmz { crate::kml::kmz(t.as_bytes()) } else { t.into_bytes() };
+                    let bytes = if format == ExportFormat::Kmz {
+                        crate::kml::kmz(t.as_bytes())
+                    } else {
+                        t.into_bytes()
+                    };
                     (bytes, n)
                 }),
             };
@@ -2651,7 +2856,10 @@ impl App {
             self.shot_wait = 2;
             return;
         }
-        if matches!(format, ExportFormat::GeoJson | ExportFormat::Kml | ExportFormat::Kmz) {
+        if matches!(
+            format,
+            ExportFormat::GeoJson | ExportFormat::Kml | ExportFormat::Kmz
+        ) {
             self.export_geojson(ctx, doc);
             return;
         }
@@ -2664,7 +2872,11 @@ impl App {
             .as_ref()
             .and_then(|p| p.file_stem())
             .map_or("drawing".to_string(), |s| s.to_string_lossy().into_owned());
-        let stem = if self.export_selection { format!("{stem}-selection") } else { stem };
+        let stem = if self.export_selection {
+            format!("{stem}-selection")
+        } else {
+            stem
+        };
         let drawing = doc.drawing.clone();
         let version = self.export_version;
         let only: Option<std::collections::HashSet<u64>> = self
@@ -2683,7 +2895,8 @@ impl App {
             let _ = tx.send(Msg::Note(format!("Exporting {}…", path.display())));
             ctx.request_repaint();
             let bytes = export_bytes(&drawing, format, version, only);
-            let note = match bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+            let note = match bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string()))
+            {
                 Ok(()) => format!("Saved {}", path.display()),
                 Err(e) => format!("Could not save {}: {e}", path.display()),
             };
@@ -2816,7 +3029,12 @@ impl App {
     /// When a file opens, the drawing eases in: from a little zoomed out to the
     /// fitted view, over 0.3 s. Any press or scroll ends it early.
     fn opening_animation(&mut self, ctx: &egui::Context) {
-        if self.intro_pending && !self.fit_all && self.fit_pending.is_none() && self.has_geometry() && self.progress.is_none() {
+        if self.intro_pending
+            && !self.fit_all
+            && self.fit_pending.is_none()
+            && self.has_geometry()
+            && self.progress.is_none()
+        {
             self.intro_pending = false;
             if std::env::var_os("DWGVIEW_NOINTRO").is_none() {
                 self.intro = Some((std::time::Instant::now(), self.goal.scale));
@@ -2825,7 +3043,8 @@ impl App {
         let Some((t0, target)) = self.intro else {
             return;
         };
-        let interrupted = ctx.input(|i| i.pointer.any_pressed() || i.raw_scroll_delta != egui::Vec2::ZERO);
+        let interrupted =
+            ctx.input(|i| i.pointer.any_pressed() || i.raw_scroll_delta != egui::Vec2::ZERO);
         let t = (t0.elapsed().as_secs_f64() / 0.3).min(1.0);
         if interrupted || t >= 1.0 {
             self.intro = None;
@@ -2983,7 +3202,12 @@ impl App {
         };
         if let (Some(s), true) = (snap, self.measuring) {
             let r = egui::Rect::from_center_size(at(s), egui::vec2(9.0, 9.0));
-            painter.rect_stroke(r, 0.0, egui::Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Middle);
+            painter.rect_stroke(
+                r,
+                0.0,
+                egui::Stroke::new(1.5_f32, Color32::WHITE),
+                egui::StrokeKind::Middle,
+            );
         }
         // Still choosing the second point: a line to the pointer (or its snap).
         let end = match (self.measure.len(), hover) {
@@ -3003,7 +3227,10 @@ impl App {
             let text = format!("{d:.3}   Δx {dx:.3}   Δy {dy:.3}   {angle:.1}°");
             let font = egui::FontId::proportional(12.0);
             let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
-            let bg = galley.rect.translate(mid.to_vec2() - galley.rect.center().to_vec2()).expand(4.0);
+            let bg = galley
+                .rect
+                .translate(mid.to_vec2() - galley.rect.center().to_vec2())
+                .expand(4.0);
             painter.rect_filled(bg, 4.0, Color32::from_black_alpha(190));
             painter.galley(bg.min + egui::vec2(4.0, 4.0), galley, Color32::WHITE);
         }
@@ -3016,9 +3243,16 @@ impl App {
     /// The object under the pointer, highlighted in the shaded view. Picked only
     /// when the pointer has moved (2 pixels) or the view has changed, by the
     /// rule a click uses; nothing is picked while dragging or measuring.
-    fn update_hover(&mut self, ctx: &egui::Context, rect: Rect, hover: Option<Pos2>, dragging: bool) {
+    fn update_hover(
+        &mut self,
+        ctx: &egui::Context,
+        rect: Rect,
+        hover: Option<Pos2>,
+        dragging: bool,
+    ) {
         let before = self.hovered;
-        let over = hover.filter(|_| self.shaded && !dragging && !self.measuring && self.geom.world.is_some());
+        let over = hover
+            .filter(|_| self.shaded && !dragging && !self.measuring && self.geom.world.is_some());
         match over {
             Some(h) => {
                 let stamp = [
@@ -3036,13 +3270,15 @@ impl App {
                     let tol = 6.0 / self.view.scale;
                     let inside = self.select_inside != ctx.input(|i| i.modifiers.alt);
                     let section = self.section_plane();
-                    let picked = self
-                        .geom
-                        .world
-                        .as_ref()
-                        .and_then(|wv| wv.pick_world(w, tol * 1.5, |l| self.layer_shown(l), section));
+                    let picked = self.geom.world.as_ref().and_then(|wv| {
+                        wv.pick_world(w, tol * 1.5, |l| self.layer_shown(l), section)
+                    });
                     self.hovered = picked.map(|(entity, source)| {
-                        if inside && source != 0 { source } else { entity }
+                        if inside && source != 0 {
+                            source
+                        } else {
+                            entity
+                        }
                     });
                     self.hover_pick = Some((h, stamp));
                 }
@@ -3064,7 +3300,10 @@ impl App {
             // What the GPU shows first is what is picked (a surface is judged by its
             // depth there, not by the CPU's).
             let section = self.section_plane();
-            self.geom.world.as_ref().and_then(|wv| wv.pick_world(w, tol * 1.5, |l| self.layer_shown(l), section))
+            self.geom
+                .world
+                .as_ref()
+                .and_then(|wv| wv.pick_world(w, tol * 1.5, |l| self.layer_shown(l), section))
         } else {
             None
         };
@@ -3077,7 +3316,11 @@ impl App {
             }
         });
         self.selected = picked.map(|(entity, source)| {
-            if inside && source != 0 { source } else { entity }
+            if inside && source != 0 {
+                source
+            } else {
+                entity
+            }
         });
     }
 
@@ -3145,7 +3388,11 @@ impl App {
                 self.rebuild();
                 self.view.center = center;
                 self.view.scale = scale;
-                self.goal = Goal { scale, center, anchor: None };
+                self.goal = Goal {
+                    scale,
+                    center,
+                    anchor: None,
+                };
                 self.fit_pending = None;
                 self.turn_center = None;
                 return;
@@ -3153,7 +3400,10 @@ impl App {
         } else {
             let Some(sel) = self.selected else {
                 let what = if except { "hide" } else { "isolate" };
-                self.note = Some((format!("Select something first, then {what} it"), std::time::Instant::now()));
+                self.note = Some((
+                    format!("Select something first, then {what} it"),
+                    std::time::Instant::now(),
+                ));
                 return;
             };
             let group = self.selection_group(sel);
@@ -3162,9 +3412,15 @@ impl App {
             // rest of its INSERT: the INSERT is still walked (to place the
             // part) but its other entities are left out, or kept.
             let tops = doc.layout_entities(self.layout);
-            let members: std::collections::HashSet<u64> = self.selection_members().into_iter().collect();
-            let whole: std::collections::HashSet<u64> = members.iter().copied().filter(|h| tops.contains(h)).collect();
-            let parts: std::collections::HashSet<u64> = members.difference(&whole).copied().collect();
+            let members: std::collections::HashSet<u64> =
+                self.selection_members().into_iter().collect();
+            let whole: std::collections::HashSet<u64> = members
+                .iter()
+                .copied()
+                .filter(|h| tops.contains(h))
+                .collect();
+            let parts: std::collections::HashSet<u64> =
+                members.difference(&whole).copied().collect();
             let keep: std::collections::HashSet<u64> = if except {
                 // Everything of the layout, so what a layer switched on
                 // later holds is there too.
@@ -3179,14 +3435,20 @@ impl App {
                 group.clone()
             };
             if keep.is_empty() {
-                self.note = Some(("That is everything drawn: nothing would be left".into(), std::time::Instant::now()));
+                self.note = Some((
+                    "That is everything drawn: nothing would be left".into(),
+                    std::time::Instant::now(),
+                ));
                 return;
             }
             doc.set_only(Some(keep));
             if !parts.is_empty() {
                 if except {
-                    let scope: std::collections::HashSet<u64> =
-                        group.iter().copied().filter(|h| tops.contains(h) && !whole.contains(h)).collect();
+                    let scope: std::collections::HashSet<u64> = group
+                        .iter()
+                        .copied()
+                        .filter(|h| tops.contains(h) && !whole.contains(h))
+                        .collect();
                     doc.set_hidden_parts(parts, scope);
                 } else {
                     doc.set_only_parts(parts, whole);
@@ -3194,7 +3456,12 @@ impl App {
             }
             self.isolated = true;
             // The goal: where the view is heading when a zoom is still animating.
-            self.pre_isolate = Some((self.layout, self.view_angle, self.goal.center, self.goal.scale));
+            self.pre_isolate = Some((
+                self.layout,
+                self.view_angle,
+                self.goal.center,
+                self.goal.scale,
+            ));
         }
         self.rebuild();
         self.fit_all = true;
@@ -3333,7 +3600,10 @@ impl App {
                             self.export_open = true;
                         }
                         if ui
-                            .add_enabled(self.selected.is_some(), egui::Button::new("Export selection…"))
+                            .add_enabled(
+                                self.selected.is_some(),
+                                egui::Button::new("Export selection…"),
+                            )
                             .clicked()
                         {
                             ui.close();
@@ -3450,26 +3720,26 @@ impl App {
                     let mut pick: Option<(f64, f64)> = None;
                     // Paper space is flat; the angle is for model space.
                     ui.add_enabled_ui(self.layout == 0, |ui| {
-                    egui::ComboBox::from_id_salt("view_angle")
-                        .selected_text(format!("View: {}", view_name(self.view_angle)))
-                        .show_ui(ui, |ui| {
-                            for (name, angle) in VIEW_PRESETS {
-                                if ui
-                                    .selectable_label(self.view_angle == *angle, *name)
-                                    .clicked()
-                                {
-                                    pick = Some(*angle);
+                        egui::ComboBox::from_id_salt("view_angle")
+                            .selected_text(format!("View: {}", view_name(self.view_angle)))
+                            .show_ui(ui, |ui| {
+                                for (name, angle) in VIEW_PRESETS {
+                                    if ui
+                                        .selectable_label(self.view_angle == *angle, *name)
+                                        .clicked()
+                                    {
+                                        pick = Some(*angle);
+                                    }
                                 }
-                            }
-                            ui.separator();
-                            if ui.button("Custom angle…").clicked() {
-                                self.show_view = true;
-                                self.min_view = false;
-                                ui.close();
-                            }
-                        })
-                        .response
-                        .on_hover_text("Viewing direction");
+                                ui.separator();
+                                if ui.button("Custom angle…").clicked() {
+                                    self.show_view = true;
+                                    self.min_view = false;
+                                    ui.close();
+                                }
+                            })
+                            .response
+                            .on_hover_text("Viewing direction");
                     });
                     if let Some(angle) = pick {
                         self.set_view_angle(angle);
@@ -3582,7 +3852,8 @@ impl App {
     /// A command and what it does, as a table row: the usage in a column of
     /// its own, the help wrapping beside it.
     fn say_row(&mut self, usage: &str, help: &str) {
-        self.cmd_log.push(LogLine::Row(usage.to_string(), help.to_string()));
+        self.cmd_log
+            .push(LogLine::Row(usage.to_string(), help.to_string()));
         self.trim_log();
     }
 
@@ -3613,7 +3884,11 @@ impl App {
         let mut floor = screen.bottom();
         let mut left = screen.left();
         let mut right = screen.right();
-        enum Edge { Bottom, Left, Right }
+        enum Edge {
+            Bottom,
+            Left,
+            Right,
+        }
         for (name, edge) in [
             ("status", Edge::Bottom),
             ("layout_tabs", Edge::Bottom),
@@ -3638,7 +3913,9 @@ impl App {
         // never more than the canvas itself less a margin each side: the bar
         // shrinks with the canvas and stays clear of the panels.
         let canvas_w = (right - left).max(0.0);
-        let bar_w = (canvas_w * 0.72).max(Self::BAR_NOMINAL_W).min((canvas_w - 16.0).max(0.0));
+        let bar_w = (canvas_w * 0.72)
+            .max(Self::BAR_NOMINAL_W)
+            .min((canvas_w - 16.0).max(0.0));
         let stack = screen.bottom() - floor;
 
         let v = &ctx.style().visuals;
@@ -3651,7 +3928,14 @@ impl App {
             spread: 0,
             color: Color32::from_black_alpha(if self.dark { 120 } else { 45 }),
         };
-        let stroke = Stroke::new(1.0_f32, v.widgets.noninteractive.bg_stroke.color.gamma_multiply(if self.dark { 0.75 } else { 1.0 }));
+        let stroke = Stroke::new(
+            1.0_f32,
+            v.widgets
+                .noninteractive
+                .bg_stroke
+                .color
+                .gamma_multiply(if self.dark { 0.75 } else { 1.0 }),
+        );
 
         let id = egui::Id::new("command_input");
         let out_id = egui::Id::new("command_output");
@@ -3676,8 +3960,8 @@ impl App {
             // own "surrender on click" only reaches widgets that get the
             // click, which a press on empty canvas does not. The focused
             // input re-opens the popup on the next click into it anyway.
-            let bar_rect = egui::AreaState::load(ctx, egui::Id::new("command_bar"))
-                .map(|s| s.rect());
+            let bar_rect =
+                egui::AreaState::load(ctx, egui::Id::new("command_bar")).map(|s| s.rect());
             if !bar_rect.is_some_and(|r| r.contains(o)) {
                 ctx.memory_mut(|m| m.surrender_focus(id));
                 ctx.memory_mut(|m| m.data.insert_temp::<f64>(engage_id, f64::NEG_INFINITY));
@@ -3706,10 +3990,7 @@ impl App {
             .order(Order::Middle)
             .anchor(
                 Align2::CENTER_BOTTOM,
-                Vec2::new(
-                    (left + right) * 0.5 - screen.center().x,
-                    -(stack + GAP),
-                ),
+                Vec2::new((left + right) * 0.5 - screen.center().x, -(stack + GAP)),
             )
             .show(ctx, |ui| {
                 egui::Frame::new()
@@ -3723,7 +4004,9 @@ impl App {
                         ui.set_width((bar_w - 14.0).max(0.0));
                         ui.horizontal(|ui| {
                             ui.label(
-                                egui::RichText::new(">_").monospace().strong()
+                                egui::RichText::new(">_")
+                                    .monospace()
+                                    .strong()
                                     .color(v.hyperlink_color),
                             );
                             // Hints for what else starts like this; a fully
@@ -3731,11 +4014,12 @@ impl App {
                             // A typed alias stays: there is still a name to
                             // complete it to.
                             let typed = self.cmd_input.trim().to_ascii_uppercase();
-                            let hint: Vec<&'static str> = crate::command::suggestions(&self.cmd_input)
-                                .into_iter()
-                                .filter(|c| c.name != typed)
-                                .map(|c| c.name)
-                                .collect();
+                            let hint: Vec<&'static str> =
+                                crate::command::suggestions(&self.cmd_input)
+                                    .into_iter()
+                                    .filter(|c| c.name != typed)
+                                    .map(|c| c.name)
+                                    .collect();
                             // Tab completes (the box locks focus, so Tab stays in it).
                             let focused = ui.memory(|m| m.has_focus(id));
                             let tab = focused && ui.input(|i| i.key_pressed(Key::Tab));
@@ -3767,15 +4051,17 @@ impl App {
                                         (Some(i), false) if i < last => Some(i + 1),
                                         _ => None,
                                     };
-                                    self.cmd_input = self.cmd_at.map_or(String::new(), |i| self.cmd_recall[i].clone());
+                                    self.cmd_input = self
+                                        .cmd_at
+                                        .map_or(String::new(), |i| self.cmd_recall[i].clone());
                                     // The caret follows to the end of the line.
                                     if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
-                                        let end =
-                                            egui::text::CCursor::new(self.cmd_input.chars().count());
-                                        st.cursor
-                                            .set_char_range(Some(egui::text::CCursorRange::one(
-                                                end,
-                                            )));
+                                        let end = egui::text::CCursor::new(
+                                            self.cmd_input.chars().count(),
+                                        );
+                                        st.cursor.set_char_range(Some(
+                                            egui::text::CCursorRange::one(end),
+                                        ));
                                         st.store(ui.ctx(), id);
                                     }
                                 }
@@ -3788,7 +4074,9 @@ impl App {
                                 // box, moves to the next match; anything else
                                 // starts a new cycle from what is typed.
                                 let again = self.cmd_cycle.as_ref().is_some_and(|c| {
-                                    c.names.get(c.at).is_some_and(|n| n.eq_ignore_ascii_case(self.cmd_input.trim()))
+                                    c.names.get(c.at).is_some_and(|n| {
+                                        n.eq_ignore_ascii_case(self.cmd_input.trim())
+                                    })
                                 });
                                 // Shift+Tab goes the other way, and from the start of a
                                 // new cycle it begins at the last match.
@@ -3796,22 +4084,37 @@ impl App {
                                 if again {
                                     if let Some(c) = self.cmd_cycle.as_mut() {
                                         let n = c.names.len();
-                                        c.at = if back { (c.at + n - 1) % n } else { (c.at + 1) % n };
+                                        c.at = if back {
+                                            (c.at + n - 1) % n
+                                        } else {
+                                            (c.at + 1) % n
+                                        };
                                     }
                                 } else {
-                                    let names: Vec<&'static str> = crate::command::suggestions(&self.cmd_input)
-                                        .into_iter()
-                                        .map(|c| c.name)
-                                        .collect();
-                                    let at = if back { names.len().saturating_sub(1) } else { 0 };
-                                    self.cmd_cycle = (!names.is_empty()).then_some(CmdCycle { names, at, first: 0 });
+                                    let names: Vec<&'static str> =
+                                        crate::command::suggestions(&self.cmd_input)
+                                            .into_iter()
+                                            .map(|c| c.name)
+                                            .collect();
+                                    let at = if back {
+                                        names.len().saturating_sub(1)
+                                    } else {
+                                        0
+                                    };
+                                    self.cmd_cycle = (!names.is_empty()).then_some(CmdCycle {
+                                        names,
+                                        at,
+                                        first: 0,
+                                    });
                                 }
                                 if let Some(c) = &self.cmd_cycle {
                                     self.cmd_input = format!("{} ", c.names[c.at]);
                                 }
                                 if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), id) {
-                                    let end = egui::text::CCursor::new(self.cmd_input.chars().count());
-                                    st.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                                    let end =
+                                        egui::text::CCursor::new(self.cmd_input.chars().count());
+                                    st.cursor
+                                        .set_char_range(Some(egui::text::CCursorRange::one(end)));
                                     st.store(ui.ctx(), id);
                                 }
                                 r.request_focus();
@@ -3845,24 +4148,37 @@ impl App {
                             let font = egui::TextStyle::Monospace.resolve(ui.style());
                             let color = v.weak_text_color();
                             let cycling = self.cmd_cycle.as_ref().filter(|c| {
-                                c.names.get(c.at).is_some_and(|n| n.eq_ignore_ascii_case(self.cmd_input.trim()))
+                                c.names
+                                    .get(c.at)
+                                    .is_some_and(|n| n.eq_ignore_ascii_case(self.cmd_input.trim()))
                             });
-                            let (names, pick, first): (Vec<&'static str>, Option<usize>, usize) = match cycling {
-                                Some(c) => (c.names.clone(), Some(c.at), c.first),
-                                None => (hint.clone(), None, 0),
-                            };
+                            let (names, pick, first): (Vec<&'static str>, Option<usize>, usize) =
+                                match cycling {
+                                    Some(c) => (c.names.clone(), Some(c.at), c.first),
+                                    None => (hint.clone(), None, 0),
+                                };
                             let n = names.len();
                             // The width of names start..end with the counts either side.
                             // The font is monospace: the width is the number of
                             // characters times one character's, so no text is
                             // built or laid out per candidate window.
-                            let char_w = ui.painter().layout_no_wrap("x".to_string(), font.clone(), color).size().x;
+                            let char_w = ui
+                                .painter()
+                                .layout_no_wrap("x".to_string(), font.clone(), color)
+                                .size()
+                                .x;
                             let digits = |n: usize| n.to_string().len();
-                            let lens: Vec<usize> = names.iter().map(|n| n.chars().count()).collect();
+                            let lens: Vec<usize> =
+                                names.iter().map(|n| n.chars().count()).collect();
                             // The chosen name sits in a pill with padding either side.
-                            let pad = if pick.is_some() { 2.0 * HINT_PILL_PAD } else { 0.0 };
+                            let pad = if pick.is_some() {
+                                2.0 * HINT_PILL_PAD
+                            } else {
+                                0.0
+                            };
                             let width = |start: usize, end: usize| {
-                                let mut chars = lens[start..end].iter().sum::<usize>() + 2 * (end - start).saturating_sub(1);
+                                let mut chars = lens[start..end].iter().sum::<usize>()
+                                    + 2 * (end - start).saturating_sub(1);
                                 if start > 0 {
                                     chars += digits(start) + 3;
                                 }
@@ -3899,7 +4215,8 @@ impl App {
                             // The pill has 2 points of padding above and below the text.
                             let text_h = ui.text_style_height(&egui::TextStyle::Monospace);
                             let row_h = text_h + 8.0;
-                            let (area, _) = ui.allocate_exact_size(egui::vec2(rest, row_h), egui::Sense::hover());
+                            let (area, _) = ui
+                                .allocate_exact_size(egui::vec2(rest, row_h), egui::Sense::hover());
                             if n > 0 {
                                 let painter = ui.painter_at(area);
                                 // The pieces, left to right, then laid against the right edge.
@@ -3926,7 +4243,8 @@ impl App {
                                     .into_iter()
                                     .map(|(t, on, count)| {
                                         let f = if count { small.clone() } else { font.clone() };
-                                        let w = painter.layout_no_wrap(t.clone(), f, color).size().x;
+                                        let w =
+                                            painter.layout_no_wrap(t.clone(), f, color).size().x;
                                         let w = if on { w + pad } else { w };
                                         (t, on, count, w)
                                     })
@@ -4060,46 +4378,51 @@ impl App {
                 if let Some(o) = drag_to {
                     area = area.vertical_scroll_offset(o);
                 }
-                let log = area
-                    .show(ui, |ui| {
-                        if self.cmd_log.is_empty() {
-                            ui.label(
-                                egui::RichText::new("The commands print here. Type HELP.")
+                let log = area.show(ui, |ui| {
+                    if self.cmd_log.is_empty() {
+                        ui.label(
+                            egui::RichText::new("The commands print here. Type HELP.")
+                                .monospace()
+                                .weak(),
+                        );
+                    } else {
+                        // The whole log is one label. egui drops a text
+                        // selection whose ends it did not see this frame,
+                        // and a label scrolled out of view is not seen, so
+                        // separate labels lose the selection on a long
+                        // scroll. One label keeps both ends in one widget.
+                        // Rows are wrapped by hand to the popup's columns,
+                        // with continuation lines under the help column.
+                        let font = egui::TextStyle::Monospace.resolve(ui.style());
+                        let color = ui.visuals().text_color();
+                        let char_w = ui
+                            .painter()
+                            .layout_no_wrap("x".to_string(), font, color)
+                            .size()
+                            .x;
+                        let cols = (ui.available_width() / char_w).floor().max(40.0) as usize;
+                        // Wrapped again only when the log or the width changes.
+                        if self.cmd_text.0 != self.cmd_log_rev || self.cmd_text.1 != cols {
+                            let text: Vec<String> = self
+                                .cmd_log
+                                .iter()
+                                .map(|l| match l {
+                                    LogLine::Text(t) => t.clone(),
+                                    LogLine::Row(usage, help) => table_row(usage, help, cols),
+                                })
+                                .collect();
+                            self.cmd_text = (self.cmd_log_rev, cols, text.join("\n"));
+                        }
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(self.cmd_text.2.as_str())
                                     .monospace()
                                     .weak(),
-                            );
-                        } else {
-                            // The whole log is one label. egui drops a text
-                            // selection whose ends it did not see this frame,
-                            // and a label scrolled out of view is not seen, so
-                            // separate labels lose the selection on a long
-                            // scroll. One label keeps both ends in one widget.
-                            // Rows are wrapped by hand to the popup's columns,
-                            // with continuation lines under the help column.
-                            let font = egui::TextStyle::Monospace.resolve(ui.style());
-                            let color = ui.visuals().text_color();
-                            let char_w = ui.painter().layout_no_wrap("x".to_string(), font, color).size().x;
-                            let cols = (ui.available_width() / char_w).floor().max(40.0) as usize;
-                            // Wrapped again only when the log or the width changes.
-                            if self.cmd_text.0 != self.cmd_log_rev || self.cmd_text.1 != cols {
-                                let text: Vec<String> = self
-                                    .cmd_log
-                                    .iter()
-                                    .map(|l| match l {
-                                        LogLine::Text(t) => t.clone(),
-                                        LogLine::Row(usage, help) => table_row(usage, help, cols),
-                                    })
-                                    .collect();
-                                self.cmd_text = (self.cmd_log_rev, cols, text.join("\n"));
-                            }
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(self.cmd_text.2.as_str()).monospace().weak(),
-                                )
-                                .wrap(),
-                            );
-                        }
-                    });
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
                 // For the press-inside test next frame, and for the popup's
                 // height next frame (capped above).
                 ctx.memory_mut(|m| {
@@ -4116,7 +4439,9 @@ impl App {
         use crate::command::{angles, factor, resolve, split};
         let (word, args) = split(line);
         let Some(cmd) = resolve(word) else {
-            self.say(&format!("Unknown command \"{word}\". HELP lists the commands."));
+            self.say(&format!(
+                "Unknown command \"{word}\". HELP lists the commands."
+            ));
             return;
         };
         let arg = args.to_ascii_uppercase();
@@ -4146,10 +4471,24 @@ impl App {
             },
             "EXTENTS" => self.fit_all = true,
             "VIEW" => {
-                let norm = |s: &str| -> String { s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_ascii_uppercase() };
+                let norm = |s: &str| -> String {
+                    s.chars()
+                        .filter(|c| c.is_alphanumeric())
+                        .collect::<String>()
+                        .to_ascii_uppercase()
+                };
                 let want = norm(args);
                 let found = (!want.is_empty())
-                    .then(|| VIEW_PRESETS.iter().find(|(n, _)| norm(n) == want).or_else(|| VIEW_PRESETS.iter().find(|(n, _)| norm(n).starts_with(&want))))
+                    .then(|| {
+                        VIEW_PRESETS
+                            .iter()
+                            .find(|(n, _)| norm(n) == want)
+                            .or_else(|| {
+                                VIEW_PRESETS
+                                    .iter()
+                                    .find(|(n, _)| norm(n).starts_with(&want))
+                            })
+                    })
                     .flatten();
                 match found {
                     Some((name, angle)) => {
@@ -4178,8 +4517,14 @@ impl App {
                     return;
                 };
                 let mut found = Vec::new();
-                for t in args.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()) {
-                    let digits = t.trim_start_matches('#').trim_start_matches("0x").trim_start_matches("0X");
+                for t in args
+                    .split(|c: char| c.is_whitespace() || c == ',')
+                    .filter(|t| !t.is_empty())
+                {
+                    let digits = t
+                        .trim_start_matches('#')
+                        .trim_start_matches("0x")
+                        .trim_start_matches("0X");
                     match u64::from_str_radix(digits, 16) {
                         Ok(h) if doc.describe(h).is_some() => found.push(h),
                         Ok(h) => self.say(&format!("No object with handle {h:X}")),
@@ -4205,7 +4550,12 @@ impl App {
                 }
             }
             "SELECTALL" => {
-                let mut all: Vec<u64> = self.top_entities.iter().copied().filter(|&h| h != 0).collect();
+                let mut all: Vec<u64> = self
+                    .top_entities
+                    .iter()
+                    .copied()
+                    .filter(|&h| h != 0)
+                    .collect();
                 all.sort_unstable();
                 self.say(&format!("{} selected", all.len()));
                 self.set_selection(all);
@@ -4238,7 +4588,11 @@ impl App {
                 };
                 let (sub, name) = split(args);
                 let sub = sub.to_ascii_uppercase();
-                let index = |n: &str| doc.layers.iter().position(|l| l.name.eq_ignore_ascii_case(n.trim()));
+                let index = |n: &str| {
+                    doc.layers
+                        .iter()
+                        .position(|l| l.name.eq_ignore_ascii_case(n.trim()))
+                };
                 self.layer_visible.resize(doc.layers.len(), true);
                 match (sub.as_str(), name) {
                     ("", _) => {
@@ -4246,11 +4600,19 @@ impl App {
                             .layers
                             .iter()
                             .enumerate()
-                            .map(|(i, l)| format!("{} {}", if self.layer_visible[i] { "on " } else { "off" }, l.name))
+                            .map(|(i, l)| {
+                                format!(
+                                    "{} {}",
+                                    if self.layer_visible[i] { "on " } else { "off" },
+                                    l.name
+                                )
+                            })
                             .collect();
                         self.say(&lines.join("\n"));
                     }
-                    ("ALL", _) | ("ON", "") => self.layer_visible.iter_mut().for_each(|v| *v = true),
+                    ("ALL", _) | ("ON", "") => {
+                        self.layer_visible.iter_mut().for_each(|v| *v = true)
+                    }
                     ("ON" | "OFF", n) => match index(n) {
                         Some(i) => self.layer_visible[i] = sub == "ON",
                         None => self.say(&format!("No layer \"{n}\"")),
@@ -4277,7 +4639,8 @@ impl App {
                 }
                 match doc.describe(h) {
                     Some(rows) => {
-                        let text: String = rows.iter().map(|(k, v)| format!("  {k}: {v}\n")).collect();
+                        let text: String =
+                            rows.iter().map(|(k, v)| format!("  {k}: {v}\n")).collect();
                         self.say(text.trim_end());
                     }
                     None => self.say(&format!("Object {h:X} not found")),
@@ -4314,7 +4677,11 @@ impl App {
                     args.parse::<usize>()
                         .ok()
                         .filter(|&i| i < doc.layouts.len())
-                        .or_else(|| doc.layouts.iter().position(|l| l.name.eq_ignore_ascii_case(args)))
+                        .or_else(|| {
+                            doc.layouts
+                                .iter()
+                                .position(|l| l.name.eq_ignore_ascii_case(args))
+                        })
                 };
                 match target {
                     Some(l) => self.switch_layout(l),
@@ -4323,7 +4690,13 @@ impl App {
                             .layouts
                             .iter()
                             .enumerate()
-                            .map(|(i, l)| format!("{i}  {}{}", l.name, if i == self.layout { "  (current)" } else { "" }))
+                            .map(|(i, l)| {
+                                format!(
+                                    "{i}  {}{}",
+                                    l.name,
+                                    if i == self.layout { "  (current)" } else { "" }
+                                )
+                            })
                             .collect();
                         self.say(&lines.join("\n"));
                     }
@@ -4483,9 +4856,24 @@ impl App {
                     ui.strong("Diagnostics");
                     ui.separator();
                     let sev_color = |s| severity_color(s, self.dark);
-                    severity_chip(ui, &mut self.sev_filter[2], format!("{ne} errors"), sev_color(Severity::Error));
-                    severity_chip(ui, &mut self.sev_filter[1], format!("{nw} warnings"), sev_color(Severity::Warning));
-                    severity_chip(ui, &mut self.sev_filter[0], format!("{ni} info"), sev_color(Severity::Info));
+                    severity_chip(
+                        ui,
+                        &mut self.sev_filter[2],
+                        format!("{ne} errors"),
+                        sev_color(Severity::Error),
+                    );
+                    severity_chip(
+                        ui,
+                        &mut self.sev_filter[1],
+                        format!("{nw} warnings"),
+                        sev_color(Severity::Warning),
+                    );
+                    severity_chip(
+                        ui,
+                        &mut self.sev_filter[0],
+                        format!("{ni} info"),
+                        sev_color(Severity::Info),
+                    );
                     if ne == 0 && nw == 0 && self.doc.is_some() {
                         ui.label("— no problems found");
                     }
@@ -4583,24 +4971,32 @@ impl App {
         // is left (a fixed allowance for the buttons overflowed once their
         // padding changed, and the panel grew to fit).
         let row = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-        ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Collapse").clicked() {
-                self.tree_open.clear();
-            }
-            if ui.small_button("?").on_hover_text(FIND_HELP.join("\n")).clicked() {
-                self.find_help = !self.find_help;
-            }
-            let find = ui.add(
-                egui::TextEdit::singleline(&mut self.tree_filter)
-                    .id_salt("tree_find")
-                    .hint_text("find…")
-                    .desired_width(ui.available_width().max(40.0)),
-            );
-            find_has_focus = find.has_focus();
-            if std::mem::take(&mut self.focus_find) {
-                find.request_focus();
-            }
-        });
+        ui.allocate_ui_with_layout(
+            row,
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                if ui.small_button("Collapse").clicked() {
+                    self.tree_open.clear();
+                }
+                if ui
+                    .small_button("?")
+                    .on_hover_text(FIND_HELP.join("\n"))
+                    .clicked()
+                {
+                    self.find_help = !self.find_help;
+                }
+                let find = ui.add(
+                    egui::TextEdit::singleline(&mut self.tree_filter)
+                        .id_salt("tree_find")
+                        .hint_text("find…")
+                        .desired_width(ui.available_width().max(40.0)),
+                );
+                find_has_focus = find.has_focus();
+                if std::mem::take(&mut self.focus_find) {
+                    find.request_focus();
+                }
+            },
+        );
         // The syntax, while the box is in use (or opened with "?").
         // The syntax, under the find row, opening (and fading in) while the box
         // is in use (or opened with "?"). Its filters are in blue. It is
@@ -4619,10 +5015,11 @@ impl App {
             // The full height, as laid out last time (a guess the first time).
             let full: f32 = ui.ctx().data(|d| d.get_temp(height_id)).unwrap_or(48.0);
             let width = ui.available_width();
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(width, full * fade), egui::Sense::hover());
-            let mut hint = ui.new_child(
-                egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(rect.min, egui::vec2(width, 600.0))),
-            );
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(width, full * fade), egui::Sense::hover());
+            let mut hint = ui.new_child(egui::UiBuilder::new().max_rect(
+                egui::Rect::from_min_size(rect.min, egui::vec2(width, 600.0)),
+            ));
             hint.set_clip_rect(rect.intersect(ui.clip_rect()));
             hint.set_width(width);
             let text = hint.visuals().strong_text_color().linear_multiply(fade);
@@ -4655,7 +5052,8 @@ impl App {
                 if (n.handle.is_some() || n.children.is_empty())
                     && n.label.to_lowercase().contains(&text)
                     && props.iter().all(|(k, v)| {
-                        n.handle.is_some_and(|h| doc.has_property(h, k, v) == Some(true))
+                        n.handle
+                            .is_some_and(|h| doc.has_property(h, k, v) == Some(true))
                     })
                 {
                     if rows.len() >= 5000 {
@@ -4685,7 +5083,9 @@ impl App {
         ui.separator();
 
         // `show_rows` adds the item spacing itself.
-        let row_h = ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y);
+        let row_h = ui
+            .text_style_height(&egui::TextStyle::Body)
+            .max(ui.spacing().interact_size.y);
         let mut toggle: Option<usize> = None;
         let mut pick: Option<usize> = None;
         let mut zoom: Option<usize> = None;
@@ -4712,7 +5112,8 @@ impl App {
                             }
                         }
                         let selected = node.handle.is_some()
-                            && (node.handle == self.selected || node.handle.is_some_and(|h| self.in_also(h)));
+                            && (node.handle == self.selected
+                                || node.handle.is_some_and(|h| self.in_also(h)));
                         // An object that is not drawn in this view cannot be
                         // highlighted or zoomed to: shown dimmed.
                         let drawn = node.handle.is_some_and(|h| self.shown.contains(&h));
@@ -4747,7 +5148,10 @@ impl App {
         }
         if std::mem::take(&mut self.cmd_select_pending) {
             // A SELECT from the command line: every match of the find box.
-            let all: Vec<u64> = rows.iter().filter_map(|&(n, _)| tree.nodes[n].handle).collect();
+            let all: Vec<u64> = rows
+                .iter()
+                .filter_map(|&(n, _)| tree.nodes[n].handle)
+                .collect();
             if filter.is_empty() || all.is_empty() {
                 self.say("Nothing matches");
             } else {
@@ -4827,9 +5231,7 @@ impl App {
                 )
                 .show(ctx, |ui| {
                     restore = ui
-                        .vertical_centered(|ui| {
-                            restore_button(ui, "Restore the Layers panel", "+")
-                        })
+                        .vertical_centered(|ui| restore_button(ui, "Restore the Layers panel", "+"))
                         .inner;
                 });
             self.min_layers = !restore;
@@ -4849,11 +5251,14 @@ impl App {
                     let Some(doc) = self.doc.clone() else {
                         ui.horizontal(|ui| {
                             ui.heading("Layers");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if minimize_button(ui, "Minimize the Layers panel") {
-                                    self.min_layers = true;
-                                }
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if minimize_button(ui, "Minimize the Layers panel") {
+                                        self.min_layers = true;
+                                    }
+                                },
+                            );
                         });
                         ui.label("Open a DWG or DXF file.");
                         return;
@@ -4916,7 +5321,8 @@ impl App {
                         })
                         .collect();
                     let used = |i: &usize| self.geom.layer_counts.get(*i).copied().unwrap_or(0) > 0;
-                    let (mut full, mut empty): (Vec<usize>, Vec<usize>) = shown.into_iter().partition(used);
+                    let (mut full, mut empty): (Vec<usize>, Vec<usize>) =
+                        shown.into_iter().partition(used);
                     match self.layer_sort {
                         LayerSort::File => {}
                         LayerSort::Name => {
@@ -4925,11 +5331,15 @@ impl App {
                             empty.sort_by_key(key);
                         }
                         LayerSort::Count => {
-                            let n = |i: &usize| self.geom.layer_counts.get(*i).copied().unwrap_or(0);
+                            let n =
+                                |i: &usize| self.geom.layer_counts.get(*i).copied().unwrap_or(0);
                             // Most objects first; equal counts by name.
                             full.sort_by(|a, b| {
                                 n(b).cmp(&n(a)).then_with(|| {
-                                    doc.layers[*a].name.to_lowercase().cmp(&doc.layers[*b].name.to_lowercase())
+                                    doc.layers[*a]
+                                        .name
+                                        .to_lowercase()
+                                        .cmp(&doc.layers[*b].name.to_lowercase())
                                 })
                             });
                             empty.sort_by_key(|i| doc.layers[*i].name.to_lowercase());
@@ -4962,15 +5372,20 @@ impl App {
                                         // the proportional font).
                                         let clicked = ui
                                             .horizontal(|ui| {
-                                                let (rect, arrow) =
-                                                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+                                                let (rect, arrow) = ui.allocate_exact_size(
+                                                    egui::vec2(16.0, 16.0),
+                                                    egui::Sense::click(),
+                                                );
                                                 let _ = rect;
                                                 egui::collapsing_header::paint_default_icon(
                                                     ui,
                                                     if open { 1.0 } else { 0.0 },
                                                     &arrow,
                                                 );
-                                                let label = ui.selectable_label(false, format!("Empty layers ({n_empty})"));
+                                                let label = ui.selectable_label(
+                                                    false,
+                                                    format!("Empty layers ({n_empty})"),
+                                                );
                                                 arrow.clicked() || label.clicked()
                                             })
                                             .inner;
@@ -5005,7 +5420,8 @@ impl App {
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.layer_visible[i], "");
             let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-            ui.painter().rect_filled(r, 2.0, self.screen_color(l.color, true));
+            ui.painter()
+                .rect_filled(r, 2.0, self.screen_color(l.color, true));
             ui.painter().rect_stroke(
                 r,
                 2.0,
@@ -5033,8 +5449,16 @@ impl App {
             resp.on_hover_text(format!(
                 "{}\nlinetype: {}{}\n{} objects in this layout\nright-click: isolate",
                 l.name,
-                if l.linetype.is_empty() { "?" } else { &l.linetype },
-                if tags.is_empty() { String::new() } else { format!("\n{}", tags.trim()) },
+                if l.linetype.is_empty() {
+                    "?"
+                } else {
+                    &l.linetype
+                },
+                if tags.is_empty() {
+                    String::new()
+                } else {
+                    format!("\n{}", tags.trim())
+                },
                 n
             ))
             .context_menu(|ui| {
@@ -5357,9 +5781,10 @@ impl App {
     /// and none while the command popup is out: its keys mean typing.
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let typing = ctx.wants_keyboard_input()
-            || ctx
-                .memory(|m| m.data.get_temp::<bool>(egui::Id::new("command_output").with("open")))
-                == Some(true);
+            || ctx.memory(|m| {
+                m.data
+                    .get_temp::<bool>(egui::Id::new("command_output").with("open"))
+            }) == Some(true);
         // Each key press with the modifiers it was made with: a quick
         // Ctrl+key tap is down and up within one frame, so the modifier
         // state at the end of the frame would say "no Ctrl".
@@ -5501,7 +5926,13 @@ impl App {
     /// with the middle or right button.
     /// The view cube: the view as a cube; drag to turn it, click a visible
     /// face to go to that view.
-    fn cube(&mut self, ui: &mut egui::Ui, angle: &mut (f64, f64), live: &mut bool, apply: &mut bool) {
+    fn cube(
+        &mut self,
+        ui: &mut egui::Ui,
+        angle: &mut (f64, f64),
+        live: &mut bool,
+        apply: &mut bool,
+    ) {
         // The labels, once the font is known: they are laid flat on the faces.
         if !self.cube_glyphs_done && crate::fonts::ready() {
             self.cube_glyphs_done = true;
@@ -5572,24 +6003,35 @@ impl App {
                 p[j] = b;
                 project(p)
             };
-            let quad = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+            let quad = [
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+            ];
             // Faces that look straight at the viewer are the brightest; the top
             // is lit a little more than the sides.
             let lit = (0.55 + 0.45 * facing as f32) * if name == "Top" { 1.12 } else { 1.0 };
-            let view = if view.0 == f64::MAX { (angle.0, view.1) } else { view };
+            let view = if view.0 == f64::MAX {
+                (angle.0, view.1)
+            } else {
+                view
+            };
             faces.push(CubeFace {
                 quad,
                 mid: project(n),
                 name,
-                index: CUBE_FACES.iter().position(|(_, nm, _)| *nm == name).unwrap_or(0),
+                index: CUBE_FACES
+                    .iter()
+                    .position(|(_, nm, _)| *nm == name)
+                    .unwrap_or(0),
                 facing,
                 lit,
                 view,
             });
         }
-        let under = |p: Option<egui::Pos2>| {
-            p.and_then(|p| faces.iter().position(|f| in_quad(p, &f.quad)))
-        };
+        let under =
+            |p: Option<egui::Pos2>| p.and_then(|p| faces.iter().position(|f| in_quad(p, &f.quad)));
         let hovered = under(cresp.hover_pos());
         // The face a drag began on stays lit for the whole drag, even when the
         // pointer moves over another face.
@@ -5600,7 +6042,8 @@ impl App {
             self.cube_drag_face = None;
         }
         let lit = if cresp.dragged() {
-            self.cube_drag_face.and_then(|n| faces.iter().position(|f| f.name == n))
+            self.cube_drag_face
+                .and_then(|n| faces.iter().position(|f| f.name == n))
         } else {
             hovered
         };
@@ -5617,7 +6060,11 @@ impl App {
             10.0,
             // Dark: a lighter tile than the panel (black on near-black is
             // not seen), so the shadow on it shows.
-            if dark { Color32::from_white_alpha(12) } else { Color32::from_black_alpha(14) },
+            if dark {
+                Color32::from_white_alpha(12)
+            } else {
+                Color32::from_black_alpha(14)
+            },
         );
         painter.add(egui::Shape::ellipse_filled(
             egui::pos2(center.x, center.y + half * 1.45),
@@ -5727,7 +6174,9 @@ impl App {
             if self.model_3d != Some(false)
                 && ui
                     .button("Switch to model space")
-                    .on_hover_text("The drawing has 3D objects; the view angle works in model space")
+                    .on_hover_text(
+                        "The drawing has 3D objects; the view angle works in model space",
+                    )
                     .clicked()
             {
                 self.switch_layout(0);
@@ -5743,16 +6192,17 @@ impl App {
         egui::Grid::new("angle").num_columns(2).show(ui, |ui| {
             // The value is typed in its own field, of a fixed width, so the
             // slider does not move as the digits change.
-            let field = |ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
-                ui.add_sized(
-                    [64.0, 20.0],
-                    egui::DragValue::new(value)
-                        .range(range)
-                        .speed(0.1)
-                        .suffix("°")
-                        .fixed_decimals(1),
-                )
-            };
+            let field =
+                |ui: &mut egui::Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>| {
+                    ui.add_sized(
+                        [64.0, 20.0],
+                        egui::DragValue::new(value)
+                            .range(range)
+                            .speed(0.1)
+                            .suffix("°")
+                            .fixed_decimals(1),
+                    )
+                };
             // The wheel over a slider or its field turns it a degree a notch
             // (a tenth of a degree with Shift), and applies at once.
             ui.label("Azimuth");
@@ -5790,9 +6240,7 @@ impl App {
             ui.vertical(|ui| {
                 ui.horizontal_wrapped(|ui| {
                     for (name, a) in VIEW_PRESETS {
-                        if toggle_button(ui, self.view_angle == *a, *name)
-                            .clicked()
-                        {
+                        if toggle_button(ui, self.view_angle == *a, *name).clicked() {
                             angle = *a;
                             apply = true;
                         }
@@ -5804,7 +6252,10 @@ impl App {
         if ui.checkbox(&mut shaded, "Shaded surfaces").changed() {
             self.set_shaded(shaded);
         }
-        ui.add_enabled(self.shaded, egui::Checkbox::new(&mut self.metallic, "Metallic shading"));
+        ui.add_enabled(
+            self.shaded,
+            egui::Checkbox::new(&mut self.metallic, "Metallic shading"),
+        );
         ui.weak("Drag with the middle or right button to orbit. Shift + drag locks to one axis.");
         if live && !apply {
             self.turn_live(angle);
@@ -5879,11 +6330,20 @@ impl App {
             ("Mouse wheel, + / -", "Zoom about the cursor"),
             ("Arrow keys (Shift: faster)", "Pan"),
             ("Drag", "Pan"),
-            ("Shift + drag", "Lock the pan (or the orbit) to across or up and down"),
-            ("Middle or right drag", "Orbit: change the viewing angle (model space)"),
+            (
+                "Shift + drag",
+                "Lock the pan (or the orbit) to across or up and down",
+            ),
+            (
+                "Middle or right drag",
+                "Orbit: change the viewing angle (model space)",
+            ),
             ("Right click", "Menu: copy coordinates, save screenshot"),
             ("Click", "Select an object (an INSERT as a whole)"),
-            ("Alt+click", "Select the part under the pointer, inside an INSERT"),
+            (
+                "Alt+click",
+                "Select the part under the pointer, inside an INSERT",
+            ),
             ("Ctrl+click", "Add to / remove from the selection"),
             ("Double-click", "Zoom to the object"),
             ("PageUp / PageDown", "Previous / next layout"),
@@ -5891,7 +6351,10 @@ impl App {
             ("Ctrl+1 / Ctrl+2", "Layers / Objects tab"),
             ("Ctrl+B", "Show or hide the left panel"),
             ("I", "Isolate the selection, or show everything again"),
-            ("H", "Hide the selection and keep the rest, or show everything again"),
+            (
+                "H",
+                "Hide the selection and keep the rest, or show everything again",
+            ),
             ("M", "Measure: click two points"),
             ("Ctrl+I", "Show or hide the Details panel"),
             ("Ctrl+J", "Show or hide the Diagnostics panel"),
@@ -6036,9 +6499,9 @@ impl App {
                     }
                     if let (Some(doc), Some(h)) = (self.doc.clone(), self.selected) {
                         let ty = doc.object(h).map(|o| o.type_name.clone());
-                        let layer = doc
-                            .describe(h)
-                            .and_then(|r| r.into_iter().find(|(k, _)| *k == "Layer").map(|(_, v)| v));
+                        let layer = doc.describe(h).and_then(|r| {
+                            r.into_iter().find(|(k, _)| *k == "Layer").map(|(_, v)| v)
+                        });
                         let similar = |key: &str, value: &str| -> Vec<u64> {
                             let mut v: Vec<u64> = self
                                 .top_entities
@@ -6094,7 +6557,10 @@ impl App {
                 );
 
                 // Pending zoom requests need the canvas size.
-                if self.want_saved && !self.building && (self.geom.world.is_none() || self.cpu_ready()) {
+                if self.want_saved
+                    && !self.building
+                    && (self.geom.world.is_none() || self.cpu_ready())
+                {
                     self.want_saved = false;
                     self.fit_all = false;
                     // The view saved in the file, if it shows some of the
@@ -6123,11 +6589,18 @@ impl App {
                         self.go_to(View::fit(rect, b));
                     }
                 }
-                if self.fit_all && !self.building && (self.geom.world.is_none() || self.cpu_ready()) {
+                if self.fit_all && !self.building && (self.geom.world.is_none() || self.cpu_ready())
+                {
                     self.fit_all = false;
                     if let Some(b) = self.visible_bounds().or(self.geom.bounds) {
                         if std::env::var_os("DWGVIEW_FITDBG").is_some() {
-                            eprintln!("fit {:?} vis {:?} geom {:?} rect {:?}", b, self.visible_bounds(), self.geom.bounds, rect);
+                            eprintln!(
+                                "fit {:?} vis {:?} geom {:?} rect {:?}",
+                                b,
+                                self.visible_bounds(),
+                                self.geom.bounds,
+                                rect
+                            );
                         }
                         self.go_to(View::fit(rect, b));
                     }
@@ -6394,7 +6867,10 @@ impl App {
         let t = std::time::Instant::now();
         painter.extend(shapes.iter().cloned());
         // The measure tool is drawn over the drawing.
-        let hover = painter.ctx().input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
+        let hover = painter
+            .ctx()
+            .input(|i| i.pointer.hover_pos())
+            .filter(|p| rect.contains(*p));
         self.measure_overlay(painter, rect, hover);
         if let Some(p) = self.prof.as_mut() {
             p.extend_ms.push(t.elapsed().as_secs_f64() * 1e3);
@@ -6434,7 +6910,13 @@ impl App {
                 g.world_for = Some(want);
                 g.world_sel = None;
             }
-            let key = (self.selected, self.hovered, self.geom_version, wv.scene.id, self.also_ver);
+            let key = (
+                self.selected,
+                self.hovered,
+                self.geom_version,
+                wv.scene.id,
+                self.also_ver,
+            );
             if g.world_sel != Some(key) {
                 // Selected: 255 (orange); hovered: 128 (a lighter tint).
                 let flags: Vec<u8> = wv
@@ -6442,7 +6924,10 @@ impl App {
                     .ids
                     .iter()
                     .map(|&h| {
-                        if self.selected == Some(h) || self.sel_users.contains(&h) || self.also.contains(&h) {
+                        if self.selected == Some(h)
+                            || self.sel_users.contains(&h)
+                            || self.also.contains(&h)
+                        {
                             255
                         } else if self.hovered == Some(h) {
                             128
@@ -6465,9 +6950,7 @@ impl App {
                 &self.geom.prims,
                 self.layer_visible.len(),
                 g.version,
-                self.geom
-                    .bounds
-                    .map(|b| (b[2] - b[0]).max(b[3] - b[1])),
+                self.geom.bounds.map(|b| (b[2] - b[0]).max(b[3] - b[1])),
                 (self.geom.tri_start, &self.geom.tri_z),
                 &|rgb, fill| screen_color_for(dark, rgb, fill),
             );
@@ -6477,7 +6960,10 @@ impl App {
             g.sel = None;
             g.layers_hash = u64::MAX;
             if self.prof.is_some() {
-                eprintln!("gpu scene built in {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
+                eprintln!(
+                    "gpu scene built in {:.0} ms",
+                    t.elapsed().as_secs_f64() * 1e3
+                );
             }
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -6493,7 +6979,12 @@ impl App {
             g.shared.set_layers(Arc::new(v), hash);
             g.layers_hash = hash;
         }
-        let key = (self.selected, self.sel_users_key, self.scene_version, self.also_ver);
+        let key = (
+            self.selected,
+            self.sel_users_key,
+            self.scene_version,
+            self.also_ver,
+        );
         if g.sel.as_ref().map(|s| s.0) != Some(key) {
             let list: Vec<u32> = match self.selected {
                 Some(s) => self
@@ -6650,7 +7141,9 @@ impl App {
                 ids.extend(slice(selected_ids, from, to_sel));
                 ids.sort_unstable();
                 ids.dedup();
-                ids.into_iter().map(|i| &self.geom.prims[i as usize]).collect()
+                ids.into_iter()
+                    .map(|i| &self.geom.prims[i as usize])
+                    .collect()
             })
             .collect();
         let chunks: Vec<ChunkOut> = work
@@ -6762,7 +7255,13 @@ impl App {
                 .map(|r| index.fill_off[r.start]..index.fill_off[r.end])
                 .collect();
             if !fills.is_empty() {
-                all.push(callback(g.shared.clone(), index.version, Pass::Fill(fills), view, rect));
+                all.push(callback(
+                    g.shared.clone(),
+                    index.version,
+                    Pass::Fill(fills),
+                    view,
+                    rect,
+                ));
             }
             all.extend(c.fills);
             let view_box = [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m];
@@ -6814,8 +7313,8 @@ impl App {
                 continue;
             }
             // Too small to hide anything worth the extra batch.
-            let big = (p.bbox[2] - p.bbox[0]) * scale >= 3.0
-                && (p.bbox[3] - p.bbox[1]) * scale >= 3.0;
+            let big =
+                (p.bbox[2] - p.bbox[0]) * scale >= 3.0 && (p.bbox[3] - p.bbox[1]) * scale >= 3.0;
             let covers = match &p.shape {
                 Shape::Fill(_) => big,
                 Shape::Hatch(h) => h.solid && big,
@@ -6841,7 +7340,12 @@ impl App {
                 p.bbox
             };
             seen = Some(match seen {
-                Some(s) => [s[0].min(b[0]), s[1].min(b[1]), s[2].max(b[2]), s[3].max(b[3])],
+                Some(s) => [
+                    s[0].min(b[0]),
+                    s[1].min(b[1]),
+                    s[2].max(b[2]),
+                    s[3].max(b[3]),
+                ],
                 None => b,
             });
         }
@@ -7097,7 +7601,9 @@ fn build_chunk<'a>(cx: &BuildCx, prims: impl Iterator<Item = &'a crate::scene::P
                 // quads: dense contours and survey lines have many.
                 for &q in pts.iter() {
                     let q = v.to_screen(rect, q);
-                    if s.last().is_none_or(|l| (q - *l).length_sq() >= (0.25 * lod * lod) as f32) {
+                    if s.last()
+                        .is_none_or(|l| (q - *l).length_sq() >= (0.25 * lod * lod) as f32)
+                    {
                         s.push(q);
                     }
                 }
@@ -7160,7 +7666,9 @@ fn build_chunk<'a>(cx: &BuildCx, prims: impl Iterator<Item = &'a crate::scene::P
                 );
                 add_dot(fills.cur(), c, cx.screen_color(p.color, true));
             }
-            Shape::Hatch(h) if px_w < 3.0 * lod && px_h < 3.0 * lod && !is_sel && h.gradient.is_none() => {
+            Shape::Hatch(h)
+                if px_w < 3.0 * lod && px_h < 3.0 * lod && !is_sel && h.gradient.is_none() =>
+            {
                 // Too small to show its outline: its bounds, filled.
                 let a = v.to_screen(rect, [p.bbox[0], p.bbox[1]]);
                 let b = v.to_screen(rect, [p.bbox[2], p.bbox[3]]);
@@ -7690,7 +8198,11 @@ fn load_file(
         );
     }
     progress.set(LoadStep::Done, 1, 1);
-    Ok(Loaded { doc, geom, shaded_at })
+    Ok(Loaded {
+        doc,
+        geom,
+        shaded_at,
+    })
 }
 
 impl eframe::App for App {
@@ -7829,10 +8341,19 @@ mod tests {
         // Black stays distinguishable from the background; others are kept.
         let c = screen_color_for(true, 0x222222, true);
         assert!(c.r() > 0x40, "{c:?}");
-        assert_eq!(screen_color_for(true, 0xDD4132, true), Color32::from_rgb(0xDD, 0x41, 0x32));
+        assert_eq!(
+            screen_color_for(true, 0xDD4132, true),
+            Color32::from_rgb(0xDD, 0x41, 0x32)
+        );
         // Not on a light background, and not for lines.
-        assert_eq!(screen_color_for(false, 0x222222, true), Color32::from_rgb(0x22, 0x22, 0x22));
-        assert_eq!(screen_color_for(true, 0x222222, false), Color32::from_rgb(0x22, 0x22, 0x22));
+        assert_eq!(
+            screen_color_for(false, 0x222222, true),
+            Color32::from_rgb(0x22, 0x22, 0x22)
+        );
+        assert_eq!(
+            screen_color_for(true, 0x222222, false),
+            Color32::from_rgb(0x22, 0x22, 0x22)
+        );
     }
 
     use super::*;
@@ -8036,7 +8557,13 @@ fn export_bytes(
     }
     match format {
         ExportFormat::Dwg => {
-            let (d, _) = dxf::read::read_tags(&tags, &dxf::read::ReadOptions { version: Some(version) }).map_err(e)?;
+            let (d, _) = dxf::read::read_tags(
+                &tags,
+                &dxf::read::ReadOptions {
+                    version: Some(version),
+                },
+            )
+            .map_err(e)?;
             d.to_bytes().map_err(e)
         }
         _ => {

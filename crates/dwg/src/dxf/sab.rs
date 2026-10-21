@@ -193,7 +193,9 @@ fn read_sab(data: &[u8]) -> Option<Doc> {
                     tag::INT => Item::Int(r.i32()? as i64),
                     0x15 | 0x16 => Item::Enum(r.i32()? as i64),
                     0x17 => Item::Long(i64::from_le_bytes(r.take(8)?.try_into().ok()?)),
-                    tag::FLOAT => Item::Real(f32::from_le_bytes(r.take(4)?.try_into().ok()?) as f64),
+                    tag::FLOAT => {
+                        Item::Real(f32::from_le_bytes(r.take(4)?.try_into().ok()?) as f64)
+                    }
                     tag::DOUBLE => Item::Real(r.f64()?),
                     tag::STR => {
                         let n = r.u8()? as usize;
@@ -1127,7 +1129,10 @@ impl Io for ToSat<'_> {
                 let t = if words.is_empty() {
                     v.to_string()
                 } else {
-                    usize::try_from(v).ok().and_then(|i| words.get(i))?.to_string()
+                    usize::try_from(v)
+                        .ok()
+                        .and_then(|i| words.get(i))?
+                        .to_string()
                 };
                 self.out.push(t);
                 Some(v)
@@ -1324,16 +1329,16 @@ fn sat_tokens(line: &str) -> Option<Vec<St>> {
             rest = r[end..].trim_start();
             continue;
         }
-        let end = rest
-            .find(|c: char| c.is_whitespace())
-            .unwrap_or(rest.len());
+        let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
         let t = &rest[..end];
         rest = rest[end..].trim_start();
         out.push(match t {
             "{" => St::Open,
             "}" => St::Close,
             _ if t.starts_with('$') => St::Ptr(t[1..].parse().ok()?),
-            _ if t.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '+' || c == '.') => {
+            _ if t
+                .starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '+' || c == '.') =>
+            {
                 St::Num(t.to_string())
             }
             _ => St::Word(t.to_string()),
@@ -1640,7 +1645,11 @@ pub fn from_sat(lines: &[String]) -> Option<Vec<u8>> {
     if !pending.is_empty() {
         return None;
     }
-    let end = if asm { "End-of-ASM-data" } else { "End-of-ACIS-data" };
+    let end = if asm {
+        "End-of-ASM-data"
+    } else {
+        "End-of-ACIS-data"
+    };
     let parts: Vec<&str> = end.split('-').collect();
     put_end(&mut out, &parts);
     Some(out)
@@ -1831,7 +1840,6 @@ mod tests {
         assert_eq!(encode_line(&String::from_utf8(e).unwrap()), b"face $-1");
     }
 
-
     /// Records of an Autodesk Inventor SAT file (ACIS 7, `Toro.sat`): the
     /// surfaces and curves of the B-rep primitives, and an intersection
     /// curve with its two cones. They go to SAB and back unchanged.
@@ -1881,8 +1889,7 @@ End-of-ACIS-data\n";
         let (x, y) = (words(a), words(b));
         x.len() == y.len()
             && x.iter().zip(&y).all(|(p, q)| {
-                p == q
-                    || matches!((p.parse::<f64>(), q.parse::<f64>()), (Ok(a), Ok(b)) if a == b)
+                p == q || matches!((p.parse::<f64>(), q.parse::<f64>()), (Ok(a), Ok(b)) if a == b)
             })
     }
 
@@ -1895,7 +1902,10 @@ End-of-ACIS-data\n";
         assert!(same_sat(&lines, &back), "{back:#?}");
         // And the SAB reads as the records it has.
         let recs = crate::acis::parse(&sab).unwrap();
-        assert_eq!(recs.iter().filter(|r| r.name == "intcurve-curve").count(), 1);
+        assert_eq!(
+            recs.iter().filter(|r| r.name == "intcurve-curve").count(),
+            1
+        );
         assert_eq!(recs.iter().filter(|r| r.name == "cone-surface").count(), 1);
     }
 

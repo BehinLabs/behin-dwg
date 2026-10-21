@@ -8,7 +8,7 @@
 #![allow(unsafe_code)]
 
 use dwg_render::export::background_pool;
-use dwg_render::scene::{Document, Shape, P};
+use dwg_render::scene::{Document, P, Shape};
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
@@ -64,7 +64,10 @@ fn point(w: &mut Vec<u8>, p: P, z: f64) {
 
 /// The height of point `i`: 0 when unknown.
 fn height(z: Option<&[f64]>, i: usize) -> f64 {
-    z.and_then(|z| z.get(i)).copied().filter(|v| v.is_finite()).unwrap_or(0.0)
+    z.and_then(|z| z.get(i))
+        .copied()
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
 }
 
 fn line(w: &mut Vec<u8>, pts: &[P], z: Option<&[f64]>) {
@@ -154,13 +157,16 @@ fn read(path: &Path) -> Result<DwgDs, String> {
     let doc = Document::open(path, &[], None)?;
     let g = background_pool().install(|| doc.build_heights(0));
     let shown: Vec<bool> = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
-    let heights: std::collections::HashMap<usize, &Vec<f64>> = g.heights.iter().map(|(i, z)| (*i, z)).collect();
+    let heights: std::collections::HashMap<usize, &Vec<f64>> =
+        g.heights.iter().map(|(i, z)| (*i, z)).collect();
     let mut features = Vec::new();
     for (index, p) in g.prims.iter().enumerate() {
         if !shown.get(p.layer as usize).copied().unwrap_or(true) {
             continue;
         }
-        let Some(wkb) = wkb_of(&p.shape, heights.get(&index).map(|z| z.as_slice())) else { continue };
+        let Some(wkb) = wkb_of(&p.shape, heights.get(&index).map(|z| z.as_slice())) else {
+            continue;
+        };
         let handle = if p.source != 0 { p.source } else { p.entity };
         let (text, height, rotation) = match &p.shape {
             Shape::Text(t) => (Some(cstring(&t.text)), t.height, t.rotation.to_degrees()),
@@ -168,9 +174,20 @@ fn read(path: &Path) -> Result<DwgDs, String> {
         };
         features.push(Feature {
             handle,
-            color: if p.color == dwg_render::scene::FOREGROUND { u32::MAX } else { p.color & 0xFF_FFFF },
-            layer: cstring(doc.layers.get(p.layer as usize).map_or("", |l| l.name.as_str())),
-            type_name: cstring(&doc.object(handle).map_or(String::new(), |o| o.type_name.clone())),
+            color: if p.color == dwg_render::scene::FOREGROUND {
+                u32::MAX
+            } else {
+                p.color & 0xFF_FFFF
+            },
+            layer: cstring(
+                doc.layers
+                    .get(p.layer as usize)
+                    .map_or("", |l| l.name.as_str()),
+            ),
+            type_name: cstring(
+                &doc.object(handle)
+                    .map_or(String::new(), |o| o.type_name.clone()),
+            ),
             text,
             height,
             rotation,
@@ -199,12 +216,18 @@ fn set_error(err: *mut c_char, len: usize, msg: &str) {
 /// `path` is a NUL-terminated string; `err` is null or has room for `err_len`
 /// bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dwg_ds_open(path: *const c_char, err: *mut c_char, err_len: usize) -> *mut DwgDs {
+pub unsafe extern "C" fn dwg_ds_open(
+    path: *const c_char,
+    err: *mut c_char,
+    err_len: usize,
+) -> *mut DwgDs {
     if path.is_null() {
         return std::ptr::null_mut();
     }
     // SAFETY: see above.
-    let p = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
+    let p = unsafe { CStr::from_ptr(path) }
+        .to_string_lossy()
+        .into_owned();
     let r = std::panic::catch_unwind(|| read(Path::new(&p)));
     match r {
         Ok(Ok(ds)) => Box::into_raw(Box::new(ds)),
@@ -273,12 +296,20 @@ mod tests {
 
     #[test]
     fn a_closed_polyline_is_a_closed_line_string() {
-        let w = wkb_of(&Shape::Poly { pts: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], closed: true }, Some(&[5.0, 6.0, 7.0])).unwrap();
+        let w = wkb_of(
+            &Shape::Poly {
+                pts: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+                closed: true,
+            },
+            Some(&[5.0, 6.0, 7.0]),
+        )
+        .unwrap();
         assert_eq!(u32::from_le_bytes(w[1..5].try_into().unwrap()), 1002);
         assert_eq!(u32::from_le_bytes(w[5..9].try_into().unwrap()), 4);
         assert_eq!(w.len(), 9 + 4 * 24);
         // The closing point repeats the first, height included.
-        let z = |i: usize| f64::from_le_bytes(w[9 + i * 24 + 16..9 + i * 24 + 24].try_into().unwrap());
+        let z =
+            |i: usize| f64::from_le_bytes(w[9 + i * 24 + 16..9 + i * 24 + 24].try_into().unwrap());
         assert_eq!((z(0), z(1), z(2), z(3)), (5.0, 6.0, 7.0, 5.0));
     }
 

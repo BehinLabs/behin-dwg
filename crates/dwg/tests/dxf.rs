@@ -426,9 +426,11 @@ fn entity_groups_after_the_subclass_marker_are_read() {
 #[test]
 fn keeping_one_entity_makes_a_drawing_with_that_entity() {
     use dwg::dxf::{read, subset, write};
-    let Ok(d) = dwg::Drawing::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../Downloads/DWG_Files/HIDROLOGICO.dwg"))
-        .or_else(|_| dwg::Drawing::open("~/Downloads/DWG_Files/HIDROLOGICO.dwg"))
-    else {
+    let Ok(d) = dwg::Drawing::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../Downloads/DWG_Files/HIDROLOGICO.dwg"),
+    )
+    .or_else(|_| dwg::Drawing::open("~/Downloads/DWG_Files/HIDROLOGICO.dwg")) else {
         return;
     };
     let (tags, _) = write::write_tags(&d).unwrap();

@@ -240,9 +240,8 @@ impl Affine {
         let c1 = col(-s * scale[1], c * scale[1], 0.0);
         let c2 = col(0.0, 0.0, scale[2]);
         let at = col(insertion[0], insertion[1], insertion[2]);
-        let t: [f64; 3] = std::array::from_fn(|k| {
-            at[k] - (c0[k] * base[0] + c1[k] * base[1] + c2[k] * base[2])
-        });
+        let t: [f64; 3] =
+            std::array::from_fn(|k| at[k] - (c0[k] * base[0] + c1[k] * base[1] + c2[k] * base[2]));
         Affine::from_rows([
             [c0[0], c1[0], c2[0], t[0]],
             [c0[1], c1[1], c2[1], t[1]],
@@ -332,7 +331,9 @@ impl HatchData {
             .flat_map(|p| std::iter::once(&p.outer).chain(p.holes.iter()))
             .collect();
         let edges: usize = rings.iter().map(|r| r.len()).sum();
-        let soup = rings.iter().any(|r| r.iter().any(|p| p[0].is_nan() || p[1].is_nan()));
+        let soup = rings
+            .iter()
+            .any(|r| r.iter().any(|p| p[0].is_nan() || p[1].is_nan()));
         if rings.len() > 1 && !soup && edges <= SLAB_FILL_MAX_EDGES {
             let mut tris = Vec::new();
             slab_fill_with(&rings, &mut tris, true);
@@ -380,7 +381,8 @@ impl HatchData {
     /// pattern lines.
     pub fn clip_to(&mut self, rect: [f64; 4]) {
         let mut out = Vec::with_capacity(self.tris.len());
-        let inside = |p: &P| p[0] >= rect[0] && p[0] <= rect[2] && p[1] >= rect[1] && p[1] <= rect[3];
+        let inside =
+            |p: &P| p[0] >= rect[0] && p[0] <= rect[2] && p[1] >= rect[1] && p[1] <= rect[3];
         for t in &self.tris {
             // Most triangles lie wholly inside the window: they need no cutting.
             if t.iter().all(inside) {
@@ -499,7 +501,8 @@ impl LoadProgress {
     pub fn set_fraction(&self, step: LoadStep, f: f64) {
         use std::sync::atomic::Ordering::Relaxed;
         self.stage.store(step as usize, Relaxed);
-        self.done.store((f.clamp(0.0, 1.0) * 1_000_000.0) as usize, Relaxed);
+        self.done
+            .store((f.clamp(0.0, 1.0) * 1_000_000.0) as usize, Relaxed);
         self.total.store(1_000_000, Relaxed);
         self.fraction.store(true, Relaxed);
     }
@@ -821,7 +824,9 @@ fn colour_is(c: &dwg::objects::EntityColor, v: &str) -> bool {
     match v {
         "bylayer" => c.raw == 256,
         "byblock" => c.raw == 0,
-        _ => v.parse::<i16>().is_ok_and(|n| n > 0 && c.raw == n && raw < 256),
+        _ => v
+            .parse::<i16>()
+            .is_ok_and(|n| n > 0 && c.raw == n && raw < 256),
     }
 }
 
@@ -1234,7 +1239,10 @@ impl Document {
                 .filter(|o| o.type_name == "MATERIAL")
                 .filter_map(|o| Some((o.handle.value, ent::Material::from_rest(&o.rest, ctx)?)))
                 .collect();
-            let colours = read.iter().filter_map(|(h, m)| Some((*h, m.diffuse?))).collect();
+            let colours = read
+                .iter()
+                .filter_map(|(h, m)| Some((*h, m.diffuse?)))
+                .collect();
             let alpha = read
                 .iter()
                 .filter(|(_, m)| m.opacity.is_finite() && (0.0..1.0).contains(&m.opacity))
@@ -1351,11 +1359,14 @@ impl Document {
                         .layer_index(e, handle)
                         .is_some_and(|i| self.layers[i].name.to_lowercase().contains(&v)),
                     "color" => colour_is(&e.color, &v),
-                    _ => e.material.and_then(|m| m.resolve(Handle(handle))).is_some_and(|m| {
-                        self.material_names
-                            .get(&m.0)
-                            .is_some_and(|n| n.to_lowercase().contains(&v))
-                    }),
+                    _ => e
+                        .material
+                        .and_then(|m| m.resolve(Handle(handle)))
+                        .is_some_and(|m| {
+                            self.material_names
+                                .get(&m.0)
+                                .is_some_and(|n| n.to_lowercase().contains(&v))
+                        }),
                 })
             }
             _ => None,
@@ -2186,16 +2197,35 @@ impl Document {
         let d = &v.view_direction;
         let len = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
         let plan = len > 0.0 && d.z / len > 0.999;
-        let w = if v.aspect_ratio_times_height > 0.0 { v.aspect_ratio_times_height } else { v.view_height * 1.5 };
+        let w = if v.aspect_ratio_times_height > 0.0 {
+            v.aspect_ratio_times_height
+        } else {
+            v.view_height * 1.5
+        };
         let ok = plan
-            && [v.view_height, w, v.view_center.x, v.view_center.y, v.view_target.x, v.view_target.y]
-                .iter()
-                .all(|x| x.is_finite())
+            && [
+                v.view_height,
+                w,
+                v.view_center.x,
+                v.view_center.y,
+                v.view_target.x,
+                v.view_target.y,
+            ]
+            .iter()
+            .all(|x| x.is_finite())
             && v.view_height > 0.0
             && w > 0.0;
         ok.then(|| {
-            let (cx, cy) = (v.view_target.x + v.view_center.x, v.view_target.y + v.view_center.y);
-            [cx - w / 2.0, cy - v.view_height / 2.0, cx + w / 2.0, cy + v.view_height / 2.0]
+            let (cx, cy) = (
+                v.view_target.x + v.view_center.x,
+                v.view_target.y + v.view_center.y,
+            );
+            [
+                cx - w / 2.0,
+                cy - v.view_height / 2.0,
+                cx + w / 2.0,
+                cy + v.view_height / 2.0,
+            ]
         })
     }
 
@@ -2219,7 +2249,12 @@ impl Document {
     /// The shaded triangles of a solid (cached: they do not depend on the
     /// view).
     pub fn solid_tris(&self, o: &Object) -> Arc<Vec<crate::shade::Tri>> {
-        if let Some(t) = self.tess_cache.lock().ok().and_then(|m| m.get(&o.handle.value).cloned()) {
+        if let Some(t) = self
+            .tess_cache
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&o.handle.value).cloned())
+        {
             return t;
         }
         // Not waited for if another thread is making it: a thread that waits
@@ -2244,7 +2279,12 @@ impl Document {
 
     /// Whether the solid has surfaces to shade (without making them).
     fn solid_has_surface(&self, o: &Object) -> bool {
-        if let Some(t) = self.tess_cache.lock().ok().and_then(|m| m.get(&o.handle.value).cloned()) {
+        if let Some(t) = self
+            .tess_cache
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&o.handle.value).cloned())
+        {
             return !t.is_empty();
         }
         self.solid_faces(o).iter().any(|f| !f.loops.is_empty())
@@ -2252,7 +2292,12 @@ impl Document {
 
     /// [`Document::solid_wires`], cached.
     pub fn solid_wires_cached(&self, o: &Object) -> Arc<Wires> {
-        if let Some(t) = self.wire_cache.lock().ok().and_then(|m| m.get(&o.handle.value).cloned()) {
+        if let Some(t) = self
+            .wire_cache
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&o.handle.value).cloned())
+        {
             return t;
         }
         let t = Arc::new(self.solid_wires(o));
@@ -2278,7 +2323,16 @@ impl Document {
 
     /// Flatten one layout (block record) into primitives.
     pub fn build(&self, layout: usize) -> Geometry {
-        self.build_inner(layout, true, None, &Affine::IDENTITY, false, false, false, false)
+        self.build_inner(
+            layout,
+            true,
+            None,
+            &Affine::IDENTITY,
+            false,
+            false,
+            false,
+            false,
+        )
     }
 
     /// [`Document::build`] seen through `view` (see [`Affine::view`]); with
@@ -2301,13 +2355,31 @@ impl Document {
     /// [`Document::build_view`] of the plan, with the height of every point
     /// of the 3D lines and points kept in [`Geometry::heights`].
     pub fn build_heights(&self, layout: usize) -> Geometry {
-        self.build_inner(layout, true, None, &Affine::view(0.0, 90.0), false, false, false, true)
+        self.build_inner(
+            layout,
+            true,
+            None,
+            &Affine::view(0.0, 90.0),
+            false,
+            false,
+            false,
+            true,
+        )
     }
 
     /// [`Document::build`] of layout `layout`, reporting how many of its
     /// entities are done to `progress`.
     pub fn build_with_progress(&self, layout: usize, progress: &LoadProgress) -> Geometry {
-        self.build_inner(layout, true, Some(progress), &Affine::IDENTITY, false, false, false, false)
+        self.build_inner(
+            layout,
+            true,
+            Some(progress),
+            &Affine::IDENTITY,
+            false,
+            false,
+            false,
+            false,
+        )
     }
 
     /// `viewports`: show model space through the layout's viewports (off
@@ -2381,7 +2453,11 @@ impl Document {
         };
         self.by_owner
             .get(&l.block)
-            .map(|v| v.iter().map(|&i| self.drawing.objects[i].handle.value).collect())
+            .map(|v| {
+                v.iter()
+                    .map(|&i| self.drawing.objects[i].handle.value)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -2393,7 +2469,16 @@ impl Document {
     /// a paper layout's load, which reports its progress).
     fn model_prims(&self, progress: Option<&LoadProgress>) -> (Arc<Vec<Prim>>, Vec<Diagnostic>) {
         let build = || {
-            let m = self.build_inner(0, false, progress, &Affine::IDENTITY, false, false, false, false);
+            let m = self.build_inner(
+                0,
+                false,
+                progress,
+                &Affine::IDENTITY,
+                false,
+                false,
+                false,
+                false,
+            );
             (Arc::new(m.prims), m.diagnostics)
         };
         // Isolating: the model is built as it is now, not kept.
@@ -2417,9 +2502,9 @@ impl Document {
         keep_z: bool,
     ) -> Geometry {
         match self.layouts.get(layout) {
-            Some(l) => {
-                self.build_block_inner(l.block, viewports, progress, view, shaded, fast, gpu, keep_z)
-            }
+            Some(l) => self.build_block_inner(
+                l.block, viewports, progress, view, shaded, fast, gpu, keep_z,
+            ),
             None => Geometry {
                 layer_counts: vec![0; self.layers.len()],
                 ..Default::default()
@@ -2510,26 +2595,38 @@ impl Document {
         // projected again from a recording of the first walk, which is much
         // faster than walking every entity.
         // (Model space shows no viewports, so asking for them changes nothing there.)
-        let is_model = self.layouts.first().is_some_and(|l| l.block == block && l.name == "Model");
+        let is_model = self
+            .layouts
+            .first()
+            .is_some_and(|l| l.block == block && l.name == "Model");
         if gpu && (!viewports || is_model) && !keep_z && progress.is_none() {
             if let Some(t) = self.turn_template(block, shaded) {
                 let scene = self.world_scene(block, viewports, shaded);
                 return t.project(scene, view);
             }
         }
-        self.build_block_walk(block, viewports, progress, view, shaded, fast, gpu, keep_z, false).0
+        self.build_block_walk(
+            block, viewports, progress, view, shaded, fast, gpu, keep_z, false,
+        )
+        .0
     }
 
     /// The recording of a layout's flat shapes (see [`crate::turn::Template`]),
     /// made on first use; `None` when the layout cannot be turned that way.
     fn turn_template(&self, block: u64, shaded: bool) -> Option<Arc<crate::turn::Template>> {
-        if let Some(t) = self.turn_cache.lock().ok().and_then(|m| m.get(&(block, shaded)).cloned()) {
+        if let Some(t) = self
+            .turn_cache
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&(block, shaded)).cloned())
+        {
             return t;
         }
         let mut made = None;
         for view0 in crate::turn::CAPTURE_VIEWS {
             let v = Affine::view(view0.0, view0.1);
-            let (g, rec) = self.build_block_walk(block, false, None, &v, shaded, false, true, false, true);
+            let (g, rec) =
+                self.build_block_walk(block, false, None, &v, shaded, false, true, false, true);
             if let Some(rec) = rec {
                 if let Some(t) = crate::turn::Template::new(g, rec, &v) {
                     made = Some(Arc::new(t));
@@ -2754,9 +2851,19 @@ impl WorldScene {
         let mut index = HashMap::new();
         let mut tops = Vec::new();
         let mut seen = HashSet::new();
-        let mut bbox = [f64::INFINITY, f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut bbox = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
         for t in &mut tris {
-            t.ent = [slot(t.top, &mut ids, &mut index), slot(t.source, &mut ids, &mut index)];
+            t.ent = [
+                slot(t.top, &mut ids, &mut index),
+                slot(t.source, &mut ids, &mut index),
+            ];
             if seen.insert(t.top) {
                 tops.push(t.top);
             }
@@ -2768,7 +2875,10 @@ impl WorldScene {
             }
         }
         for l in &mut lines {
-            l.ent = [slot(l.top, &mut ids, &mut index), slot(l.source, &mut ids, &mut index)];
+            l.ent = [
+                slot(l.top, &mut ids, &mut index),
+                slot(l.source, &mut ids, &mut index),
+            ];
             if seen.insert(l.top) {
                 tops.push(l.top);
             }
@@ -2782,10 +2892,7 @@ impl WorldScene {
         if !bbox.iter().all(|v| v.is_finite()) {
             bbox = [0.0; 6];
         }
-        let (lo, hi) = (
-            [bbox[0], bbox[1], bbox[2]],
-            [bbox[3], bbox[4], bbox[5]],
-        );
+        let (lo, hi) = ([bbox[0], bbox[1], bbox[2]], [bbox[3], bbox[4], bbox[5]]);
         // Sorted by key and index only (the items are big), then gathered.
         let mut order: Vec<(u32, u32)> = tris
             .par_iter()
@@ -2797,7 +2904,10 @@ impl WorldScene {
             })
             .collect();
         order.par_sort_unstable();
-        let tris: Vec<WorldTri> = order.par_iter().map(|&(_, i)| tris[i as usize].clone()).collect();
+        let tris: Vec<WorldTri> = order
+            .par_iter()
+            .map(|&(_, i)| tris[i as usize].clone())
+            .collect();
         let mut order: Vec<(u32, u32)> = lines
             .par_iter()
             .enumerate()
@@ -2807,7 +2917,10 @@ impl WorldScene {
             })
             .collect();
         order.par_sort_unstable();
-        let lines: Vec<WorldLine> = order.par_iter().map(|&(_, i)| lines[i as usize].clone()).collect();
+        let lines: Vec<WorldLine> = order
+            .par_iter()
+            .map(|&(_, i)| lines[i as usize].clone())
+            .collect();
         let boxes = |pts: &mut dyn Iterator<Item = [f64; 3]>| -> ([f64; 3], [f64; 3]) {
             let (mut mn, mut mx) = ([f64::MAX; 3], [f64::MIN; 3]);
             for p in pts {
@@ -2874,18 +2987,34 @@ impl WorldView {
         let k = std::array::from_fn(|r| (0..3).map(|c| rot[r][c] * origin[c]).sum::<f64>() + t[r]);
         let b = scene.bbox;
         let mut depth = [f64::INFINITY, f64::NEG_INFINITY];
-        let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let mut bounds = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
         for corner in 0..8usize {
             let p = std::array::from_fn(|k| if corner >> k & 1 == 0 { b[k] } else { b[k + 3] });
             let q = v.apply3(p);
             depth = [depth[0].min(q[2]), depth[1].max(q[2])];
-            bounds = [bounds[0].min(q[0]), bounds[1].min(q[1]), bounds[2].max(q[0]), bounds[3].max(q[1])];
+            bounds = [
+                bounds[0].min(q[0]),
+                bounds[1].min(q[1]),
+                bounds[2].max(q[0]),
+                bounds[3].max(q[1]),
+            ];
         }
         if !depth[0].is_finite() {
             depth = [0.0, 0.0];
             bounds = [0.0; 4];
         }
-        WorldView { scene, rot, k, depth, bounds }
+        WorldView {
+            scene,
+            rot,
+            k,
+            depth,
+            bounds,
+        }
     }
 
     /// The view-plane box of a box of the scene.
@@ -2913,13 +3042,21 @@ impl WorldView {
     }
 
     /// The chunk ranges of `n` items whose box reaches within `margin` of `p`.
-    fn chunks_near(&self, boxes: &[([f64; 3], [f64; 3])], p: P, margin: f64) -> Vec<std::ops::Range<usize>> {
+    fn chunks_near(
+        &self,
+        boxes: &[([f64; 3], [f64; 3])],
+        p: P,
+        margin: f64,
+    ) -> Vec<std::ops::Range<usize>> {
         boxes
             .iter()
             .enumerate()
             .filter(|(_, (mn, mx))| {
                 let b = self.view_box(*mn, *mx);
-                p[0] >= b[0] - margin && p[0] <= b[2] + margin && p[1] >= b[1] - margin && p[1] <= b[3] + margin
+                p[0] >= b[0] - margin
+                    && p[0] <= b[2] + margin
+                    && p[1] >= b[1] - margin
+                    && p[1] <= b[3] + margin
             })
             .map(|(i, _)| i * PICK_CHUNK..(i + 1) * PICK_CHUNK)
             .collect()
@@ -2978,11 +3115,15 @@ impl WorldView {
         visible: impl Fn(u32) -> bool,
         section: Option<([f64; 3], f64)>,
     ) -> Option<(u64, u64)> {
-        let beyond = |q: [f64; 3]| section.is_some_and(|(n, d)| n[0] * q[0] + n[1] * q[1] + n[2] * q[2] > d);
+        let beyond =
+            |q: [f64; 3]| section.is_some_and(|(n, d)| n[0] * q[0] + n[1] * q[1] + n[2] * q[2] > d);
         let origin = self.scene.centre();
         let to_view = |q: [f64; 3]| -> [f64; 3] {
             std::array::from_fn(|r| {
-                (0..3).map(|c| self.rot[r][c] * (q[c] - origin[c])).sum::<f64>() + self.k[r]
+                (0..3)
+                    .map(|c| self.rot[r][c] * (q[c] - origin[c]))
+                    .sum::<f64>()
+                    + self.k[r]
             })
         };
         // The nearest line within reach (larger view depth is nearer the viewer).
@@ -3059,7 +3200,12 @@ impl WorldView {
         // parallel (a heavy drawing has millions).
         const NONE: [f64; 4] = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
         let merge = |a: [f64; 4], b: [f64; 4]| {
-            [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
         };
         let grow = |b: [f64; 4], q: [f64; 2]| merge(b, [q[0], q[1], q[0], q[1]]);
         let from_tris = self
@@ -3143,10 +3289,7 @@ fn split_long(tris: &mut Vec<WorldTri>) {
                 let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
                 if l > 1e-12 { s.map(|x| x / l) } else { t.vn[i] }
             };
-            for (pa, pb, na, nb) in [
-                (t.p[i], mid, t.vn[i], vm),
-                (mid, t.p[j], vm, t.vn[j]),
-            ] {
+            for (pa, pb, na, nb) in [(t.p[i], mid, t.vn[i], vm), (mid, t.p[j], vm, t.vn[j])] {
                 stack.push(WorldTri {
                     p: [pa, pb, t.p[k]],
                     vn: [na, nb, t.vn[k]],
@@ -3266,8 +3409,7 @@ impl<'a> Builder<'a> {
             let Shape::Poly { pts, closed } = &self.g.prims[idx].shape else {
                 continue;
             };
-            let mut p: Vec<[f64; 3]> =
-                pts.iter().zip(&zs).map(|(q, &z)| [q[0], q[1], z]).collect();
+            let mut p: Vec<[f64; 3]> = pts.iter().zip(&zs).map(|(q, &z)| [q[0], q[1], z]).collect();
             if *closed && p.len() > 2 {
                 p.push(p[0]);
             }
@@ -3362,7 +3504,14 @@ impl<'a> Builder<'a> {
                 dashing: l.dashing.clone(),
             };
             let at = self.g.prims.len();
-            self.push(Shape::Poly { pts: pts.clone(), closed: false }, &pts, &look);
+            self.push(
+                Shape::Poly {
+                    pts: pts.clone(),
+                    closed: false,
+                },
+                &pts,
+                &look,
+            );
             if self.g.prims.len() > at {
                 self.line_z.push((at, vec![p[2], q[2]]));
             }
@@ -3406,8 +3555,14 @@ impl<'a> Builder<'a> {
                 .par_iter()
                 .flat_map_iter(|t| t.z.into_iter())
                 .filter(|z| z.is_finite())
-                .fold(|| (f64::INFINITY, f64::NEG_INFINITY), |m, z| (m.0.min(z), m.1.max(z)))
-                .reduce(|| (f64::INFINITY, f64::NEG_INFINITY), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+                .fold(
+                    || (f64::INFINITY, f64::NEG_INFINITY),
+                    |m, z| (m.0.min(z), m.1.max(z)),
+                )
+                .reduce(
+                    || (f64::INFINITY, f64::NEG_INFINITY),
+                    |a, b| (a.0.min(b.0), a.1.max(b.1)),
+                );
             if lo <= hi {
                 self.note_depth(lo);
                 self.note_depth(hi);
@@ -3491,7 +3646,12 @@ impl<'a> Builder<'a> {
                 crate::shade::visible(&corners(&tris), budget)
             };
             if std::env::var_os("DWGVIEW_PROFILE").is_some() {
-                eprintln!("  split {:?} ({} tris), visible {:?}", t_split, tris.len(), tv.elapsed());
+                eprintln!(
+                    "  split {:?} ({} tris), visible {:?}",
+                    t_split,
+                    tris.len(),
+                    tv.elapsed()
+                );
             }
             let mut it = keep.into_iter();
             tris.retain(|_| it.next().unwrap_or(true));
@@ -3635,7 +3795,12 @@ impl<'a> Builder<'a> {
         if let Some(b) = part.g.bounds {
             self.g.bounds = Some(match self.g.bounds {
                 None => b,
-                Some(a) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
+                Some(a) => [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ],
             });
         }
         if let Some(d) = part.g.depth {
@@ -3799,17 +3964,18 @@ impl<'a> Builder<'a> {
         let own = o.handle.value;
         // Its material: its own (by handle), or the insert's (ByBlock).
         self.cur_material = match e.material_flags {
-            3 => e
-                .material
-                .and_then(|h| h.resolve(Handle(own)))
-                .map(|h| h.0),
+            3 => e.material.and_then(|h| h.resolve(Handle(own))).map(|h| h.0),
             1 => ctx.material,
             _ => None,
         };
         // Its own transparency (by value: 0x02/0x03 in the top byte, the
         // opacity in the low one).
         let t = e.color.transparency;
-        self.cur_alpha = if matches!(t >> 24, 2 | 3) { (t & 0xFF) as u8 } else { 255 };
+        self.cur_alpha = if matches!(t >> 24, 2 | 3) {
+            (t & 0xFF) as u8
+        } else {
+            255
+        };
         // Parts of a composite entity are drawn through their parent.
         if matches!(
             o.data,
@@ -3955,7 +4121,13 @@ impl<'a> Builder<'a> {
                 let hidden = self.shaded && self.doc.mesh_lines.contains(&own);
                 let p3 = |p: Point3| [p.x, p.y, p.z];
                 if !hidden {
-                    self.thick_wall(&[p3(l.start), p3(l.end)], false, l.extrusion, l.thickness, look);
+                    self.thick_wall(
+                        &[p3(l.start), p3(l.end)],
+                        false,
+                        l.extrusion,
+                        l.thickness,
+                        look,
+                    );
                     self.poly3(vec![p3(l.start), p3(l.end)], false, look);
                 }
             }
@@ -4097,8 +4269,7 @@ impl<'a> Builder<'a> {
                 }
             }
             ObjectData::Face3d(f) => {
-                let mut pts: Vec<[f64; 3]> =
-                    f.corners.iter().map(|c| [c.x, c.y, c.z]).collect();
+                let mut pts: Vec<[f64; 3]> = f.corners.iter().map(|c| [c.x, c.y, c.z]).collect();
                 if pts[3] == pts[2] {
                     pts.pop();
                 }
@@ -4208,7 +4379,8 @@ impl<'a> Builder<'a> {
                 // The boundary is in pixels with Y running down from the top
                 // edge of the image.
                 let h = im.size.y;
-                let pts: Vec<P> = match (im.clipping, im.clip_boundary_type, &im.clip_boundary[..]) {
+                let pts: Vec<P> = match (im.clipping, im.clip_boundary_type, &im.clip_boundary[..])
+                {
                     (true, 1, [a, b, ..]) => vec![
                         at(a.x + 0.5, h - (a.y + 0.5)),
                         at(b.x + 0.5, h - (a.y + 0.5)),
@@ -4261,9 +4433,7 @@ impl<'a> Builder<'a> {
             }
             ObjectData::Ole2Frame(_) => {}
             ObjectData::Region(_) | ObjectData::Acis(_) => self.solid(o, look),
-            ObjectData::Unknown if dwg::acis::is_modeller_type(&o.type_name) => {
-                self.solid(o, look)
-            }
+            ObjectData::Unknown if dwg::acis::is_modeller_type(&o.type_name) => self.solid(o, look),
             ObjectData::Unknown if o.type_name == "MESH" => self.mesh(o, look),
             _ => {
                 let _ = e;
@@ -4321,7 +4491,10 @@ impl<'a> Builder<'a> {
                 None => look.color,
             },
         };
-        let alpha = match self.cur_material.and_then(|h| self.doc.material_alpha.get(&h)) {
+        let alpha = match self
+            .cur_material
+            .and_then(|h| self.doc.material_alpha.get(&h))
+        {
             Some(&m) => (m as u32 * self.cur_alpha as u32 / 255) as u8,
             None => self.cur_alpha,
         };
@@ -4554,12 +4727,19 @@ impl<'a> Builder<'a> {
         };
         // Shaded: the surface's own faces are filled, and its edges left out.
         let fills = self.shaded
-            && pg
-                .chunks
-                .iter()
-                .any(|c| matches!(c.primitive, Primitive::Shell { .. } | Primitive::Mesh { .. }));
+            && pg.chunks.iter().any(|c| {
+                matches!(
+                    c.primitive,
+                    Primitive::Shell { .. } | Primitive::Mesh { .. }
+                )
+            });
         for c in &pg.chunks {
-            if fills && !matches!(c.primitive, Primitive::Shell { .. } | Primitive::Mesh { .. }) {
+            if fills
+                && !matches!(
+                    c.primitive,
+                    Primitive::Shell { .. } | Primitive::Mesh { .. }
+                )
+            {
                 continue;
             }
             match &c.primitive {
@@ -4649,11 +4829,13 @@ impl<'a> Builder<'a> {
                         drawn = true;
                     } else if r * c == vertices.len() && r > 0 && c > 0 {
                         for i in 0..r {
-                            let row: Vec<[f64; 3]> = (0..c).map(|j| p2(&vertices[i * c + j])).collect();
+                            let row: Vec<[f64; 3]> =
+                                (0..c).map(|j| p2(&vertices[i * c + j])).collect();
                             self.poly3(row, false, look);
                         }
                         for j in 0..c {
-                            let col: Vec<[f64; 3]> = (0..r).map(|i| p2(&vertices[i * c + j])).collect();
+                            let col: Vec<[f64; 3]> =
+                                (0..r).map(|i| p2(&vertices[i * c + j])).collect();
                             self.poly3(col, false, look);
                         }
                         drawn = true;
@@ -4720,7 +4902,9 @@ impl<'a> Builder<'a> {
             self.vp_warning = Some(
                 Diagnostic::new(
                     Severity::Warning,
-                    format!("viewport {own:X} looks at the model from a 3D direction; shown in plan"),
+                    format!(
+                        "viewport {own:X} looks at the model from a 3D direction; shown in plan"
+                    ),
                 )
                 .at(own),
             );
@@ -5494,7 +5678,14 @@ impl<'a> Builder<'a> {
     /// The wall a curve sweeps when it is extruded by its thickness along
     /// its extrusion (a CIRCLE, ARC or LINE with a thickness): a quad a
     /// segment, in the shaded view (the plan shows the curve itself).
-    fn thick_wall(&mut self, pts: &[[f64; 3]], closed: bool, ext: Point3, thickness: f64, look: &Look) {
+    fn thick_wall(
+        &mut self,
+        pts: &[[f64; 3]],
+        closed: bool,
+        ext: Point3,
+        thickness: f64,
+        look: &Look,
+    ) {
         if !self.shaded || thickness == 0.0 || pts.len() < 2 {
             return;
         }
@@ -5623,7 +5814,10 @@ impl<'a> Builder<'a> {
             if !self.shaded {
                 // Plan: the strip, filled, in the polyline's plane.
                 if has_strip {
-                    let q: Vec<P> = strip.iter().map(|&p| look.xf.apply(world(p, 0.0)[..2].try_into().unwrap())).collect();
+                    let q: Vec<P> = strip
+                        .iter()
+                        .map(|&p| look.xf.apply(world(p, 0.0)[..2].try_into().unwrap()))
+                        .collect();
                     self.push(Shape::Fill(q.clone()), &q, look);
                 }
                 continue;
@@ -6282,8 +6476,10 @@ impl MeshEdges {
             return false;
         }
         let ib = self.near(b);
-        ia.iter()
-            .any(|&i| ib.iter().any(|&j| self.edges.contains(&(i.min(j), i.max(j)))))
+        ia.iter().any(|&i| {
+            ib.iter()
+                .any(|&j| self.edges.contains(&(i.min(j), i.max(j))))
+        })
     }
 }
 
@@ -7292,12 +7488,7 @@ impl Geometry {
 
     /// The entity under `p` and the object it was made from (inside an
     /// INSERT, the part's own object in the block).
-    pub fn pick_both(
-        &self,
-        p: P,
-        tol: f64,
-        visible: impl Fn(u32) -> bool,
-    ) -> Option<(u64, u64)> {
+    pub fn pick_both(&self, p: P, tol: f64, visible: impl Fn(u32) -> bool) -> Option<(u64, u64)> {
         // The best of the rest: its distance, entity and source, and whether
         // it is an area (a fill or hatch, which a surface in front of it hides).
         let mut best: Option<(f64, (u64, u64), bool)> = None;
@@ -7379,8 +7570,10 @@ fn tri_depth(p: P, t: &[P], z: &[f32]) -> Option<f32> {
     if den.abs() < 1e-18 {
         return None;
     }
-    let l0 = ((t[1][1] - t[2][1]) * (p[0] - t[2][0]) + (t[2][0] - t[1][0]) * (p[1] - t[2][1])) / den;
-    let l1 = ((t[2][1] - t[0][1]) * (p[0] - t[2][0]) + (t[0][0] - t[2][0]) * (p[1] - t[2][1])) / den;
+    let l0 =
+        ((t[1][1] - t[2][1]) * (p[0] - t[2][0]) + (t[2][0] - t[1][0]) * (p[1] - t[2][1])) / den;
+    let l1 =
+        ((t[2][1] - t[0][1]) * (p[0] - t[2][0]) + (t[0][0] - t[2][0]) * (p[1] - t[2][1])) / den;
     let l2 = 1.0 - l0 - l1;
     if l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9 {
         return None;
@@ -8466,10 +8659,17 @@ mod tests {
             let w = [38000.0, 32000.0, 2.0];
             let p = v.apply3(w);
             let back = v.unproject_at_height([p[0], p[1]], 2.0).unwrap();
-            assert!(back.iter().zip(w).all(|(x, y)| (x - y).abs() < 1e-6), "{az} {el}: {back:?}");
+            assert!(
+                back.iter().zip(w).all(|(x, y)| (x - y).abs() < 1e-6),
+                "{az} {el}: {back:?}"
+            );
         }
         // Looking along the plane there is no intersection.
-        assert!(Affine::view(0.0, 0.0).unproject_at_height([0.0, 0.0], 2.0).is_none());
+        assert!(
+            Affine::view(0.0, 0.0)
+                .unproject_at_height([0.0, 0.0], 2.0)
+                .is_none()
+        );
     }
 
     #[test]
@@ -8514,7 +8714,9 @@ mod hatch_azimuth_tests {
             }
             areas.push(area);
         }
-        let (lo, hi) = areas.iter().fold((f64::MAX, 0.0f64), |(l, h), &a| (l.min(a), h.max(a)));
+        let (lo, hi) = areas
+            .iter()
+            .fold((f64::MAX, 0.0f64), |(l, h), &a| (l.min(a), h.max(a)));
         assert!(hi > 0.0 && (hi - lo) / hi < 1e-3, "{areas:?}");
     }
 
@@ -8522,20 +8724,31 @@ mod hatch_azimuth_tests {
     /// angle (`DWG_TURN_DIR` adds a folder of drawings to the corpus).
     #[test]
     fn turned_shapes_match_a_walk() {
-        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/libredwg")];
+        let mut dirs =
+            vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/libredwg")];
         if let Some(d) = std::env::var_os("DWG_TURN_DIR") {
             dirs.push(d.into());
         }
         let near = |a: f64, b: f64, tol: f64| (a - b).abs() <= tol || (a.is_nan() && b.is_nan());
         for dir in dirs {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
             for f in rd.flatten() {
                 let path = f.path();
-                if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dwg")) {
+                if !path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("dwg"))
+                {
                     continue;
                 }
-                let Ok(doc) = Document::open(&path, &[], None) else { continue };
-                let Some(l) = doc.layouts.first() else { continue };
+                let Ok(doc) = Document::open(&path, &[], None) else {
+                    continue;
+                };
+                let Some(l) = doc.layouts.first() else {
+                    continue;
+                };
                 let block = l.block;
                 let name = path.file_name().unwrap().to_string_lossy().to_string();
                 for shaded in [true, false] {
@@ -8545,15 +8758,38 @@ mod hatch_azimuth_tests {
                     };
                     for (az, el) in [(0.0, 90.0), (120.0, 25.0), (200.0, 60.0), (10.0, -30.0)] {
                         let v = Affine::view(az, el);
-                        let direct = doc.build_block_walk(block, false, None, &v, shaded, false, true, false, false).0;
+                        let direct = doc
+                            .build_block_walk(
+                                block, false, None, &v, shaded, false, true, false, false,
+                            )
+                            .0;
                         let scene = doc.world_scene(block, false, shaded);
                         let turned = t.project(scene, &v);
-                        assert_eq!(direct.prims.len(), turned.prims.len(), "{name} {az},{el}: prim count");
-                        let ext = direct.bounds.map_or(1.0, |b| (b[2] - b[0]).max(b[3] - b[1])).max(1.0);
+                        assert_eq!(
+                            direct.prims.len(),
+                            turned.prims.len(),
+                            "{name} {az},{el}: prim count"
+                        );
+                        let ext = direct
+                            .bounds
+                            .map_or(1.0, |b| (b[2] - b[0]).max(b[3] - b[1]))
+                            .max(1.0);
                         let tol = 1e-6 * ext;
                         let mut worst = 0.0f64;
                         for (i, (a, b)) in direct.prims.iter().zip(&turned.prims).enumerate() {
-                            let ctx = format!("{name} {az},{el} prim {i} ({}, entity {:X}, source {:X})", match &a.shape { Shape::Poly { pts, .. } => format!("poly of {}", pts.len()), Shape::Fill(_) => "fill".into(), Shape::Point(_) => "point".into(), Shape::Text(t) => format!("text {:?}", t.text), Shape::Hatch(_) => "hatch".into(), Shape::Ray { .. } => "ray".into() }, a.entity, a.source);
+                            let ctx = format!(
+                                "{name} {az},{el} prim {i} ({}, entity {:X}, source {:X})",
+                                match &a.shape {
+                                    Shape::Poly { pts, .. } => format!("poly of {}", pts.len()),
+                                    Shape::Fill(_) => "fill".into(),
+                                    Shape::Point(_) => "point".into(),
+                                    Shape::Text(t) => format!("text {:?}", t.text),
+                                    Shape::Hatch(_) => "hatch".into(),
+                                    Shape::Ray { .. } => "ray".into(),
+                                },
+                                a.entity,
+                                a.source
+                            );
                             let mut pts_eq = |x: &[P], y: &[P]| {
                                 assert_eq!(x.len(), y.len(), "{ctx}: point count");
                                 for (p, q) in x.iter().zip(y) {
@@ -8564,21 +8800,46 @@ mod hatch_azimuth_tests {
                                 }
                             };
                             match (&a.shape, &b.shape) {
-                                (Shape::Poly { pts: x, closed: c1 }, Shape::Poly { pts: y, closed: c2 }) => {
+                                (
+                                    Shape::Poly { pts: x, closed: c1 },
+                                    Shape::Poly { pts: y, closed: c2 },
+                                ) => {
                                     assert_eq!(c1, c2, "{ctx}");
                                     pts_eq(x, y)
                                 }
                                 (Shape::Fill(x), Shape::Fill(y)) => pts_eq(x, y),
                                 (Shape::Point(x), Shape::Point(y)) => pts_eq(&[*x], &[*y]),
-                                (Shape::Ray { origin: o1, dir: d1, .. }, Shape::Ray { origin: o2, dir: d2, .. }) => {
+                                (
+                                    Shape::Ray {
+                                        origin: o1,
+                                        dir: d1,
+                                        ..
+                                    },
+                                    Shape::Ray {
+                                        origin: o2,
+                                        dir: d2,
+                                        ..
+                                    },
+                                ) => {
                                     pts_eq(&[*o1], &[*o2]);
                                     pts_eq(&[*d1], &[*d2]);
                                 }
                                 (Shape::Text(x), Shape::Text(y)) => {
                                     pts_eq(&[x.pos], &[y.pos]);
-                                    assert!(near(x.height, y.height, tol), "{ctx}: height {} vs {}", x.height, y.height);
-                                    let dr = (x.rotation - y.rotation).rem_euclid(std::f64::consts::TAU);
-                                    assert!(dr < 1e-6 || std::f64::consts::TAU - dr < 1e-6, "{ctx}: rotation {} vs {}", x.rotation, y.rotation);
+                                    assert!(
+                                        near(x.height, y.height, tol),
+                                        "{ctx}: height {} vs {}",
+                                        x.height,
+                                        y.height
+                                    );
+                                    let dr =
+                                        (x.rotation - y.rotation).rem_euclid(std::f64::consts::TAU);
+                                    assert!(
+                                        dr < 1e-6 || std::f64::consts::TAU - dr < 1e-6,
+                                        "{ctx}: rotation {} vs {}",
+                                        x.rotation,
+                                        y.rotation
+                                    );
                                 }
                                 (Shape::Hatch(x), Shape::Hatch(y)) => {
                                     // Triangulating in the view and moving the triangles
@@ -8587,18 +8848,32 @@ mod hatch_azimuth_tests {
                                     let area = |h: &HatchData| -> f64 {
                                         h.tris
                                             .iter()
-                                            .map(|t| ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs() / 2.0)
+                                            .map(|t| {
+                                                ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1])
+                                                    - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1]))
+                                                    .abs()
+                                                    / 2.0
+                                            })
                                             .sum()
                                     };
                                     let (ax, ay) = (area(x), area(y));
                                     if x.tris.len() != y.tris.len() {
-                                        eprintln!("{ctx}: {} vs {} triangles, area {ax:.4e} vs {ay:.4e}", x.tris.len(), y.tris.len());
+                                        eprintln!(
+                                            "{ctx}: {} vs {} triangles, area {ax:.4e} vs {ay:.4e}",
+                                            x.tris.len(),
+                                            y.tris.len()
+                                        );
                                     }
                                     if (ax - ay).abs() > 0.05 * ax.max(ay) + 1e-5 * ext * ext {
                                         // Overlapping loops: even-odd regions are a judgement.
                                         eprintln!("{ctx}: hatch area {ax} vs {ay}");
                                     }
-                                    assert!(x.lines.len() == y.lines.len(), "{ctx}: families {:?} vs {:?}", x.lines, y.lines);
+                                    assert!(
+                                        x.lines.len() == y.lines.len(),
+                                        "{ctx}: families {:?} vs {:?}",
+                                        x.lines,
+                                        y.lines
+                                    );
                                     // Grouping loops into outer and islands is a guess for
                                     // overlapping loops: compared only when it agrees.
                                     if x.polys.len() == y.polys.len() {
@@ -8606,26 +8881,44 @@ mod hatch_azimuth_tests {
                                         // (thresholds are in view units, and a plane seen
                                         // at a slant is small): the extent is only reported.
                                         if (0..4).any(|k| !near(a.bbox[k], b.bbox[k], 1e-3 * ext)) {
-                                            eprintln!("{ctx}: hatch box {:?} vs {:?}", a.bbox, b.bbox);
+                                            eprintln!(
+                                                "{ctx}: hatch box {:?} vs {:?}",
+                                                a.bbox, b.bbox
+                                            );
                                         }
                                     } else {
-                                        eprintln!("{ctx}: {} vs {} regions", x.polys.len(), y.polys.len());
+                                        eprintln!(
+                                            "{ctx}: {} vs {} regions",
+                                            x.polys.len(),
+                                            y.polys.len()
+                                        );
                                     }
                                     for (p, q) in x.lines.iter().zip(&y.lines) {
-                                        pts_eq(&[p.origin, p.dir, p.step], &[q.origin, q.dir, q.step]);
+                                        pts_eq(
+                                            &[p.origin, p.dir, p.step],
+                                            &[q.origin, q.dir, q.step],
+                                        );
                                     }
                                 }
                                 // A hatch too degenerate to triangulate shows its
                                 // outline instead, in one view and not in another.
-                                (Shape::Hatch(_), Shape::Poly { .. }) | (Shape::Poly { .. }, Shape::Hatch(_)) => {
+                                (Shape::Hatch(_), Shape::Poly { .. })
+                                | (Shape::Poly { .. }, Shape::Hatch(_)) => {
                                     eprintln!("{ctx}: hatch against its outline");
                                     continue;
                                 }
                                 _ => panic!("{ctx}: different shapes"),
                             }
-                            assert_eq!((a.layer, a.color, a.entity, a.source), (b.layer, b.color, b.entity, b.source), "{ctx}");
+                            assert_eq!(
+                                (a.layer, a.color, a.entity, a.source),
+                                (b.layer, b.color, b.entity, b.source),
+                                "{ctx}"
+                            );
                         }
-                        eprintln!("{name:<32} shaded {shaded:<5} {az:>5},{el:>4}: {} prims, worst {worst:.2e}", direct.prims.len());
+                        eprintln!(
+                            "{name:<32} shaded {shaded:<5} {az:>5},{el:>4}: {} prims, worst {worst:.2e}",
+                            direct.prims.len()
+                        );
                     }
                 }
             }

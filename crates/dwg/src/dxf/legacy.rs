@@ -9,7 +9,10 @@ use super::tags::{Tag, Value};
 
 /// Whether `$ACADVER` names a version before R13.
 pub fn is_legacy(acadver: &str) -> bool {
-    matches!(acadver.trim(), "AC1006" | "AC1009" | "AC1004" | "AC1003" | "AC1002")
+    matches!(
+        acadver.trim(),
+        "AC1006" | "AC1009" | "AC1004" | "AC1003" | "AC1002"
+    )
 }
 
 /// Make the sections of a legacy DXF look like R2000's: version string, a
@@ -107,7 +110,11 @@ pub fn upgrade(sections: &mut HashMap<String, Vec<Tag>>) {
     };
     let (cx, cy, size) = extents.map_or((0.0, 0.0, 100.0), |((x0, y0), (x1, y1))| {
         let size = (y1 - y0).max((x1 - x0) * 0.75);
-        ((x0 + x1) / 2.0, (y0 + y1) / 2.0, if size > 0.0 { size * 1.1 } else { 100.0 })
+        (
+            (x0 + x1) / 2.0,
+            (y0 + y1) / 2.0,
+            if size > 0.0 { size * 1.1 } else { 100.0 },
+        )
     });
     table(
         tables,

@@ -525,9 +525,7 @@ fn find_sweep_surface(r: &Rec) -> Option<NurbsSurface> {
         let b = path.eval((t + h).min(hi));
         unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]])
     };
-    let greville = |k: usize| -> f64 {
-        path.knots[k + 1..=k + pv].iter().sum::<f64>() / pv as f64
-    };
+    let greville = |k: usize| -> f64 { path.knots[k + 1..=k + pv].iter().sum::<f64>() / pv as f64 };
     // The turn that takes unit `a` to unit `b`, applied to `v`.
     let turn = |a: V3, b: V3, v: V3| -> V3 {
         let ax = cross(a, b);
@@ -649,7 +647,8 @@ fn find_spline_surface(r: &Rec) -> Option<NurbsSurface> {
     // A `nurbs` names which directions are rational first.
     if rational {
         let mut peek = it.clone();
-        if matches!(peek.next(), Some(Tok::Str(s)) if matches!(s.as_str(), "both" | "u" | "v" | "none")) {
+        if matches!(peek.next(), Some(Tok::Str(s)) if matches!(s.as_str(), "both" | "u" | "v" | "none"))
+        {
             it.next();
         }
     }
@@ -670,7 +669,9 @@ fn find_spline_surface(r: &Rec) -> Option<NurbsSurface> {
         }
     }
     let distinct = [int(it.next())? as usize, int(it.next())? as usize];
-    if degree.iter().any(|&d| d == 0 || d > 25) || distinct.iter().any(|&d| !(2..=100_000).contains(&d)) {
+    if degree.iter().any(|&d| d == 0 || d > 25)
+        || distinct.iter().any(|&d| !(2..=100_000).contains(&d))
+    {
         return None;
     }
     let mut knots: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
@@ -743,7 +744,13 @@ impl NurbsSurface {
         ctrl: Vec<[f64; 4]>,
         periodic: [bool; 2],
     ) -> NurbsSurface {
-        NurbsSurface { degree, knots, n, ctrl, periodic }
+        NurbsSurface {
+            degree,
+            knots,
+            n,
+            ctrl,
+            periodic,
+        }
     }
 
     /// The bilinear patch through four corners: `c[0]` at (u, v) = (0, 0),
@@ -760,7 +767,10 @@ impl NurbsSurface {
 
     /// The parameter range along u (`axis` 0) or v (1).
     pub fn range(&self, axis: usize) -> (f64, f64) {
-        (self.knots[axis][self.degree[axis]], self.knots[axis][self.n[axis]])
+        (
+            self.knots[axis][self.degree[axis]],
+            self.knots[axis][self.n[axis]],
+        )
     }
 
     /// The number of knot spans along u or v (distinct knots less one).
@@ -800,7 +810,11 @@ impl NurbsSurface {
             let mut saved = 0.0;
             for r in 0..j {
                 let den = right[r + 1] + left[j - r];
-                let temp = if den.abs() < 1e-300 { 0.0 } else { out[r] / den };
+                let temp = if den.abs() < 1e-300 {
+                    0.0
+                } else {
+                    out[r] / den
+                };
                 out[r] = saved + right[r + 1] * temp;
                 saved = left[j - r] * temp;
             }
@@ -833,13 +847,21 @@ impl NurbsSurface {
                 let i = span - p + j;
                 let a = if j >= 1 {
                     let den = k[i + p] - k[i];
-                    if den.abs() < 1e-300 { 0.0 } else { lower[j - 1] / den }
+                    if den.abs() < 1e-300 {
+                        0.0
+                    } else {
+                        lower[j - 1] / den
+                    }
                 } else {
                     0.0
                 };
                 let c = if j < p {
                     let den = k[i + p + 1] - k[i + 1];
-                    if den.abs() < 1e-300 { 0.0 } else { lower[j] / den }
+                    if den.abs() < 1e-300 {
+                        0.0
+                    } else {
+                        lower[j] / den
+                    }
                 } else {
                     0.0
                 };
@@ -859,7 +881,11 @@ impl NurbsSurface {
         for b in 0..=pv {
             for x in 0..=pu {
                 let c = self.ctrl[(iv + b) * self.n[0] + iu + x];
-                let (f, fu, fv) = (bu[x] * bv[b] * c[3], du[x] * bv[b] * c[3], bu[x] * dv[b] * c[3]);
+                let (f, fu, fv) = (
+                    bu[x] * bv[b] * c[3],
+                    du[x] * bv[b] * c[3],
+                    bu[x] * dv[b] * c[3],
+                );
                 for k in 0..3 {
                     a[k] += f * c[k];
                     au[k] += fu * c[k];
@@ -1047,7 +1073,12 @@ fn params_from_vertices(c: &Rec, a: V3, b: V3, closed: bool, reversed: bool) -> 
             if r.len() < 10 {
                 return (0.0, tau);
             }
-            let (ctr, n, maj, ratio) = ([r[0], r[1], r[2]], [r[3], r[4], r[5]], [r[6], r[7], r[8]], r[9]);
+            let (ctr, n, maj, ratio) = (
+                [r[0], r[1], r[2]],
+                [r[3], r[4], r[5]],
+                [r[6], r[7], r[8]],
+                r[9],
+            );
             let min = cross(n, maj);
             let dot = |x: V3, y: V3| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
             let ml = dot(maj, maj).max(1e-300);
@@ -1063,7 +1094,9 @@ fn params_from_vertices(c: &Rec, a: V3, b: V3, closed: bool, reversed: bool) -> 
             (t0, t0 + (ang(pb) - t0).rem_euclid(tau))
         }
         "intcurve-curve" => {
-            let Some(nb) = find_nurbs(c) else { return (0.0, 1.0) };
+            let Some(nb) = find_nurbs(c) else {
+                return (0.0, 1.0);
+            };
             let (lo, hi) = nb.range();
             let near = |p: V3| {
                 let mut best = (f64::MAX, lo);
@@ -1100,7 +1133,9 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
     let (t0, t1) = match reals[..] {
         [a, b, ..] => (a, b),
         // ACIS 4 edges carry no parameters: they follow from the vertices.
-        _ => rec_at(recs, curve).map_or((0.0, 1.0), |c| params_from_vertices(c, a, b, sv == ev, sense_of(e))),
+        _ => rec_at(recs, curve).map_or((0.0, 1.0), |c| {
+            params_from_vertices(c, a, b, sv == ev, sense_of(e))
+        }),
     };
     let mut pts: Vec<V3> = vec![a, b];
     // Set when the edge's parameters, negated, already run it backwards.
@@ -1202,7 +1237,9 @@ fn edge_points(recs: &[Rec], e: &Rec) -> Option<Vec<V3>> {
                             let wrap = |x: f64| lo + (x - lo).rem_euclid(period);
                             let near = |x: f64| {
                                 let p = nb.eval(x);
-                                (p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2) + (p[2] - a[2]).powi(2)
+                                (p[0] - a[0]).powi(2)
+                                    + (p[1] - a[1]).powi(2)
+                                    + (p[2] - a[2]).powi(2)
                             };
                             let (s0, s1) = (wrap(t0), wrap(-t1));
                             let negated = near(s1) < near(s0);
@@ -1255,7 +1292,10 @@ pub fn wires(recs: &[Rec]) -> Vec<(Vec<V3>, Option<u32>)> {
         .filter(|(_, r)| matches!(r.name.as_str(), "edge" | "tedge-edge"))
         .filter_map(|(i, e)| {
             let pts = edge_points(recs, e)?;
-            Some((pts.into_iter().map(place).collect(), colors.get(&(i as i64)).copied()))
+            Some((
+                pts.into_iter().map(place).collect(),
+                colors.get(&(i as i64)).copied(),
+            ))
         })
         .collect();
     if out.is_empty() {
@@ -1719,7 +1759,12 @@ mod tests {
         for j in 0..3 {
             for i in 0..3 {
                 let (x, y) = (i as f64, j as f64);
-                ctrl.push([x, y, (x * 1.7 + y * 0.9).sin() + 0.3 * x * y, 1.0 + 0.4 * ((i + 2 * j) % 3) as f64]);
+                ctrl.push([
+                    x,
+                    y,
+                    (x * 1.7 + y * 0.9).sin() + 0.3 * x * y,
+                    1.0 + 0.4 * ((i + 2 * j) % 3) as f64,
+                ]);
             }
         }
         let nb = NurbsSurface {
@@ -1729,7 +1774,13 @@ mod tests {
             ctrl,
             periodic: [false, false],
         };
-        for &(u, v) in &[(0.2f64, 0.3f64), (0.5, 0.5), (0.9, 0.1), (0.0, 0.0), (1.0, 1.0)] {
+        for &(u, v) in &[
+            (0.2f64, 0.3f64),
+            (0.5, 0.5),
+            (0.9, 0.1),
+            (0.0, 0.0),
+            (1.0, 1.0),
+        ] {
             let (uu, vv) = (u.clamp(1e-4, 1.0 - 1e-4), v.clamp(1e-4, 1.0 - 1e-4));
             let h = 1e-6;
             let diff = |a: V3, b: V3| -> V3 { std::array::from_fn(|k| a[k] - b[k]) };
@@ -1975,7 +2026,10 @@ mod tests {
         let e = recs.iter().find(|r| r.name == "edge").unwrap();
         let p = edge_points(&recs, e).unwrap();
         let last = p[p.len() - 1];
-        assert!(last[0].abs() < 1e-9 && (last[1] + 1.0).abs() < 1e-9, "{last:?}");
+        assert!(
+            last[0].abs() < 1e-9 && (last[1] + 1.0).abs() < 1e-9,
+            "{last:?}"
+        );
     }
 
     #[test]
@@ -1993,14 +2047,24 @@ mod tests {
                 toks.push(Tok::Int(1));
             }
         }
-        for p in [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 2.0]] {
+        for p in [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 2.0],
+        ] {
             toks.push(Tok::Vec3(p));
         }
-        let r = Rec { name: "spline-surface".into(), toks };
+        let r = Rec {
+            name: "spline-surface".into(),
+            toks,
+        };
         let s = find_nurbs_surface(&r).expect("a surface");
         assert_eq!(s.range(0), (0.0, 1.0));
         let p = s.eval(0.5, 0.5);
-        assert!((p[0] - 0.5).abs() < 1e-12 && (p[1] - 0.5).abs() < 1e-12 && (p[2] - 0.5).abs() < 1e-12);
+        assert!(
+            (p[0] - 0.5).abs() < 1e-12 && (p[1] - 0.5).abs() < 1e-12 && (p[2] - 0.5).abs() < 1e-12
+        );
         let c = s.eval(1.0, 1.0);
         assert!((c[2] - 2.0).abs() < 1e-12);
     }
@@ -2023,7 +2087,11 @@ mod tests {
         let p = edge_points(&recs, e).unwrap();
         let near = |a: V3, b: V3| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
         assert!(near(p[0], [1.0, 1.0, 0.0]), "{:?}", p[0]);
-        assert!(near(p[p.len() - 1], [1.0, 1.0, 0.0]), "{:?}", p[p.len() - 1]);
+        assert!(
+            near(p[p.len() - 1], [1.0, 1.0, 0.0]),
+            "{:?}",
+            p[p.len() - 1]
+        );
         // All four corners are on the way.
         for c in [[0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] {
             assert!(p.iter().any(|&q| near(q, c)), "{c:?} missing in {p:?}");
@@ -2035,12 +2103,17 @@ mod tests {
         // A triangle whose coedges, edges and vertices are the tolerant
         // kinds of newer modellers (tcoedge-coedge, tedge-edge, tvertex-vertex).
         let tc = |next: i32, prev: i32, edge: i32| {
-            format!("tcoedge-coedge $-1 -1 $-1 ${next} ${prev} $-1 ${edge} forward $4 0 $-1 0 1 $-1 0 null_curve #\n")
+            format!(
+                "tcoedge-coedge $-1 -1 $-1 ${next} ${prev} $-1 ${edge} forward $4 0 $-1 0 1 $-1 0 null_curve #\n"
+            )
         };
         let te = |sv: i32, ev: i32, coedge: i32, curve: i32| {
-            format!("tedge-edge $-1 -1 $-1 ${sv} 0 ${ev} 1 ${coedge} ${curve} forward @7 unknown 0 0 #\n")
+            format!(
+                "tedge-edge $-1 -1 $-1 ${sv} 0 ${ev} 1 ${coedge} ${curve} forward @7 unknown 0 0 #\n"
+            )
         };
-        let tv = |edge: i32, point: i32| format!("tvertex-vertex $-1 -1 $-1 ${edge} 0 ${point} 0.0 #\n");
+        let tv =
+            |edge: i32, point: i32| format!("tvertex-vertex $-1 -1 $-1 ${edge} 0 ${point} 0.0 #\n");
         let mut sat = String::from(
             "700 0 1 0\n@8 Acme CAD @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n1 9.9999999999999995e-07 1e-10\n",
         );
@@ -2106,12 +2179,17 @@ mod tests {
         // names the face (its last pointer) and gives the colour (its last
         // number).
         let tc = |next: i32, prev: i32, edge: i32| {
-            format!("tcoedge-coedge $-1 -1 $-1 ${next} ${prev} $-1 ${edge} forward $4 0 $-1 0 1 $-1 0 null_curve #\n")
+            format!(
+                "tcoedge-coedge $-1 -1 $-1 ${next} ${prev} $-1 ${edge} forward $4 0 $-1 0 1 $-1 0 null_curve #\n"
+            )
         };
         let te = |sv: i32, ev: i32, coedge: i32, curve: i32| {
-            format!("tedge-edge $-1 -1 $-1 ${sv} 0 ${ev} 1 ${coedge} ${curve} forward @7 unknown 0 0 #\n")
+            format!(
+                "tedge-edge $-1 -1 $-1 ${sv} 0 ${ev} 1 ${coedge} ${curve} forward @7 unknown 0 0 #\n"
+            )
         };
-        let tv = |edge: i32, point: i32| format!("tvertex-vertex $-1 -1 $-1 ${edge} 0 ${point} 0.0 #\n");
+        let tv =
+            |edge: i32, point: i32| format!("tvertex-vertex $-1 -1 $-1 ${edge} 0 ${point} 0.0 #\n");
         let mut sat = String::from(
             "700 0 1 0\n@8 Acme CAD @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n1 9.9999999999999995e-07 1e-10\n",
         );
@@ -2166,28 +2244,54 @@ mod tests {
             Int(1),
             r(1.0),
             Int(1),
-            r(7.0), r(7.0), r(7.0),
-            r(8.0), r(8.0), r(8.0),
+            r(7.0),
+            r(7.0),
+            r(7.0),
+            r(8.0),
+            r(8.0),
+            r(8.0),
             SubEnd,
             // The surface: bilinear, degree 1 by 1, over the unit square.
             Str("nubs".into()),
-            Int(1), Int(1),
-            Int(0), Int(0),
-            Int(0), Int(0),
-            Int(2), Int(2),
-            r(0.0), Int(1), r(1.0), Int(1),
-            r(0.0), Int(1), r(1.0), Int(1),
-            r(0.0), r(0.0), r(0.0),
-            r(2.0), r(0.0), r(0.0),
-            r(0.0), r(2.0), r(0.0),
-            r(2.0), r(2.0), r(0.0),
+            Int(1),
+            Int(1),
+            Int(0),
+            Int(0),
+            Int(0),
+            Int(0),
+            Int(2),
+            Int(2),
+            r(0.0),
+            Int(1),
+            r(1.0),
+            Int(1),
+            r(0.0),
+            Int(1),
+            r(1.0),
+            Int(1),
+            r(0.0),
+            r(0.0),
+            r(0.0),
+            r(2.0),
+            r(0.0),
+            r(0.0),
+            r(0.0),
+            r(2.0),
+            r(0.0),
+            r(2.0),
+            r(2.0),
+            r(0.0),
             SubEnd,
         ];
-        let rec = Rec { name: "spline-surface".into(), toks };
+        let rec = Rec {
+            name: "spline-surface".into(),
+            toks,
+        };
         let s = find_nurbs_surface(&rec).expect("the surface's own spline");
         let p = s.eval(0.5, 0.5);
-        assert!((p[0] - 1.0).abs() < 1e-9 && (p[1] - 1.0).abs() < 1e-9 && p[2].abs() < 1e-9, "{p:?}");
+        assert!(
+            (p[0] - 1.0).abs() < 1e-9 && (p[1] - 1.0).abs() < 1e-9 && p[2].abs() < 1e-9,
+            "{p:?}"
+        );
     }
 }
-
-

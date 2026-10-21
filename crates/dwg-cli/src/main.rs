@@ -7,7 +7,8 @@ mod progress;
 mod roundtrip;
 mod stats;
 
-const USAGE: &str = concat!("usage: dwgdump <command> ...
+const USAGE: &str = concat!(
+    "usage: dwgdump <command> ...
 
 Everyday commands
   dwgdump info <file.dwg>
@@ -19,7 +20,9 @@ Everyday commands
   dwgdump batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
       Converts many files (a folder's .dwg files to DXF, or its .dxf files to
       DWG) into the folder, one by one, with a progress bar on a terminal.
-",include_str!("export_help.txt"),"
+",
+    include_str!("export_help.txt"),
+    "
 Debugging commands (for finding out why a drawing decodes, draws or converts wrongly)
   dwgdump <header|objects|errors> <file.dwg>
       The header variables, the object list, the decoding errors.
@@ -27,7 +30,9 @@ Debugging commands (for finding out why a drawing decodes, draws or converts wro
       How one object is decoded, field by field.
   dwgdump bits <file.dwg> <handle-hex>
       An object's unparsed data, string and handle streams, as bits.
-",include_str!("inspect_help.txt"),"  dwgdump mesh <file.dwg> [handle-hex]
+",
+    include_str!("inspect_help.txt"),
+    "  dwgdump mesh <file.dwg> [handle-hex]
       MESH objects: the cage, edges, creases and per-face overrides (all
       MESHes when no handle is given; a summary per mesh).
   dwgdump materials <file.dwg>
@@ -36,7 +41,11 @@ Debugging commands (for finding out why a drawing decodes, draws or converts wro
       The objects added, removed and changed from a to b, matched by handle.
       Counts by type; --list prints each object's type and handle.
       A DWG and its DXF export differ in encoding, so compare like with like.
-",include_str!("face_help.txt"),include_str!("stats_help.txt"),include_str!("roundtrip_help.txt"));
+",
+    include_str!("face_help.txt"),
+    include_str!("stats_help.txt"),
+    include_str!("roundtrip_help.txt")
+);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -67,15 +76,16 @@ fn main() -> ExitCode {
             }
         };
     }
-    let inspect: Option<fn(&[String]) -> Result<(), String>> = match args.first().map(|s| s.as_str()) {
-        Some("find") => Some(inspect::find),
-        Some("refs") => Some(inspect::refs),
-        Some("hatch") => Some(inspect::hatch),
-        Some("stats") => Some(stats::run),
-        Some("render") => Some(export::render),
-        Some("roundtrip") => Some(roundtrip::run),
-        _ => None,
-    };
+    let inspect: Option<fn(&[String]) -> Result<(), String>> =
+        match args.first().map(|s| s.as_str()) {
+            Some("find") => Some(inspect::find),
+            Some("refs") => Some(inspect::refs),
+            Some("hatch") => Some(inspect::hatch),
+            Some("stats") => Some(stats::run),
+            Some("render") => Some(export::render),
+            Some("roundtrip") => Some(roundtrip::run),
+            _ => None,
+        };
     if let Some(f) = inspect {
         return match f(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,
@@ -289,9 +299,8 @@ fn batch(args: &[String]) -> Result<(), String> {
     }
     // The files to convert: from the inputs and folders, of the other format.
     let from = if to == "dxf" { "dwg" } else { "dxf" };
-    let has_ext = |p: &std::path::Path, ext: &str| {
-        p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext))
-    };
+    let has_ext =
+        |p: &std::path::Path, ext: &str| p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     for input in &inputs {
         let path = std::path::Path::new(input);
@@ -321,7 +330,14 @@ fn batch(args: &[String]) -> Result<(), String> {
         let output = std::path::Path::new(&out).join(format!("{stem}.{to}"));
         let input = file.to_string_lossy().into_owned();
         let base = i as f64 / n as f64;
-        match convert_file(&input, &output.to_string_lossy(), opts, &mut bar, base, 1.0 / n as f64) {
+        match convert_file(
+            &input,
+            &output.to_string_lossy(),
+            opts,
+            &mut bar,
+            base,
+            1.0 / n as f64,
+        ) {
             Ok(summary) => {
                 bar.clear();
                 eprintln!("[{}/{n}] {summary}", i + 1);
@@ -456,7 +472,10 @@ fn trace(path: &str, handle: &str) -> dwg::Result<()> {
 fn material_label(d: &dwg::Drawing, ctx: dwg::bits::Ctx, handle: u64) -> String {
     use dwg::bits::Handle;
     use dwg::objects::entities::Material;
-    match d.object(Handle(handle)).and_then(|o| Material::from_rest(&o.rest, ctx)) {
+    match d
+        .object(Handle(handle))
+        .and_then(|o| Material::from_rest(&o.rest, ctx))
+    {
         Some(m) => match m.diffuse {
             Some(rgb) => format!("{:?} #{rgb:06X}", m.name),
             None => format!("{:?}", m.name),
@@ -521,10 +540,21 @@ fn mesh(path: &str, handle: Option<&String>) -> dwg::Result<()> {
         }
         println!("edges ({}):", m.edges.len());
         for (i, e) in m.edges.iter().enumerate() {
-            let crease = m.creases.get(i).map_or(String::new(), |c| format!(" crease {c}"));
+            let crease = m
+                .creases
+                .get(i)
+                .map_or(String::new(), |c| format!(" crease {c}"));
             println!("  {i}: {} {}{crease}", e[0], e[1]);
         }
-        println!("overrides ({}){}:", m.overrides.len(), if m.complete { "" } else { " (reading stopped early)" });
+        println!(
+            "overrides ({}){}:",
+            m.overrides.len(),
+            if m.complete {
+                ""
+            } else {
+                " (reading stopped early)"
+            }
+        );
         for ov in &m.overrides {
             for p in &ov.props {
                 match p {
@@ -545,14 +575,21 @@ fn mesh(path: &str, handle: Option<&String>) -> dwg::Result<()> {
         println!("unread bits: {}", m.unread_bits);
     }
     if found == 0 {
-        println!("no MESH objects{}", if want.is_some() { " with that handle" } else { "" });
+        println!(
+            "no MESH objects{}",
+            if want.is_some() {
+                " with that handle"
+            } else {
+                ""
+            }
+        );
     }
     Ok(())
 }
 
 /// List the MATERIAL objects: handle, name, diffuse and ambient colour.
 fn compare(a: &str, b: &str, list: bool) -> dwg::Result<()> {
-    use dwg::compare::{diff, open_drawing, Diff, Entry};
+    use dwg::compare::{Diff, Entry, diff, open_drawing};
     use std::collections::BTreeMap;
     let (da, db) = (open_drawing(a.as_ref())?, open_drawing(b.as_ref())?);
     println!("a: {a} ({} objects)", da.objects.len());
@@ -668,7 +705,6 @@ fn errors(path: &str) -> dwg::Result<()> {
     }
     Ok(())
 }
-
 
 /// Print an object's unparsed streams as bit strings (data, strings, handles),
 /// grouped by bytes.

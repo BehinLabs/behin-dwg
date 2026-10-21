@@ -62,7 +62,10 @@ pub fn open_drawing(path: &Path) -> Result<Drawing> {
     } else if crate::dxf::read::is_dxf(&data) {
         crate::dxf::read::read(&data, &crate::dxf::read::ReadOptions::default()).map(|(d, _)| d)
     } else {
-        Err(crate::Error::invalid("file", crate::dxf::read::not_a_drawing(&data)))
+        Err(crate::Error::invalid(
+            "file",
+            crate::dxf::read::not_a_drawing(&data),
+        ))
     }
 }
 

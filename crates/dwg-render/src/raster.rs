@@ -41,7 +41,13 @@ fn unpack(c: u32) -> [u8; 3] {
 
 impl Canvas {
     fn new(w: usize, h: usize, bg: [u8; 3]) -> Canvas {
-        Canvas { w, h, px: vec![bg; w * h], depth: vec![f32::INFINITY; w * h], alpha: 255 }
+        Canvas {
+            w,
+            h,
+            px: vec![bg; w * h],
+            depth: vec![f32::INFINITY; w * h],
+            alpha: 255,
+        }
     }
 
     /// Fills a polygon (all rings together, even-odd) with a colour.
@@ -68,7 +74,11 @@ impl Canvas {
                 let n = r.len();
                 for i in 0..n {
                     let (a, b) = (r[i], r[(i + 1) % n]);
-                    if !(a[0].is_finite() && a[1].is_finite() && b[0].is_finite() && b[1].is_finite()) {
+                    if !(a[0].is_finite()
+                        && a[1].is_finite()
+                        && b[0].is_finite()
+                        && b[1].is_finite())
+                    {
                         continue;
                     }
                     if (a[1] <= sy) != (b[1] <= sy) {
@@ -100,17 +110,39 @@ impl Canvas {
 
     /// A line of `width` pixels, optionally dashed (`dash`: on/off lengths in
     /// pixels, `phase` the distance already along the pattern).
-    fn line(&mut self, a: [f64; 2], b: [f64; 2], width: f64, c: [u8; 3], dash: Option<&[f64]>, phase: f64) {
+    fn line(
+        &mut self,
+        a: [f64; 2],
+        b: [f64; 2],
+        width: f64,
+        c: [u8; 3],
+        dash: Option<&[f64]>,
+        phase: f64,
+    ) {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let len = dx.hypot(dy);
         if !len.is_finite() || len > 1e7 {
             return;
         }
         let stroke = |me: &mut Canvas, t0: f64, t1: f64| {
-            let (p, q) = ([a[0] + dx * t0, a[1] + dy * t0], [a[0] + dx * t1, a[1] + dy * t1]);
+            let (p, q) = (
+                [a[0] + dx * t0, a[1] + dy * t0],
+                [a[0] + dx * t1, a[1] + dy * t1],
+            );
             let l = ((q[0] - p[0]).hypot(q[1] - p[1])).max(1e-9);
-            let (nx, ny) = (-(q[1] - p[1]) / l * width / 2.0, (q[0] - p[0]) / l * width / 2.0);
-            me.fill(&[vec![[p[0] + nx, p[1] + ny], [q[0] + nx, q[1] + ny], [q[0] - nx, q[1] - ny], [p[0] - nx, p[1] - ny]]], c);
+            let (nx, ny) = (
+                -(q[1] - p[1]) / l * width / 2.0,
+                (q[0] - p[0]) / l * width / 2.0,
+            );
+            me.fill(
+                &[vec![
+                    [p[0] + nx, p[1] + ny],
+                    [q[0] + nx, q[1] + ny],
+                    [q[0] - nx, q[1] - ny],
+                    [p[0] - nx, p[1] - ny],
+                ]],
+                c,
+            );
         };
         if len < 1e-9 {
             return;
@@ -146,14 +178,35 @@ impl Canvas {
     /// A triangle with its depth; one with `alpha` under 255 is blended over
     /// what is there and leaves the depth alone.
     fn tri(&mut self, p: [[f64; 2]; 3], z: [f32; 3], c: [u8; 3], alpha: u8) {
-        let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        let area =
+            (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
         if area.abs() < 1e-12 || !area.is_finite() {
             return;
         }
-        let lo_x = p.iter().map(|q| q[0]).fold(f64::MAX, f64::min).floor().max(0.0) as usize;
-        let hi_x = p.iter().map(|q| q[0]).fold(f64::MIN, f64::max).ceil().min(self.w as f64 - 1.0);
-        let lo_y = p.iter().map(|q| q[1]).fold(f64::MAX, f64::min).floor().max(0.0) as usize;
-        let hi_y = p.iter().map(|q| q[1]).fold(f64::MIN, f64::max).ceil().min(self.h as f64 - 1.0);
+        let lo_x = p
+            .iter()
+            .map(|q| q[0])
+            .fold(f64::MAX, f64::min)
+            .floor()
+            .max(0.0) as usize;
+        let hi_x = p
+            .iter()
+            .map(|q| q[0])
+            .fold(f64::MIN, f64::max)
+            .ceil()
+            .min(self.w as f64 - 1.0);
+        let lo_y = p
+            .iter()
+            .map(|q| q[1])
+            .fold(f64::MAX, f64::min)
+            .floor()
+            .max(0.0) as usize;
+        let hi_y = p
+            .iter()
+            .map(|q| q[1])
+            .fold(f64::MIN, f64::max)
+            .ceil()
+            .min(self.h as f64 - 1.0);
         if hi_x < 0.0 || hi_y < 0.0 {
             return;
         }
@@ -176,7 +229,9 @@ impl Canvas {
                     } else {
                         let a = alpha as u32;
                         for k in 0..3 {
-                            self.px[i][k] = ((c[k] as u32 * a + self.px[i][k] as u32 * (255 - a) + 127) / 255) as u8;
+                            self.px[i][k] =
+                                ((c[k] as u32 * a + self.px[i][k] as u32 * (255 - a) + 127) / 255)
+                                    as u8;
                         }
                     }
                 }
@@ -188,13 +243,32 @@ impl Canvas {
 /// Renders the primitives of a built view (see [`Geometry`]) into an image
 /// that fits their union box `bounds`. `keep` tells which primitives to draw
 /// (a selection, layers).
-pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&Prim) -> bool) -> Image {
-    let (bw, bh) = ((bounds[2] - bounds[0]).max(1e-9), (bounds[3] - bounds[1]).max(1e-9));
+pub fn render(
+    g: &Geometry,
+    bounds: [f64; 4],
+    o: &RasterOptions,
+    keep: &dyn Fn(&Prim) -> bool,
+) -> Image {
+    let (bw, bh) = (
+        (bounds[2] - bounds[0]).max(1e-9),
+        (bounds[3] - bounds[1]).max(1e-9),
+    );
     let margin = 12.0 * SS as f64;
-    let (w, h) = (o.width.max(16) * SS, ((o.width.max(16) as f64 * bh / bw).ceil().clamp(16.0, 16000.0) as usize) * SS);
+    let (w, h) = (
+        o.width.max(16) * SS,
+        ((o.width.max(16) as f64 * bh / bw)
+            .ceil()
+            .clamp(16.0, 16000.0) as usize)
+            * SS,
+    );
     let s = ((w as f64 - 2.0 * margin) / bw).min((h as f64 - 2.0 * margin) / bh);
     let (ox, oy) = ((w as f64 - bw * s) / 2.0, (h as f64 - bh * s) / 2.0);
-    let pt = |p: P| [ox + (p[0] - bounds[0]) * s, h as f64 - (oy + (p[1] - bounds[1]) * s)];
+    let pt = |p: P| {
+        [
+            ox + (p[0] - bounds[0]) * s,
+            h as f64 - (oy + (p[1] - bounds[1]) * s),
+        ]
+    };
     let bg = if o.dark { 0x14161a } else { 0xffffff };
     let mut cv = Canvas::new(w, h, unpack(bg));
     let hair = SS as f64 * 1.0;
@@ -204,7 +278,11 @@ pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&
     for glass in [false, true] {
         for (k, p) in g.prims[n..].iter().enumerate() {
             if (p.alpha < 255) != glass
-                || !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true)
+                || !o
+                    .layer_visible
+                    .get(p.layer as usize)
+                    .copied()
+                    .unwrap_or(true)
                 || !keep(p)
             {
                 continue;
@@ -214,26 +292,52 @@ pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&
                 && let Some(z) = g.tri_z.get(k * 3..k * 3 + 3)
             {
                 let c = unpack((o.color)(o.dark, p.color, true));
-                cv.tri([pt(pts[0]), pt(pts[1]), pt(pts[2])], [z[0], z[1], z[2]], c, p.alpha);
+                cv.tri(
+                    [pt(pts[0]), pt(pts[1]), pt(pts[2])],
+                    [z[0], z[1], z[2]],
+                    c,
+                    p.alpha,
+                );
             }
         }
     }
     let mut fonts = Fonts::new();
     let reach = (bw.hypot(bh)) * 2.0;
     for p in &g.prims[..n] {
-        if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) || !keep(p) {
+        if !o
+            .layer_visible
+            .get(p.layer as usize)
+            .copied()
+            .unwrap_or(true)
+            || !keep(p)
+        {
             continue;
         }
-        let stroke = unpack((o.color)(o.dark, if p.color == FOREGROUND { FOREGROUND } else { p.color }, false));
+        let stroke = unpack((o.color)(
+            o.dark,
+            if p.color == FOREGROUND {
+                FOREGROUND
+            } else {
+                p.color
+            },
+            false,
+        ));
         let fill = unpack((o.color)(o.dark, p.color, true));
         match &p.shape {
             Shape::Poly { pts, closed } => {
-                let dash = p.dashing.as_ref().and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * s));
+                let dash = p
+                    .dashing
+                    .as_ref()
+                    .and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * s));
                 let m = pts.len();
                 let mut phase = 0.0;
                 for i in 0..m.saturating_sub(1) + (*closed && m > 2) as usize {
                     let (a, b) = (pts[i], pts[(i + 1) % m]);
-                    if !(a[0].is_finite() && a[1].is_finite() && b[0].is_finite() && b[1].is_finite()) {
+                    if !(a[0].is_finite()
+                        && a[1].is_finite()
+                        && b[0].is_finite()
+                        && b[1].is_finite())
+                    {
                         continue;
                     }
                     let (pa, pb) = (pt(a), pt(b));
@@ -253,7 +357,11 @@ pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&
                 cv.line([c[0], c[1] - r], [c[0], c[1] + r], hair, stroke, None, 0.0);
             }
             Shape::Ray { origin, dir, both } => {
-                let a = if *both { [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach] } else { *origin };
+                let a = if *both {
+                    [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach]
+                } else {
+                    *origin
+                };
                 let b = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
                 cv.line(pt(a), pt(b), hair, stroke, None, 0.0);
             }
@@ -268,14 +376,25 @@ pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&
                     .polys
                     .iter()
                     .flat_map(|poly| std::iter::once(&poly.outer).chain(poly.holes.iter()))
-                    .flat_map(|r| r.split(|q| q[0].is_nan() || q[1].is_nan()).map(|piece| piece.iter().map(|&q| pt(q)).collect::<Vec<_>>()).collect::<Vec<_>>())
+                    .flat_map(|r| {
+                        r.split(|q| q[0].is_nan() || q[1].is_nan())
+                            .map(|piece| piece.iter().map(|&q| pt(q)).collect::<Vec<_>>())
+                            .collect::<Vec<_>>()
+                    })
                     .collect();
                 if hd.solid || hd.gradient.is_some() {
                     let c = match hd.gradient {
                         Some((c1, c2, _)) => {
                             // The middle of the two colours: no ramp here.
-                            let (a, b) = (unpack((o.color)(o.dark, c1, true)), unpack((o.color)(o.dark, c2, true)));
-                            [((a[0] as u16 + b[0] as u16) / 2) as u8, ((a[1] as u16 + b[1] as u16) / 2) as u8, ((a[2] as u16 + b[2] as u16) / 2) as u8]
+                            let (a, b) = (
+                                unpack((o.color)(o.dark, c1, true)),
+                                unpack((o.color)(o.dark, c2, true)),
+                            );
+                            [
+                                ((a[0] as u16 + b[0] as u16) / 2) as u8,
+                                ((a[1] as u16 + b[1] as u16) / 2) as u8,
+                                ((a[2] as u16 + b[2] as u16) / 2) as u8,
+                            ]
                         }
                         None => fill,
                     };
@@ -286,9 +405,18 @@ pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&
                     for fam in &hd.lines {
                         match crate::scene::pattern_segments(hd, fam, win, 3000) {
                             Some(segs) => {
-                                let dashed = (!fam.dashes.is_empty()).then(|| crate::svg::dash_lengths(&fam.dashes, s)).flatten();
+                                let dashed = (!fam.dashes.is_empty())
+                                    .then(|| crate::svg::dash_lengths(&fam.dashes, s))
+                                    .flatten();
                                 for (seg, phase) in segs {
-                                    cv.line(pt(seg[0]), pt(seg[1]), hair, stroke, dashed.as_deref(), phase * s);
+                                    cv.line(
+                                        pt(seg[0]),
+                                        pt(seg[1]),
+                                        hair,
+                                        stroke,
+                                        dashed.as_deref(),
+                                        phase * s,
+                                    );
                                 }
                             }
                             None => dense = true,
@@ -298,7 +426,14 @@ pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&
                         // Too many lines to draw: a light tint of the colour.
                         let bgc = unpack(bg);
                         let mix = |a: u8, b: u8| ((a as u16 * 4 + b as u16 * 6) / 10) as u8;
-                        cv.fill(&rings, [mix(fill[0], bgc[0]), mix(fill[1], bgc[1]), mix(fill[2], bgc[2])]);
+                        cv.fill(
+                            &rings,
+                            [
+                                mix(fill[0], bgc[0]),
+                                mix(fill[1], bgc[1]),
+                                mix(fill[2], bgc[2]),
+                            ],
+                        );
                     }
                 }
             }
@@ -323,7 +458,11 @@ pub fn render(g: &Geometry, bounds: [f64; 4], o: &RasterOptions, keep: &dyn Fn(&
             }
         }
     }
-    Image { width: ow, height: oh, rgb }
+    Image {
+        width: ow,
+        height: oh,
+        rgb,
+    }
 }
 
 /// The image as PNG bytes.
@@ -331,7 +470,12 @@ pub fn png(img: &Image) -> Result<Vec<u8>, String> {
     use image::ImageEncoder;
     let mut out = Vec::new();
     image::codecs::png::PngEncoder::new(&mut out)
-        .write_image(&img.rgb, img.width as u32, img.height as u32, image::ExtendedColorType::Rgb8)
+        .write_image(
+            &img.rgb,
+            img.width as u32,
+            img.height as u32,
+            image::ExtendedColorType::Rgb8,
+        )
         .map_err(|e| e.to_string())?;
     Ok(out)
 }
@@ -347,7 +491,10 @@ mod tests {
             z_range: None,
             prims: vec![
                 Prim {
-                    shape: Shape::Poly { pts: vec![[0.0, 0.0], [10.0, 10.0]], closed: false },
+                    shape: Shape::Poly {
+                        pts: vec![[0.0, 0.0], [10.0, 10.0]],
+                        closed: false,
+                    },
                     layer: 0,
                     color: 0xff0000,
                     entity: 1,
@@ -375,7 +522,13 @@ mod tests {
             layer_counts: Vec::new(),
             diagnostics: Vec::new(),
         };
-        let o = RasterOptions { width: 100, dark: false, layer_visible: vec![true], fonts: Vec::new(), color: |_, c, _| c };
+        let o = RasterOptions {
+            width: 100,
+            dark: false,
+            layer_visible: vec![true],
+            fonts: Vec::new(),
+            color: |_, c, _| c,
+        };
         let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
         assert_eq!((img.width, img.height), (100, 100));
         let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
@@ -383,7 +536,11 @@ mod tests {
         assert_eq!(at(90, 10), [255, 255, 255]);
         // A hairline is partly covering the pixels it crosses: the reddest
         // of the ones around the middle of the diagonal.
-        let reddest = (49..=51).flat_map(|y| (49..=51).map(move |x| (x, y))).map(|(x, y)| at(x, y)[1]).min().unwrap();
+        let reddest = (49..=51)
+            .flat_map(|y| (49..=51).map(move |x| (x, y)))
+            .map(|(x, y)| at(x, y)[1])
+            .min()
+            .unwrap();
         assert!(reddest < 150, "{reddest}");
         assert_eq!(at(18, 18), [0, 0, 255]);
     }
@@ -392,8 +549,14 @@ mod tests {
     fn a_see_through_fill_is_blended_with_what_is_under_it() {
         let mut cv = Canvas::new(4, 4, [0, 0, 0]);
         cv.alpha = 128;
-        cv.fill(&[vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]], [255, 255, 255]);
+        cv.fill(
+            &[vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]],
+            [255, 255, 255],
+        );
         let p = cv.px[5];
-        assert!((126..=130).contains(&p[0]) && p[0] == p[1] && p[1] == p[2], "{p:?}");
+        assert!(
+            (126..=130).contains(&p[0]) && p[0] == p[1] && p[1] == p[2],
+            "{p:?}"
+        );
     }
 }

@@ -94,11 +94,7 @@ pub fn decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>> {
             0x10 | 0x18 => {
                 let count = inp.long_offset()? + 9;
                 let (off, lits) = inp.two_byte_offset()?;
-                (
-                    count,
-                    off + 0x3FFF + (((op & 0x08) as usize) << 11),
-                    lits,
-                )
+                (count, off + 0x3FFF + (((op & 0x08) as usize) << 11), lits)
             }
             0x12..=0x17 | 0x19..=0x1F => {
                 // Bit 3 is an offset bit (0x4000), as the ODA and LibreDWG
