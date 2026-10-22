@@ -334,7 +334,9 @@ impl HatchData {
         let soup = rings
             .iter()
             .any(|r| r.iter().any(|p| p[0].is_nan() || p[1].is_nan()));
-        if rings.len() > 1 && !soup && edges <= SLAB_FILL_MAX_EDGES {
+        if rings.len() > 1
+            && (edges <= SLAB_FILL_MAX_EDGES || (soup && edges <= SLAB_FILL_MAX_SOUP_EDGES))
+        {
             let mut tris = Vec::new();
             slab_fill_with(&rings, &mut tris, true);
             self.tris = tris;
@@ -6676,19 +6678,36 @@ fn chain_segments(mut pieces: Vec<Vec<P>>) -> Vec<Vec<P>> {
             hi[k] = hi[k].max(p[k]);
         }
     }
-    let eps = ((hi[0] - lo[0]).max(hi[1] - lo[1]).max(1.0)) * 1e-7;
-    // Endpoints within `eps` are one node.
+    // The same closing tolerance as `path_rings`: arcs written by AutoCAD
+    // can miss each other's ends by 1e-7 of the drawing.
+    let eps = ((hi[0] - lo[0]).max(hi[1] - lo[1]).max(1.0)) * 1e-6;
+    // Endpoints within `eps` are one node. Rounding alone would put two such
+    // points in neighbouring cells when they straddle a cell border, so the
+    // neighbours are looked at too.
     let mut node_of: HashMap<(i64, i64), usize> = HashMap::new();
+    let mut node_at: Vec<P> = Vec::new();
     let mut key = |p: P| -> usize {
         let k = ((p[0] / eps).round() as i64, (p[1] / eps).round() as i64);
-        let next = node_of.len();
-        *node_of.entry(k).or_insert(next)
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(&n) = node_of.get(&(k.0 + dx, k.1 + dy)) {
+                    let q = node_at[n];
+                    if (p[0] - q[0]).abs() <= eps && (p[1] - q[1]).abs() <= eps {
+                        return n;
+                    }
+                }
+            }
+        }
+        let next = node_at.len();
+        node_at.push(p);
+        node_of.insert(k, next);
+        next
     };
     let ends: Vec<(usize, usize)> = pieces
         .iter()
         .map(|p| (key(p[0]), key(p[p.len() - 1])))
         .collect();
-    let nodes = node_of.len();
+    let nodes = node_at.len();
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nodes];
     for (e, &(a, b)) in ends.iter().enumerate() {
         adj[a].push(e);
