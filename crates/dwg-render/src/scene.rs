@@ -5117,8 +5117,17 @@ impl<'a> Builder<'a> {
                         })
                         .collect();
                     let gradient = hd.gradient.map(|(c1, c2, a)| (c1, c2, a - v.twist_angle));
-                    let mut data = HatchData::new(polys, hd.solid, lines, gradient);
-                    data.source = hd.source;
+                    // The view maps the model's triangles exactly, so the fill
+                    // (even-odd included) is moved, not triangulated again.
+                    let mut data = HatchData {
+                        polys,
+                        tris: hd.tris.iter().map(|t| t.map(tf)).collect(),
+                        solid: hd.solid,
+                        lines,
+                        gradient,
+                        source: hd.source,
+                        clip: None,
+                    };
                     data.clip_to(rect);
                     if data.tris.is_empty() && data.lines.is_empty() {
                         continue;
@@ -5164,7 +5173,7 @@ impl<'a> Builder<'a> {
                 let pts = bulged(&p, if path.has_bulges { &b } else { &[] }, true);
                 loops.push(pts);
             } else {
-                let pieces: Vec<Vec<P>> = path
+                let mut pieces: Vec<Vec<P>> = path
                     .segments
                     .iter()
                     .map(|seg| {
@@ -5173,6 +5182,25 @@ impl<'a> Builder<'a> {
                         v
                     })
                     .collect();
+                // A sampled spline edge has many more points than its shape
+                // needs, and a large boundary is slow to triangulate: thin
+                // them to a small fraction of the path's size (ends kept).
+                let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+                for p in pieces.iter().flatten() {
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(p[k]);
+                        hi[k] = hi[k].max(p[k]);
+                    }
+                }
+                let tol = (hi[0] - lo[0]).max(hi[1] - lo[1]) * HATCH_SPLINE_TOL;
+                for (seg, piece) in path.segments.iter().zip(pieces.iter_mut()) {
+                    if let ent::Segment::Spline { fit_points, .. } = seg
+                        && fit_points.is_empty()
+                        && tol > 0.0
+                    {
+                        *piece = thin_samples(piece, tol);
+                    }
+                }
                 loops.extend(path_rings(pieces));
             }
         }
@@ -6785,18 +6813,17 @@ type End = (f64, usize);
 /// same direction are an edge that overlaps its neighbour (boundary pieces
 /// that run into each other): they are one boundary, not two that cancel. A
 /// slit, an edge walked out and back, is two crossings in opposite
-/// directions, and does cancel.
+/// directions, and does cancel. Crossings at one place are taken together,
+/// by their net direction, so an edge walked out and back several times over
+/// gives the same answer whatever order rounding puts them in.
 fn parity_spans(crossings: &mut [(f64, i32, usize)], eps: f64) -> Vec<(End, End)> {
     crossings.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut kept: Vec<(f64, i32, usize)> = Vec::with_capacity(crossings.len());
-    for &c in crossings.iter() {
-        if let Some(last) = kept.last()
-            && (c.0 - last.0).abs() <= eps
-            && c.1 == last.1
-        {
-            continue;
+    for group in crossings.chunk_by(|a, b| b.0 - a.0 <= eps) {
+        let net: i32 = group.iter().map(|c| c.1).sum();
+        if let Some(&c) = group.iter().find(|c| c.1 == net.signum()) {
+            kept.push(c);
         }
-        kept.push(c);
     }
     kept.as_chunks::<2>()
         .0
@@ -7072,6 +7099,42 @@ fn mostly_inside(a: &[P], b: &[P]) -> bool {
     let sample: Vec<P> = pts.iter().step_by(step).copied().collect();
     let inside = sample.iter().filter(|&&p| inside_ring(p, b)).count();
     inside * 2 > sample.len()
+}
+
+/// How far a hatch's spline edge may stray from its sampled curve, as a
+/// fraction of the boundary path's size: under a pixel unless zoomed in
+/// thousands of times on the hatch.
+const HATCH_SPLINE_TOL: f64 = 1e-4;
+
+/// Every `m`-th point of an evenly sampled curve, for the largest `m` that
+/// divides the samples and keeps the points left out within `tol` of the
+/// chords. The ends stay, and a curve and its reverse keep the same points,
+/// so edges that overlap in the boundary still cross pattern lines at the
+/// same places.
+fn thin_samples(pts: &[P], tol: f64) -> Vec<P> {
+    let segs = pts.len().saturating_sub(1);
+    let fits = |m: usize| {
+        pts.windows(m + 1).step_by(m).all(|w| {
+            let (p, q) = (w[0], w[m]);
+            let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+            let len = dx.hypot(dy);
+            w[1..m].iter().all(|r| {
+                let d = if len > 1e-300 {
+                    ((r[0] - p[0]) * dy - (r[1] - p[1]) * dx).abs() / len
+                } else {
+                    (r[0] - p[0]).hypot(r[1] - p[1])
+                };
+                d <= tol
+            })
+        })
+    };
+    let Some(m) = (2..=segs / 2)
+        .rev()
+        .find(|&m| segs % m == 0 && fits(m))
+    else {
+        return pts.to_vec();
+    };
+    pts.iter().step_by(m).copied().collect()
 }
 
 fn hatch_segment(seg: &ent::Segment, out: &mut Vec<P>) {
@@ -7821,6 +7884,27 @@ mod tests {
         // not a zero spacing.
         let f = pattern_family(&line(2.356194490192345, -167.5532, 0.0), id).unwrap();
         assert!((spacing(&f) - 118.48).abs() < 0.01, "{}", spacing(&f));
+    }
+
+    #[test]
+    fn thinned_spline_samples_stay_close_and_match_reversed() {
+        let pts: Vec<P> = (0..=1600)
+            .map(|k| {
+                let t = k as f64 / 1600.0 * 3.0;
+                [t.cos() * 10.0, t.sin() * 10.0]
+            })
+            .collect();
+        let tol = 1e-3;
+        let thin = thin_samples(&pts, tol);
+        assert!(thin.len() < pts.len() / 4, "{}", thin.len());
+        assert_eq!((thin[0], *thin.last().unwrap()), (pts[0], pts[1600]));
+        // A chord of a radius-10 circle sags by r(1 - cos(θ/2)).
+        let step = 3.0 / (thin.len() - 1) as f64;
+        assert!(10.0 * (1.0 - (step / 2.0).cos()) <= tol);
+        let rev: Vec<P> = pts.iter().rev().copied().collect();
+        let mut back = thin_samples(&rev, tol);
+        back.reverse();
+        assert_eq!(thin, back);
     }
 
     #[test]
