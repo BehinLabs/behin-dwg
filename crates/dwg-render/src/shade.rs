@@ -1533,8 +1533,13 @@ pub fn grid(pts: &[V3], m: usize, n: usize, m_closed: bool, n_closed: bool, out:
             );
         }
     }
-    // The cells around a grid point (those that exist), summed.
-    let corner = |r: usize, c: usize| -> V3 {
+    let unit_or = |v: V3| (dot(v, v) > 1e-300).then(|| unit(v));
+    let dir: Vec<Option<V3>> = cell.iter().map(|&v| unit_or(v)).collect();
+    // The cells around a grid point (those that exist) that bend less than
+    // about 70 degrees from `own`, summed: a box folded into a grid keeps its
+    // edges hard (and coincident faces of two boxes light alike), while a
+    // coarse surface of revolution (60 degree steps) stays smooth.
+    let corner = |r: usize, c: usize, own: Option<V3>| -> V3 {
         let around = |i: usize, size: usize, closed: bool, cells: usize| -> Vec<usize> {
             if closed {
                 vec![(i + size - 1) % size, i % size]
@@ -1548,20 +1553,25 @@ pub fn grid(pts: &[V3], m: usize, n: usize, m_closed: bool, n_closed: bool, out:
         let mut acc = [0.0; 3];
         for rr in around(r, m, m_closed, rows) {
             for cc in around(c, n, n_closed, cols) {
-                acc = add(acc, cell[rr * cols + cc]);
+                let k = rr * cols + cc;
+                if let (Some(a), Some(b)) = (own, dir[k])
+                    && dot(a, b) < 0.3
+                {
+                    continue;
+                }
+                acc = add(acc, cell[k]);
             }
         }
         acc
     };
-    let unit_or = |v: V3| (dot(v, v) > 1e-300).then(|| unit(v));
     for r in 0..rows {
         for c in 0..cols {
-            let flat = unit_or(cell[r * cols + c]);
+            let flat = dir[r * cols + c];
             let idx = [(r, c), (r, c + 1), (r + 1, c + 1), (r + 1, c)];
             let p: Vec<V3> = idx.iter().map(|&(a, b)| at(a, b)).collect();
             let nn: Vec<V3> = idx
                 .iter()
-                .map(|&(a, b)| unit_or(corner(a, b)).or(flat).unwrap_or([0.0, 0.0, 1.0]))
+                .map(|&(a, b)| unit_or(corner(a, b, flat)).or(flat).unwrap_or([0.0, 0.0, 1.0]))
                 .collect();
             for t in [[0, 1, 2], [0, 2, 3]] {
                 let q = [p[t[0]], p[t[1]], p[t[2]]];
@@ -2255,6 +2265,26 @@ mod tests {
                     (along.abs() - 1.0).abs() < 1e-9 && n[2].abs() < 1e-9,
                     "{n:?} at {p:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_folded_into_a_grid_keeps_hard_edges() {
+        // A unit square tube along x, as a 5 x 2 grid (the fifth row closes
+        // the ring): every corner normal is its own face's, not the average
+        // with the face across the 90 degree edge.
+        let ring = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]];
+        let pts: Vec<V3> = ring
+            .iter()
+            .flat_map(|&[y, z]| [[0.0, y, z], [1.0, y, z]])
+            .collect();
+        let mut out = Vec::new();
+        grid(&pts, 5, 2, false, false, &mut out);
+        assert_eq!(out.len(), 8);
+        for t in &out {
+            for n in t.vn.unwrap() {
+                assert!(dot(n, t.n) > 1.0 - 1e-9, "{n:?} on a face of {:?}", t.n);
             }
         }
     }

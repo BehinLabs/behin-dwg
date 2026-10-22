@@ -1010,7 +1010,11 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
-    gl_Position = vec4((v.xy * u_scale) / u_half, 0.99 - 1.98 * t, 1.0);
+    // A highlighted surface wins a depth tie with a face it coincides with
+    // (two boxes sharing an end plane), which is lit in another colour; less
+    // than a 3D line's pull, so a line on it still shows.
+    float pull = sel > 0.3 ? 0.000001 : 0.0;
+    gl_Position = vec4((v.xy * u_scale) / u_half, 0.99 - 1.98 * t - pull, 1.0);
 }
 "#;
 
