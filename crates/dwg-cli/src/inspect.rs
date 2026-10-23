@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use dwg::Drawing;
+use dwg::bits::{Handle, HandleRef};
 use dwg::objects::{Common, Object, ObjectData};
 
 pub const HELP: &str = include_str!("inspect_help.txt");
@@ -44,40 +45,61 @@ fn label(d: &Drawing, h: u64) -> String {
     }
 }
 
+/// The handle a reference names, resolved against the object it is in
+/// (owners and some links are stored as offsets from that object's handle).
+fn abs(o: &Object, h: &HandleRef) -> u64 {
+    h.resolve(Handle(o.handle.value)).map_or(h.value, |x| x.0)
+}
+
 /// The handles an object refers to, with what each is for.
 fn pointers(o: &Object) -> Vec<(&'static str, u64)> {
     let mut v = Vec::new();
+    let mut push = |what, h: &HandleRef| v.push((what, abs(o, h)));
     match &o.common {
         Common::Entity(e) => {
-            if let Some(h) = e.owner {
-                v.push(("owner", h.value));
+            if let Some(h) = &e.owner {
+                push("owner", h);
             }
-            v.extend(e.reactors.iter().map(|h| ("reactor", h.value)));
-            if let Some(h) = e.xdictionary {
-                v.push(("xdictionary", h.value));
+            e.reactors.iter().for_each(|h| push("reactor", h));
+            if let Some(h) = &e.xdictionary {
+                push("xdictionary", h);
             }
-            v.push(("layer", e.layer.value));
-            if let Some(h) = e.ltype {
-                v.push(("linetype", h.value));
-            }
-            if let Some(h) = e.material {
-                v.push(("material", h.value));
-            }
-            if let Some(h) = e.plotstyle {
-                v.push(("plotstyle", h.value));
-            }
-            if let Some(h) = e.color_book {
-                v.push(("colour book", h.value));
+            push("layer", &e.layer);
+            for (what, h) in [
+                ("linetype", &e.ltype),
+                ("material", &e.material),
+                ("plotstyle", &e.plotstyle),
+                ("colour book", &e.color_book),
+            ] {
+                if let Some(h) = h {
+                    push(what, h);
+                }
             }
         }
         Common::Object(c) => {
-            v.push(("owner", c.owner.value));
-            v.extend(c.reactors.iter().map(|h| ("reactor", h.value)));
-            if let Some(h) = c.xdictionary {
-                v.push(("xdictionary", h.value));
+            push("owner", &c.owner);
+            c.reactors.iter().for_each(|h| push("reactor", h));
+            if let Some(h) = &c.xdictionary {
+                push("xdictionary", h);
             }
         }
         Common::Unresolved => {}
+    }
+    match &o.data {
+        ObjectData::BlockHeader(b) => {
+            push("block begin", &b.block_entity);
+            for (what, h) in [("first entity", &b.first_entity), ("last entity", &b.last_entity)] {
+                if let Some(h) = h {
+                    push(what, h);
+                }
+            }
+            b.entities.iter().for_each(|h| push("entity", h));
+            push("block end", &b.endblk_entity);
+            b.inserts.iter().for_each(|h| push("insert", h));
+            push("layout", &b.layout);
+        }
+        ObjectData::Hatch(hh) => hh.boundary_handles.iter().for_each(|h| push("boundary", h)),
+        _ => {}
     }
     v.retain(|&(_, h)| h != 0);
     v
@@ -108,7 +130,7 @@ pub fn refs(args: &[String]) -> Result<(), String> {
     // The chain of owners up to the top.
     let mut chain = vec![want];
     let mut at = o;
-    while let Some(h) = at.common.owner().map(|h| h.value) {
+    while let Some(h) = at.common.owner().map(|h| abs(at, &h)) {
         if h == 0 || chain.contains(&h) || chain.len() > 16 {
             break;
         }
@@ -130,12 +152,6 @@ pub fn refs(args: &[String]) -> Result<(), String> {
                 println!("  {what:12} {}", label(&d, x.handle.value));
                 n += 1;
             }
-        }
-        if let ObjectData::Hatch(hh) = &x.data
-            && hh.boundary_handles.iter().any(|b| b.value == want)
-        {
-            println!("  {:12} {}", "boundary", label(&d, x.handle.value));
-            n += 1;
         }
     }
     if n == 0 {
