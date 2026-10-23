@@ -241,6 +241,7 @@ fn standard_class(dxf: &str) -> Option<(&'static str, bool)> {
         "ACAD_TABLE" => ("AcDbTable", true),
         "TABLESTYLE" => ("AcDbTableStyle", false),
         "CELLSTYLEMAP" => ("AcDbCellStyleMap", false),
+        "SURFACE" => ("AcDbSurface", true),
         _ => return None,
     })
 }
@@ -298,6 +299,10 @@ fn dwg_type(r: &Raw, parent: Option<&str>) -> String {
         )
         .into(),
         "DICTIONARYWDFLT" => "ACDBDICTIONARYWDFLT".into(),
+        // A procedural surface's own data (profile, parameters) has no DWG
+        // form we can write: its body and isolines make a plain surface.
+        "EXTRUDEDSURFACE" | "LOFTEDSURFACE" | "REVOLVEDSURFACE" | "SWEPTSURFACE"
+        | "PLANESURFACE" | "NURBSURFACE" => "SURFACE".into(),
         "PLACEHOLDER" => "ACDBPLACEHOLDER".into(),
         "IMAGEDEFREACTOR" => "IMAGEDEF_REACTOR".into(),
         other => other.into(),
@@ -728,7 +733,13 @@ fn read_tags_with(
             .flatten()
             // Only for classes this crate has no decoder for (proxies of other
             // classes hold that class's data in an older layout).
-            .filter(|p| matches!(ObjectData::for_name(&p.type_name), ObjectData::Unknown))
+            // Surfaces were written as proxies before they were decoded.
+            .filter(|p| {
+                matches!(
+                    ObjectData::for_name(&p.type_name),
+                    ObjectData::Unknown | ObjectData::Surface(_)
+                )
+            })
             // The raw data is in the layout of the version that wrote it; into
             // another version it would be garbage (found with the ODA).
             .filter(|p| p.origin.unwrap_or(dxf_version) == version);
@@ -871,7 +882,7 @@ fn read_tags_with(
         let r24_table = matches!(data, ObjectData::Table(_) | ObjectData::TableStyle(_))
             && version >= Version::R2010;
         if r24_table
-            || matches!(data, ObjectData::Region(_) | ObjectData::Acis(_))
+            || data.acis().is_some()
                 && version >= Version::R2013
                 && opts.dwg_out
         {
@@ -900,7 +911,7 @@ fn read_tags_with(
         }
         // Solids: binary ACIS (R2004+) needs a SAB form of the SAT text; a
         // solid that has none cannot be written.
-        if let ObjectData::Region(a) | ObjectData::Acis(a) = &data
+        if let Some(a) = data.acis()
             && version >= Version::R2004
             && a.data.is_none()
         {

@@ -166,6 +166,44 @@ pub struct Wireframe {
 }
 
 impl Wireframe {
+    /// The R2013+ form, read only: as before R2013, but each silhouette
+    /// starts with a bit (0 in the samples) and has a bit for whether wires
+    /// follow. Some bodies have a silhouette that starts otherwise (3 bits
+    /// before the target, no viewport id); those do not decode.
+    fn io_r2013<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        let mut has_point = false;
+        s.b(&mut has_point)?;
+        if has_point {
+            s.bd3(self.point.get_or_insert_with(Default::default))?;
+        }
+        s.bl(&mut self.num_isolines)?;
+        s.b(&mut self.isolines_present)?;
+        if self.isolines_present {
+            let n = fields::count_bl(s, 0)?;
+            fields::vec(s, n, &mut self.wires, |s, w| w.io(s))?;
+        }
+        let n = fields::count_bl(s, 0)?;
+        fields::vec(s, n, &mut self.silhouettes, |s, sil| {
+            let mut lead = false;
+            s.b(&mut lead)?;
+            if lead {
+                return Err(Error::invalid("silhouette", "leading bit set"));
+            }
+            s.bl(&mut sil.viewport_id)?;
+            s.bd3(&mut sil.target)?;
+            s.bd3(&mut sil.direction)?;
+            s.bd3(&mut sil.up)?;
+            s.b(&mut sil.perspective)?;
+            let mut has_wires = false;
+            s.b(&mut has_wires)?;
+            if has_wires {
+                let n = fields::count_bl(s, 0)?;
+                fields::vec(s, n, &mut sil.wires, |s, w| w.io(s))?;
+            }
+            Ok(())
+        })
+    }
+
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         let mut has_point = self.point.is_some();
         s.b(&mut has_point)?;
@@ -197,11 +235,23 @@ impl Wireframe {
     }
 }
 
+/// The R2013+ revision GUID of a body (RL, RS, RS and 8 bytes, stored as BL,
+/// BS, BS and raw bytes after a flag). With the flag clear it is stored as
+/// zeros.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RevisionGuid {
+    pub data1: i32,
+    pub data2: i16,
+    pub data3: i16,
+    pub data4: [u8; 8],
+}
+
 /// REGION, 3DSOLID and BODY.
 ///
 /// From R2013 the modeller data lives in the AcDsPrototype_1b section and the
-/// in-stream layout is not described by the spec, so R2013+ bodies are kept
-/// opaque in `r2013_data` / `r2013_handles`.
+/// in-stream layout is not described by the spec. R2013+ bodies are kept in
+/// `r2013_data` / `r2013_handles`, which are what is written; on reading they
+/// are also decoded into the fields below (see [`Acis::decode_r2013`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Acis {
     pub r2013_data: crate::bits::BitWriter,
@@ -218,7 +268,17 @@ pub struct Acis {
     pub extra_handles: Vec<HandleRef>,
     /// R2007+, 3DSOLID and BODY only (REGION has none, despite the spec).
     pub history: Option<HandleRef>,
+    /// R2013+: two numbers per face material (the first is the material's
+    /// handle value; the handles are in `r2013_handles`).
+    pub materials: Vec<(i32, i32)>,
+    /// R2013+.
+    pub revision_flag: bool,
+    pub revision: RevisionGuid,
+    /// R2013+: a BL after the revision GUID (0 in every sample).
+    pub r2013_end: i32,
     is_region: bool,
+    /// The body of a surface type, which has no history handle.
+    is_surface: bool,
 }
 
 impl Acis {
@@ -245,12 +305,67 @@ impl Acis {
     pub fn is_region(&self) -> bool {
         self.is_region
     }
+
+    /// Decodes the R2013+ in-stream data into the fields: modeller data
+    /// (normally empty), wireframe (no presence bit, unlike before R2013), a
+    /// second modeller block, the face materials, the revision GUID and a
+    /// BL. Returns how many bits follow (the data of a surface type), or
+    /// `None` when the data does not have this layout, or bits follow and
+    /// `exact` is set; the fields are then left as they were.
+    pub fn decode_r2013(&mut self, version: Version, exact: bool) -> Option<u64> {
+        let bits = self.r2013_data.bit_len();
+        let r = crate::bits::BitReader::with_end(self.r2013_data.as_bytes(), bits);
+        let mut s = crate::bits::Decoder::new(r, crate::bits::Ctx::new(version));
+        let mut d = Acis {
+            is_region: self.is_region,
+            is_surface: self.is_surface,
+            ..Default::default()
+        };
+        let mut wire = Wireframe::default();
+        (|| -> Result<()> {
+            io_opt_acis(&mut s, &mut d.data)?;
+            wire.io_r2013(&mut s)?;
+            io_opt_acis(&mut s, &mut d.data2)?;
+            let n = fields::count_bl(&mut s, 0)?;
+            for _ in 0..n {
+                let (mut a, mut b) = (0, 0);
+                s.bl(&mut a)?;
+                s.bl(&mut b)?;
+                d.materials.push((a, b));
+            }
+            s.b(&mut d.revision_flag)?;
+            let g = &mut d.revision;
+            s.bl(&mut g.data1)?;
+            s.bs(&mut g.data2)?;
+            s.bs(&mut g.data3)?;
+            let mut b = Vec::new();
+            s.bytes(&mut b, 8)?;
+            g.data4.copy_from_slice(&b);
+            s.bl(&mut d.r2013_end)
+        })()
+        .ok()?;
+        let left = s.data.remaining_bits();
+        if exact && left != 0 {
+            return None;
+        }
+        self.data = d.data;
+        self.wireframe = Some(wire);
+        self.data2 = d.data2;
+        self.materials = d.materials;
+        self.revision_flag = d.revision_flag;
+        self.revision = d.revision;
+        self.r2013_end = d.r2013_end;
+        Some(left)
+    }
 }
 
 impl Body for Acis {
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         if s.version() >= Version::R2013 {
             s.opaque_data(&mut self.r2013_data)?;
+            if s.is_reading() {
+                self.decode_r2013(s.version(), true);
+            }
             return fields::handles_to_end(s, &mut self.r2013_handles);
         }
         io_opt_acis(s, &mut self.data)?;
@@ -271,8 +386,118 @@ impl Body for Acis {
                 self.unknown.clamp(0, 1 << 16),
                 &mut self.extra_handles,
             )?;
-            crate::objects::common::io_opt_handle(s, !self.is_region, &mut self.history)?;
+            crate::objects::common::io_opt_handle(
+                s,
+                !self.is_region && !self.is_surface,
+                &mut self.history,
+            )?;
         }
         Ok(())
+    }
+}
+
+/// SURFACE and the procedural surface types (EXTRUDEDSURFACE, LOFTEDSURFACE,
+/// REVOLVEDSURFACE, SWEPTSURFACE, PLANESURFACE, NURBSURFACE), which the spec
+/// does not describe: a body laid out as for 3DSOLID but without a history
+/// handle, then the AcDbSurface isolines. A procedural type's own data (its
+/// profile and the extrusion, revolution, ... parameters) follows and is kept
+/// undecoded in `extra`.
+///
+/// From R2013 the whole stream is kept in `body.r2013_data` (written as is);
+/// the isolines and `extra` are decoded from it on reading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Surface {
+    pub body: Acis,
+    pub u_isolines: i16,
+    pub v_isolines: i16,
+    pub extra: crate::bits::BitWriter,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Surface {
+            body: Acis {
+                is_surface: true,
+                ..Default::default()
+            },
+            u_isolines: 0,
+            v_isolines: 0,
+            extra: Default::default(),
+        }
+    }
+}
+
+impl Surface {
+    /// The isolines and `extra` from the R2013+ stream, after the body.
+    fn decode_r2013(&mut self, version: Version) -> Option<()> {
+        let left = self.body.decode_r2013(version, false)?;
+        let data = &self.body.r2013_data;
+        let mut r = crate::bits::BitReader::with_end(data.as_bytes(), data.bit_len());
+        r.take_bits(data.bit_len() - left).ok()?;
+        let mut s = crate::bits::Decoder::new(r, crate::bits::Ctx::new(version));
+        s.bs(&mut self.u_isolines).ok()?;
+        s.bs(&mut self.v_isolines).ok()?;
+        s.opaque_data(&mut self.extra).ok()
+    }
+}
+
+impl Body for Surface {
+    fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        self.body.io(s)?;
+        if s.version() >= Version::R2013 {
+            if s.is_reading() {
+                self.decode_r2013(s.version());
+            }
+            return Ok(());
+        }
+        s.bs(&mut self.u_isolines)?;
+        s.bs(&mut self.v_isolines)?;
+        s.opaque_data(&mut self.extra)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bits::{BitReader, BitWriter};
+
+    // The in-stream data after the common entity data, from an R2018 drawing
+    // of a truck: a REGION and a SURFACE (a tyre, wireframe of 8 wires).
+    const REGION: (&[u8], u64) = (include_bytes!("../../../tests/data/r2018_region_body.bin"), 355);
+    const SURFACE: (&[u8], u64) = (include_bytes!("../../../tests/data/r2018_surface_body.bin"), 5911);
+
+    fn bits((bytes, n): (&[u8], u64)) -> BitWriter {
+        BitReader::with_end(bytes, n).take_bits(n).unwrap()
+    }
+
+    #[test]
+    fn r2013_region_body_decodes_to_the_end() {
+        let mut a = Acis::region();
+        a.r2013_data = bits(REGION);
+        assert_eq!(a.decode_r2013(Version::R2018, true), Some(0));
+        assert!(a.data.is_none() && a.data2.is_none());
+        let w = a.wireframe.as_ref().unwrap();
+        let p = w.point.unwrap();
+        assert!((p.x - 963.6125).abs() < 1e-6 && (p.z - 528.6375).abs() < 1e-6);
+        assert_eq!(w.num_isolines, 4);
+        assert!(w.wires.is_empty() && w.silhouettes.is_empty());
+        assert!(a.materials.is_empty());
+        assert!(a.revision_flag);
+        assert_eq!(a.r2013_end, 0);
+    }
+
+    #[test]
+    fn r2013_surface_has_isolines_after_the_body() {
+        let mut s = Surface::default();
+        s.body.r2013_data = bits(SURFACE);
+        // The body alone leaves the AcDbSurface data.
+        assert_eq!(s.body.clone().decode_r2013(Version::R2018, true), None);
+        s.decode_r2013(Version::R2018).unwrap();
+        assert_eq!((s.u_isolines, s.v_isolines), (6, 6));
+        assert_eq!(s.extra.bit_len(), 0);
+        let w = s.body.wireframe.as_ref().unwrap();
+        assert_eq!(w.num_isolines, 12);
+        assert_eq!(w.wires.len(), 8);
+        assert!(w.wires.iter().all(|x| x.points.len() == 3 && x.color == 7));
     }
 }

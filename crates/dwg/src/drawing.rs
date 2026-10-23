@@ -235,9 +235,9 @@ impl Drawing {
         if let Some(r) = ds.and_then(|d| d.record(o.handle.value)) {
             return Some(r.to_vec());
         }
-        let data = match &o.data {
-            ObjectData::Region(a) | ObjectData::Acis(a) => a.data.clone(),
-            ObjectData::Unknown if crate::acis::is_modeller_type(&o.type_name) => {
+        let data = match (&o.data, o.data.acis()) {
+            (_, Some(a)) => a.data.clone(),
+            (ObjectData::Unknown, _) if crate::acis::is_modeller_type(&o.type_name) => {
                 crate::objects::entities::AcisData::from_rest(&o.rest, self.ctx())
             }
             _ => None,
@@ -304,15 +304,15 @@ impl Drawing {
         Ok(out)
     }
 
-    /// Whether a REGION, 3DSOLID or BODY holds ACIS data that a DWG of this
+    /// Whether a REGION, 3DSOLID, BODY or surface holds ACIS data that a DWG of this
     /// version cannot carry yet (R2013+ keeps it in a DataStorage section,
     /// which is not written): an R2013+ drawing read from DXF for viewing.
     pub fn has_unwritable_acis(&self) -> bool {
-        use crate::objects::ObjectData;
         self.version >= Version::R2013
             && self.objects.iter().any(|o| {
-                matches!(&o.data, ObjectData::Region(a) | ObjectData::Acis(a)
-                    if a.data.is_some() && a.r2013_data.bit_len() == 0)
+                o.data
+                    .acis()
+                    .is_some_and(|a| a.data.is_some() && a.r2013_data.bit_len() == 0)
             })
     }
 

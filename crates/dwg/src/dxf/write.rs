@@ -99,6 +99,7 @@ pub fn body_dxf<S: DxfIo>(data: &mut ObjectData, s: &mut S, cx: &BodyCtx) -> Opt
         D::MLeader(b) => b.dxf(s, cx),
         D::MLeaderObjectContext(b) => b.dxf(s, cx),
         D::Region(b) | D::Acis(b) => b.dxf(s, cx),
+        D::Surface(b) => b.dxf(s, cx),
         D::Table(b) => b.dxf(s, cx),
         D::TableStyle(b) => b.dxf(s, cx),
         D::Field(b) => b.dxf(s, cx),
@@ -124,6 +125,9 @@ pub fn dxf_type(name: &str) -> &str {
         "DICTIONARYWDFLT" => "ACDBDICTIONARYWDFLT",
         "PLACEHOLDER" => "ACDBPLACEHOLDER",
         "IMAGEDEFREACTOR" => "IMAGEDEF_REACTOR",
+        // Their own data is not decoded: written as plain surfaces.
+        "EXTRUDEDSURFACE" | "LOFTEDSURFACE" | "REVOLVEDSURFACE" | "SWEPTSURFACE"
+        | "PLANESURFACE" | "NURBSURFACE" => "SURFACE",
         n => n,
     }
 }
@@ -1026,7 +1030,7 @@ fn write_one(cx: &mut Ctx, out: &mut Vec<Tag>, o: &Object) -> Result<bool> {
     }
     // ACIS data: SAT text inline (DXF before R2013) or SAB in ACDSDATA.
     let mut sab: Option<Vec<u8>> = None;
-    if let ObjectData::Region(a) | ObjectData::Acis(a) = &o.data {
+    if let Some(a) = o.data.acis() {
         sab = match &a.data {
             Some(x) if x.version == 2 => x.blocks.first().cloned(),
             _ => cx

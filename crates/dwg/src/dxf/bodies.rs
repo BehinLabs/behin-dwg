@@ -2710,6 +2710,15 @@ fn acds_guid(handle_text: &str) -> String {
     format!("{{{:08x}-0000-0000-0000-{:012x}}}", 0x41434953u32, h)
 }
 
+impl DxfBody for Surface {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()> {
+        self.body.dxf(s, cx)?;
+        s.subclass("AcDbSurface")?;
+        s.num(71, &mut self.u_isolines)?;
+        s.num(72, &mut self.v_isolines)
+    }
+}
+
 impl DxfBody for Acis {
     fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()> {
         let v = s.version();

@@ -203,12 +203,25 @@ bodies! {
     MLeaderStyle(MLeaderStyle) = "MLEADERSTYLE";
     Region(Acis) = "REGION" => |_| Acis::region();
     Acis(Acis) = "3DSOLID" | "BODY";
+    Surface(Surface) = "SURFACE" | "EXTRUDEDSURFACE" | "LOFTEDSURFACE" | "REVOLVEDSURFACE"
+        | "SWEPTSURFACE" | "PLANESURFACE" | "NURBSURFACE";
     Table(Table) = "ACAD_TABLE";
     TableContent(TableContent) = "TABLECONTENT";
     TableStyle(TableStyle) = "TABLESTYLE";
     CellStyleMap(CellStyleMap) = "CELLSTYLEMAP";
     TableGeometry(TableGeometry) = "TABLEGEOMETRY";
     MLeaderObjectContext(MLeaderObjectContext) = "ACDB_MLEADEROBJECTCONTEXTDATA_CLASS";
+}
+
+impl ObjectData {
+    /// The modeller body of a REGION, 3DSOLID, BODY or surface.
+    pub fn acis(&self) -> Option<&Acis> {
+        match self {
+            ObjectData::Region(a) | ObjectData::Acis(a) => Some(a),
+            ObjectData::Surface(s) => Some(&s.body),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

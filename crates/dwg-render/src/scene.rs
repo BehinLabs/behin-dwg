@@ -4486,7 +4486,9 @@ impl<'a> Builder<'a> {
                 }
             }
             ObjectData::Ole2Frame(_) => {}
-            ObjectData::Region(_) | ObjectData::Acis(_) => self.solid(o, look),
+            ObjectData::Region(_) | ObjectData::Acis(_) | ObjectData::Surface(_) => {
+                self.solid(o, look)
+            }
             ObjectData::Unknown if dwg::acis::is_modeller_type(&o.type_name) => self.solid(o, look),
             ObjectData::Unknown if o.type_name == "MESH" => self.mesh(o, look),
             _ => {

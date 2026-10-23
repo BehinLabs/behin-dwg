@@ -10,12 +10,14 @@ shows each deviation once one is confirmed.
 |---|---|---|---|
 | `DWGCODEPAGE` numbering (§3.2.5) | Only says it's a raw short | Index table in `text.rs` (30 = ANSI_1252) | Numbering follows AutoCAD/LibreDWG convention. DOS codepages (437, 850, …) and Johab fall back to windows-1252 because encoding_rs lacks them. |
 
-| ACIS entities, R2013+ (§20.4.41) | Not described (the modeller data moved to AcDsPrototype_1b) | The in-stream layout differs from R2007/R2010 (it ends with what looks like an 8-byte GUID tail and a `BL` end marker), but LibreDWG is misaligned here too. Kept as opaque bits. | REGION 0x176 / 0x37D in `example_2013.dwg` |
+| ACIS silhouettes, R2013+ | (see the R2013+ layout under confirmed deviations) | Some silhouettes start with 3 bits and no viewport id, or 27 bits, instead of `B` 0 + `BL` id; their bodies stay opaque. | 415 3DSOLIDs in 5 drawings (`CaCaçamba.dwg` 0x3A, 3rd silhouette) |
 
 ## Confirmed deviations
 
 | Topic | Spec says | Reality | Evidence |
 |---|---|---|---|
+| ACIS entities, R2013+ (§20.4.41) | Not described (the modeller data moved to AcDsPrototype_1b) | `B` empty (1); wireframe with no presence bit (`B` point present, [`3BD`], `BL` isolines, `B` isolines present, wires, `BL` silhouettes, each `B` 0, `BL` viewport, 3×`3BD`, `B` perspective, `B` has wires, [wires]); second block (`B` empty, else an inline SAB); `BL` n and n×(`BL` material handle value, `BL`); `B` flag and revision GUID (`BL`, `BS`, `BS`, 8 bytes; zeros when the flag is 0); `BL` 0. Handles: materials, then history (3DSOLID/BODY). Wires as before R2013. | REGION 0x176 / 0x37D in `example_2013.dwg`; 27,939 of 28,354 bodies in 280 drawings decode to the last bit |
+| SURFACE and the procedural surfaces (not in the spec) | — | A 3DSOLID body without a history handle, then `BS` u isolines and `BS` v isolines (AcDbSurface). EXTRUDEDSURFACE, REVOLVEDSURFACE, ... follow with their own data (1,400–2,600 bits, not decoded). The same before R2013, after the pre-R2013 body. | 9,500 SURFACEs (R2007, R2018), 56 EXTRUDEDSURFACEs, 14 REVOLVEDSURFACEs |
 | `BLL` length prefix (§2.4) | A `3B` (1–3 bits) byte count | A fixed 3-bit byte count (0–7), as LibreDWG reads it. | `REQUIREDVERSIONS` in the R2013/R2018 headers |
 | `T`/`TU` string terminator | Not stated | It depends on the writer. AutoCAD R14 and R2000 files count a trailing NUL in the length; `example_r13.dwg` doesn't. The R2010+ samples don't terminate `TU`. `Ctx::t_nul` records which style each section uses so it can be written back unchanged. | `example_r13.dwg` vs `example_r14.dwg` / `example_2000.dwg`; R2010+ header and classes |
 | Object map chunk size (§23.1) | "cut off at a maximum length of 2032" | AutoCAD closes a chunk after the pair that takes the pairs past 2030 bytes, so chunks hold 2031–2033 bytes of pairs. | All four R13–R2000 samples |
