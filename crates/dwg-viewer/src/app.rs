@@ -1003,6 +1003,11 @@ pub struct App {
     scene_version: u64,
     last_view: ([f64; 2], f64),
     view_moved: std::time::Instant,
+    /// The last frame drawn, kept on the GPU (see `paint`).
+    snapshot: Option<Snap>,
+    /// View > Fast zoom: zooming in shows that frame, scaled (for very
+    /// large drawings). Saved with the settings.
+    fast_zoom: bool,
     /// `DWGVIEW_PROFILE=1`: a scripted pan and zoom with timings on stderr.
     prof: Option<Prof>,
     /// Fonts handed to egui so far, and what each drawing font resolved to
@@ -1264,6 +1269,8 @@ impl App {
             scene_version: 0,
             last_view: ([0.0; 2], 1.0),
             view_moved: std::time::Instant::now() - SETTLE,
+            snapshot: None,
+            fast_zoom: std::env::var_os("DWGVIEW_FASTZOOM").is_some(),
             prof: std::env::var_os("DWGVIEW_PROFILE").map(|_| Prof::default()),
             font_defs: egui::FontDefinitions::default(),
             font_known: std::collections::HashMap::new(),
@@ -1340,6 +1347,14 @@ impl App {
             angle_draft: None,
             sev_filter: [true; 3],
         };
+        if _cc
+            .storage
+            .and_then(|s| s.get_string("fast_zoom"))
+            .as_deref()
+            == Some("1")
+        {
+            app.fast_zoom = true;
+        }
         if let Some(saved) = _cc.storage.and_then(|s| s.get_string("shx_dirs")) {
             app.shx_dirs = saved
                 .lines()
@@ -1378,9 +1393,14 @@ impl App {
             let mut frame = frame;
             if ready {
                 frame += 1;
-                if frame == 40
-                    && let Ok(z) = std::env::var("DWGVIEW_ZOOM")
-                {
+                // DWGVIEW_ZOOM at frame 40; DWGVIEW_MOVESHOT just before
+                // the shot, so it is of a frame that moves (the snapshot).
+                let zoom = match frame {
+                    40 => std::env::var("DWGVIEW_ZOOM").ok(),
+                    149 => std::env::var("DWGVIEW_MOVESHOT").ok(),
+                    _ => None,
+                };
+                if let Some(z) = zoom {
                     // "factor,dx,dy": zoom about the fitted centre, offset
                     // by fractions of the fitted view's width.
                     let v: Vec<f64> = z.split(',').filter_map(|t| t.parse().ok()).collect();
@@ -3736,6 +3756,10 @@ impl App {
                         self.set_shaded(shaded);
                         ui.close();
                     }
+                    ui.checkbox(&mut self.fast_zoom, "Fast zoom").on_hover_text(
+                        "While zooming in, show the last frame enlarged and draw the \
+                         drawing again once the view stops. For very large drawings.",
+                    );
                     ui.menu_button("View angle", |ui| {
                         for (name, angle) in VIEW_PRESETS {
                             if ui
@@ -6923,6 +6947,45 @@ impl App {
             atlas: painter.ctx().fonts(|f| f.font_image_size()),
             section: self.section.map(|s| (s.axis, s.at.to_bits(), s.flip)),
         };
+        // While the view moves, the last frame drawn stands in for the
+        // drawing, scaled and moved to the view: as fast as zooming a picture,
+        // whatever the size of the drawing. Only while it covers the whole
+        // canvas (zooming in, mostly: zoomed out or panned, its edges would
+        // be empty) and is not magnified past twice: otherwise the drawing
+        // is drawn again and copied. Once the view settles, drawn in full.
+        let still = PaintKey {
+            view: [0; 3],
+            moving: false,
+            ..key.clone()
+        };
+        if moving
+            && self.fast_zoom
+            && let Some(g) = &self.gpu
+            && let Some(snap) = &self.snapshot
+            && snap.key == still
+        {
+            let k = self.view.scale / snap.scale;
+            let half = rect.size() / 2.0;
+            let d = [
+                (snap.center[0] - self.view.center[0]) * self.view.scale / half.x as f64,
+                (snap.center[1] - self.view.center[1]) * self.view.scale / half.y as f64,
+            ];
+            if k <= 2.0 && d[0].abs() <= k - 1.0 && d[1].abs() <= k - 1.0 {
+                painter.add(crate::gpu::snapshot_draw(
+                    g.shared.clone(),
+                    snap.id,
+                    k as f32,
+                    [d[0] as f32, d[1] as f32],
+                    rect,
+                ));
+                let hover = painter
+                    .ctx()
+                    .input(|i| i.pointer.hover_pos())
+                    .filter(|p| rect.contains(*p));
+                self.measure_overlay(painter, rect, hover);
+                return;
+            }
+        }
         let shapes = match self.paint_cache.take() {
             Some((k, shapes)) if k == key => shapes,
             _ => {
@@ -6936,6 +6999,22 @@ impl App {
         };
         let t = std::time::Instant::now();
         painter.extend(shapes.iter().cloned());
+        // A copy of what was just drawn, for the next frames that move.
+        if self.fast_zoom
+            && let Some(g) = &self.gpu
+            && self.snapshot.as_ref().is_none_or(|s| {
+                s.key != still || s.center != self.view.center || s.scale != self.view.scale
+            })
+        {
+            let id = self.snapshot.as_ref().map_or(1, |s| s.id + 1);
+            painter.add(crate::gpu::snapshot_capture(g.shared.clone(), id, rect));
+            self.snapshot = Some(Snap {
+                id,
+                key: still,
+                center: self.view.center,
+                scale: self.view.scale,
+            });
+        }
         // The measure tool is drawn over the drawing.
         let hover = painter
             .ctx()
@@ -7913,8 +7992,17 @@ fn build_chunk<'a>(cx: &BuildCx, prims: impl Iterator<Item = &'a crate::scene::P
     }
 }
 
+/// A copy of the drawing as last drawn: what it was drawn for (the key with
+/// the view left out), and the view.
+struct Snap {
+    id: u64,
+    key: PaintKey,
+    center: [f64; 2],
+    scale: f64,
+}
+
 /// What the cached shapes were built for.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct PaintKey {
     metallic: bool,
     view: [u64; 3],
@@ -8312,6 +8400,7 @@ impl eframe::App for App {
             .map(|d| d.display().to_string())
             .collect();
         storage.set_string("shx_dirs", dirs.join("\n"));
+        storage.set_string("fast_zoom", if self.fast_zoom { "1" } else { "0" }.into());
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

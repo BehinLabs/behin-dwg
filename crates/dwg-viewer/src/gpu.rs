@@ -17,6 +17,10 @@
 //! tolerances; the one whose error is under a pixel at the current zoom is
 //! drawn, so zoomed out only a fraction of the segments is processed.
 //!
+//! While the view moves, a copy of the last frame drawn (a snapshot) can be
+//! scaled and shifted instead of drawing the drawing again: see
+//! [`snapshot_capture`] and [`snapshot_draw`].
+//!
 //! This is the only module with `unsafe` (the GL calls).
 #![allow(unsafe_code)]
 
@@ -1082,6 +1086,28 @@ void main() {
 }
 "#;
 
+/// The snapshot, as a quad scaled by `u_k` and moved by `u_d` (in clip
+/// coordinates of the viewport it was taken from).
+const SNAP_VS: &str = r#"#version 330 core
+uniform float u_k;
+uniform vec2 u_d;
+out vec2 v_uv;
+void main() {
+    vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+    v_uv = c * 0.5 + 0.5;
+    gl_Position = vec4(c * u_k + u_d, 0.0, 1.0);
+}
+"#;
+
+const SNAP_FS: &str = r#"#version 330 core
+uniform sampler2D u_tex;
+in vec2 v_uv;
+out vec4 f_color;
+void main() {
+    f_color = texture(u_tex, v_uv);
+}
+"#;
+
 /// The shaded view's surfaces: the view is applied here, so turning it costs
 /// only new uniforms. Lit as the CPU path lights them; depth tested.
 const WORLD_VS: &str = r#"#version 330 core
@@ -1285,6 +1311,19 @@ struct Resources {
     layer_tex: glow::Texture,
     uploaded: u64,
     layer_hash: u64,
+    snap: SnapProgram,
+    /// An empty vertex array: the snapshot quad comes from `gl_VertexID`.
+    vao_snap: glow::VertexArray,
+    snap_tex: glow::Texture,
+    /// The id of the snapshot in `snap_tex` (0: none yet).
+    snap_id: u64,
+}
+
+struct SnapProgram {
+    id: glow::Program,
+    k: Option<glow::UniformLocation>,
+    d: Option<glow::UniformLocation>,
+    tex: Option<glow::UniformLocation>,
 }
 
 fn compile(gl: &glow::Context, vs: &str, fs: &str) -> Result<Program, String> {
@@ -1369,6 +1408,25 @@ impl GlShared {
             let vbo_wtri = gl.create_buffer().ok()?;
             let vbo_wline = gl.create_buffer().ok()?;
             let sel_tex = gl.create_texture().ok()?;
+            let snap = compile(gl, SNAP_VS, SNAP_FS).ok()?;
+            let snap = SnapProgram {
+                id: snap.id,
+                k: gl.get_uniform_location(snap.id, "u_k"),
+                d: gl.get_uniform_location(snap.id, "u_d"),
+                tex: gl.get_uniform_location(snap.id, "u_tex"),
+            };
+            let vao_snap = gl.create_vertex_array().ok()?;
+            let snap_tex = gl.create_texture().ok()?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(snap_tex));
+            for (k, v) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+            }
+            gl.bind_texture(glow::TEXTURE_2D, None);
             Resources {
                 fill,
                 line,
@@ -1395,6 +1453,10 @@ impl GlShared {
                 layer_tex,
                 uploaded: u64::MAX,
                 layer_hash: u64::MAX,
+                snap,
+                vao_snap,
+                snap_tex,
+                snap_id: 0,
             }
         };
         Some(Arc::new(GlShared {
@@ -1681,6 +1743,89 @@ pub fn callback(
             }
             gl.bind_vertex_array(None);
             gl.active_texture(glow::TEXTURE0);
+        }
+    });
+    egui::Shape::Callback(egui::PaintCallback {
+        rect,
+        callback: Arc::new(cb),
+    })
+}
+
+/// Copy what has been drawn in `rect` so far into the snapshot texture, as
+/// snapshot `id` (not 0).
+pub fn snapshot_capture(shared: Arc<GlShared>, id: u64, rect: egui::Rect) -> egui::Shape {
+    let cb = egui_glow::CallbackFn::new(move |info, painter| {
+        let gl = painter.gl();
+        let Ok(mut g) = shared.inner.lock() else {
+            return;
+        };
+        let Some(res) = g.res.as_mut() else {
+            return;
+        };
+        let vp = info.viewport_in_pixels();
+        if vp.width_px <= 0 || vp.height_px <= 0 {
+            return;
+        }
+        unsafe {
+            gl.active_texture(glow::TEXTURE2);
+            gl.bind_texture(glow::TEXTURE_2D, Some(res.snap_tex));
+            gl.copy_tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8,
+                vp.left_px,
+                vp.from_bottom_px,
+                vp.width_px,
+                vp.height_px,
+                0,
+            );
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.active_texture(glow::TEXTURE0);
+        }
+        res.snap_id = id;
+    });
+    egui::Shape::Callback(egui::PaintCallback {
+        rect,
+        callback: Arc::new(cb),
+    })
+}
+
+/// Draw snapshot `id` over `rect` (the rect it was taken of), scaled by `k`
+/// about the middle and then moved by `d` (both in clip coordinates, -1 to
+/// 1 across the rect). Nothing is drawn if the texture holds another one.
+pub fn snapshot_draw(
+    shared: Arc<GlShared>,
+    id: u64,
+    k: f32,
+    d: [f32; 2],
+    rect: egui::Rect,
+) -> egui::Shape {
+    let cb = egui_glow::CallbackFn::new(move |_info, painter| {
+        let gl = painter.gl();
+        let Ok(g) = shared.inner.lock() else {
+            return;
+        };
+        let Some(res) = g.res.as_ref() else {
+            return;
+        };
+        if res.snap_id != id {
+            return;
+        }
+        unsafe {
+            // The copy is the finished pixels: replace, do not blend.
+            gl.disable(glow::BLEND);
+            gl.use_program(Some(res.snap.id));
+            gl.uniform_1_f32(res.snap.k.as_ref(), k);
+            gl.uniform_2_f32(res.snap.d.as_ref(), d[0], d[1]);
+            gl.uniform_1_i32(res.snap.tex.as_ref(), 2);
+            gl.active_texture(glow::TEXTURE2);
+            gl.bind_texture(glow::TEXTURE_2D, Some(res.snap_tex));
+            gl.bind_vertex_array(Some(res.vao_snap));
+            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            gl.bind_vertex_array(None);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.active_texture(glow::TEXTURE0);
+            gl.enable(glow::BLEND);
         }
     });
     egui::Shape::Callback(egui::PaintCallback {
