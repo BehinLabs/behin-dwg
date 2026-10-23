@@ -714,6 +714,9 @@ struct GpuState {
     layers_hash: u64,
     /// The selected primitives (indices), for the key they were found with.
     sel: Option<(SelKey, Vec<u32>)>,
+    /// How the GPU draws `sel`, and the version of its outline buffers.
+    sel_gpu: Option<crate::gpu::GpuSelection>,
+    sel_version: u64,
     /// The shaded view's buffers: what they were built for (scene and dark mode).
     world_for: Option<(u64, bool)>,
     /// The selection flags of the shaded view, and what they were made for.
@@ -1251,6 +1254,8 @@ impl App {
                     version: 0,
                     layers_hash: u64::MAX,
                     sel: None,
+                    sel_gpu: None,
+                    sel_version: 0,
                     world_for: None,
                     world_sel: None,
                     world_sel_gen: 0,
@@ -7069,6 +7074,19 @@ impl App {
                     .collect(),
                 None => Vec::new(),
             };
+            g.sel_gpu = g.index.clone().filter(|_| !list.is_empty()).map(|index| {
+                g.sel_version += 1;
+                let (sel, data) = crate::gpu::build_selection(
+                    &self.geom.prims,
+                    &list,
+                    &index,
+                    self.layer_visible.len(),
+                    g.sel_version,
+                    SEL_COLOR,
+                );
+                g.shared.set_selection_lines(data);
+                sel
+            });
             g.sel = Some((key, list));
         }
     }
@@ -7078,7 +7096,7 @@ impl App {
         let v = self.view;
         let min = v.to_world(rect, rect.left_bottom());
         let max = v.to_world(rect, rect.right_top());
-        let sel_color = Color32::from_rgb(255, 160, 0);
+        let sel_color = SEL_COLOR;
         let cx = BuildCx {
             view: v,
             rect,
@@ -7190,23 +7208,14 @@ impl App {
             let b = list.partition_point(|&i| (i as usize) < to);
             list[a..b].to_vec()
         };
-        let selected_ids: &[u32] = g.sel.as_ref().map_or(&[], |s| &s.1);
+        // The selection is drawn by the GPU too (see `build_selection`), but
+        // for what only the egui path draws (exceptions).
         let work: Vec<Vec<&crate::scene::Prim>> = starts
             .iter()
             .enumerate()
             .map(|(k, &from)| {
-                let to = end_of(k);
-                let mut ids = slice(&index.exceptions, from, to);
-                // Selected surface triangles come after the last segment.
-                let to_sel = if k + 1 == starts.len() {
-                    self.geom.prims.len()
-                } else {
-                    to
-                };
-                ids.extend(slice(selected_ids, from, to_sel));
-                ids.sort_unstable();
-                ids.dedup();
-                ids.into_iter()
+                slice(&index.exceptions, from, end_of(k))
+                    .into_iter()
                     .map(|i| &self.geom.prims[i as usize])
                     .collect()
             })
@@ -7216,7 +7225,7 @@ impl App {
             .map(|prims| build_chunk(cx, prims.iter().copied()))
             .collect();
 
-        let sel_color = Color32::from_rgb(255, 160, 0);
+        let sel_color = SEL_COLOR;
         let view = ViewParams {
             center: [
                 (cx.view.center[0] - index.origin[0]) as f32,
@@ -7344,6 +7353,28 @@ impl App {
             selected.extend(c.selected);
             all.extend(text_lines.finish());
             all.extend(text.finish_textured(norm));
+        }
+        if let Some(sel) = &g.sel_gpu {
+            let c = SEL_COLOR.to_normalized_gamma_f32();
+            let half = SEL_COLOR.gamma_multiply(0.5).to_normalized_gamma_f32();
+            for (ranges, color) in [(&sel.fills, c), (&sel.hatches, half)] {
+                if !ranges.is_empty() {
+                    all.push(callback(
+                        g.shared.clone(),
+                        index.version,
+                        Pass::Tint(ranges.clone(), color),
+                        view,
+                        rect,
+                    ));
+                }
+            }
+            all.push(callback(
+                g.shared.clone(),
+                index.version,
+                Pass::Selection(level, g.sel_version),
+                view,
+                rect,
+            ));
         }
         all.extend(selected);
         all.extend(text_sel.finish_textured(norm));
@@ -7615,10 +7646,13 @@ struct ChunkOut {
 
 /// Build everything but text for `prims`: fills, lines and dots go into a few
 /// big meshes, the selection stays individual shapes.
+/// The colour of the selection.
+const SEL_COLOR: Color32 = Color32::from_rgb(255, 160, 0);
+
 fn build_chunk<'a>(cx: &BuildCx, prims: impl Iterator<Item = &'a crate::scene::Prim>) -> ChunkOut {
     let (v, rect, min, max) = (cx.view, cx.rect, cx.min, cx.max);
     let lod = cx.lod;
-    let sel_color = Color32::from_rgb(255, 160, 0);
+    let sel_color = SEL_COLOR;
     let mut fills = MeshSet::default();
     let mut lines = MeshSet::default();
     let mut selected: Vec<EShape> = Vec::new();

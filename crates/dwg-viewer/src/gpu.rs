@@ -4,7 +4,9 @@
 //! survey or a map) are turned into vertex buffers once, in world
 //! coordinates, and uploaded to the GPU. Panning and zooming then only
 //! changes a few uniforms. What depends on the view (dashed lines, pattern
-//! hatches, text, the selection) stays on the egui path in `app.rs`.
+//! hatches, text) stays on the egui path in `app.rs`. The selection is drawn
+//! over it from the same fill buffer in one colour, and from a line buffer of
+//! its outlines made when it changes (see [`build_selection`]).
 //!
 //! The buffers are laid out in primitive order, so any run of primitives (a
 //! stacking segment, see `App::z_segments`) is one contiguous range to draw.
@@ -218,13 +220,7 @@ pub fn build(
     for (k, t) in tols.iter_mut().enumerate().skip(1) {
         *t = tolerance(extent, k);
     }
-    let layer_id = |l: u32| -> u16 {
-        if l == NO_LAYER || l as usize >= n_layers || l >= MAX_LAYER as u32 {
-            n_layers.min(MAX_LAYER as usize) as u16
-        } else {
-            l as u16
-        }
-    };
+    let layer_id = |l: u32| layer_id(l, n_layers);
 
     const RUN: usize = 4096;
     let chunks: Vec<Chunk> = prims
@@ -599,6 +595,128 @@ fn tile_lines(prims: &[Prim], index: &mut GpuIndex, data: &mut GpuData, prim_off
 }
 
 /// Whether the GPU draws this primitive (see `add_prim`).
+/// The layer texel of drawing layer `l` (past the last: the "always" one).
+fn layer_id(l: u32, n_layers: usize) -> u16 {
+    if l == NO_LAYER || l as usize >= n_layers || l >= MAX_LAYER as u32 {
+        n_layers.min(MAX_LAYER as usize) as u16
+    } else {
+        l as u16
+    }
+}
+
+/// The selection, as the GPU draws it over the drawing.
+pub struct GpuSelection {
+    /// Fill buffer ranges of the selected polygons (opaque) and solid
+    /// hatches (half covering), adjacent ones joined.
+    pub fills: Vec<Range<u32>>,
+    pub hatches: Vec<Range<u32>>,
+}
+
+/// The selection's outlines, until they are uploaded.
+pub struct SelData {
+    version: u64,
+    line_pts: Vec<Vec<Vtx>>,
+}
+
+/// The selection over the bulk of the drawing: of the primitives `ids`
+/// (ascending) that the GPU draws, the fill ranges to draw again in the
+/// selection colour, and the outlines (polylines, polygon edges, hatch
+/// boundaries) as line buffers at every level, in `color`. Made once per
+/// selection, so a selected block of thousands of entities is not
+/// tessellated again every frame the view moves.
+pub fn build_selection(
+    prims: &[Prim],
+    ids: &[u32],
+    index: &GpuIndex,
+    n_layers: usize,
+    version: u64,
+    color: Color32,
+) -> (GpuSelection, SelData) {
+    let mut sel = GpuSelection {
+        fills: Vec::new(),
+        hatches: Vec::new(),
+    };
+    let join = |out: &mut Vec<Range<u32>>, r: Range<u32>| {
+        if r.end <= r.start {
+            return;
+        }
+        match out.last_mut() {
+            Some(last) if last.end == r.start => last.end = r.end,
+            _ => out.push(r),
+        }
+    };
+    for &i in ids {
+        let i = i as usize;
+        let (Some(p), Some(&a), Some(&b)) = (
+            prims.get(i),
+            index.fill_off.get(i),
+            index.fill_off.get(i + 1),
+        ) else {
+            continue;
+        };
+        match &p.shape {
+            Shape::Fill(_) => join(&mut sel.fills, a..b),
+            Shape::Hatch(h) if h.solid => join(&mut sel.hatches, a..b),
+            _ => {}
+        }
+    }
+    let (origin, tols) = (index.origin, &index.tols);
+    let chunks: Vec<Chunk> = ids
+        .par_chunks(1024)
+        .map(|run| {
+            let mut c = Chunk::default();
+            for &i in run {
+                let Some(p) = prims.get(i as usize).filter(|p| on_gpu(p)) else {
+                    continue;
+                };
+                let layer = layer_id(p.layer, n_layers);
+                let vtx = |q: [f64; 2]| Vtx {
+                    pos: rel(q, origin),
+                    color: rgba(color),
+                    layer,
+                    corner: [0, 0],
+                    z: 0.0,
+                };
+                let closed_ring = |ring: &[[f64; 2]]| -> Vec<[f64; 2]> {
+                    let mut line: Vec<[f64; 2]> =
+                        ring.iter().copied().filter(|&q| finite(q)).collect();
+                    if line.len() > 1 {
+                        line.push(line[0]);
+                    }
+                    line
+                };
+                match &p.shape {
+                    Shape::Poly { pts, closed } => {
+                        let mut line: Vec<[f64; 2]> =
+                            pts.iter().copied().filter(|&q| finite(q)).collect();
+                        if *closed && line.len() > 1 {
+                            line.push(line[0]);
+                        }
+                        push_levels(&mut c, line, tols, vtx);
+                    }
+                    Shape::Fill(pts) => push_levels(&mut c, closed_ring(pts), tols, vtx),
+                    Shape::Hatch(h) => {
+                        for poly in &h.polys {
+                            for ring in std::iter::once(&poly.outer).chain(&poly.holes) {
+                                push_levels(&mut c, closed_ring(ring), tols, vtx);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            c
+        })
+        .collect();
+    let mut line_pts: Vec<Vec<Vtx>> = (0..LEVELS).map(|_| Vec::new()).collect();
+    for c in chunks {
+        for (dst, src) in line_pts.iter_mut().zip(c.lp) {
+            dst.extend(src);
+        }
+    }
+    (sel, SelData { version, line_pts })
+}
+
 fn on_gpu(p: &Prim) -> bool {
     match &p.shape {
         Shape::Poly { .. } => p.dashing.is_none(),
@@ -820,6 +938,8 @@ uniform float u_scale;
 uniform vec2 u_half;
 uniform float u_ppp;
 uniform sampler2D u_layers;
+// When its alpha is not 0: the colour of everything drawn (the selection).
+uniform vec4 u_tint;
 out vec4 v_color;
 void main() {
     int l = int(a_layer);
@@ -830,7 +950,7 @@ void main() {
     }
     vec2 px = (a_pos - u_center) * u_scale + a_corner * (0.7 * u_ppp);
     gl_Position = vec4(px / u_half, a_z, 1.0);
-    v_color = a_color;
+    v_color = u_tint.a > 0.0 ? u_tint : a_color;
 }
 "#;
 
@@ -845,11 +965,13 @@ uniform float u_scale;
 uniform vec2 u_half;
 uniform float u_ppp;
 uniform sampler2D u_layers;
+// Half the quad's width, in points.
+uniform float u_width;
 out vec4 v_color;
 out float v_d;
 // A quad (triangle strip) per segment: across it the coverage falls
 // linearly from 1 on the line to 0 one point away, as the feathered
-// hairlines of the egui path do.
+// hairlines of the egui path do (wider lines: see `LINE_FS`).
 void main() {
     int l = int(a_layer0);
     if (a_layer0 == 65535u || a_layer1 == 65535u
@@ -870,7 +992,7 @@ void main() {
     }
     vec2 n = vec2(-dir.y, dir.x);
     float side = float((gl_VertexID & 1) * 2 - 1);
-    vec2 p = ((gl_VertexID >> 1) == 0 ? pa : pb) + n * (side * u_ppp);
+    vec2 p = ((gl_VertexID >> 1) == 0 ? pa : pb) + n * (side * u_width * u_ppp);
     gl_Position = vec4(p / u_half, 0.0, 1.0);
     v_color = a_color;
     v_d = side;
@@ -880,9 +1002,11 @@ void main() {
 const LINE_FS: &str = r#"#version 330 core
 in vec4 v_color;
 in float v_d;
+// The part of the half width that is fully covered (0 for a hairline).
+uniform float u_core;
 out vec4 f_color;
 void main() {
-    f_color = v_color * (1.0 - abs(v_d));
+    f_color = v_color * clamp((1.0 - abs(v_d)) / (1.0 - u_core), 0.0, 1.0);
 }
 "#;
 
@@ -1128,6 +1252,9 @@ struct Program {
     half: Option<glow::UniformLocation>,
     ppp: Option<glow::UniformLocation>,
     layers: Option<glow::UniformLocation>,
+    tint: Option<glow::UniformLocation>,
+    width: Option<glow::UniformLocation>,
+    core: Option<glow::UniformLocation>,
 }
 
 struct Resources {
@@ -1151,6 +1278,10 @@ struct Resources {
     vbo_fill: glow::Buffer,
     ibo_fill: glow::Buffer,
     vbo_line: Vec<glow::Buffer>,
+    /// The selection's outlines, per level, and their point counts.
+    vbo_sel: Vec<glow::Buffer>,
+    sel_counts: [u32; LEVELS],
+    sel_uploaded: u64,
     layer_tex: glow::Texture,
     uploaded: u64,
     layer_hash: u64,
@@ -1186,6 +1317,9 @@ fn compile(gl: &glow::Context, vs: &str, fs: &str) -> Result<Program, String> {
             half: u("u_half"),
             ppp: u("u_ppp"),
             layers: u("u_layers"),
+            tint: u("u_tint"),
+            width: u("u_width"),
+            core: u("u_core"),
         })
     }
 }
@@ -1197,6 +1331,7 @@ pub struct GlShared {
 
 struct Inner {
     pending: Option<GpuData>,
+    pending_sel: Option<SelData>,
     pending_world: Option<WorldGpu>,
     res: Option<Resources>,
     layers: Arc<Vec<u8>>,
@@ -1221,8 +1356,10 @@ impl GlShared {
             let vbo_fill = gl.create_buffer().ok()?;
             let ibo_fill = gl.create_buffer().ok()?;
             let mut vbo_line = Vec::new();
+            let mut vbo_sel = Vec::new();
             for _ in 0..LEVELS {
                 vbo_line.push(gl.create_buffer().ok()?);
+                vbo_sel.push(gl.create_buffer().ok()?);
             }
             let layer_tex = gl.create_texture().ok()?;
             let wtri = compile_world(gl, WORLD_VS, WORLD_FS).ok()?;
@@ -1252,6 +1389,9 @@ impl GlShared {
                 vbo_fill,
                 ibo_fill,
                 vbo_line,
+                vbo_sel,
+                sel_counts: [0; LEVELS],
+                sel_uploaded: u64::MAX,
                 layer_tex,
                 uploaded: u64::MAX,
                 layer_hash: u64::MAX,
@@ -1260,6 +1400,7 @@ impl GlShared {
         Some(Arc::new(GlShared {
             inner: Mutex::new(Inner {
                 pending: None,
+                pending_sel: None,
                 pending_world: None,
                 res: Some(res),
                 layers: Arc::new(Vec::new()),
@@ -1274,6 +1415,13 @@ impl GlShared {
     pub fn set_data(&self, data: GpuData) {
         if let Ok(mut g) = self.inner.lock() {
             g.pending = Some(data);
+        }
+    }
+
+    /// The selection's outlines, uploaded by the next callback.
+    pub fn set_selection_lines(&self, data: SelData) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.pending_sel = Some(data);
         }
     }
 
@@ -1341,6 +1489,11 @@ pub enum Pass {
     /// Point ranges of a level's line buffer (segments between consecutive
     /// ones).
     Line(usize, Vec<Range<u32>>),
+    /// Index ranges of the fill buffer, all in one premultiplied colour.
+    Tint(Vec<Range<u32>>, [f32; 4]),
+    /// The selection's outlines at a level, if those of `version` (see
+    /// [`build_selection`]) are uploaded: 2.5 points wide.
+    Selection(usize, u64),
 }
 
 /// The view, as the shaders need it.
@@ -1417,6 +1570,7 @@ pub fn callback(
         };
         let Inner {
             pending,
+            pending_sel,
             res,
             layers,
             layer_hash,
@@ -1429,6 +1583,9 @@ pub fn callback(
             if let Some(data) = pending.take() {
                 upload(gl, res, &data);
             }
+            if let Some(data) = pending_sel.take() {
+                upload_sel(gl, res, &data);
+            }
             if res.uploaded != version {
                 return;
             }
@@ -1439,8 +1596,8 @@ pub fn callback(
             let vp = info.viewport_in_pixels();
             let ppp = info.pixels_per_point;
             let prog = match &pass {
-                Pass::Fill(_) | Pass::Surface(..) => &res.fill,
-                Pass::Line(..) => &res.line,
+                Pass::Fill(_) | Pass::Surface(..) | Pass::Tint(..) => &res.fill,
+                Pass::Line(..) | Pass::Selection(..) => &res.line,
             };
             gl.use_program(Some(prog.id));
             gl.uniform_2_f32(prog.center.as_ref(), view.center[0], view.center[1]);
@@ -1452,11 +1609,23 @@ pub fn callback(
             );
             gl.uniform_1_f32(prog.ppp.as_ref(), ppp);
             gl.uniform_1_i32(prog.layers.as_ref(), 1);
+            let tint = match &pass {
+                Pass::Tint(_, c) => *c,
+                _ => [0.0; 4],
+            };
+            gl.uniform_4_f32(prog.tint.as_ref(), tint[0], tint[1], tint[2], tint[3]);
+            // 2.5 points wide, the last half point feathered.
+            let (width, core) = match &pass {
+                Pass::Selection(..) => (1.75, 1.25 / 1.75),
+                _ => (1.0, 0.0),
+            };
+            gl.uniform_1_f32(prog.width.as_ref(), width);
+            gl.uniform_1_f32(prog.core.as_ref(), core);
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
             gl.bind_vertex_array(Some(res.vao));
             match &pass {
-                Pass::Fill(rs) => {
+                Pass::Fill(rs) | Pass::Tint(rs, _) => {
                     if rs.iter().any(|r| r.end > r.start) {
                         bind_fill(gl, res);
                         for r in rs.iter().filter(|r| r.end > r.start) {
@@ -1493,13 +1662,20 @@ pub fn callback(
                 }
                 Pass::Line(level, rs) => {
                     for r in rs.iter().filter(|r| r.end > r.start + 1) {
-                        bind_lines(gl, res, *level, r.start);
+                        bind_lines(gl, res.vbo_line[*level], r.start);
                         gl.draw_arrays_instanced(
                             glow::TRIANGLE_STRIP,
                             0,
                             4,
                             (r.end - r.start - 1) as i32,
                         );
+                    }
+                }
+                Pass::Selection(level, version) => {
+                    let n = res.sel_counts[*level];
+                    if res.sel_uploaded == *version && n > 1 {
+                        bind_lines(gl, res.vbo_sel[*level], 0);
+                        gl.draw_arrays_instanced(glow::TRIANGLE_STRIP, 0, 4, n as i32 - 1);
                     }
                 }
             }
@@ -1541,6 +1717,22 @@ unsafe fn upload(gl: &glow::Context, res: &mut Resources, data: &GpuData) {
         );
         gl.bind_vertex_array(None);
         res.uploaded = data.version;
+    }
+}
+
+unsafe fn upload_sel(gl: &glow::Context, res: &mut Resources, data: &SelData) {
+    unsafe {
+        for (k, pts) in data.line_pts.iter().enumerate() {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(res.vbo_sel[k]));
+            gl.buffer_data_u8_slice(
+                glow::ARRAY_BUFFER,
+                bytemuck::cast_slice(pts),
+                glow::STATIC_DRAW,
+            );
+            res.sel_counts[k] = pts.len() as u32;
+        }
+        gl.bind_buffer(glow::ARRAY_BUFFER, None);
+        res.sel_uploaded = data.version;
     }
 }
 
@@ -1801,11 +1993,11 @@ unsafe fn bind_fill(gl: &glow::Context, res: &Resources) {
 }
 
 /// Point `start` and the next one are the ends of the first instance.
-unsafe fn bind_lines(gl: &glow::Context, res: &Resources, level: usize, start: u32) {
+unsafe fn bind_lines(gl: &glow::Context, buf: glow::Buffer, start: u32) {
     unsafe {
         let a = start as i32 * STRIDE;
         let b = a + STRIDE;
-        gl.bind_buffer(glow::ARRAY_BUFFER, Some(res.vbo_line[level]));
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(buf));
         gl.enable_vertex_attrib_array(0);
         gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, STRIDE, a);
         gl.enable_vertex_attrib_array(1);
