@@ -180,8 +180,12 @@ fn dwg_dxf_model_roundtrip() {
 #[test]
 fn dxf_to_dwg() {
     for (name, data) in samples() {
-        let (d, _) = dwg::dxf::read::read(&data, &Default::default())
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let opts = dwg::dxf::read::ReadOptions {
+            dwg_out: true,
+            ..Default::default()
+        };
+        let (d, _) =
+            dwg::dxf::read::read(&data, &opts).unwrap_or_else(|e| panic!("{name}: {e}"));
         let bytes = d
             .to_bytes()
             .unwrap_or_else(|e| panic!("{name}: write: {e}"));
@@ -216,7 +220,10 @@ fn version_conversion() {
     {
         for v in dwg::Version::ALL {
             let (tags, _) = dwg::dxf::write::write_tags_as(&d, v).unwrap();
-            let opts = dwg::dxf::read::ReadOptions { version: Some(v) };
+            let opts = dwg::dxf::read::ReadOptions {
+                version: Some(v),
+                dwg_out: true,
+            };
             let (d2, _) = dwg::dxf::read::read_tags(&tags, &opts)
                 .unwrap_or_else(|e| panic!("{name} → {v:?}: {e}"));
             let bytes = d2
@@ -444,7 +451,7 @@ fn keeping_one_entity_makes_a_drawing_with_that_entity() {
         })
         .unwrap();
     let kept = subset::keep_entities(&tags, &std::iter::once(h).collect());
-    let (back, _) = read::read_tags(&kept, &read::ReadOptions { version: None }).unwrap();
+    let (back, _) = read::read_tags(&kept, &read::ReadOptions::default()).unwrap();
     let n = back.entities().count();
     let before = d.entities().count();
     assert!(n >= 1 && n < before, "{n} of {before} entities");
@@ -456,4 +463,46 @@ fn keeping_one_entity_makes_a_drawing_with_that_entity() {
         .count();
     assert_eq!(in_model, 1);
     assert!(back.to_bytes().is_ok());
+}
+
+/// A block whose end handle names one of its entities instead of an ENDBLK
+/// (seen in files AutoCAD opens) is still closed by an ENDBLK, with a handle
+/// below the new seed, and keeps that entity.
+#[test]
+fn block_without_endblk_is_closed() {
+    use dwg::objects::ObjectData;
+    let mut tested = 0;
+    for (name, mut d) in dwg_samples() {
+        let Some((i, last)) = d.objects.iter().enumerate().find_map(|(i, o)| match &o.data {
+            ObjectData::BlockHeader(b) if !b.entry.name.starts_with('*') => b
+                .entities
+                .last()
+                .and_then(|h| h.resolve(dwg::bits::Handle(o.handle.value)))
+                .map(|h| (i, h.0)),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let ObjectData::BlockHeader(b) = &mut d.objects[i].data else {
+            unreachable!()
+        };
+        b.entities.pop();
+        b.endblk_entity = dwg::bits::HandleRef::new(3, last);
+        let (t, _) = dwg::dxf::write::write_tags(&d).unwrap();
+        let count = |s: &str| t.iter().filter(|x| x.is(0, s)).count();
+        assert_eq!(count("BLOCK"), count("ENDBLK"), "{name}");
+        let handles: Vec<u64> = t
+            .windows(2)
+            .filter(|w| w[0].code == 0 && w[1].code == 5)
+            .filter_map(|w| w[1].value.as_handle())
+            .collect();
+        assert_eq!(handles.iter().filter(|&&h| h == last).count(), 1, "{name}");
+        let seed = t.windows(2).position(|w| w[0].is(9, "$HANDSEED")).unwrap() + 1;
+        let seed = t[seed].value.as_handle().unwrap();
+        assert!(handles.iter().all(|&h| h < seed), "{name}: seed {seed:X}");
+        let (_, report) = dwg::dxf::read::read_tags(&t, &Default::default()).unwrap();
+        assert!(report.warnings.is_empty(), "{name}: {:?}", report.warnings);
+        tested += 1;
+    }
+    eprintln!("{tested} drawings");
 }

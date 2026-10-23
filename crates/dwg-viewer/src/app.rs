@@ -8613,7 +8613,11 @@ fn export_bytes(
 ) -> Result<Vec<u8>, String> {
     use dwg::dxf;
     let e = |e: dwg::Error| e.to_string();
-    if format == ExportFormat::Dwg && only.is_none() && version == drawing.version {
+    if format == ExportFormat::Dwg
+        && only.is_none()
+        && version == drawing.version
+        && !drawing.has_unwritable_acis()
+    {
         return drawing.to_bytes().map_err(e);
     }
     let (mut tags, _) = dxf::write::write_tags_as(drawing, version).map_err(e)?;
@@ -8626,6 +8630,7 @@ fn export_bytes(
                 &tags,
                 &dxf::read::ReadOptions {
                     version: Some(version),
+                    dwg_out: true,
                 },
             )
             .map_err(e)?;

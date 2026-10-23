@@ -109,6 +109,7 @@ fn through(d: &dwg::Drawing, version: dwg::Version, as_dwg: bool) -> Result<dwg:
             &tags,
             &dxf::read::ReadOptions {
                 version: Some(version),
+                dwg_out: true,
             },
         )
         .map_err(e)?;

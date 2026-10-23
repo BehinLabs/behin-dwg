@@ -34,6 +34,10 @@ use crate::version::Version;
 pub struct ReadOptions {
     /// The DWG version to produce; by default the DXF's `$ACADVER`.
     pub version: Option<Version>,
+    /// The drawing will be written as DWG: what that version's DWG cannot
+    /// hold yet is left out. Otherwise (viewing, DXF output) R2013+ ACIS
+    /// bodies are kept with their SAB data in the object.
+    pub dwg_out: bool,
 }
 
 /// What [`read`] could not convert.
@@ -860,7 +864,8 @@ fn read_tags_with(
         }
         data_prepare(&mut data, &eed);
         // ACIS data for a DWG before R2013 (R2013+ keeps it in a DataStorage
-        // section, which is not written yet).
+        // section, which is not written yet), or for a drawing not written
+        // as DWG, whose objects hold their SAB data.
         // Tables and table styles for R2010+ (TABLECONTENT / cell styles are
         // not built from DXF yet).
         let r24_table = matches!(data, ObjectData::Table(_) | ObjectData::TableStyle(_))
@@ -868,6 +873,7 @@ fn read_tags_with(
         if r24_table
             || matches!(data, ObjectData::Region(_) | ObjectData::Acis(_))
                 && version >= Version::R2013
+                && opts.dwg_out
         {
             *skipped.entry(r.dxf.clone()).or_default() += 1;
             continue;

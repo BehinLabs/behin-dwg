@@ -304,6 +304,18 @@ impl Drawing {
         Ok(out)
     }
 
+    /// Whether a REGION, 3DSOLID or BODY holds ACIS data that a DWG of this
+    /// version cannot carry yet (R2013+ keeps it in a DataStorage section,
+    /// which is not written): an R2013+ drawing read from DXF for viewing.
+    pub fn has_unwritable_acis(&self) -> bool {
+        use crate::objects::ObjectData;
+        self.version >= Version::R2013
+            && self.objects.iter().any(|o| {
+                matches!(&o.data, ObjectData::Region(a) | ObjectData::Acis(a)
+                    if a.data.is_some() && a.r2013_data.bit_len() == 0)
+            })
+    }
+
     /// Serialise the drawing in its own version.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let header = self.header.write(self.version, &self.info)?;

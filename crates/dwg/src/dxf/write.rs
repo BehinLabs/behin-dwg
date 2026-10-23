@@ -302,6 +302,8 @@ struct Ctx<'a> {
     ds: Option<crate::sections::datastorage::DataStorage>,
     /// ACIS records for the ACDSDATA section: (handle, SAB).
     acds: Vec<(u64, Vec<u8>)>,
+    /// The next free handle, for objects the drawing lacks (an ENDBLK).
+    next_handle: u64,
 }
 
 impl<'a> Ctx<'a> {
@@ -357,7 +359,16 @@ pub fn write_tags_as(d: &Drawing, version: Version) -> Result<(Vec<Tag>, WriteRe
         paper_space: 0,
         ds: d.data_storage().and_then(|r| r.ok()),
         acds: Vec::new(),
+        next_handle: 0,
     };
+    cx.next_handle = d
+        .objects
+        .iter()
+        .map(|o| o.handle.value + 1)
+        .max()
+        .unwrap_or(1)
+        .max(cx.hvar("HANDSEED"));
+    let first_free = cx.next_handle;
     cx.model_space = cx.hvar("BLOCK_RECORD_MODEL_SPACE");
     cx.paper_space = cx.hvar("BLOCK_RECORD_PAPER_SPACE");
     let mut out = Vec::new();
@@ -461,6 +472,12 @@ pub fn write_tags_as(d: &Drawing, version: Version) -> Result<(Vec<Tag>, WriteRe
         section(&mut out, "ACDSDATA", acdsdata(&cx.acds));
     }
     out.push(Tag::str(0, "EOF"));
+    if cx.next_handle != first_free {
+        // Handles were given out: the seed must stay above them.
+        if let Some(i) = out.iter().position(|t| t.is(9, "$HANDSEED")) {
+            out[i + 1].value = Value::Handle(cx.next_handle);
+        }
+    }
 
     let mut skipped: Vec<_> = cx.skipped.into_iter().collect();
     skipped.sort();
@@ -1247,8 +1264,26 @@ fn write_block(cx: &mut Ctx, out: &mut Vec<Tag>, h: u64) -> Result<()> {
             write_entity_tree(cx, out, e)?;
         }
     }
-    if cx.obj(end).is_some() {
-        write_object(cx, out, end)?;
+    match cx.obj(end) {
+        Some(eo) if matches!(eo.data, ObjectData::Endblk(_)) => write_object(cx, out, end)?,
+        other => {
+            // The end handle names an ordinary entity of the block (seen in
+            // files AutoCAD opens) or nothing: the entity is written with the
+            // block, and an ENDBLK with a new handle closes it.
+            if other.is_some() {
+                write_entity_tree(cx, out, end)?;
+            }
+            let handle = cx.next_handle;
+            cx.next_handle += 1;
+            out.extend([
+                Tag::str(0, "ENDBLK"),
+                Tag::new(5, Value::Handle(handle)),
+                Tag::new(330, Value::Handle(h)),
+                Tag::str(100, "AcDbEntity"),
+                Tag::str(8, "0"),
+                Tag::str(100, "AcDbBlockEnd"),
+            ]);
+        }
     }
     Ok(())
 }

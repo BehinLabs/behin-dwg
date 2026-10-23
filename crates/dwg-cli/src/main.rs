@@ -221,6 +221,7 @@ fn convert_file(
         bar.set(at(0.05), &format!("parsing {name_in}"));
         let read_opts = dwg::dxf::read::ReadOptions {
             version: if out_dxf { None } else { opts.version },
+            dwg_out: !out_dxf,
         };
         let (d, report) = dwg::dxf::read::read(&data, &read_opts).map_err(fail)?;
         bar.clear();
@@ -235,7 +236,10 @@ fn convert_file(
         bar.clear();
         report_write(&report);
         let (d, report) =
-            dwg::dxf::read::read_tags(&tags, &dwg::dxf::read::ReadOptions { version: Some(v) })
+            dwg::dxf::read::read_tags(&tags, &dwg::dxf::read::ReadOptions {
+                version: Some(v),
+                dwg_out: true,
+            })
                 .map_err(fail)?;
         bar.clear();
         report_read(&report);
