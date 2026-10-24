@@ -768,6 +768,9 @@ pub struct Geometry {
     /// The surfaces and 3D lines, drawn by the GPU from [`WorldScene`] (not
     /// among `prims`).
     pub world: Option<WorldView>,
+    /// The recording `prims` were turned from (see [`crate::turn`]), in the
+    /// same order: the GPU can turn them itself.
+    pub turn: Option<Arc<crate::turn::Template>>,
     /// Entities drawn per layer (index = layer index).
     pub layer_counts: Vec<usize>,
     pub diagnostics: Vec<Diagnostic>,
@@ -9072,6 +9075,23 @@ mod hatch_azimuth_tests {
                                     continue;
                                 }
                                 _ => panic!("{ctx}: different shapes"),
+                            }
+                            // The recorded points lifted to the drawing and seen
+                            // through the view are where the walk put them (how
+                            // the GPU turns them).
+                            if let (Shape::Poly { pts: x, .. } | Shape::Fill(x), Some(l)) =
+                                (&a.shape, t.lift_of(i))
+                                && let Shape::Poly { pts: rec, .. } | Shape::Fill(rec) =
+                                    &t.prims()[i].shape
+                            {
+                                let lifted: Vec<P> = rec
+                                    .iter()
+                                    .map(|&q| {
+                                        let w = v.apply3(l.at(q));
+                                        [w[0], w[1]]
+                                    })
+                                    .collect();
+                                pts_eq(x, &lifted);
                             }
                             assert_eq!(
                                 (a.layer, a.color, a.entity, a.source),

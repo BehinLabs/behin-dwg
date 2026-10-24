@@ -15,6 +15,10 @@
 //! (a wall seen along its face), so the capture angles are tried in turn until
 //! none is. Text keeps its size and direction as functions of `xf`
 //! ([`Affine::y_scale`], [`Affine::rotation`]), which are recomputed.
+//!
+//! The same recording also gives each point of a flat shape back in drawing
+//! coordinates ([`Lift`]): the viewer uploads the shapes once that way, and
+//! the GPU turns them with the view's matrix, as it does the surfaces.
 
 use crate::scene::*;
 use rayon::prelude::*;
@@ -31,15 +35,51 @@ pub const CAPTURE_VIEWS: [(f64, f64); 4] =
 const EDGE_ON: f64 = 0.05;
 
 pub struct Template {
+    /// Identifies this recording (for the GPU's buffers).
+    id: u64,
     /// The inverse of the recorded view (a rotation: its transpose).
     view_inv: Affine,
-    /// The recorded layout, its shapes in the recorded view.
+    /// The recorded layout, without its shapes (see `prims`).
     geom: Geometry,
+    /// The shapes, in the recorded view.
+    prims: Vec<Prim>,
     /// The distinct transforms the shapes were made with.
     xfs: Vec<Affine>,
     /// Per shape, the index into `xfs`.
     xf_of: Vec<u32>,
+    /// Per transform, from the recorded view back to drawing coordinates.
+    lifts: Vec<Lift>,
+    /// The box (min xyz, max xyz) of the shapes in drawing coordinates.
+    flat_box: Option<[f64; 6]>,
 }
+
+/// Where a point of a flat shape, as recorded, is in drawing coordinates:
+/// `m · p + t`. The shape's plane is not edge-on in the recorded view, so the
+/// point the view flattened is found again.
+#[derive(Clone, Copy, Debug)]
+pub struct Lift {
+    /// Columns: what one unit along the recorded x and y moves in the drawing.
+    pub m: [[f64; 2]; 3],
+    pub t: [f64; 3],
+}
+
+impl Lift {
+    pub fn at(&self, p: P) -> [f64; 3] {
+        std::array::from_fn(|r| self.m[r][0] * p[0] + self.m[r][1] * p[1] + self.t[r])
+    }
+
+    /// How much longer a length of the recorded view can get in another
+    /// view (at most; the Frobenius norm of `m`).
+    pub fn stretch(&self) -> f64 {
+        self.m
+            .iter()
+            .map(|r| r[0] * r[0] + r[1] * r[1])
+            .sum::<f64>()
+            .sqrt()
+    }
+}
+
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// One shape's map from the recorded view to another.
 struct Tx {
@@ -72,7 +112,7 @@ impl Tx {
 impl Template {
     /// The recording of `geom`, built in `view0`, whose shapes were made with
     /// the transforms `rec`. `None` when a shape cannot be turned.
-    pub(crate) fn new(geom: Geometry, rec: Vec<Affine>, view0: &Affine) -> Option<Template> {
+    pub(crate) fn new(mut geom: Geometry, rec: Vec<Affine>, view0: &Affine) -> Option<Template> {
         let note = |why: &str| {
             if std::env::var_os("DWGVIEW_PROFILE").is_some() {
                 eprintln!("turn: not recorded from {view0:?}: {why}");
@@ -106,55 +146,126 @@ impl Template {
             ));
             return None;
         }
+        let lifts: Vec<Lift> = xfs.iter().map(|xf| lift(xf, &view_inv)).collect();
+        let prims = std::mem::take(&mut geom.prims);
+        let mut flat_box: Option<[f64; 6]> = None;
+        for (p, &i) in prims.iter().zip(&xf_of) {
+            if !p.bbox.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let b = p.bbox;
+            for q in [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]] {
+                let w = lifts[i as usize].at(q);
+                let fb = flat_box.get_or_insert([w[0], w[1], w[2], w[0], w[1], w[2]]);
+                for k in 0..3 {
+                    fb[k] = fb[k].min(w[k]);
+                    fb[k + 3] = fb[k + 3].max(w[k]);
+                }
+            }
+        }
         Some(Template {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             view_inv,
             geom,
+            prims,
             xfs,
             xf_of,
+            lifts,
+            flat_box,
         })
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The shapes as recorded (in the order of every [`Template::project`]).
+    pub fn prims(&self) -> &[Prim] {
+        &self.prims
+    }
+
+    /// The lift of shape `i` (see [`Lift`]).
+    pub fn lift_of(&self, i: usize) -> Option<&Lift> {
+        self.lifts.get(*self.xf_of.get(i)? as usize)
+    }
+
+    /// The most any length of the recorded shapes stretches in another view.
+    pub fn stretch(&self) -> f64 {
+        self.lifts.iter().map(Lift::stretch).fold(1.0, f64::max)
+    }
+
+    /// The bounds of the shapes seen through `view` (a box around them: the
+    /// view of their box in drawing coordinates).
+    pub fn bounds_in(&self, view: &Affine) -> Option<[f64; 4]> {
+        let b = self.flat_box?;
+        let mut r = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for c in 0..8usize {
+            let p = std::array::from_fn(|k| if c >> k & 1 == 0 { b[k] } else { b[k + 3] });
+            let q = view.apply3(p);
+            r = [
+                r[0].min(q[0]),
+                r[1].min(q[1]),
+                r[2].max(q[0]),
+                r[3].max(q[1]),
+            ];
+        }
+        Some(r)
+    }
+
+    /// Shapes `ids` (indices, as in [`Template::prims`]) seen through `view`.
+    pub fn turn_some(&self, ids: &[u32], view: &Affine) -> Vec<Prim> {
+        let mut maps: std::collections::HashMap<u32, Tx> = Default::default();
+        ids.iter()
+            .filter_map(|&i| {
+                let p = self.prims.get(i as usize)?;
+                let x = self.xf_of[i as usize];
+                let t = maps
+                    .entry(x)
+                    .or_insert_with(|| self.map(&self.xfs[x as usize], view));
+                Some(turned(p, t))
+            })
+            .collect()
+    }
+
+    /// The map of the shapes made with `xf0` from the recorded view to `view`.
+    fn map(&self, xf0: &Affine, view: &Affine) -> Tx {
+        let world = xf0.then(&self.view_inv);
+        let xf1 = world.then(view);
+        let det = xf0.a * xf0.d - xf0.b * xf0.c;
+        // A⁻¹ = 1/det · [[d, -c], [-b, a]]
+        let inv = [[xf0.d / det, -xf0.c / det], [-xf0.b / det, xf0.a / det]];
+        let a1 = [[xf1.a, xf1.c], [xf1.b, xf1.d]];
+        let m = [
+            [
+                a1[0][0] * inv[0][0] + a1[0][1] * inv[1][0],
+                a1[0][0] * inv[0][1] + a1[0][1] * inv[1][1],
+            ],
+            [
+                a1[1][0] * inv[0][0] + a1[1][1] * inv[1][0],
+                a1[1][0] * inv[0][1] + a1[1][1] * inv[1][1],
+            ],
+        ];
+        let t = [
+            xf1.e - (m[0][0] * xf0.e + m[0][1] * xf0.f),
+            xf1.f - (m[1][0] * xf0.e + m[1][1] * xf0.f),
+        ];
+        Tx {
+            m,
+            t,
+            rot0: xf0.rotation(),
+            ys0: xf0.y_scale(),
+            rot1: xf1.rotation(),
+            ys1: xf1.y_scale(),
+        }
     }
 
     /// The layout seen through `view`: the recorded shapes moved, the 3D
     /// scene turned.
-    pub(crate) fn project(&self, scene: Arc<WorldScene>, view: &Affine) -> Geometry {
+    pub(crate) fn project(self: &Arc<Self>, scene: Arc<WorldScene>, view: &Affine) -> Geometry {
         let t0 = std::time::Instant::now();
         // One map per distinct transform.
-        let maps: Vec<Tx> = self
-            .xfs
-            .par_iter()
-            .map(|xf0| {
-                let world = xf0.then(&self.view_inv);
-                let xf1 = world.then(view);
-                let det = xf0.a * xf0.d - xf0.b * xf0.c;
-                // A⁻¹ = 1/det · [[d, -c], [-b, a]]
-                let inv = [[xf0.d / det, -xf0.c / det], [-xf0.b / det, xf0.a / det]];
-                let a1 = [[xf1.a, xf1.c], [xf1.b, xf1.d]];
-                let m = [
-                    [
-                        a1[0][0] * inv[0][0] + a1[0][1] * inv[1][0],
-                        a1[0][0] * inv[0][1] + a1[0][1] * inv[1][1],
-                    ],
-                    [
-                        a1[1][0] * inv[0][0] + a1[1][1] * inv[1][0],
-                        a1[1][0] * inv[0][1] + a1[1][1] * inv[1][1],
-                    ],
-                ];
-                let t = [
-                    xf1.e - (m[0][0] * xf0.e + m[0][1] * xf0.f),
-                    xf1.f - (m[1][0] * xf0.e + m[1][1] * xf0.f),
-                ];
-                Tx {
-                    m,
-                    t,
-                    rot0: xf0.rotation(),
-                    ys0: xf0.y_scale(),
-                    rot1: xf1.rotation(),
-                    ys1: xf1.y_scale(),
-                }
-            })
-            .collect();
+        let maps: Vec<Tx> = self.xfs.par_iter().map(|xf0| self.map(xf0, view)).collect();
         let prims: Vec<Prim> = self
-            .geom
             .prims
             .par_iter()
             .zip(self.xf_of.par_iter())
@@ -189,6 +300,7 @@ impl Template {
             ],
         });
         g.world = Some(wv);
+        g.turn = Some(self.clone());
         if std::env::var_os("DWGVIEW_PROFILE").is_some() {
             eprintln!(
                 "turn: {} shapes moved in {t1:?}, assembled in {:?}",
@@ -205,6 +317,22 @@ fn bits(xf: &Affine) -> [u64; 12] {
         xf.a, xf.b, xf.c, xf.d, xf.e, xf.f, xf.g, xf.h, xf.i, xf.j, xf.k, xf.l,
     ]
     .map(f64::to_bits)
+}
+
+/// The lift of the shapes made with `xf0` (see [`Lift`]): a recorded point
+/// `p` is `A·l + t0` for the shape's own point `l` (on its plane, z = 0),
+/// which lies at `W·l + w` in the drawing.
+fn lift(xf0: &Affine, view_inv: &Affine) -> Lift {
+    let w = xf0.then(view_inv);
+    let det = xf0.a * xf0.d - xf0.b * xf0.c;
+    let inv = [[xf0.d / det, -xf0.c / det], [-xf0.b / det, xf0.a / det]];
+    let cols = [[w.a, w.b, w.i], [w.c, w.d, w.j]];
+    let m: [[f64; 2]; 3] = std::array::from_fn(|r| {
+        std::array::from_fn(|c| cols[0][r] * inv[0][c] + cols[1][r] * inv[1][c])
+    });
+    let t0 = [xf0.e, xf0.f];
+    let t = std::array::from_fn(|r| [w.e, w.f, w.l][r] - (m[r][0] * t0[0] + m[r][1] * t0[1]));
+    Lift { m, t }
 }
 
 /// The inverse of a rotation-only view (no offset): the transpose.

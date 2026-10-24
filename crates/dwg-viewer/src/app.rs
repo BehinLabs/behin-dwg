@@ -1127,6 +1127,9 @@ pub struct App {
     /// An orbit in progress: the angle to build next, and when one was last built.
     orbit_pending: Option<(f64, f64)>,
     orbit_built: std::time::Instant,
+    /// When the view was last turned on the GPU (see `turn_on_gpu`): the
+    /// shapes are built in full once it has rested a moment.
+    turn_settle: Option<std::time::Instant>,
     /// The drag so far (while Shift is held), and the axis it is locked to.
     drag_travel: egui::Vec2,
     drag_lock: Option<DragLock>,
@@ -1342,6 +1345,7 @@ impl App {
             model_3d: None,
             orbit_pending: None,
             orbit_built: std::time::Instant::now(),
+            turn_settle: None,
             drag_travel: egui::Vec2::ZERO,
             drag_lock: None,
             angle_draft: None,
@@ -1626,6 +1630,20 @@ impl App {
             return;
         };
         ctx.request_repaint();
+        // DWGVIEW_SPIN turns model space: a file saved in a paper layout is
+        // switched to it first, and the frames count from when it is built
+        // and fitted (the fit waits for a CPU copy of one angle).
+        if std::env::var_os("DWGVIEW_SPIN").is_some()
+            && p.spin.is_none()
+            && (self.layout != 0 || self.building || self.fit_all || self.want_saved)
+        {
+            if self.layout != 0 && self.progress.is_none() {
+                self.switch_layout(0);
+            }
+            p.frame = 0;
+            p.last = None;
+            p.frame_ms.clear();
+        }
         let ready = self.has_geometry() && self.progress.is_none();
         if ready {
             let now = std::time::Instant::now();
@@ -1877,6 +1895,19 @@ impl App {
                 self.fit_all = true;
                 self.snap = true;
                 self.intro_pending = true;
+                // A 3D model is made ready to turn on the GPU (its shapes
+                // recorded, see `turn_on_gpu`) before the first drag, which
+                // would otherwise wait for it. Quietly: what is shown is the
+                // same view.
+                if is_3d
+                    && self.layout == 0
+                    && self.gpu.is_some()
+                    && self.geom.turn.is_none()
+                    && !self.building
+                {
+                    self.build_gen += 1;
+                    self.build_on_worker();
+                }
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
                     "{} — DWG viewer",
@@ -1896,6 +1927,7 @@ impl App {
             self.set_geometry(Geometry::default());
             return;
         };
+        self.turn_settle = None;
         // Paper space is flat: the angle is for model space.
         let (az, el) = if self.layout == 0 {
             self.view_angle
@@ -1909,30 +1941,12 @@ impl App {
             self.gpu.is_some(),
         );
         self.build_gen += 1;
-        if self.last_build_ms > 120.0 && !fast {
-            let gen_ = self.build_gen;
-            let (tx, ctx) = (self.tx.clone(), self.repaint.clone());
+        // While orbiting, a slow build is made on a worker too when the GPU
+        // draws: it is the one that records the drawing for turning on the
+        // GPU (see `turn_on_gpu`), after which the orbit costs nothing.
+        if self.last_build_ms > 120.0 && (!fast || gpu) {
             self.building = true;
-            std::thread::spawn(move || {
-                let t = std::time::Instant::now();
-                let g = background_pool().install(|| {
-                    doc.build_view(
-                        layout,
-                        &crate::scene::Affine::view(az, el),
-                        shaded,
-                        fast,
-                        gpu,
-                    )
-                });
-                let _ = tx.send(Msg::Built(
-                    gen_,
-                    Box::new(g),
-                    t.elapsed().as_secs_f64() * 1e3,
-                ));
-                if let Some(c) = ctx {
-                    c.request_repaint();
-                }
-            });
+            self.build_on_worker();
             return;
         }
         self.building = false;
@@ -1955,6 +1969,48 @@ impl App {
                 self.geom.prims.len()
             );
         }
+    }
+
+    /// Build the view (as it is now) on a worker thread, the generation
+    /// `build_gen`: it replaces the geometry when it arrives, unless another
+    /// build was started meanwhile (see `Msg::Built`).
+    fn build_on_worker(&mut self) {
+        let Some(doc) = self.doc.clone() else {
+            return;
+        };
+        let (az, el) = if self.layout == 0 {
+            self.view_angle
+        } else {
+            PLAN_VIEW
+        };
+        let (layout, shaded, fast, gpu) = (
+            self.layout,
+            self.shaded,
+            self.orbit_pending.is_some(),
+            self.gpu.is_some(),
+        );
+        let gen_ = self.build_gen;
+        let (tx, ctx) = (self.tx.clone(), self.repaint.clone());
+        std::thread::spawn(move || {
+            let t = std::time::Instant::now();
+            let g = background_pool().install(|| {
+                doc.build_view(
+                    layout,
+                    &crate::scene::Affine::view(az, el),
+                    shaded,
+                    fast,
+                    gpu,
+                )
+            });
+            let _ = tx.send(Msg::Built(
+                gen_,
+                Box::new(g),
+                t.elapsed().as_secs_f64() * 1e3,
+            ));
+            if let Some(c) = ctx {
+                c.request_repaint();
+            }
+        });
     }
 
     /// Draw surfaces filled and shaded, or as edges. The drawing is built
@@ -2060,7 +2116,27 @@ impl App {
         }
         self.view_angle = angle;
         self.angle_draft = None;
-        self.rebuild();
+        let view = Affine::view(angle.0, angle.1);
+        if self.layout == 0 && self.turn_on_gpu(&view) {
+            // Nothing built: the GPU turns the drawing.
+        } else if self.orbiting && self.building {
+            // A build is on its way (the one that lets the GPU turn the
+            // drawing): the orbit carries on from it when it arrives.
+            self.turn_settle = Some(std::time::Instant::now());
+        } else if self.layout == 0
+            && self.gpu.is_some()
+            && self.geom.turn.is_none()
+            && self.last_build_ms >= 8.0
+        {
+            // The first turn records the drawing (several walks of it): on
+            // a worker, so the window does not stop meanwhile.
+            self.turn_settle = None;
+            self.build_gen += 1;
+            self.building = true;
+            self.build_on_worker();
+        } else {
+            self.rebuild();
+        }
         if self.layout == 0 {
             let p = Affine::view(angle.0, angle.1).apply3(world);
             let c = [p[0], p[1]];
@@ -2071,6 +2147,70 @@ impl App {
                 self.apply_center(c);
             }
         }
+    }
+
+    /// Whether the view can be turned on the GPU (see `turn_on_gpu`).
+    fn can_turn_on_gpu(&self) -> bool {
+        let key = (self.gpu_scene_key(), self.dark);
+        self.layout == 0
+            && self.lifted_template().is_some()
+            && self.gpu.as_ref().is_some_and(|g| {
+                g.built_for == Some(key) && g.index.as_ref().is_some_and(|i| i.lifted)
+            })
+    }
+
+    /// Look through `view` without building the drawing again, when the GPU
+    /// draws it lifted (see `gpu::Lifted`): the surfaces and the flat shapes
+    /// the GPU draws only need the new matrix, and the few the egui path
+    /// draws (text, dashed lines, points, pattern hatches) are moved here.
+    /// The other shapes in `geom.prims` (what picking and the stacking read)
+    /// stay as they were until the view rests (`turn_settle`).
+    fn turn_on_gpu(&mut self, view: &crate::scene::Affine) -> bool {
+        if !self.can_turn_on_gpu() {
+            return false;
+        }
+        let (Some(t), Some(wv), Some(index)) = (
+            self.lifted_template().cloned(),
+            self.geom.world.as_ref(),
+            self.gpu.as_ref().and_then(|g| g.index.clone()),
+        ) else {
+            return false;
+        };
+        let wv = crate::scene::WorldView::new(wv.scene.clone(), view);
+        let mut ids: Vec<u32> = index
+            .exceptions
+            .iter()
+            .chain(&index.text)
+            .copied()
+            .collect();
+        ids.sort_unstable();
+        for (&i, p) in ids.iter().zip(t.turn_some(&ids, view)) {
+            if let Some(slot) = self.geom.prims.get_mut(i as usize) {
+                *slot = p;
+            }
+        }
+        let has_3d = !wv.scene.tris.is_empty() || !wv.scene.lines.is_empty();
+        let bounds = [has_3d.then_some(wv.bounds), t.bounds_in(view)]
+            .into_iter()
+            .flatten()
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            });
+        self.geom.depth = Some(wv.depth);
+        self.geom.bounds = bounds.or(self.geom.bounds);
+        self.geom.world = Some(wv);
+        self.geom_version += 1;
+        // A build in flight is of an older angle.
+        self.build_gen += 1;
+        self.building = false;
+        self.turn_center = None;
+        self.turn_settle = Some(std::time::Instant::now());
+        true
     }
 
     /// The depth, in the view `old`, of the surface under the screen position
@@ -6357,11 +6497,12 @@ impl App {
         }
     }
 
-    /// Look from `angle` while a slider moves. With the surfaces on the GPU
-    /// the turn is cheap and happens at once; otherwise at most every 60 ms,
-    /// and the latest angle is shown meanwhile (`angle_draft`).
+    /// Look from `angle` while a slider moves. When the GPU turns the
+    /// drawing (or it builds quickly) the turn happens at once; otherwise at
+    /// most every 60 ms, and the latest angle is shown meanwhile
+    /// (`angle_draft`).
     fn turn_live(&mut self, angle: (f64, f64)) {
-        let cheap = self.geom.world.is_some() && self.gpu.is_some();
+        let cheap = self.can_turn_on_gpu() || self.last_build_ms < 8.0;
         if cheap || self.orbit_built.elapsed() >= std::time::Duration::from_millis(60) {
             self.orbit_built = std::time::Instant::now();
             self.set_view_angle(angle);
@@ -6725,7 +6866,11 @@ impl App {
                         // The last build is the accurate one.
                         self.orbit_pending = None;
                     }
+                    // A turn that costs nothing (on the GPU, or a quick build)
+                    // follows the pointer every frame.
+                    let cheap = self.can_turn_on_gpu() || self.last_build_ms < 8.0;
                     if (released
+                        || cheap
                         || self.orbit_built.elapsed() >= std::time::Duration::from_millis(60))
                         && angle != self.view_angle
                     {
@@ -6737,6 +6882,18 @@ impl App {
                     }
                     if !released {
                         ctx.request_repaint();
+                    }
+                }
+                // A view turned on the GPU is built in full once it rests:
+                // picking, the stacking and the extents read the shapes.
+                if let Some(t) = self.turn_settle
+                    && self.orbit_pending.is_none()
+                {
+                    let rest = std::time::Duration::from_millis(150);
+                    if t.elapsed() >= rest {
+                        self.rebuild();
+                    } else {
+                        ctx.request_repaint_after(rest - t.elapsed());
                     }
                 }
                 if resp.dragged_by(PointerButton::Primary) {
@@ -7037,9 +7194,46 @@ impl App {
         self.paint_cache = Some((key, shapes));
     }
 
+    /// The recording the shapes were turned from, when the GPU draws them
+    /// lifted from it (see `gpu::Lifted`): a view of a 3D scene.
+    fn lifted_template(&self) -> Option<&Arc<dwg_render::turn::Template>> {
+        // DWGVIEW_NOLIFT (testing): turn by building again, as before.
+        if std::env::var_os("DWGVIEW_NOLIFT").is_some() {
+            return None;
+        }
+        self.geom
+            .turn
+            .as_ref()
+            .filter(|_| self.geom.world.is_some())
+    }
+
+    /// What the GPU's flat buffers hold: the geometry (its version), or the
+    /// recording, whatever the angle it is seen from.
+    fn gpu_scene_key(&self) -> u64 {
+        match self.lifted_template() {
+            Some(t) => t.id() | 1 << 63,
+            None => self.scene_version,
+        }
+    }
+
     /// Build (or rebuild) the GPU buffers when the geometry or the colours
     /// changed, and hand over the layer visibility and the selection.
     fn sync_gpu(&mut self) {
+        let scene_key = self.gpu_scene_key();
+        let lifted = self.lifted_template().cloned();
+        let lifted =
+            lifted
+                .as_ref()
+                .zip(self.geom.world.as_ref())
+                .map(|(t, w)| crate::gpu::Lifted {
+                    template: t,
+                    centre: w.scene.centre(),
+                });
+        // Lifted, the buffers hold the recorded shapes (in the same order).
+        let prims: &[crate::scene::Prim] = match &lifted {
+            Some(l) => l.template.prims(),
+            None => &self.geom.prims,
+        };
         let Some(g) = self.gpu.as_mut() else {
             return;
         };
@@ -7090,27 +7284,40 @@ impl App {
                 g.world_sel = Some(key);
             }
         }
-        let want = (self.scene_version, self.dark);
+        let want = (scene_key, self.dark);
         if g.built_for != Some(want) {
             let t = std::time::Instant::now();
             g.version += 1;
             let dark = self.dark;
-            let (index, data) = crate::gpu::build(
-                &self.geom.prims,
-                self.layer_visible.len(),
-                g.version,
-                self.geom.bounds.map(|b| (b[2] - b[0]).max(b[3] - b[1])),
-                (self.geom.tri_start, &self.geom.tri_z),
-                &|rgb, fill| screen_color_for(dark, rgb, fill),
-            );
+            let (index, data) = match &lifted {
+                Some(l) => crate::gpu::build(
+                    prims,
+                    self.layer_visible.len(),
+                    g.version,
+                    None,
+                    (prims.len(), &[]),
+                    Some(l),
+                    &|rgb, fill| screen_color_for(dark, rgb, fill),
+                ),
+                None => crate::gpu::build(
+                    prims,
+                    self.layer_visible.len(),
+                    g.version,
+                    self.geom.bounds.map(|b| (b[2] - b[0]).max(b[3] - b[1])),
+                    (self.geom.tri_start, &self.geom.tri_z),
+                    None,
+                    &|rgb, fill| screen_color_for(dark, rgb, fill),
+                ),
+            };
             g.shared.set_data(data);
             g.index = Some(Arc::new(index));
             g.built_for = Some(want);
             g.sel = None;
             g.layers_hash = u64::MAX;
             if self.prof.is_some() {
+                let index = g.index.as_ref().map(|i| (i.lifted, i.stretch));
                 eprintln!(
-                    "gpu scene built in {:.0} ms",
+                    "gpu scene built in {:.0} ms (lifted, stretch: {index:?})",
                     t.elapsed().as_secs_f64() * 1e3
                 );
             }
@@ -7128,12 +7335,7 @@ impl App {
             g.shared.set_layers(Arc::new(v), hash);
             g.layers_hash = hash;
         }
-        let key = (
-            self.selected,
-            self.sel_users_key,
-            self.scene_version,
-            self.also_ver,
-        );
+        let key = (self.selected, self.sel_users_key, scene_key, self.also_ver);
         if g.sel.as_ref().map(|s| s.0) != Some(key) {
             let list: Vec<u32> = match self.selected {
                 Some(s) => self
@@ -7156,12 +7358,13 @@ impl App {
             g.sel_gpu = g.index.clone().filter(|_| !list.is_empty()).map(|index| {
                 g.sel_version += 1;
                 let (sel, data) = crate::gpu::build_selection(
-                    &self.geom.prims,
+                    prims,
                     &list,
                     &index,
                     self.layer_visible.len(),
                     g.sel_version,
                     SEL_COLOR,
+                    lifted.as_ref(),
                 );
                 g.shared.set_selection_lines(data);
                 sel
@@ -7305,13 +7508,24 @@ impl App {
             .collect();
 
         let sel_color = SEL_COLOR;
+        // Lifted buffers are turned by the view's matrix, and culled by their
+        // 3D boxes seen through it.
+        let world = self.geom.world.as_ref().filter(|_| index.lifted);
         let view = ViewParams {
             center: [
                 (cx.view.center[0] - index.origin[0]) as f32,
                 (cx.view.center[1] - index.origin[1]) as f32,
             ],
             scale: cx.view.scale as f32,
+            lift: world.map(|wv| {
+                let off = wv.offset(cx.view.center);
+                (
+                    std::array::from_fn(|i| wv.rot[i % 3][i / 3] as f32),
+                    off.map(|v| v as f32),
+                )
+            }),
         };
+        let (blocks, tiles) = index.boxes(world.map(|wv| (&wv.rot, wv.k)));
         // The simplified copy of the polylines whose error is under a pixel
         // (a few while the view moves).
         let level = index.level_for(cx.view.scale, 0.6 * cx.lod);
@@ -7376,6 +7590,7 @@ impl App {
                 n,
                 self.geom.prims.len(),
                 [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m],
+                &blocks,
             );
             // The depth buffer is cleared once, with the first range.
             let fills: Vec<Range<u32>> = runs
@@ -7402,6 +7617,7 @@ impl App {
                 from,
                 to,
                 [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m],
+                &blocks,
             );
             let fills: Vec<Range<u32>> = runs
                 .iter()
@@ -7418,7 +7634,7 @@ impl App {
             }
             all.extend(c.fills);
             let view_box = [cx.min[0] - m, cx.min[1] - m, cx.max[0] + m, cx.max[1] + m];
-            let lines = index.line_ranges(level, from, to, view_box);
+            let lines = index.line_ranges(level, from, to, view_box, &tiles);
             if !lines.is_empty() {
                 all.push(callback(
                     g.shared.clone(),

@@ -519,6 +519,7 @@ mod tests {
             tri_start: 2,
             tri_z: Vec::new(),
             world: None,
+            turn: None,
             layer_counts: Vec::new(),
             diagnostics: Vec::new(),
         };

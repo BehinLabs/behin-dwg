@@ -17,6 +17,11 @@
 //! tolerances; the one whose error is under a pixel at the current zoom is
 //! drawn, so zoomed out only a fraction of the segments is processed.
 //!
+//! The flat shapes of a turned 3D view are uploaded lifted to the drawing
+//! (see `turn::Lift`), with their height in `Vtx::z`: the shaders turn them
+//! with the view's matrix, as they turn the surfaces, so a new view angle
+//! rebuilds nothing.
+//!
 //! While the view moves, a copy of the last frame drawn (a snapshot) can be
 //! scaled and shifted instead of drawing the drawing again: see
 //! [`snapshot_capture`] and [`snapshot_draw`].
@@ -34,11 +39,14 @@ use glow::HasContext as _;
 use rayon::prelude::*;
 
 use crate::scene::{NO_LAYER, Prim, Shape, WorldLine, WorldScene};
+use dwg_render::turn::{Lift, Template};
 
 /// A vertex of the fill pass, and a point of a polyline in the line pass.
 /// 20 bytes: position relative to the scene origin, premultiplied colour,
 /// layer, the corner offset (in dot half-sizes) of a dot quad, and the clip
-/// depth (used by the surfaces of the shaded view).
+/// depth (used by the surfaces of the shaded view). Lifted (see
+/// [`Lifted`]): the position is relative to the 3D scene's centre, and `z`
+/// is the height.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vtx {
@@ -90,6 +98,96 @@ pub struct GpuIndex {
     pub exceptions: Vec<u32>,
     /// Text primitives, ascending.
     pub text: Vec<u32>,
+    /// The points are lifted to the drawing (see [`Lifted`]): the boxes to
+    /// cull by are `block_box3` and `tile_box3` seen through the view.
+    pub lifted: bool,
+    /// Lifted: the 3D boxes (min xyz, max xyz, relative to the scene's
+    /// centre) of the blocks and the tiles.
+    pub block_box3: Vec<[f64; 6]>,
+    pub tile_box3: Vec<[f64; 6]>,
+    /// How much longer than in the buffers a length can be on screen (the
+    /// lifted shapes were simplified in the recorded view), for the level.
+    pub stretch: f64,
+}
+
+/// Flat shapes to upload lifted to the drawing: those of `template`, around
+/// the 3D scene's `centre`.
+pub struct Lifted<'a> {
+    pub template: &'a Template,
+    pub centre: [f64; 3],
+}
+
+/// Where a primitive's points go in the buffers: relative to the origin, or
+/// lifted to the drawing relative to the scene's centre.
+#[derive(Clone, Copy)]
+struct Place {
+    origin: [f64; 2],
+    lift: Option<(Lift, [f64; 3])>,
+}
+
+impl Place {
+    fn new(origin: [f64; 2], lifted: Option<&Lifted>, i: usize) -> Place {
+        Place {
+            origin,
+            lift: lifted.and_then(|l| Some((*l.template.lift_of(i)?, l.centre))),
+        }
+    }
+
+    /// The position and `z` of point `q`.
+    fn at(&self, q: [f64; 2]) -> ([f32; 2], f32) {
+        match &self.lift {
+            Some((l, c)) => {
+                let w = l.at(q);
+                (
+                    [(w[0] - c[0]) as f32, (w[1] - c[1]) as f32],
+                    (w[2] - c[2]) as f32,
+                )
+            }
+            None => (rel(q, self.origin), 0.0),
+        }
+    }
+
+    /// The 3D box of a 2D box (relative to the centre), lifted.
+    fn box3(&self, b: [f64; 4]) -> Option<[f64; 6]> {
+        let (l, c) = self.lift.as_ref()?;
+        let mut r = [f64::MAX, f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN];
+        for q in [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]] {
+            let w = l.at(q);
+            for k in 0..3 {
+                r[k] = r[k].min(w[k] - c[k]);
+                r[k + 3] = r[k + 3].max(w[k] - c[k]);
+            }
+        }
+        Some(r)
+    }
+}
+
+/// A 3D box (relative to the centre) seen through the view `rot`, the centre
+/// landing at `k`. Unbounded: everything; empty (inverted): nothing.
+fn view_box(b: &[f64; 6], rot: &[[f64; 3]; 3], k: [f64; 3]) -> [f64; 4] {
+    if !b.iter().all(|v| v.is_finite()) || b[0] <= f64::MIN || b[3] >= f64::MAX {
+        return [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
+    }
+    if b[0] > b[3] {
+        return [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    }
+    let mut r = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for c in 0..8usize {
+        let p: [f64; 3] = std::array::from_fn(|i| if c >> i & 1 == 0 { b[i] } else { b[i + 3] });
+        let x = (0..3).map(|i| rot[0][i] * p[i]).sum::<f64>() + k[0];
+        let y = (0..3).map(|i| rot[1][i] * p[i]).sum::<f64>() + k[1];
+        r = [r[0].min(x), r[1].min(y), r[2].max(x), r[3].max(y)];
+    }
+    r
+}
+
+const EMPTY3: [f64; 6] = [f64::MAX, f64::MAX, f64::MAX, f64::MIN, f64::MIN, f64::MIN];
+
+fn grow3(a: &mut [f64; 6], b: &[f64; 6]) {
+    for k in 0..3 {
+        a[k] = a[k].min(b[k]);
+        a[k + 3] = a[k + 3].max(b[k + 3]);
+    }
 }
 
 /// The buffers, until they are uploaded.
@@ -106,17 +204,18 @@ pub const BLOCK: usize = 1024;
 impl GpuIndex {
     /// The line points of primitives `from..to` in the tiles that touch
     /// `view`, as ranges of level `level`'s buffer (adjacent ones joined).
+    /// `tiles` are the tiles' boxes in the view (see [`GpuIndex::boxes`]).
     pub fn line_ranges(
         &self,
         level: usize,
         from: usize,
         to: usize,
         view: [f64; 4],
+        tiles: &[[f64; 4]],
     ) -> Vec<Range<u32>> {
         let pos = &self.line_pos[level];
         let mut out: Vec<Range<u32>> = Vec::new();
-        for t in 0..self.tile_bbox.len() {
-            let bb = self.tile_bbox[t];
+        for (t, &bb) in tiles.iter().enumerate() {
             if bb[2] < view[0] || bb[0] > view[2] || bb[3] < view[1] || bb[1] > view[3] {
                 continue;
             }
@@ -139,13 +238,20 @@ impl GpuIndex {
     /// The parts of primitives `from..to` whose blocks touch `view`
     /// (`[min_x, min_y, max_x, max_y]`), as primitive ranges, adjacent ones
     /// joined. At most a few dozen: past that the gaps are drawn too.
-    pub fn visible_runs(&self, from: usize, to: usize, view: [f64; 4]) -> Vec<Range<usize>> {
+    /// `blocks` are the blocks' boxes in the view (see [`GpuIndex::boxes`]).
+    pub fn visible_runs(
+        &self,
+        from: usize,
+        to: usize,
+        view: [f64; 4],
+        blocks: &[[f64; 4]],
+    ) -> Vec<Range<usize>> {
         let mut runs: Vec<Range<usize>> = Vec::new();
         if from >= to {
             return runs;
         }
         for b in from / BLOCK..=(to - 1) / BLOCK {
-            let bb = self.block_bbox[b];
+            let bb = blocks[b];
             if bb[2] < view[0] || bb[0] > view[2] || bb[3] < view[1] || bb[1] > view[3] {
                 continue;
             }
@@ -167,8 +273,36 @@ impl GpuIndex {
     pub fn level_for(&self, scale: f64, px: f64) -> usize {
         (1..LEVELS)
             .rev()
-            .find(|&k| self.tols[k] * scale <= px)
+            .find(|&k| self.tols[k] * self.stretch * scale <= px)
             .unwrap_or(0)
+    }
+
+    /// The boxes of the blocks and of the tiles in the view: lifted, the 3D
+    /// ones seen through `rot` with the scene's centre at `k` (see
+    /// `WorldView`); otherwise as they are.
+    pub fn boxes(
+        &self,
+        view: Option<(&[[f64; 3]; 3], [f64; 3])>,
+    ) -> (
+        std::borrow::Cow<'_, [[f64; 4]]>,
+        std::borrow::Cow<'_, [[f64; 4]]>,
+    ) {
+        use std::borrow::Cow;
+        match view {
+            Some((rot, k)) if self.lifted => (
+                Cow::Owned(
+                    self.block_box3
+                        .iter()
+                        .map(|b| view_box(b, rot, k))
+                        .collect(),
+                ),
+                Cow::Owned(self.tile_box3.iter().map(|b| view_box(b, rot, k)).collect()),
+            ),
+            _ => (
+                Cow::Borrowed(&self.block_bbox[..]),
+                Cow::Borrowed(&self.tile_bbox[..]),
+            ),
+        }
     }
 }
 
@@ -188,13 +322,15 @@ fn rgba(c: Color32) -> [u8; 4] {
 }
 
 /// Build the buffers for `prims`. `color(rgb, fill)` maps a drawing colour to
-/// the screen colour; `version` identifies the result.
+/// the screen colour; `version` identifies the result. With `lifted`, `prims`
+/// are its template's, and are uploaded lifted to the drawing.
 pub fn build(
     prims: &[Prim],
     n_layers: usize,
     version: u64,
     extent_hint: Option<f64>,
     tris: (usize, &[f32]),
+    lifted: Option<&Lifted>,
     color: &(dyn Fn(u32, bool) -> Color32 + Sync),
 ) -> (GpuIndex, GpuData) {
     let (tri_start, tri_z) = tris;
@@ -239,7 +375,7 @@ pub fn build(
                     &mut c,
                     (ci * RUN + k) as u32,
                     p,
-                    origin,
+                    Place::new(origin, lifted, ci * RUN + k),
                     layer_id(p.layer),
                     &tols,
                     (ci * RUN + k)
@@ -276,6 +412,10 @@ pub fn build(
         block_bbox: Vec::new(),
         exceptions: Vec::new(),
         text: Vec::new(),
+        lifted: lifted.is_some(),
+        block_box3: Vec::new(),
+        tile_box3: Vec::new(),
+        stretch: lifted.map_or(1.0, |l| l.template.stretch()),
     };
     let mut prim_line_off: Vec<Vec<u32>> = (0..LEVELS)
         .map(|_| Vec::with_capacity(prims.len() + 1))
@@ -315,11 +455,41 @@ pub fn build(
             b
         })
         .collect();
+    // Lifted: each primitive's box in the drawing, for culling in any view.
+    let box3: Vec<[f64; 6]> = match lifted {
+        Some(_) => prims
+            .par_iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if !p.bbox.iter().all(|v| v.is_finite()) {
+                    return [f64::MIN, f64::MIN, f64::MIN, f64::MAX, f64::MAX, f64::MAX];
+                }
+                Place::new(origin, lifted, i).box3(p.bbox).unwrap_or(EMPTY3)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    if !box3.is_empty() {
+        index.block_box3 = prims
+            .chunks(BLOCK)
+            .enumerate()
+            .map(|(bi, run)| {
+                let mut b = EMPTY3;
+                for (k, p) in run.iter().enumerate() {
+                    let i = bi * BLOCK + k;
+                    if on_gpu(p) && p.bbox.iter().all(|v| v.is_finite()) {
+                        grow3(&mut b, &box3[i]);
+                    }
+                }
+                b
+            })
+            .collect();
+    }
     index.fill_off.push(data.fill_idx.len() as u32);
     for (off, pts) in prim_line_off.iter_mut().zip(&data.line_pts) {
         off.push(pts.len() as u32);
     }
-    tile_lines(prims, &mut index, &mut data, &prim_line_off);
+    tile_lines(prims, &box3, &mut index, &mut data, &prim_line_off);
     (index, data)
 }
 
@@ -519,7 +689,14 @@ const TILES: usize = 16;
 
 /// Reorder the line buffers into tiles, so that what is off screen can be
 /// skipped. Inside a tile, primitives stay in drawing order.
-fn tile_lines(prims: &[Prim], index: &mut GpuIndex, data: &mut GpuData, prim_off: &[Vec<u32>]) {
+/// `box3`: lifted, each primitive's box in the drawing (else empty).
+fn tile_lines(
+    prims: &[Prim],
+    box3: &[[f64; 6]],
+    index: &mut GpuIndex,
+    data: &mut GpuData,
+    prim_off: &[Vec<u32>],
+) {
     let n = prims.len();
     // Which primitives have line geometry, and where they are.
     let has_line = |i: usize| prim_off[0][i + 1] > prim_off[0][i];
@@ -558,6 +735,7 @@ fn tile_lines(prims: &[Prim], index: &mut GpuIndex, data: &mut GpuData, prim_off
     let mut order = vec![0u32; total];
     let mut next = count.clone();
     let mut tile_bbox = vec![[f64::MAX, f64::MAX, f64::MIN, f64::MIN]; tiles];
+    let mut tile_box3 = vec![EMPTY3; if box3.is_empty() { 0 } else { tiles }];
     for (i, p) in prims.iter().enumerate() {
         let t = tid[i];
         if t == usize::MAX {
@@ -565,6 +743,9 @@ fn tile_lines(prims: &[Prim], index: &mut GpuIndex, data: &mut GpuData, prim_off
         }
         order[next[t] as usize] = i as u32;
         next[t] += 1;
+        if let Some(b) = box3.get(i) {
+            grow3(&mut tile_box3[t], b);
+        }
         if p.bbox.iter().all(|v| v.is_finite()) {
             let tb = &mut tile_bbox[t];
             tb[0] = tb[0].min(p.bbox[0]);
@@ -595,6 +776,7 @@ fn tile_lines(prims: &[Prim], index: &mut GpuIndex, data: &mut GpuData, prim_off
     index.order = order;
     index.tile_start = count;
     index.tile_bbox = tile_bbox;
+    index.tile_box3 = tile_box3;
     index.line_pos = line_pos;
 }
 
@@ -635,6 +817,7 @@ pub fn build_selection(
     n_layers: usize,
     version: u64,
     color: Color32,
+    lifted: Option<&Lifted>,
 ) -> (GpuSelection, SelData) {
     let mut sel = GpuSelection {
         fills: Vec::new(),
@@ -674,12 +857,16 @@ pub fn build_selection(
                     continue;
                 };
                 let layer = layer_id(p.layer, n_layers);
-                let vtx = |q: [f64; 2]| Vtx {
-                    pos: rel(q, origin),
-                    color: rgba(color),
-                    layer,
-                    corner: [0, 0],
-                    z: 0.0,
+                let place = Place::new(origin, lifted, i as usize);
+                let vtx = |q: [f64; 2]| {
+                    let (pos, z) = place.at(q);
+                    Vtx {
+                        pos,
+                        color: rgba(color),
+                        layer,
+                        corner: [0, 0],
+                        z,
+                    }
                 };
                 let closed_ring = |ring: &[[f64; 2]]| -> Vec<[f64; 2]> {
                     let mut line: Vec<[f64; 2]> =
@@ -743,18 +930,21 @@ fn add_prim(
     c: &mut Chunk,
     index: u32,
     p: &Prim,
-    origin: [f64; 2],
+    place: Place,
     layer: u16,
     tols: &[f64; LEVELS],
     tri_z: Option<&[f32]>,
     color: &(dyn Fn(u32, bool) -> Color32 + Sync),
 ) {
-    let vtx = |q: [f64; 2], col: Color32| Vtx {
-        pos: rel(q, origin),
-        color: rgba(col),
-        layer,
-        corner: [0, 0],
-        z: 0.0,
+    let vtx = |q: [f64; 2], col: Color32| {
+        let (pos, z) = place.at(q);
+        Vtx {
+            pos,
+            color: rgba(col),
+            layer,
+            corner: [0, 0],
+            z,
+        }
     };
     match &p.shape {
         Shape::Poly { pts, closed } if p.dashing.is_none() => {
@@ -944,6 +1134,10 @@ uniform float u_ppp;
 uniform sampler2D u_layers;
 // When its alpha is not 0: the colour of everything drawn (the selection).
 uniform vec4 u_tint;
+// Lifted points (see `Lifted`): turned by the view, as the surfaces are.
+uniform float u_lift;
+uniform mat3 u_rot;
+uniform vec3 u_off;
 out vec4 v_color;
 void main() {
     int l = int(a_layer);
@@ -952,8 +1146,10 @@ void main() {
         v_color = vec4(0.0);
         return;
     }
-    vec2 px = (a_pos - u_center) * u_scale + a_corner * (0.7 * u_ppp);
-    gl_Position = vec4(px / u_half, a_z, 1.0);
+    bool lift = u_lift > 0.5;
+    vec2 p = lift ? (u_rot * vec3(a_pos, a_z) + u_off).xy : a_pos - u_center;
+    vec2 px = p * u_scale + a_corner * (0.7 * u_ppp);
+    gl_Position = vec4(px / u_half, lift ? 0.0 : a_z, 1.0);
     v_color = u_tint.a > 0.0 ? u_tint : a_color;
 }
 "#;
@@ -964,6 +1160,8 @@ layout(location = 1) in vec4 a_color;
 layout(location = 2) in uint a_layer0;
 layout(location = 3) in vec2 a_pos1;
 layout(location = 4) in uint a_layer1;
+layout(location = 5) in float a_z0;
+layout(location = 6) in float a_z1;
 uniform vec2 u_center;
 uniform float u_scale;
 uniform vec2 u_half;
@@ -971,6 +1169,9 @@ uniform float u_ppp;
 uniform sampler2D u_layers;
 // Half the quad's width, in points.
 uniform float u_width;
+uniform float u_lift;
+uniform mat3 u_rot;
+uniform vec3 u_off;
 out vec4 v_color;
 out float v_d;
 // A quad (triangle strip) per segment: across it the coverage falls
@@ -985,8 +1186,9 @@ void main() {
         v_d = 0.0;
         return;
     }
-    vec2 pa = (a_pos0 - u_center) * u_scale;
-    vec2 pb = (a_pos1 - u_center) * u_scale;
+    bool lift = u_lift > 0.5;
+    vec2 pa = (lift ? (u_rot * vec3(a_pos0, a_z0) + u_off).xy : a_pos0 - u_center) * u_scale;
+    vec2 pb = (lift ? (u_rot * vec3(a_pos1, a_z1) + u_off).xy : a_pos1 - u_center) * u_scale;
     vec2 d = pb - pa;
     float len = length(d);
     vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
@@ -1281,6 +1483,9 @@ struct Program {
     tint: Option<glow::UniformLocation>,
     width: Option<glow::UniformLocation>,
     core: Option<glow::UniformLocation>,
+    lift: Option<glow::UniformLocation>,
+    rot: Option<glow::UniformLocation>,
+    off: Option<glow::UniformLocation>,
 }
 
 struct Resources {
@@ -1359,6 +1564,9 @@ fn compile(gl: &glow::Context, vs: &str, fs: &str) -> Result<Program, String> {
             tint: u("u_tint"),
             width: u("u_width"),
             core: u("u_core"),
+            lift: u("u_lift"),
+            rot: u("u_rot"),
+            off: u("u_off"),
         })
     }
 }
@@ -1565,6 +1773,9 @@ pub struct ViewParams {
     pub center: [f32; 2],
     /// Points per drawing unit.
     pub scale: f32,
+    /// Lifted buffers: the view's rotation (column-major) and offset (see
+    /// [`WorldDraw`]).
+    pub lift: Option<([f32; 9], [f32; 3])>,
 }
 
 /// The shaded view's surfaces and 3D lines, depth tested in one callback.
@@ -1683,6 +1894,13 @@ pub fn callback(
             };
             gl.uniform_1_f32(prog.width.as_ref(), width);
             gl.uniform_1_f32(prog.core.as_ref(), core);
+            let (lift, rot, off) = match &view.lift {
+                Some((r, o)) => (1.0, *r, *o),
+                None => (0.0, [0.0; 9], [0.0; 3]),
+            };
+            gl.uniform_1_f32(prog.lift.as_ref(), lift);
+            gl.uniform_matrix_3_f32_slice(prog.rot.as_ref(), false, &rot);
+            gl.uniform_3_f32(prog.off.as_ref(), off[0], off[1], off[2]);
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
             gl.bind_vertex_array(Some(res.vao));
@@ -2133,6 +2351,7 @@ unsafe fn bind_fill(gl: &glow::Context, res: &Resources) {
             gl.vertex_attrib_divisor(l, 0);
         }
         gl.disable_vertex_attrib_array(4);
+        gl.disable_vertex_attrib_array(6);
         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(res.ibo_fill));
     }
 }
@@ -2153,10 +2372,13 @@ unsafe fn bind_lines(gl: &glow::Context, buf: glow::Buffer, start: u32) {
         gl.vertex_attrib_pointer_f32(3, 2, glow::FLOAT, false, STRIDE, b);
         gl.enable_vertex_attrib_array(4);
         gl.vertex_attrib_pointer_i32(4, 1, glow::UNSIGNED_SHORT, STRIDE, b + 12);
-        for l in 0..5 {
+        gl.enable_vertex_attrib_array(5);
+        gl.vertex_attrib_pointer_f32(5, 1, glow::FLOAT, false, STRIDE, a + 16);
+        gl.enable_vertex_attrib_array(6);
+        gl.vertex_attrib_pointer_f32(6, 1, glow::FLOAT, false, STRIDE, b + 16);
+        for l in 0..7 {
             gl.vertex_attrib_divisor(l, 1);
         }
-        gl.disable_vertex_attrib_array(5);
         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, None);
     }
 }
