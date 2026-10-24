@@ -782,6 +782,205 @@ fn find_rot_surface(
     })
 }
 
+/// A support surface of a rolling-ball blend: where a point nearest to it
+/// touches it.
+enum Support {
+    Plane { origin: V3, normal: V3 },
+    /// `slope` is the change of radius per unit along the axis.
+    Cone { center: V3, axis: V3, radius: f64, slope: f64 },
+}
+
+impl Support {
+    fn nearest(&self, c: V3) -> V3 {
+        let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        match *self {
+            Support::Plane { origin, normal } => {
+                let d = dot(sub(c, origin), normal);
+                [c[0] - d * normal[0], c[1] - d * normal[1], c[2] - d * normal[2]]
+            }
+            Support::Cone { center, axis, radius, slope } => {
+                let rel = sub(c, center);
+                let h = dot(rel, axis);
+                let rad = sub(rel, [h * axis[0], h * axis[1], h * axis[2]]);
+                let rl = dot(rad, rad).sqrt();
+                let e = if rl > 1e-12 {
+                    [rad[0] / rl, rad[1] / rl, rad[2] / rl]
+                } else {
+                    return c;
+                };
+                // The meridian line radius = radius + slope * h, and the
+                // point (h, rl) projected on it.
+                let n2 = 1.0 + slope * slope;
+                let t = (h + slope * (rl - radius)) / n2;
+                let r = radius + slope * t;
+                [
+                    center[0] + t * axis[0] + r * e[0],
+                    center[1] + t * axis[1] + r * e[1],
+                    center[2] + t * axis[2] + r * e[2],
+                ]
+            }
+        }
+    }
+}
+
+/// An `rb_blend_spl_sur`: a ball rolling between two support surfaces. The
+/// record holds the supports and the curve of the ball's centre; the surface
+/// is the arc of the ball's circle between its two contact points, along that
+/// curve. Built as a NURBS: piecewise linear along the curve, sampled finely,
+/// with each section a rational quadratic arc. Only a plane or a cone (a
+/// cylinder) is read as a support. In the body's coordinates; `place` and
+/// `dir` take a point and a direction to the world, which the surface is
+/// built in.
+fn find_blend_surface(
+    r: &Rec,
+    place: &dyn Fn(V3) -> V3,
+    dir: &dyn Fn(V3) -> V3,
+) -> Option<NurbsSurface> {
+    let toks = &r.toks;
+    let at = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Str(s) if s.ends_with("_spl_sur")))?;
+    if !matches!(&toks[at], Tok::Str(s) if s == "rb_blend_spl_sur") {
+        return None;
+    }
+    // The supports, in the order the record gives them.
+    let mut supports = Vec::new();
+    for (i, t) in toks[at..].iter().enumerate() {
+        if !matches!(t, Tok::Str(s) if s == "blend_support_surface") {
+            continue;
+        }
+        let rest = &toks[at + i + 2..];
+        let vecs: Vec<V3> = rest
+            .iter()
+            .take(12)
+            .map_while(|t| match t {
+                Tok::Vec3(v) => Some(*v),
+                _ => None,
+            })
+            .collect();
+        let reals: Vec<f64> = rest
+            .iter()
+            .skip(vecs.len())
+            .take(8)
+            .filter_map(|t| match t {
+                Tok::Real(x) => Some(*x),
+                _ => None,
+            })
+            .collect();
+        match toks.get(at + i + 1) {
+            Some(Tok::Str(s)) if s == "plane" && vecs.len() >= 2 => supports.push(Support::Plane {
+                origin: place(vecs[0]),
+                normal: unit(dir(vecs[1])),
+            }),
+            // The reals: the ratio, then sin and cos of the half angle.
+            Some(Tok::Str(s)) if s == "cone" && vecs.len() >= 3 && reals.len() >= 3 => {
+                let (ratio, sin, cos) = (reals[0], reals[1], reals[2]);
+                if (ratio - 1.0).abs() > 1e-9 || cos.abs() < 1e-9 {
+                    return None;
+                }
+                let major = dir(vecs[2]);
+                supports.push(Support::Cone {
+                    center: place(vecs[0]),
+                    axis: unit(dir(vecs[1])),
+                    radius: (major[0] * major[0] + major[1] * major[1] + major[2] * major[2]).sqrt(),
+                    slope: sin / cos,
+                });
+            }
+            _ => return None,
+        }
+        if supports.len() == 2 {
+            break;
+        }
+    }
+    if supports.len() != 2 {
+        return None;
+    }
+    // The centre curve: the `nubs` of the `off_int_cur` that follows, up to
+    // the end of that curve.
+    let from = at + toks[at..]
+        .iter()
+        .position(|t| matches!(t, Tok::Str(s) if s == "off_int_cur"))?;
+    let mut depth = 0i32;
+    let mut to = toks.len();
+    for (i, t) in toks[from..].iter().enumerate() {
+        match t {
+            Tok::SubStart => depth += 1,
+            Tok::SubEnd => {
+                depth -= 1;
+                if depth < 0 {
+                    to = from + i;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let spine = find_nurbs(&Rec {
+        toks: toks[from..to].to_vec(),
+        ..r.clone()
+    })?;
+    let n = spine.ctrl.len();
+    let curve = NurbsSurface {
+        degree: [spine.degree, 1],
+        knots: [spine.knots.clone(), vec![0.0, 0.0, 1.0, 1.0]],
+        n: [n, 2],
+        ctrl: spine
+            .ctrl
+            .iter()
+            .chain(spine.ctrl.iter())
+            .map(|c| {
+                let q = place([c[0], c[1], c[2]]);
+                [q[0], q[1], q[2], c[3]]
+            })
+            .collect(),
+        periodic: [false, false],
+    };
+    let (t0, t1) = curve.range(0);
+    if t1 <= t0 {
+        return None;
+    }
+    let spans = curve.spans(0);
+    let steps = (spans * 8).clamp(64, 1024);
+    let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let len = |a: V3| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+    let mut ctrl = vec![[0.0; 4]; 3 * (steps + 1)];
+    for i in 0..=steps {
+        let c = curve.eval(t0 + (t1 - t0) * i as f64 / steps as f64, 0.0);
+        let (p1, p2) = (supports[0].nearest(c), supports[1].nearest(c));
+        let (a, b) = (sub(p1, c), sub(p2, c));
+        let (ra, rb) = (len(a), len(b));
+        if ra < 1e-12 || rb < 1e-12 {
+            return None;
+        }
+        let r = 0.5 * (ra + rb);
+        let m = [a[0] / ra + b[0] / rb, a[1] / ra + b[1] / rb, a[2] / ra + b[2] / rb];
+        let ml = len(m);
+        // Half the angle between the contact points; a ball that touches
+        // on opposite sides has no short arc to take.
+        let cos_half = ml / 2.0;
+        if cos_half < 0.05 {
+            return None;
+        }
+        let k = r / cos_half / ml;
+        let mid = [c[0] + m[0] * k, c[1] + m[1] * k, c[2] + m[2] * k];
+        let w = cos_half;
+        for (j, (q, wt)) in [(p1, 1.0), (mid, w), (p2, 1.0)].into_iter().enumerate() {
+            ctrl[j * (steps + 1) + i] = [q[0], q[1], q[2], wt];
+        }
+    }
+    let mut ku = vec![0.0];
+    ku.extend((0..=steps).map(|i| i as f64 / steps as f64));
+    ku.push(1.0);
+    Some(NurbsSurface {
+        degree: [1, 2],
+        knots: [ku, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]],
+        n: [steps + 1, 3],
+        ctrl,
+        periodic: [false, false],
+    })
+}
+
 fn find_nurbs_surface(r: &Rec) -> Option<NurbsSurface> {
     if r.toks
         .iter()
@@ -1839,6 +2038,11 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                     "spline-surface" if find_rot_surface(s, &place, &dir).is_some() => {
                         // Built in the world already.
                         find_rot_surface(s, &place, &dir)
+                            .map_or(Surface::Other, |nb| Surface::Spline(std::sync::Arc::new(nb)))
+                    }
+                    "spline-surface" if find_blend_surface(s, &place, &dir).is_some() => {
+                        // Built in the world already.
+                        find_blend_surface(s, &place, &dir)
                             .map_or(Surface::Other, |nb| Surface::Spline(std::sync::Arc::new(nb)))
                     }
                     "spline-surface" => match find_nurbs_surface(s) {
