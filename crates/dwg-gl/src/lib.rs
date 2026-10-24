@@ -923,6 +923,10 @@ fn finite(p: [f64; 2]) -> bool {
     p[0].is_finite() && p[1].is_finite()
 }
 
+fn tri_area([a, b, c]: &[[f64; 2]; 3]) -> f64 {
+    ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add_prim(
     c: &mut Chunk,
@@ -1026,8 +1030,23 @@ fn add_prim(
             }
             // A hatch under a pixel would not be rasterised at all: a
             // small dot quad, covered by the hatch itself when it is larger.
-            if grad.is_none() && p.bbox.iter().all(|v| v.is_finite()) {
-                let mid = [(p.bbox[0] + p.bbox[2]) / 2.0, (p.bbox[1] + p.bbox[3]) / 2.0];
+            // It sits in the hatch's largest triangle: the middle of the box
+            // can be outside the hatch (a ring, or a text's baseline).
+            let largest = h
+                .tris
+                .iter()
+                .filter(|t| t.iter().all(|&q| finite(q)))
+                .max_by(|a, b| tri_area(a).total_cmp(&tri_area(b)));
+            let mid = match largest {
+                Some([a, b, c]) => Some([(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0]),
+                None if p.bbox.iter().all(|v| v.is_finite()) => {
+                    Some([(p.bbox[0] + p.bbox[2]) / 2.0, (p.bbox[1] + p.bbox[3]) / 2.0])
+                }
+                None => None,
+            };
+            if grad.is_none()
+                && let Some(mid) = mid
+            {
                 let b = c.fv.len() as u32;
                 for corner in [[-1i8, -1i8], [1, -1], [1, 1], [-1, 1]] {
                     let mut v = vtx(mid, flat);

@@ -175,6 +175,10 @@ impl Cx<'_> {
                 if tris.is_empty() {
                     return Vec::new();
                 }
+                // The text's box is a guess around its position; the glyphs'
+                // is exact.
+                let corners: Vec<P> = tris.iter().flatten().copied().collect();
+                let b = bbox(&corners);
                 let h = HatchData {
                     polys: Vec::new(),
                     tris,
@@ -184,7 +188,9 @@ impl Cx<'_> {
                     source: 0,
                     clip: None,
                 };
-                vec![self.with(p, Shape::Hatch(Arc::new(h)), false)]
+                let mut q = self.with(p, Shape::Hatch(Arc::new(h)), false);
+                q.bbox = b;
+                vec![q]
             }
             Shape::Hatch(h) if !h.solid && h.gradient.is_none() => self.pattern(p, h),
             Shape::Fill(_) | Shape::Hatch(_) => vec![self.recolor(p, true)],
@@ -346,9 +352,23 @@ fn nonzero_fill(rings: &[Vec<P>]) -> Vec<[P; 3]> {
         }
     }
     let mut ys: Vec<f64> = edges.iter().flat_map(|e| [e[1], e[3]]).collect();
+    let at = |e: &[f64; 5], y: f64| e[0] + (e[2] - e[0]) * (y - e[1]) / (e[3] - e[1]);
+    // Overlapping contours cross between vertex heights (the strokes of a
+    // "W"): a slab is cut there too, so its spans keep their edges.
+    for (i, e) in edges.iter().enumerate() {
+        for f in &edges[i + 1..] {
+            let (lo, hi) = (e[1].max(f[1]), e[3].min(f[3]));
+            if lo >= hi {
+                continue;
+            }
+            let (d0, d1) = (at(e, lo) - at(f, lo), at(e, hi) - at(f, hi));
+            if d0 * d1 < 0.0 {
+                ys.push(lo + (hi - lo) * d0 / (d0 - d1));
+            }
+        }
+    }
     ys.sort_by(f64::total_cmp);
     ys.dedup();
-    let at = |e: &[f64; 5], y: f64| e[0] + (e[2] - e[0]) * (y - e[1]) / (e[3] - e[1]);
     let mut out = Vec::new();
     let mut cross: Vec<(f64, f64, usize)> = Vec::new();
     for w in ys.windows(2) {
@@ -503,3 +523,63 @@ mod tests {
     }
 }
 
+
+#[cfg(test)]
+mod glyph_check {
+    use super::*;
+
+    fn wind(q: [f32; 2], cs: &[Vec<[f32; 2]>]) -> i32 {
+        let mut w = 0;
+        for c in cs {
+            for i in 0..c.len() {
+                let (a, b) = (c[i], c[(i + 1) % c.len()]);
+                if (a[1] <= q[1]) != (b[1] <= q[1]) {
+                    let x = a[0] + (q[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+                    if q[0] < x {
+                        w += if b[1] > a[1] { 1 } else { -1 };
+                    }
+                }
+            }
+        }
+        w
+    }
+
+    fn in_tri(q: [f32; 2], t: &[[f32; 2]; 3]) -> bool {
+        let s = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]);
+        let (d1, d2, d3) = (s(t[0], t[1]), s(t[1], t[2]), s(t[2], t[0]));
+        !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+    }
+
+    #[test]
+    #[ignore]
+    fn fonts_in_env_fill_like_nonzero() {
+        let dir = std::env::var("GLYPH_FONTS").unwrap();
+        let mut bad = 0;
+        for ent in std::fs::read_dir(dir).unwrap() {
+            let path = ent.unwrap().path();
+            let data = std::fs::read(&path).unwrap();
+            let Ok(face) = ttf_parser::Face::parse(&data, 0) else { continue };
+            for ch in (0x21u8..0x7F).map(char::from) {
+                let Some((cs, _)) = crate::label::glyph_contours(&face, ch) else { continue };
+                let tris = glyph_triangles(&cs);
+                let n = 60;
+                let mut miss = 0;
+                let mut extra = 0;
+                for i in 0..n {
+                    for j in 0..n {
+                        let q = [-0.1 + 1.2 * (i as f32 + 0.37) / n as f32, -0.3 + 1.4 * (j as f32 + 0.53) / n as f32];
+                        let want = wind(q, &cs) != 0;
+                        let got = tris.iter().any(|t| in_tri(q, t));
+                        if want && !got { miss += 1 }
+                        if got && !want { extra += 1 }
+                    }
+                }
+                if miss + extra > 3 {
+                    bad += 1;
+                    println!("{} {ch:?}: {} contours, missing {miss}, extra {extra}", path.display(), cs.len());
+                }
+            }
+        }
+        assert_eq!(bad, 0);
+    }
+}
