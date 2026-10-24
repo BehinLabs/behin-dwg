@@ -6,14 +6,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextPaint
 import android.util.Log
-import android.util.TypedValue
-import android.view.GestureDetector
 import android.view.MotionEvent
-import android.view.ScaleGestureDetector
 import android.view.View
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
@@ -21,32 +15,25 @@ import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.Window
 
 /**
- * Shows a drawing and pans and zooms it. A frame is drawn by the Rust renderer
- * on a worker thread; until the next one arrives the last frame is stretched
- * to where its window now is, so gestures stay smooth.
+ * Shows a drawing drawn on the CPU (for devices without OpenGL ES 3.0). A
+ * frame is drawn by the Rust renderer on a worker thread; until the next one
+ * arrives the last frame is stretched to where its window now is, so
+ * gestures stay smooth.
  */
-class DrawingView(context: Context) : View(context) {
-    var drawing: Drawing? = null
+class DrawingView(context: Context) : View(context), Viewer {
+    override val view get() = this
+    override var drawing: Drawing? = null
         private set
-    var layout = 0u
+    override var layout = 0u
         private set
-    var dark = false
+    override var dark = false
         set(v) {
             field = v
             requestRender()
         }
+    override var onMessage: (String?) -> Unit = {}
 
-    /** Shown instead of the drawing (opening, an error). */
-    var message: String? = "Open a drawing"
-        set(v) {
-            field = v
-            invalidate()
-        }
-
-    // The view: the drawing point at the centre and drawing units per pixel.
-    private var cx = 0.0
-    private var cy = 0.0
-    private var upp = 1.0
+    private val nav = Navigator(context, ::requestRender).apply { onDoubleTap = ::fit }
 
     private var frame: Bitmap? = null
     private var frameWindow: Window? = null
@@ -56,50 +43,38 @@ class DrawingView(context: Context) : View(context) {
     private var again = false
 
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, resources.displayMetrics)
-    }
 
-    fun show(d: Drawing, layout: UInt = 0u) {
+    override fun show(d: Drawing, layout: UInt) {
         drawing = d
         this.layout = layout
         frame = null
         frameWindow = null
-        message = null
         fit()
     }
 
-    /** Back to what the drawing opens at. */
-    fun fit() {
+    override fun fit() {
         val d = drawing ?: return
         if (width == 0 || height == 0) return
         val l = layout
         worker.execute {
             val w = runCatching { d.initialWindow(l) }
-            post {
-                w.onSuccess {
-                    cx = (it.minX + it.maxX) / 2
-                    cy = (it.minY + it.maxY) / 2
-                    upp = maxOf((it.maxX - it.minX) / width, (it.maxY - it.minY) / height)
-                        .takeIf { u -> u > 0 && u.isFinite() } ?: 1.0
-                    requestRender()
-                }.onFailure { failed(it) }
-            }
+            post { w.onSuccess(nav::fit).onFailure { failed(it) } }
         }
+    }
+
+    override fun layersChanged() = requestRender()
+
+    override fun zoomAfterFit(f: Double) {
+        nav.fitZoom = f
     }
 
     private fun failed(e: Throwable) {
         Log.w(MainActivity.TAG, "drawing failed", e)
-        message = e.message
+        onMessage(e.message)
     }
 
-    private fun window() = Window(
-        cx - upp * width / 2, cy - upp * height / 2,
-        cx + upp * width / 2, cy + upp * height / 2,
-    )
-
     /** Draws the current window; requests during a render are folded into one. */
-    fun requestRender() {
+    private fun requestRender() {
         invalidate()
         val d = drawing ?: return
         if (width == 0 || height == 0) return
@@ -108,7 +83,7 @@ class DrawingView(context: Context) : View(context) {
             return
         }
         busy = true
-        val win = window()
+        val win = nav.window()
         val (w, l, dk) = Triple(width, layout, dark)
         worker.execute {
             val f = runCatching { d.render(l, win, w.toUInt(), dk) }
@@ -130,81 +105,28 @@ class DrawingView(context: Context) : View(context) {
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        nav.width = w
+        nav.height = h
         if (drawing != null && frameWindow == null) fit() else requestRender()
     }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(if (dark) 0xff14161a.toInt() else Color.WHITE)
-        textPaint.color = if (dark) Color.LTGRAY else Color.DKGRAY
-        message?.let {
-            val pad = (24 * resources.displayMetrics.density).toInt()
-            val text = StaticLayout.Builder.obtain(it, 0, it.length, textPaint, width - 2 * pad)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .build()
-            canvas.save()
-            canvas.translate(pad.toFloat(), (height - text.height) / 2f)
-            text.draw(canvas)
-            canvas.restore()
-            return
-        }
         val b = frame ?: return
         val fw = frameWindow ?: return
+        val v = nav.view
+        val upp = v.unitsPerPixel
         val rect = RectF(
-            (width / 2 + (fw.minX - cx) / upp).toFloat(),
-            (height / 2 - (fw.maxY - cy) / upp).toFloat(),
-            (width / 2 + (fw.maxX - cx) / upp).toFloat(),
-            (height / 2 - (fw.minY - cy) / upp).toFloat(),
+            (width / 2 + (fw.minX - v.centerX) / upp).toFloat(),
+            (height / 2 - (fw.maxY - v.centerY) / upp).toFloat(),
+            (width / 2 + (fw.maxX - v.centerX) / upp).toFloat(),
+            (height / 2 - (fw.minY - v.centerY) / upp).toFloat(),
         )
         canvas.drawBitmap(b, null, rect, bitmapPaint)
     }
 
-    private val scaler = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        override fun onScale(d: ScaleGestureDetector): Boolean {
-            // Keep the point under the fingers where it is.
-            val (fx, fy) = d.focusX - width / 2.0 to d.focusY - height / 2.0
-            val wx = cx + fx * upp
-            val wy = cy - fy * upp
-            upp /= d.scaleFactor
-            cx = wx - fx * upp
-            cy = wy + fy * upp
-            requestRender()
-            return true
-        }
-    })
+    override fun onTouchEvent(event: MotionEvent) = nav.onTouch(event)
 
-    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-            cx += dx * upp
-            cy -= dy * upp
-            requestRender()
-            return true
-        }
-
-        override fun onDoubleTap(e: MotionEvent): Boolean {
-            fit()
-            return true
-        }
-    })
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        scaler.onTouchEvent(event)
-        if (!scaler.isInProgress) gestures.onTouchEvent(event)
-        return true
-    }
-
-    /** Mouse wheel (Waydroid, ChromeOS): zoom about the pointer. */
-    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_SCROLL) {
-            val f = Math.pow(1.2, event.getAxisValue(MotionEvent.AXIS_VSCROLL).toDouble())
-            val (fx, fy) = event.x - width / 2.0 to event.y - height / 2.0
-            val wx = cx + fx * upp
-            val wy = cy - fy * upp
-            upp /= f
-            cx = wx - fx * upp
-            cy = wy + fy * upp
-            requestRender()
-            return true
-        }
-        return super.onGenericMotionEvent(event)
-    }
+    override fun onGenericMotionEvent(event: MotionEvent) =
+        nav.onGeneric(event) || super.onGenericMotionEvent(event)
 }

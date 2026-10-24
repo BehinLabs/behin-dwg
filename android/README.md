@@ -2,7 +2,9 @@
 
 A minimal app over `crates/dwg-android`: open a .dwg/.dxf, pan, zoom (pinch
 or mouse wheel), double-tap to fit, switch layouts, layers and dark mode.
-Frames are drawn by the Rust software renderer on a worker thread.
+It draws on the GPU (OpenGL ES 3.0, `GlDrawingView`); without ES 3.0, or
+with "GPU drawing" unticked in the menu, frames come from the Rust software
+renderer on a worker thread (`DrawingView`).
 
 ## Build
 
@@ -21,6 +23,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n dev.dwg.viewer/.MainActivity   # once: makes the app's folder
 adb push drawing.dwg /sdcard/Android/data/dev.dwg.viewer/files/
 adb shell am start -n dev.dwg.viewer/.MainActivity --es path drawing.dwg
+adb shell am start -n dev.dwg.viewer/.MainActivity --es path drawing.dwg \
+    --ef zoom 8 --ez cpu true                        # zoomed in 8x, on the CPU
 adb exec-out screencap -p > shot.png
 adb logcat -s DwgViewer                              # errors
 ```
