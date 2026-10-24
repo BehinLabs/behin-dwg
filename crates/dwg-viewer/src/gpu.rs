@@ -26,7 +26,7 @@
 //! scaled and shifted instead of drawing the drawing again: see
 //! [`snapshot_capture`] and [`snapshot_draw`].
 //!
-//! This is the only module with `unsafe` (the GL calls).
+//! This and `dgpu` are the only modules with `unsafe` (here, the GL calls).
 #![allow(unsafe_code)]
 
 use std::collections::HashMap;

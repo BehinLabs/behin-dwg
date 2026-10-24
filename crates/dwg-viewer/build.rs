@@ -29,6 +29,34 @@ fn utc(secs: u64) -> String {
     )
 }
 
+/// Export `NvOptimusEnablement` and `AmdPowerXpressRequestHighPerformance`
+/// (defined in `dgpu.rs`) from the Windows executable: the GPU drivers look
+/// them up there, and Rust does not export an executable's symbols itself.
+fn export_gpu_preference() {
+    const SYMBOLS: [&str; 2] = [
+        "NvOptimusEnablement",
+        "AmdPowerXpressRequestHighPerformance",
+    ];
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        for s in SYMBOLS {
+            println!("cargo:rustc-link-arg-bins=/EXPORT:{s},DATA");
+        }
+    } else {
+        // MinGW (GNU ld or LLD): a module definition file.
+        let Ok(out) = std::env::var("OUT_DIR") else {
+            return;
+        };
+        let def = std::path::Path::new(&out).join("gpu-preference.def");
+        let body: String = SYMBOLS.iter().map(|s| format!("    {s} DATA\n")).collect();
+        if std::fs::write(&def, format!("EXPORTS\n{body}")).is_ok() {
+            println!("cargo:rustc-link-arg-bins={}", def.display());
+        }
+    }
+}
+
 fn main() {
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
     let commit = git(&["-C", &dir, "rev-parse", "--short=10", "HEAD"]);
@@ -42,6 +70,7 @@ fn main() {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    export_gpu_preference();
     println!("cargo:rustc-env=DWGVIEW_BUILD_ID={id}");
     println!("cargo:rustc-env=DWGVIEW_BUILD_TIME={}", utc(now));
     println!("cargo:rerun-if-changed=src");
