@@ -1,0 +1,27 @@
+[package]
+name = "dwg-android"
+version = "0.1.0"
+description = "Android bindings (UniFFI, Kotlin) for opening and drawing .dwg and .dxf files"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+# cdylib: the libdwg_android.so the app loads; lib: for the bindgen binary.
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[features]
+# Only the host needs the generator: `cargo run -p dwg-android --features bindgen --bin uniffi-bindgen`.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+dwg-render = { path = "../dwg-render" }
+thiserror = "2"
+uniffi = "0.32"
+
+# No `[lints] workspace = true`: the code UniFFI generates is `unsafe`, which
+# the workspace forbids. This crate's own code has none.

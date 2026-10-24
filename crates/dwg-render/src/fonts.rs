@@ -21,6 +21,9 @@ pub fn warm_up() {
     std::thread::spawn(|| {
         let mut db = Database::new();
         db.load_system_fonts();
+        // fontdb knows no font folder on Android.
+        #[cfg(target_os = "android")]
+        db.load_fonts_dir("/system/fonts");
         let _ = DB.set(db);
     });
 }

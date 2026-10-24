@@ -209,6 +209,7 @@ pub fn png_export(
         bounds,
         &crate::raster::RasterOptions {
             width,
+            margin: 12,
             dark,
             layer_visible,
             fonts,

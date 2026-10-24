@@ -13,6 +13,8 @@ const SS: usize = 2;
 pub struct RasterOptions {
     /// Image width in pixels; the height follows the drawing.
     pub width: usize,
+    /// Blank border round the drawing, in pixels (0: `bounds` fill the image).
+    pub margin: usize,
     pub dark: bool,
     pub layer_visible: Vec<bool>,
     pub fonts: Vec<FontSpec>,
@@ -253,7 +255,7 @@ pub fn render(
         (bounds[2] - bounds[0]).max(1e-9),
         (bounds[3] - bounds[1]).max(1e-9),
     );
-    let margin = 12.0 * SS as f64;
+    let margin = (o.margin * SS) as f64;
     let (w, h) = (
         o.width.max(16) * SS,
         ((o.width.max(16) as f64 * bh / bw)
@@ -525,6 +527,7 @@ mod tests {
         };
         let o = RasterOptions {
             width: 100,
+            margin: 12,
             dark: false,
             layer_visible: vec![true],
             fonts: Vec::new(),

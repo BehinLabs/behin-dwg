@@ -8,7 +8,7 @@
   rebuilds); details in the same file.
 - Layout: `crates/dwg` (decoder, encoder, ACIS, DXF), `crates/dwg-render`
   (scene, shading, SVG/PDF/PNG/GeoJSON/KML writers, no window system),
-  `crates/dwg-viewer` (egui/GL front end), `crates/dwg-cli` (`dwgdump`), `crates/dwg-gdal` + `gdal-plugin/` (read-only GDAL/OGR driver).
+  `crates/dwg-viewer` (egui/GL front end), `crates/dwg-cli` (`dwgdump`), `crates/dwg-gdal` + `gdal-plugin/` (read-only GDAL/OGR driver), `crates/dwg-android` (UniFFI/Kotlin bindings).
 - Open work: `docs/next-steps.md`. Format notes: `ERRATA.md`,
   `docs/undecoded.md`.
 - Do not commit loose `*.dxf` files in the repo root.
