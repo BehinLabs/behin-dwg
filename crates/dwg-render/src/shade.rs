@@ -793,8 +793,11 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
         // boundary at v = 0 on one side and 2 pi on the other, and unless the
         // loops are unwrapped the fill covers the whole turn.
         periodic_v: nb.periodic[1],
-        // A one-span arc (a bent pipe) still needs a round outline.
-        v_steps_per_turn: (4 * nb.spans(1)).max(32) as f64 / TAU,
+        // A one-span arc (a bent pipe) still needs a round outline, and a
+        // surface of revolution as round as the circles it meets: a polygon
+        // of 32 sides leaves cracks against them.
+        v_steps_per_turn: (4 * nb.spans(1)).max(if nb.periodic[1] { 256 } else { 32 }) as f64
+            / TAU,
         poles: Vec::new(),
         u_cols: (8 * nb.spans(0)).max(96),
     })
@@ -1291,7 +1294,7 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     }
     let nu = ((du / TAU * prm.u_cols as f64).ceil() as usize).clamp(2, 512);
     // How far a boundary may bulge between columns, in v.
-    let tol = 0.004
+    let tol = 0.0004
         * if prm.periodic_v {
             TAU
         } else {
@@ -1301,7 +1304,7 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
     for i in 0..nu {
         let a = u_lo + du * i as f64 / nu as f64;
         let b = u_lo + du * (i + 1) as f64 / nu as f64;
-        strip(&dom, prm, a, b, tol, 6, out);
+        strip(&dom, prm, a, b, tol, 11, out);
     }
     out.len() > before
 }
@@ -1339,38 +1342,68 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
         {
             continue;
         }
-        let nv = ((rise * prm.v_steps_per_turn).ceil() as usize).clamp(1, 256);
-        let at = |u: f64, i: &[f64; 2], j: usize| {
-            (prm.eval)(u, i[0] + (i[1] - i[0]) * j as f64 / nv as f64)
-        };
-        for j in 0..nv {
-            let (p00, p10) = (at(ua, ia, j), at(ub, ib, j));
-            let (p11, p01) = (at(ub, ib, j + 1), at(ua, ia, j + 1));
-            for p in [[p00, p10, p11], [p00, p11, p01]] {
-                let e = |x: V3, y: V3| (0..3).map(|k| (x[k] - y[k]).abs()).sum::<f64>();
-                if e(p[0], p[1]) + e(p[1], p[2]) + e(p[2], p[0]) < 1e-12 {
-                    continue;
+        // The cell's two sides are cut at the multiples of one step of v, so
+        // a column that two cells share is cut alike from both, and the
+        // surface has no cracks between them.
+        let dv = 1.0 / prm.v_steps_per_turn;
+        let cuts = |iv: &[f64; 2]| -> Vec<f64> {
+            let mut v = vec![iv[0]];
+            let first = (iv[0] / dv).floor() as i64 + 1;
+            let last = ((iv[1] - iv[0]) / dv).ceil() as i64 + first;
+            for k in first..=last {
+                let x = k as f64 * dv;
+                if x > iv[0] + 1e-9 * dv && x < iv[1] - 1e-9 * dv && v.len() < 400 {
+                    v.push(x);
                 }
-                // The normal from the corners', which a surface found by a
-                // search (a spline) already has; the middle is a new point.
-                let mut n = [0.0; 3];
-                for q in p {
-                    let c = (prm.normal)(q);
-                    if c.iter().all(|x| x.is_finite()) {
-                        n = add(n, c);
-                    }
-                }
-                if dot(n, n) < 0.25 {
-                    n = (prm.normal)(mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0));
-                }
-                out.push(Tri {
-                    p,
-                    n,
-                    vn: None,
-                    color: None,
-                    material: None,
-                });
             }
+            v.push(iv[1]);
+            v
+        };
+        let (la, lb) = (cuts(ia), cuts(ib));
+        let (mut i, mut j) = (0, 0);
+        while i + 1 < la.len() || j + 1 < lb.len() {
+            // Walk both sides up, the one that is behind first.
+            let up_a = if i + 1 >= la.len() {
+                false
+            } else if j + 1 >= lb.len() {
+                true
+            } else {
+                (la[i + 1] - ia[0]) / (ia[1] - ia[0]).max(1e-300)
+                    <= (lb[j + 1] - ib[0]) / (ib[1] - ib[0]).max(1e-300)
+            };
+            let (pa, pb) = ((prm.eval)(ua, la[i]), (prm.eval)(ub, lb[j]));
+            let p = if up_a {
+                let q = (prm.eval)(ua, la[i + 1]);
+                i += 1;
+                [pa, pb, q]
+            } else {
+                let q = (prm.eval)(ub, lb[j + 1]);
+                j += 1;
+                [pa, pb, q]
+            };
+            let e = |x: V3, y: V3| (0..3).map(|k| (x[k] - y[k]).abs()).sum::<f64>();
+            if e(p[0], p[1]) + e(p[1], p[2]) + e(p[2], p[0]) < 1e-12 {
+                continue;
+            }
+            // The normal from the corners', which a surface found by a
+            // search (a spline) already has; the middle is a new point.
+            let mut n = [0.0; 3];
+            for q in p {
+                let c = (prm.normal)(q);
+                if c.iter().all(|x| x.is_finite()) {
+                    n = add(n, c);
+                }
+            }
+            if dot(n, n) < 0.25 {
+                n = (prm.normal)(mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0));
+            }
+            out.push(Tri {
+                p,
+                n,
+                vn: None,
+                color: None,
+                material: None,
+            });
         }
     }
 }
@@ -1787,6 +1820,102 @@ fn tessellate_face(face: &Face, out: &mut Vec<Tri>) {
     tessellate_thinned(face, out)
 }
 
+/// A long thin face with one loop (a blend along an edge), filled as a strip
+/// between its two long sides, so it follows the loop in space and meets the
+/// faces beside it. The sides run between the loop's two far ends; each is
+/// walked by arc length, and a triangle joins the next point of whichever
+/// side is behind. False when the loop is not thin.
+fn ladder(l: &[V3], out: &mut Vec<Tri>) -> bool {
+    let n = l.len();
+    if n < 4 {
+        return false;
+    }
+    let d2 = |a: V3, b: V3| {
+        let d = sub(a, b);
+        dot(d, d)
+    };
+    let far = |from: usize| {
+        (0..n)
+            .max_by(|&a, &b| d2(l[a], l[from]).total_cmp(&d2(l[b], l[from])))
+            .unwrap_or(0)
+    };
+    let a = far(far(0));
+    let b = far(a);
+    if a == b {
+        return false;
+    }
+    let chain = |from: usize, to: usize| -> Vec<V3> {
+        let mut v = vec![l[from]];
+        let mut i = from;
+        while i != to {
+            i = (i + 1) % n;
+            v.push(l[i]);
+        }
+        v
+    };
+    let (c1, mut c2) = (chain(a, b), chain(b, a));
+    c2.reverse();
+    let arc = |c: &[V3]| -> Vec<f64> {
+        let mut t = vec![0.0];
+        for w in c.windows(2) {
+            let last = *t.last().unwrap_or(&0.0);
+            t.push(last + d2(w[0], w[1]).sqrt());
+        }
+        t
+    };
+    let (t1, t2) = (arc(&c1), arc(&c2));
+    let (len1, len2) = (t1[t1.len() - 1], t2[t2.len() - 1]);
+    if len1 <= 0.0 || len2 <= 0.0 || c1.len() < 2 || c2.len() < 2 {
+        return false;
+    }
+    // Thin: the sides stay close compared with their length.
+    let span = d2(l[a], l[b]).sqrt();
+    let mut width: f64 = 0.0;
+    for (k, &p) in c1.iter().enumerate() {
+        let f = t1[k] / len1;
+        let at = f * len2;
+        let j = t2.partition_point(|&x| x < at).min(c2.len() - 1);
+        width = width.max(d2(p, c2[j]).sqrt());
+    }
+    if width > 0.35 * span {
+        return false;
+    }
+    let normal = newell(l);
+    let mut tri = |p: [V3; 3]| {
+        let mut nrm = unit(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+        if dot(nrm, normal) < 0.0 {
+            nrm = mul(nrm, -1.0);
+        }
+        if dot(nrm, nrm) > 0.5 {
+            out.push(Tri {
+                p,
+                n: nrm,
+                vn: None,
+                color: None,
+                material: None,
+            });
+        }
+    };
+    let (mut i, mut j) = (0, 0);
+    while i + 1 < c1.len() || j + 1 < c2.len() {
+        let advance1 = if i + 1 >= c1.len() {
+            false
+        } else if j + 1 >= c2.len() {
+            true
+        } else {
+            t1[i + 1] / len1 <= t2[j + 1] / len2
+        };
+        if advance1 {
+            tri([c1[i], c1[i + 1], c2[j]]);
+            i += 1;
+        } else {
+            tri([c1[i], c2[j + 1], c2[j]]);
+            j += 1;
+        }
+    }
+    true
+}
+
 fn tessellate_thinned(face: &Face, out: &mut Vec<Tri>) {
     match &face.surface {
         Surface::Plane { normal, .. } => planar(face, *normal, out),
@@ -1803,6 +1932,9 @@ fn tessellate_thinned(face: &Face, out: &mut Vec<Tri>) {
                 material: face.material,
             };
             let face = &thin;
+            if face.loops.len() == 1 && ladder(&face.loops[0], out) {
+                return;
+            }
             let outer = face
                 .loops
                 .iter()

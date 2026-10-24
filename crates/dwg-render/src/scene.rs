@@ -6027,6 +6027,18 @@ impl<'a> Builder<'a> {
         if (!wide && thickness == 0.0) || pts.len() < 2 {
             return;
         }
+        if thickness != 0.0 && !self.shaded {
+            // Wireframe draws no wall, but the thickness is depth: a drawing
+            // of thick polylines is 3D and opens shaded.
+            let (ax, ay) = ocs_axes(ext);
+            let zz = z + thickness;
+            let top = [
+                ax[0] * pts[0][0] + ay[0] * pts[0][1] + ext.x * zz,
+                ax[1] * pts[0][0] + ay[1] * pts[0][1] + ext.y * zz,
+                ax[2] * pts[0][0] + ay[2] * pts[0][1] + ext.z * zz,
+            ];
+            self.note_depth(look.xf.apply3(top)[2]);
+        }
         if !self.shaded && !wide {
             return;
         }

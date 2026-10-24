@@ -593,6 +593,195 @@ fn find_sweep_surface(r: &Rec) -> Option<NurbsSurface> {
     })
 }
 
+/// A `cyl_spl_sur`: its profile curve (a `nubs` of the `intcurve` it holds)
+/// extruded along a direction. The surface has no stored approximation, so
+/// it is built as a NURBS of the curve's control points at the two ends of
+/// the extent `loops` span along the direction (the file's own range is in
+/// units of the direction vector, which also scales it). The record is in the
+/// body's coordinates: `place` and `dir` take a point and a direction to the
+/// world, where `loops` are.
+fn find_cyl_surface(
+    r: &Rec,
+    loops: &[Vec<V3>],
+    place: &dyn Fn(V3) -> V3,
+    dir: &dyn Fn(V3) -> V3,
+) -> Option<NurbsSurface> {
+    let toks = &r.toks;
+    let at = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Str(s) if s.ends_with("_spl_sur")))?;
+    if !matches!(&toks[at], Tok::Str(s) if s == "cyl_spl_sur") {
+        return None;
+    }
+    // The direction: the first vector at the level of the surface's own
+    // fields, after its curve.
+    let mut depth = 0i32;
+    let mut d = None;
+    for t in &toks[at..] {
+        match t {
+            Tok::SubStart => depth += 1,
+            Tok::SubEnd => depth -= 1,
+            Tok::Vec3(v) if depth == 0 => {
+                d = Some(*v);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let d = dir(d?);
+    let dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if dd <= 0.0 {
+        return None;
+    }
+    let curve = find_nurbs(&Rec {
+        toks: toks[at..].to_vec(),
+        ..r.clone()
+    })?;
+    let curve = Nurbs {
+        ctrl: curve
+            .ctrl
+            .iter()
+            .map(|c| {
+                let q = place([c[0], c[1], c[2]]);
+                [q[0], q[1], q[2], c[3]]
+            })
+            .collect(),
+        ..curve
+    };
+    let p0 = curve.ctrl[0];
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for p in loops.iter().flatten() {
+        let v = ((p[0] - p0[0]) * d[0] + (p[1] - p0[1]) * d[1] + (p[2] - p0[2]) * d[2]) / dd;
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    if !lo.is_finite() || hi - lo < 1e-12 {
+        return None;
+    }
+    let pad = (hi - lo) * 0.01;
+    let (lo, hi) = (lo - pad, hi + pad);
+    let n = curve.ctrl.len();
+    let mut ctrl = Vec::with_capacity(2 * n);
+    for v in [lo, hi] {
+        for c in &curve.ctrl {
+            ctrl.push([c[0] + v * d[0], c[1] + v * d[1], c[2] + v * d[2], c[3]]);
+        }
+    }
+    Some(NurbsSurface {
+        degree: [curve.degree, 1],
+        knots: [curve.knots.clone(), vec![0.0, 0.0, 1.0, 1.0]],
+        n: [n, 2],
+        ctrl,
+        periodic: [false, false],
+    })
+}
+
+/// A `rot_spl_sur`: its profile curve (the `nubs` of the `intcurve` it holds)
+/// turned about an axis, built exactly as a NURBS: each control point of the
+/// profile becomes the nine control points of its rational circle. The
+/// surface also carries an approximation over part of the profile only
+/// (`find_spline_surface` reads that one), and a face beyond it would be
+/// clamped. In the body's coordinates; `place` and `dir` take a point and a
+/// direction to the world, which the surface is built in.
+fn find_rot_surface(
+    r: &Rec,
+    place: &dyn Fn(V3) -> V3,
+    dir: &dyn Fn(V3) -> V3,
+) -> Option<NurbsSurface> {
+    let toks = &r.toks;
+    let at = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Str(s) if s.ends_with("_spl_sur")))?;
+    if !matches!(&toks[at], Tok::Str(s) if s == "rot_spl_sur") {
+        return None;
+    }
+    // The root and the axis: the first two vectors at the level of the
+    // surface's own fields, which end its curve's part of the record.
+    let mut depth = 0i32;
+    let (mut vecs, mut end) = (Vec::new(), None);
+    for (i, t) in toks[at..].iter().enumerate() {
+        match t {
+            Tok::SubStart => depth += 1,
+            Tok::SubEnd => depth -= 1,
+            Tok::Vec3(v) if depth == 0 => {
+                end.get_or_insert(at + i);
+                vecs.push(*v);
+                if vecs.len() == 2 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let [origin, axis] = vecs[..] else { return None };
+    let profile = find_nurbs(&Rec {
+        toks: toks[at..end?].to_vec(),
+        ..r.clone()
+    })?;
+    let (o, a) = (place(origin), unit(dir(axis)));
+    let rel = |c: &[f64; 4]| {
+        let q = place([c[0], c[1], c[2]]);
+        [q[0] - o[0], q[1] - o[1], q[2] - o[2]]
+    };
+    let radial = |v: V3| {
+        let h = v[0] * a[0] + v[1] * a[1] + v[2] * a[2];
+        [v[0] - h * a[0], v[1] - h * a[1], v[2] - h * a[2]]
+    };
+    // The direction the profile lies in from the axis (it is planar there).
+    let far = profile
+        .ctrl
+        .iter()
+        .map(|c| radial(rel(c)))
+        .max_by(|x, y| {
+            (x[0] * x[0] + x[1] * x[1] + x[2] * x[2])
+                .total_cmp(&(y[0] * y[0] + y[1] * y[1] + y[2] * y[2]))
+        })?;
+    let e1 = unit(far);
+    if e1.iter().all(|x| *x == 0.0) {
+        return None;
+    }
+    let e2 = cross(a, e1);
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let ring: [(f64, f64, f64); 9] = [
+        (1.0, 0.0, 1.0),
+        (1.0, 1.0, w),
+        (0.0, 1.0, 1.0),
+        (-1.0, 1.0, w),
+        (-1.0, 0.0, 1.0),
+        (-1.0, -1.0, w),
+        (0.0, -1.0, 1.0),
+        (1.0, -1.0, w),
+        (1.0, 0.0, 1.0),
+    ];
+    // The profile along u and the turn along v, as the file's own surface
+    // has them.
+    let n = profile.ctrl.len();
+    let mut ctrl = vec![[0.0; 4]; 9 * n];
+    for (i, c) in profile.ctrl.iter().enumerate() {
+        let v = rel(c);
+        let h = v[0] * a[0] + v[1] * a[1] + v[2] * a[2];
+        let rad = v[0] * e1[0] + v[1] * e1[1] + v[2] * e1[2];
+        for (j, &(x, y, wr)) in ring.iter().enumerate() {
+            ctrl[j * n + i] = [
+                o[0] + h * a[0] + rad * (x * e1[0] + y * e2[0]),
+                o[1] + h * a[1] + rad * (x * e1[1] + y * e2[1]),
+                o[2] + h * a[2] + rad * (x * e1[2] + y * e2[2]),
+                c[3] * wr,
+            ];
+        }
+    }
+    Some(NurbsSurface {
+        degree: [profile.degree, 2],
+        knots: [
+            profile.knots.clone(),
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
+        ],
+        n: [n, 9],
+        ctrl,
+        periodic: [false, true],
+    })
+}
+
 fn find_nurbs_surface(r: &Rec) -> Option<NurbsSurface> {
     if r.toks
         .iter()
@@ -1647,6 +1836,11 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                             perpendicular(unit(dir(v3(3))))
                         },
                     },
+                    "spline-surface" if find_rot_surface(s, &place, &dir).is_some() => {
+                        // Built in the world already.
+                        find_rot_surface(s, &place, &dir)
+                            .map_or(Surface::Other, |nb| Surface::Spline(std::sync::Arc::new(nb)))
+                    }
                     "spline-surface" => match find_nurbs_surface(s) {
                         Some(mut nb) => {
                             if let Some(x) = xf {
@@ -1657,7 +1851,11 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                             }
                             Surface::Spline(std::sync::Arc::new(nb))
                         }
-                        None => Surface::Other,
+                        // Built in the world already.
+                        None => match find_cyl_surface(s, &loops, &place, &dir) {
+                            Some(nb) => Surface::Spline(std::sync::Arc::new(nb)),
+                            None => Surface::Other,
+                        },
                     },
                     _ => Surface::Other,
                 }
