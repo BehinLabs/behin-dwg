@@ -89,10 +89,15 @@ struct Shadings {
 /// A loaded font: its data (parsed again per use, which is cheap).
 type Face = Option<std::sync::Arc<(Vec<u8>, u32)>>;
 
+/// A glyph's contours in em units, from its origin on the baseline.
+pub(crate) type Glyph = std::sync::Arc<Vec<Vec<[f32; 2]>>>;
+
 pub(crate) struct Fonts {
     by_spec: HashMap<u16, Face>,
     by_script: HashMap<fonts::Script, Face>,
     fallback_sans: Option<Face>,
+    /// By face (its address) and character: the glyph and its advance.
+    glyphs: HashMap<(usize, char), Option<(Glyph, f32)>>,
 }
 
 impl Fonts {
@@ -101,7 +106,22 @@ impl Fonts {
             by_spec: HashMap::new(),
             by_script: HashMap::new(),
             fallback_sans: None,
+            glyphs: HashMap::new(),
         }
+    }
+
+    /// A character's glyph in a face (the same `Arc` each time).
+    fn glyph(&mut self, face: &Face, ch: char) -> Option<(Glyph, f32)> {
+        let d = face.as_ref()?;
+        let key = (std::sync::Arc::as_ptr(d) as usize, ch);
+        self.glyphs
+            .entry(key)
+            .or_insert_with(|| {
+                let f = ttf_parser::Face::parse(&d.0, d.1).ok()?;
+                let (cs, adv) = crate::label::glyph_contours(&f, ch)?;
+                Some((std::sync::Arc::new(cs), adv))
+            })
+            .clone()
     }
 
     fn spec_face(&mut self, specs: &[FontSpec], font: u16) -> Face {
@@ -146,63 +166,57 @@ impl Fonts {
     }
 }
 
-/// One string as glyph contours in em units from the left of the run, and
-/// its advance (em).
-fn run_outline(
+/// One string as glyphs, each with its offset (em) from the left of the run,
+/// and the run's advance (em).
+fn run_glyphs(
     fonts_: &mut Fonts,
     specs: &[FontSpec],
     font: u16,
     text: &str,
-) -> (Vec<Vec<[f32; 2]>>, f32) {
+) -> (Vec<(Glyph, f32)>, f32) {
     let primary = fonts_.spec_face(specs, font);
-    let mut contours = Vec::new();
+    let mut glyphs = Vec::new();
     let mut x = 0.0f32;
     for ch in text.chars() {
         if ch.is_whitespace() && ch != '\u{a0}' {
             // A space: the primary font's advance, or half an em.
-            let adv = primary
-                .as_ref()
-                .and_then(|d| ttf_parser::Face::parse(&d.0, d.1).ok())
-                .and_then(|f| crate::label::glyph_contours(&f, ' ').map(|g| g.1))
-                .unwrap_or(0.5);
-            x += adv;
+            x += fonts_.glyph(&primary, ' ').map_or(0.5, |g| g.1);
             continue;
         }
-        let mut glyph = primary
-            .as_ref()
-            .and_then(|d| ttf_parser::Face::parse(&d.0, d.1).ok())
-            .and_then(|f| crate::label::glyph_contours(&f, ch));
+        let mut glyph = fonts_.glyph(&primary, ch);
         if glyph.is_none()
             && let Some(script) = fonts::Script::of(ch)
-            && let Some(d) = fonts_.script_face(script)
-            && let Ok(f) = ttf_parser::Face::parse(&d.0, d.1)
         {
-            glyph = crate::label::glyph_contours(&f, ch);
+            let face = fonts_.script_face(script);
+            glyph = fonts_.glyph(&face, ch);
         }
         match glyph {
-            Some((cs, adv)) => {
-                for c in cs {
-                    contours.push(c.into_iter().map(|p| [p[0] + x, p[1]]).collect());
-                }
+            Some((g, adv)) => {
+                glyphs.push((g, x));
                 x += adv;
             }
             None => x += 0.5,
         }
     }
-    (contours, x)
+    (glyphs, x)
 }
 
-/// A text as filled outlines in drawing coordinates (glyph contours of the
-/// style's font, laid out, turned and moved to the text's position).
-pub(crate) fn text_polygons(t: &TextShape, specs: &[FontSpec], fonts_: &mut Fonts) -> Vec<Vec<P>> {
-    let mut out: Vec<Vec<P>> = Vec::new();
+/// The glyphs of a text, each with the map from its em units to drawing
+/// coordinates: `x = m[0] u + m[1] v + m[2]`, `y = m[3] u + m[4] v + m[5]`
+/// (the style's font, laid out, turned and moved to the text's position).
+pub(crate) fn text_glyphs(
+    t: &TextShape,
+    specs: &[FontSpec],
+    fonts_: &mut Fonts,
+) -> Vec<(Glyph, [f64; 6])> {
+    let mut out = Vec::new();
     if !(t.pos[0].is_finite() && t.pos[1].is_finite()) || t.height <= 0.0 {
         return out;
     }
     let (sin, cos) = t.rotation.sin_cos();
     // Lines of the text (each run may hold several), the runs of a line on one baseline.
     struct Run {
-        contours: Vec<Vec<[f32; 2]>>,
+        glyphs: Vec<(Glyph, f32)>,
         adv: f32,
         em: f64,
         wf: f64,
@@ -217,10 +231,10 @@ pub(crate) fn text_polygons(t: &TextShape, specs: &[FontSpec], fonts_: &mut Font
             if i > 0 {
                 lines.push(Vec::new());
             }
-            let (contours, adv) = run_outline(fonts_, specs, style.font, part);
+            let (glyphs, adv) = run_glyphs(fonts_, specs, style.font, part);
             // Capital height `height` sets the em (a capital is ~0.72 em).
             lines.last_mut().unwrap().push(Run {
-                contours,
+                glyphs,
                 adv,
                 em: height / 0.72,
                 wf: style.width,
@@ -241,32 +255,44 @@ pub(crate) fn text_polygons(t: &TextShape, specs: &[FontSpec], fonts_: &mut Font
         } - li as f64 * first_em * 1.25;
         let mut x = -fx * width;
         for run in line {
-            for c in &run.contours {
-                if c.len() < 3 {
-                    continue;
-                }
-                out.push(
-                    c.iter()
-                        .map(|p| {
-                            let lx = x
-                                + p[0] as f64
-                                    * run.em
-                                    * run.wf
-                                    * if t.style.backward { -1.0 } else { 1.0 }
-                                + p[1] as f64 * run.em * oblique;
-                            let ly = dy
-                                + p[1] as f64
-                                    * run.em
-                                    * if t.style.upside_down { -1.0 } else { 1.0 };
-                            [
-                                t.pos[0] + lx * cos - ly * sin,
-                                t.pos[1] + lx * sin + ly * cos,
-                            ]
-                        })
-                        .collect(),
-                );
+            // In the text's frame: lx = x + (u + gx) a + v b, ly = dy + v c.
+            let a = run.em * run.wf * if t.style.backward { -1.0 } else { 1.0 };
+            let b = run.em * oblique;
+            let c = run.em * if t.style.upside_down { -1.0 } else { 1.0 };
+            for (g, gx) in &run.glyphs {
+                let lx = x + *gx as f64 * a;
+                out.push((
+                    g.clone(),
+                    [
+                        a * cos,
+                        b * cos - c * sin,
+                        t.pos[0] + lx * cos - dy * sin,
+                        a * sin,
+                        b * sin + c * cos,
+                        t.pos[1] + lx * sin + dy * cos,
+                    ],
+                ));
             }
             x += run.adv as f64 * run.em * run.wf;
+        }
+    }
+    out
+}
+
+/// A text as filled outlines in drawing coordinates (glyph contours of the
+/// style's font, laid out, turned and moved to the text's position).
+pub(crate) fn text_polygons(t: &TextShape, specs: &[FontSpec], fonts_: &mut Fonts) -> Vec<Vec<P>> {
+    let mut out = Vec::new();
+    for (g, m) in text_glyphs(t, specs, fonts_) {
+        for c in g.iter().filter(|c| c.len() >= 3) {
+            out.push(
+                c.iter()
+                    .map(|&[u, v]| {
+                        let (u, v) = (u as f64, v as f64);
+                        [m[0] * u + m[1] * v + m[2], m[3] * u + m[4] * v + m[5]]
+                    })
+                    .collect(),
+            );
         }
     }
     out

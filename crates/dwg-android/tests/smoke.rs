@@ -16,4 +16,8 @@ fn open_and_render() {
     assert_eq!(f.rgba.len(), (f.width * f.height * 4) as usize);
     // Something besides the white background was drawn.
     assert!(f.rgba.chunks_exact(4).any(|p| p[..3] != [255, 255, 255]));
+    // The GPU buffers build without a GL context.
+    let t = std::time::Instant::now();
+    d.gpu_scene(0, false).unwrap();
+    eprintln!("gpu scene: {:?}", t.elapsed());
 }

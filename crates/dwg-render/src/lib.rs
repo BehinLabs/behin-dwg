@@ -7,6 +7,7 @@ pub mod fonts;
 pub mod geojson;
 pub mod kml;
 pub mod label;
+pub mod lower;
 pub mod pdf;
 pub mod raster;
 pub mod scene;

@@ -642,7 +642,9 @@ dependencies = [
 name = "dwg-android"
 version = "0.1.0"
 dependencies = [
+ "dwg-gl",
  "dwg-render",
+ "libc",
  "thiserror 2.0.21",
  "uniffi",
 ]

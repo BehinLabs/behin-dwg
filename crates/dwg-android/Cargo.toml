@@ -19,9 +19,14 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+dwg-gl = { path = "../dwg-gl" }
 dwg-render = { path = "../dwg-render" }
 thiserror = "2"
 uniffi = "0.32"
+
+[target.'cfg(unix)'.dependencies]
+# dlopen of the GLES and EGL libraries.
+libc = "0.2"
 
 # No `[lints] workspace = true`: the code UniFFI generates is `unsafe`, which
 # the workspace forbids. This crate's own code has none.
