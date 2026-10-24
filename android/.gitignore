@@ -1,0 +1,6 @@
+.gradle/
+build/
+local.properties
+# Made by build-native.sh.
+app/src/main/jniLibs/
+app/src/main/java/uniffi/
