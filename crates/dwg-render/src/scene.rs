@@ -2954,6 +2954,44 @@ impl WorldScene {
                 (ids.len() - 1) as u32
             })
         }
+        // Two entities with the very same surfaces (a copy left on top of the
+        // original): depth cannot tell them apart, and AutoCAD shows the later
+        // one. Only the last of each is kept.
+        {
+            let mut key_of: HashMap<u64, (u64, usize, [i64; 3])> = HashMap::new();
+            for t in &tris {
+                let e = key_of.entry(t.top).or_insert((t.top, 0, [0; 3]));
+                e.1 += 1;
+                for p in &t.p {
+                    for k in 0..3 {
+                        e.2[k] = e.2[k].wrapping_add((p[k] * 1e4).round() as i64);
+                    }
+                }
+            }
+            let mut last: HashMap<(usize, [i64; 3]), u64> = HashMap::new();
+            let mut order: Vec<u64> = Vec::new();
+            let mut first_seen = HashSet::new();
+            for t in &tris {
+                if first_seen.insert(t.top) {
+                    order.push(t.top);
+                }
+            }
+            for h in &order {
+                let (_, n, s) = key_of[h];
+                last.insert((n, s), *h);
+            }
+            let dropped: HashSet<u64> = order
+                .iter()
+                .copied()
+                .filter(|h| {
+                    let (_, n, s) = key_of[h];
+                    last[&(n, s)] != *h
+                })
+                .collect();
+            if !dropped.is_empty() {
+                tris.retain(|t| !dropped.contains(&t.top));
+            }
+        }
         let mut ids = Vec::new();
         let mut index = HashMap::new();
         let mut tops = Vec::new();

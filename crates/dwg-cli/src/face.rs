@@ -168,7 +168,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 };
                 let recs = dwg::acis::parse(&bytes).map_err(|e| e.to_string())?;
                 for (i, r) in recs.iter().enumerate() {
-                    if r.name.contains("surface") || r.name.contains("curve") {
+                    if r.name.contains("surface") || r.name.contains("curve") || std::env::var_os("DWGDUMP_ALL").is_some() || r.name.contains("attrib") {
                         println!("{i:5} {} {:?}", r.name, r.toks);
                     }
                 }

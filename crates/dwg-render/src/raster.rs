@@ -222,7 +222,7 @@ impl Canvas {
                 }
                 let d = (w0 * z[0] as f64 + w1 * z[1] as f64 + w2 * z[2] as f64) as f32;
                 let i = y * self.w + x;
-                if d < self.depth[i] {
+                if d <= self.depth[i] {
                     if alpha == 255 {
                         self.depth[i] = d;
                         self.px[i] = c;
