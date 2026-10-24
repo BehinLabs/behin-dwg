@@ -1659,6 +1659,8 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
         if loops.is_empty() && !matches!(surface, Surface::Sphere { .. } | Surface::Torus { .. }) {
             continue;
         }
+        let inward = rec_at(recs, surf)
+            .is_some_and(|s| s.name == "sphere-surface" && s.reals().get(3).is_some_and(|r| *r < 0.0));
         let name = rec_at(recs, surf).map_or("none".to_string(), surface_name);
         // The colour the model gives this face, if it gives one.
         let color = colors.get(&(fi as i64)).copied();
@@ -1666,7 +1668,8 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
             Face {
                 loops,
                 surface,
-                reversed: sense_of(f),
+                // A sphere with a negative radius has its normal turned in.
+                reversed: sense_of(f) ^ inward,
                 color,
                 material: materials.get(&(fi as i64)).copied(),
             },
@@ -2191,6 +2194,33 @@ mod tests {
         assert_eq!(faces.len(), 1);
         assert_eq!(faces[0].loops.len(), 1);
         assert_eq!(faces[0].loops[0].len(), 3, "{:?}", faces[0].loops);
+    }
+
+    #[test]
+    fn a_sphere_with_a_negative_radius_turns_its_face_round() {
+        // The knob of a ship's wheel: the face lies on a sphere whose stored
+        // radius is negative (its normal points inward), which is the same
+        // surface as the positive radius with the face's sense flipped.
+        let reversed = |radius: &str| {
+            let sat = format!(
+                "700 0 1 0\n@4 Acme @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n\
+                1 9.9999999999999995e-07 1e-10\n\
+                body $-1 -1 $-1 $1 $-1 $-1 #\n\
+                lump $-1 -1 $-1 $-1 $-1 $2 #\n\
+                shell $-1 -1 $-1 $-1 $-1 $3 $-1 $1 #\n\
+                face $-1 -1 $-1 $-1 $-1 $2 $-1 $4 forward single #\n\
+                sphere-surface $-1 -1 $-1 0 0 0 {radius} 1 0 0 0 0 1 forward_v I I I I #\n\
+                End-of-ACIS-data\n"
+            );
+            let f = faces(&parse(sat.as_bytes()).unwrap());
+            assert_eq!(f.len(), 1);
+            match f[0].surface {
+                Surface::Sphere { radius, .. } => assert_eq!(radius, 5.0),
+                ref s => panic!("{s:?}"),
+            }
+            f[0].reversed
+        };
+        assert_ne!(reversed("5"), reversed("-5"));
     }
 
     #[test]
