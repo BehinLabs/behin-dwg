@@ -673,6 +673,7 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
     let closest = {
         let (grid, at) = (grid.clone(), at.clone());
         let at_near = at.clone();
+        let periodic = nb.periodic;
         // Gauss-Newton on |S(u, v) - p| from `uv`.
         let refine = move |p: V3, mut uv: [f64; 2]| -> [f64; 2] {
             let (hu, hv) = (su / (nu - 1) as f64 * 0.01, TAU / (nv - 1) as f64 * 0.01);
@@ -689,8 +690,18 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
                 let (e, f) = (dot(su_, r), dot(sv_, r));
                 let du = (c * e - b * f) / det;
                 let dv = (a * f - b * e) / det;
-                uv[0] = (uv[0] + du).clamp(0.0, su);
-                uv[1] = (uv[1] + dv).clamp(0.0, TAU);
+                // A parameter that closes on itself goes round the seam; one
+                // that does not stops at its end.
+                uv[0] = if periodic[0] {
+                    (uv[0] + du).rem_euclid(su)
+                } else {
+                    (uv[0] + du).clamp(0.0, su)
+                };
+                uv[1] = if periodic[1] {
+                    (uv[1] + dv).rem_euclid(TAU)
+                } else {
+                    (uv[1] + dv).clamp(0.0, TAU)
+                };
                 if du.abs() < 1e-9 * su && dv.abs() < 1e-9 * TAU {
                     break;
                 }

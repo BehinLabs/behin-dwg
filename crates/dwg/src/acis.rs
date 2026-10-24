@@ -981,6 +981,60 @@ fn find_blend_surface(
     })
 }
 
+/// A face that crosses the seam of a surface of revolution has the seam as
+/// an edge, walked once out and once back, which joins loops that are apart
+/// (a hole across the seam, a hub, the outline) into one. The walk is cut
+/// where it comes back to a point it has been at: the cycles are the loops,
+/// and an edge walked out and back is a cycle with no area and drops out.
+fn split_at_doubled_edges(pts: Vec<V3>) -> Vec<Vec<V3>> {
+    let key = |p: &V3| p.map(|x| (x * 1e6).round() as i64);
+    let mut stack: Vec<V3> = Vec::new();
+    let mut at: std::collections::HashMap<[i64; 3], usize> = std::collections::HashMap::new();
+    let mut loops = Vec::new();
+    let first = pts[0];
+    for q in pts.iter().chain(std::iter::once(&first)) {
+        let k = key(q);
+        match at.get(&k) {
+            Some(&i) => {
+                let mut cycle = vec![stack[i]];
+                for p in stack.drain(i + 1..) {
+                    at.remove(&key(&p));
+                    cycle.push(p);
+                }
+                if cycle.len() >= 3 && !is_flat_line(&cycle) {
+                    loops.push(cycle);
+                }
+            }
+            None => {
+                at.insert(k, stack.len());
+                stack.push(*q);
+            }
+        }
+    }
+    loops
+}
+
+/// Whether the points lie on one line (a walk out and back).
+fn is_flat_line(pts: &[V3]) -> bool {
+    let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let d = sub(pts[1], pts[0]);
+    let far = pts
+        .iter()
+        .map(|p| sub(*p, pts[0]))
+        .fold(d, |m, v| if dot3(v, v) > dot3(m, m) { v } else { m });
+    let n2 = dot3(far, far);
+    n2 <= 0.0
+        || pts.iter().all(|p| {
+            let v = sub(*p, pts[0]);
+            let c = cross(far, v);
+            dot3(c, c) <= 1e-12 * n2 * n2
+        })
+}
+
+fn dot3(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
 fn find_nurbs_surface(r: &Rec) -> Option<NurbsSurface> {
     if r.toks
         .iter()
@@ -1984,7 +2038,7 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                 pts.pop();
             }
             if pts.len() >= 3 {
-                loops.push(pts.into_iter().map(place).collect());
+                loops.extend(split_at_doubled_edges(pts.into_iter().map(place).collect()));
             }
             if next_loop == l {
                 break;
