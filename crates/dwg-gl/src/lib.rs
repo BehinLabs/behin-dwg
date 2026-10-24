@@ -110,6 +110,9 @@ pub struct GpuIndex {
     /// How much longer than in the buffers a length can be on screen (the
     /// lifted shapes were simplified in the recorded view), for the level.
     pub stretch: f64,
+    /// Which detail levels have buffers: a lean build leaves out a level that
+    /// is hardly smaller than the one before it.
+    pub built: [bool; LEVELS],
 }
 
 /// Flat shapes to upload lifted to the drawing: those of `template`, around
@@ -275,7 +278,7 @@ impl GpuIndex {
     pub fn level_for(&self, scale: f64, px: f64) -> usize {
         (1..LEVELS)
             .rev()
-            .find(|&k| self.tols[k] * self.stretch * scale <= px)
+            .find(|&k| self.built[k] && self.tols[k] * self.stretch * scale <= px)
             .unwrap_or(0)
     }
 
@@ -313,6 +316,8 @@ struct Chunk {
     fv: Vec<Vtx>,
     fi: Vec<u32>,
     lp: [Vec<Vtx>; LEVELS],
+    /// Levels not to make (see `build_with`).
+    skip: [bool; LEVELS],
     fill_counts: Vec<u32>,
     line_counts: Vec<[u32; LEVELS]>,
     exceptions: Vec<u32>,
@@ -330,6 +335,24 @@ pub fn build(
     tris: (usize, &[f32]),
     lifted: Option<&Lifted>,
     color: &(dyn Fn(u32, bool) -> [u8; 4] + Sync),
+) -> (GpuIndex, GpuData) {
+    build_with(prims, n_layers, version, extent_hint, tris, lifted, color, false)
+}
+
+/// [`build`] for a device with little memory: the chunks are merged as they
+/// are made, not all at once, and a detail level that keeps over 90% of the
+/// points of the last one kept is left out (decided from the first
+/// batch), as a drawing of short segments has nothing to simplify.
+#[allow(clippy::too_many_arguments)]
+pub fn build_with(
+    prims: &[Prim],
+    n_layers: usize,
+    version: u64,
+    extent_hint: Option<f64>,
+    tris: (usize, &[f32]),
+    lifted: Option<&Lifted>,
+    color: &(dyn Fn(u32, bool) -> [u8; 4] + Sync),
+    lean: bool,
 ) -> (GpuIndex, GpuData) {
     let (tri_start, tri_z) = tris;
     // The origin: the middle of everything that is not unbounded.
@@ -361,42 +384,39 @@ pub fn build(
     let layer_id = |l: u32| layer_id(l, n_layers);
 
     const RUN: usize = 4096;
-    let chunks: Vec<Chunk> = prims
-        .par_chunks(RUN)
-        .enumerate()
-        .map(|(ci, run)| {
-            let mut c = Chunk::default();
-            for (k, p) in run.iter().enumerate() {
-                let f0 = c.fi.len();
-                let l0: [usize; LEVELS] = std::array::from_fn(|i| c.lp[i].len());
-                add_prim(
-                    &mut c,
-                    (ci * RUN + k) as u32,
-                    p,
-                    Place::new(origin, lifted, ci * RUN + k),
-                    layer_id(p.layer),
-                    &tols,
-                    (ci * RUN + k)
-                        .checked_sub(tri_start)
-                        .and_then(|t| tri_z.get(t * 3..t * 3 + 3)),
-                    color,
-                );
-                c.fill_counts.push((c.fi.len() - f0) as u32);
-                c.line_counts
-                    .push(std::array::from_fn(|i| (c.lp[i].len() - l0[i]) as u32));
-            }
-            c
-        })
-        .collect();
-
-    let nv: usize = chunks.iter().map(|c| c.fv.len()).sum();
-    let ni: usize = chunks.iter().map(|c| c.fi.len()).sum();
-    let nl: [usize; LEVELS] = std::array::from_fn(|i| chunks.iter().map(|c| c.lp[i].len()).sum());
+    // Chunks made at once: with `lean`, only these wait to be merged.
+    const BATCH: usize = 48;
+    let make = |ci: usize, run: &[Prim], skip: [bool; LEVELS]| -> Chunk {
+        let mut c = Chunk {
+            skip,
+            ..Chunk::default()
+        };
+        for (k, p) in run.iter().enumerate() {
+            let f0 = c.fi.len();
+            let l0: [usize; LEVELS] = std::array::from_fn(|i| c.lp[i].len());
+            add_prim(
+                &mut c,
+                (ci * RUN + k) as u32,
+                p,
+                Place::new(origin, lifted, ci * RUN + k),
+                layer_id(p.layer),
+                &tols,
+                (ci * RUN + k)
+                    .checked_sub(tri_start)
+                    .and_then(|t| tri_z.get(t * 3..t * 3 + 3)),
+                color,
+            );
+            c.fill_counts.push((c.fi.len() - f0) as u32);
+            c.line_counts
+                .push(std::array::from_fn(|i| (c.lp[i].len() - l0[i]) as u32));
+        }
+        c
+    };
     let mut data = GpuData {
         version,
-        fill_verts: Vec::with_capacity(nv),
-        fill_idx: Vec::with_capacity(ni),
-        line_pts: nl.iter().map(|&n| Vec::with_capacity(n)).collect(),
+        fill_verts: Vec::new(),
+        fill_idx: Vec::new(),
+        line_pts: (0..LEVELS).map(|_| Vec::new()).collect(),
     };
     let mut index = GpuIndex {
         version,
@@ -414,29 +434,84 @@ pub fn build(
         block_box3: Vec::new(),
         tile_box3: Vec::new(),
         stretch: lifted.map_or(1.0, |l| l.template.stretch()),
+        built: [true; LEVELS],
     };
     let mut prim_line_off: Vec<Vec<u32>> = (0..LEVELS)
         .map(|_| Vec::with_capacity(prims.len() + 1))
         .collect();
-    for c in chunks {
-        let base = data.fill_verts.len() as u32;
-        let mut f = data.fill_idx.len() as u32;
-        let mut l: Vec<u32> = data.line_pts.iter().map(|v| v.len() as u32).collect();
-        for (&fc, lc) in c.fill_counts.iter().zip(&c.line_counts) {
-            index.fill_off.push(f);
-            f += fc;
+    // Which levels to make: those that cut the points of the last one made
+    // by a tenth, judged on a sample of runs spread over the primitives (the
+    // sample's own chunks are made again below).
+    let mut skip = [false; LEVELS];
+    if lean {
+        let runs = prims.len().div_ceil(RUN);
+        let step = (runs / 8).max(1);
+        let mut nl = [0usize; LEVELS];
+        for ci in (0..runs).step_by(step) {
+            let c = make(ci, &prims[ci * RUN..((ci + 1) * RUN).min(prims.len())], skip);
             for k in 0..LEVELS {
-                prim_line_off[k].push(l[k]);
-                l[k] += lc[k];
+                nl[k] += c.lp[k].len();
             }
         }
-        data.fill_verts.extend_from_slice(&c.fv);
-        data.fill_idx.extend(c.fi.iter().map(|i| i + base));
-        for (dst, src) in data.line_pts.iter_mut().zip(&c.lp) {
-            dst.extend_from_slice(src);
+        let mut last = nl[0];
+        for k in 1..LEVELS {
+            if nl[k] as f64 * 10.0 < last as f64 * 9.0 {
+                last = nl[k];
+            } else {
+                skip[k] = true;
+            }
         }
-        index.exceptions.extend_from_slice(&c.exceptions);
-        index.text.extend_from_slice(&c.text);
+        for k in 0..LEVELS {
+            index.built[k] = !skip[k];
+        }
+    }
+    let batch_len = if lean { RUN * BATCH } else { prims.len().max(1) };
+    for (bi, batch) in prims.chunks(batch_len).enumerate() {
+        let chunks: Vec<Chunk> = batch
+            .par_chunks(RUN)
+            .enumerate()
+            .map(|(ci, run)| make(bi * (batch_len / RUN) + ci, run, skip))
+            .collect();
+        let nv: usize = chunks.iter().map(|c| c.fv.len()).sum();
+        let ni: usize = chunks.iter().map(|c| c.fi.len()).sum();
+        let nl: [usize; LEVELS] =
+            std::array::from_fn(|i| chunks.iter().map(|c| c.lp[i].len()).sum());
+        if bi == 0 {
+            // Room for all the batches, judged by the first.
+            let more = prims.len().div_ceil(batch.len().max(1)).max(1);
+            let room = |n: usize| if more > 1 { n * more + n / 8 } else { n };
+            data.fill_verts.reserve_exact(room(nv));
+            data.fill_idx.reserve_exact(room(ni));
+            for k in 0..LEVELS {
+                if index.built[k] {
+                    data.line_pts[k].reserve_exact(room(nl[k]));
+                }
+            }
+        }
+        for c in chunks {
+            let base = data.fill_verts.len() as u32;
+            let mut f = data.fill_idx.len() as u32;
+            let mut l: Vec<u32> = data.line_pts.iter().map(|v| v.len() as u32).collect();
+            for (&fc, lc) in c.fill_counts.iter().zip(&c.line_counts) {
+                index.fill_off.push(f);
+                f += fc;
+                for k in 0..LEVELS {
+                    if index.built[k] {
+                        prim_line_off[k].push(l[k]);
+                        l[k] += lc[k];
+                    }
+                }
+            }
+            data.fill_verts.extend_from_slice(&c.fv);
+            data.fill_idx.extend(c.fi.iter().map(|i| i + base));
+            for (k, (dst, src)) in data.line_pts.iter_mut().zip(&c.lp).enumerate() {
+                if index.built[k] {
+                    dst.extend_from_slice(src);
+                }
+            }
+            index.exceptions.extend_from_slice(&c.exceptions);
+            index.text.extend_from_slice(&c.text);
+        }
     }
     index.block_bbox = prims
         .chunks(BLOCK)
@@ -484,8 +559,10 @@ pub fn build(
             .collect();
     }
     index.fill_off.push(data.fill_idx.len() as u32);
-    for (off, pts) in prim_line_off.iter_mut().zip(&data.line_pts) {
-        off.push(pts.len() as u32);
+    for (k, (off, pts)) in prim_line_off.iter_mut().zip(&data.line_pts).enumerate() {
+        if index.built[k] {
+            off.push(pts.len() as u32);
+        }
     }
     tile_lines(prims, &box3, &mut index, &mut data, &prim_line_off);
     (index, data)
@@ -757,6 +834,11 @@ fn tile_lines(
     }
     let mut line_pos = Vec::with_capacity(LEVELS);
     for (k, old) in std::mem::take(&mut data.line_pts).into_iter().enumerate() {
+        if !index.built[k] {
+            line_pos.push(Vec::new());
+            data.line_pts.push(Vec::new());
+            continue;
+        }
         let mut new = Vec::with_capacity(old.len());
         let mut pos = Vec::with_capacity(total + 1);
         for &i in &order {
@@ -951,11 +1033,14 @@ fn add_prim(
     match &p.shape {
         Shape::Poly { pts, closed } if p.dashing.is_none() => {
             let col = color(p.color, false);
-            let mut line: Vec<[f64; 2]> = pts.iter().copied().filter(|&q| finite(q)).collect();
-            if *closed && line.len() > 1 {
-                line.push(line[0]);
+            // A non-finite point ends a line and starts the next.
+            for part in pts.split(|&q| !finite(q)) {
+                let mut line = part.to_vec();
+                if *closed && line.len() > 1 {
+                    line.push(line[0]);
+                }
+                push_levels(c, line, tols, |q| vtx(q, col));
             }
-            push_levels(c, line, tols, |q| vtx(q, col));
         }
         Shape::Fill(pts) if tri_z.is_some() && pts.len() == 3 => {
             // A triangle of a surface: depth tested, with no outline.
@@ -1073,12 +1158,15 @@ fn push_levels(
         return;
     }
     let mut cur = line;
+    let skip = c.skip;
     for (k, lp) in c.lp.iter_mut().enumerate() {
         if k > 0 {
             cur = simplify(&cur, tols[k]);
         }
-        lp.extend(cur.iter().map(|&q| vtx(q)));
-        lp.push(separator());
+        if !skip[k] {
+            lp.extend(cur.iter().map(|&q| vtx(q)));
+            lp.push(separator());
+        }
     }
 }
 
@@ -1164,7 +1252,7 @@ void main() {
         return;
     }
     bool lift = u_lift > 0.5;
-    vec2 p = lift ? (u_rot * vec3(a_pos, a_z) + u_off).xy : a_pos - u_center;
+    vec2 p = lift ? (u_rot * vec3(a_pos, a_z) + u_off).xy : (u_rot * vec3(a_pos - u_center, 0.0)).xy;
     vec2 px = p * u_scale + a_corner * (0.7 * u_ppp);
     gl_Position = vec4(px / u_half, lift ? 0.0 : a_z, 1.0);
     v_color = u_tint.a > 0.0 ? u_tint : a_color;
@@ -1204,8 +1292,8 @@ void main() {
         return;
     }
     bool lift = u_lift > 0.5;
-    vec2 pa = (lift ? (u_rot * vec3(a_pos0, a_z0) + u_off).xy : a_pos0 - u_center) * u_scale;
-    vec2 pb = (lift ? (u_rot * vec3(a_pos1, a_z1) + u_off).xy : a_pos1 - u_center) * u_scale;
+    vec2 pa = (lift ? (u_rot * vec3(a_pos0, a_z0) + u_off).xy : (u_rot * vec3(a_pos0 - u_center, 0.0)).xy) * u_scale;
+    vec2 pb = (lift ? (u_rot * vec3(a_pos1, a_z1) + u_off).xy : (u_rot * vec3(a_pos1 - u_center, 0.0)).xy) * u_scale;
     vec2 d = pb - pa;
     float len = length(d);
     vec2 dir = len > 1e-6 ? d / len : vec2(1.0, 0.0);
@@ -1808,6 +1896,9 @@ pub struct ViewParams {
     /// Lifted buffers: the view's rotation (column-major) and offset (see
     /// [`WorldDraw`]).
     pub lift: Option<([f32; 9], [f32; 3])>,
+    /// Not lifted: the view turned this much (radians, counter-clockwise on
+    /// the screen) about its centre.
+    pub spin: f32,
 }
 
 /// Where the drawing goes in the framebuffer, in pixels from its bottom left
@@ -1931,7 +2022,10 @@ impl GlShared {
             gl.uniform_1_f32(prog.core.as_ref(), core);
             let (lift, rot, off) = match &view.lift {
                 Some((r, o)) => (1.0, *r, *o),
-                None => (0.0, [0.0; 9], [0.0; 3]),
+                None => {
+                    let (s, c) = view.spin.sin_cos();
+                    (0.0, [c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0], [0.0; 3])
+                }
             };
             gl.uniform_1_f32(prog.lift.as_ref(), lift);
             gl.uniform_matrix_3_f32_slice(prog.rot.as_ref(), false, &rot);

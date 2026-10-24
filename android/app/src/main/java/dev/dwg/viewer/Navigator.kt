@@ -10,27 +10,41 @@ import uniffi.dwg_android.Window
 /**
  * The part of the drawing on screen, and the gestures that move it: drag to
  * pan, pinch or the mouse wheel to zoom about the fingers or the pointer,
+ * twist two fingers to turn a plan ([rotatable]),
  * double-tap for [onDoubleTap]. [changed] is called after each move.
  */
 class Navigator(context: Context, private val changed: () -> Unit) {
     /** Read by the GL thread, so replaced whole. */
     @Volatile
-    var view = ScreenView(0.0, 0.0, 1.0)
+    var view = ScreenView(0.0, 0.0, 1.0, 0.0)
         private set
     var width = 0
     var height = 0
     var onDoubleTap: () -> Unit = {}
 
+    /** Two fingers turning the view (a plan; a 3D view turns by one finger instead). */
+    var rotatable = false
+
+    /** When set, one finger turns a 3D view (by the pixels moved) instead of panning. */
+    var onOrbit: ((Float, Float) -> Unit)? = null
+
+    /** The last finger went up. */
+    var onGestureEnd: () -> Unit = {}
+
     /** Zoomed in this much from the next fit (for testing with adb). */
     var fitZoom = 1.0
+
+    /** Turned this much (radians) after the next fit (for testing with adb). */
+    var fitRotation = 0.0
 
     /** Shows all of `w`. */
     fun fit(w: Window) {
         if (width == 0 || height == 0) return
         val upp = maxOf((w.maxX - w.minX) / width, (w.maxY - w.minY) / height)
             .takeIf { it > 0 && it.isFinite() } ?: 1.0
-        view = ScreenView((w.minX + w.maxX) / 2, (w.minY + w.maxY) / 2, upp / fitZoom)
+        view = ScreenView((w.minX + w.maxX) / 2, (w.minY + w.maxY) / 2, upp / fitZoom, fitRotation)
         fitZoom = 1.0
+        fitRotation = 0.0
         changed()
     }
 
@@ -41,19 +55,66 @@ class Navigator(context: Context, private val changed: () -> Unit) {
         return Window(v.centerX - hw, v.centerY - hh, v.centerX + hw, v.centerY + hh)
     }
 
-    /** Zooms by `f` keeping the drawing point at screen pixel (`x`, `y`) where it is. */
-    private fun zoom(f: Double, x: Float, y: Float) {
+    /** The drawing's offset for a screen offset (pixels, y up), under the view's turn `t`. */
+    private fun unturn(x: Double, y: Double, t: Double): Pair<Double, Double> {
+        val (sn, cs) = Math.sin(t) to Math.cos(t)
+        return (cs * x + sn * y) to (-sn * x + cs * y)
+    }
+
+    /** Moves the view by a scroll of (`dx`, `dy`) pixels, y down: `onScroll`'s distances (the content follows the finger). */
+    private fun pan(dx: Float, dy: Float) {
         val v = view
-        val (fx, fy) = x - width / 2.0 to y - height / 2.0
-        val wx = v.centerX + fx * v.unitsPerPixel
-        val wy = v.centerY - fy * v.unitsPerPixel
+        val (ox, oy) = unturn(dx.toDouble(), -dy.toDouble(), v.rotation)
+        view = ScreenView(v.centerX + ox * v.unitsPerPixel, v.centerY + oy * v.unitsPerPixel, v.unitsPerPixel, v.rotation)
+    }
+
+    /**
+     * Zooms by `f` and turns by `turn` radians (counter-clockwise), keeping
+     * the drawing point at screen pixel (`x`, `y`) where it is.
+     */
+    private fun zoom(f: Double, x: Float, y: Float, turn: Double = 0.0) {
+        val v = view
+        val (fx, fy) = (x - width / 2.0) to (height / 2.0 - y)
+        val (px, py) = unturn(fx * v.unitsPerPixel, fy * v.unitsPerPixel, v.rotation)
         val upp = v.unitsPerPixel / f
-        view = ScreenView(wx - fx * upp, wy + fy * upp, upp)
+        val t = v.rotation + turn
+        val (qx, qy) = unturn(fx * upp, fy * upp, t)
+        view = ScreenView(v.centerX + px - qx, v.centerY + py - qy, upp, t)
         changed()
     }
 
+    private var lastTwist: Double? = null
+
+    private fun twist(event: MotionEvent) {
+        if (!rotatable) return
+        if (event.pointerCount != 2) {
+            lastTwist = null
+            return
+        }
+        val angle = Math.atan2((event.getY(1) - event.getY(0)).toDouble(), (event.getX(1) - event.getX(0)).toDouble())
+        val last = lastTwist
+        lastTwist = angle
+        if (last == null || event.actionMasked != MotionEvent.ACTION_MOVE) return
+        var d = angle - last
+        while (d > Math.PI) d -= 2 * Math.PI
+        while (d < -Math.PI) d += 2 * Math.PI
+        // The fingers' turn on the screen (y down) is clockwise for a positive angle.
+        zoom(1.0, (event.getX(0) + event.getX(1)) / 2, (event.getY(0) + event.getY(1)) / 2, -d)
+    }
+
+    private var lastFocus = 0f to 0f
+
     private val scaler = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
+            lastFocus = d.focusX to d.focusY
+            return true
+        }
+
         override fun onScale(d: ScaleGestureDetector): Boolean {
+            // The fingers moving together pan.
+            val (dx, dy) = d.focusX - lastFocus.first to d.focusY - lastFocus.second
+            lastFocus = d.focusX to d.focusY
+            pan(-dx, -dy)
             zoom(d.scaleFactor.toDouble(), d.focusX, d.focusY)
             return true
         }
@@ -61,8 +122,12 @@ class Navigator(context: Context, private val changed: () -> Unit) {
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-            val v = view
-            view = ScreenView(v.centerX + dx * v.unitsPerPixel, v.centerY - dy * v.unitsPerPixel, v.unitsPerPixel)
+            val orbit = onOrbit
+            if (orbit != null && e2.pointerCount == 1) {
+                orbit(dx, dy)
+                return true
+            }
+            pan(dx, dy)
             changed()
             return true
         }
@@ -74,8 +139,10 @@ class Navigator(context: Context, private val changed: () -> Unit) {
     })
 
     fun onTouch(event: MotionEvent): Boolean {
+        twist(event)
         scaler.onTouchEvent(event)
         if (!scaler.isInProgress) gestures.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP) onGestureEnd()
         return true
     }
 

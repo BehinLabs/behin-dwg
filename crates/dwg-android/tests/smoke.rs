@@ -18,6 +18,6 @@ fn open_and_render() {
     assert!(f.rgba.chunks_exact(4).any(|p| p[..3] != [255, 255, 255]));
     // The GPU buffers build without a GL context.
     let t = std::time::Instant::now();
-    d.gpu_scene(0, false).unwrap();
+    d.gpu_scene(0, false, 0.0, 90.0).unwrap();
     eprintln!("gpu scene: {:?}", t.elapsed());
 }

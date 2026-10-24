@@ -1,6 +1,10 @@
 //! Drawing on the GPU (OpenGL ES 3.0, from a `GLSurfaceView`): a drawing's
-//! view is lowered to lines and fills (`dwg_render::lower`) and uploaded
-//! once, so panning and zooming only draw it again.
+//! lines, fills and 3D surfaces are uploaded once, so panning and zooming
+//! only draw them again. What the GPU buffers cannot hold (text, dashed
+//! lines, pattern hatches, points, rays) is drawn by the software renderer
+//! into an overlay of the screen's size, for what is in view only, as the
+//! desktop viewer draws it each frame; the overlay is a texture laid over
+//! the frame, and is stretched while the view moves until the next one.
 //!
 //! [`Drawing::gpu_scene`] builds the buffers on any thread; a
 //! [`GlRenderer`] lives on the GL thread and is called from the surface's
@@ -16,10 +20,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dwg_gl::glow::{self, HasContext as _};
-use dwg_gl::{GlShared, GpuData, GpuIndex, Pass, ViewParams, Viewport};
+use dwg_gl::{GlShared, GpuData, GpuIndex, Pass, ViewParams, Viewport, WorldDraw, WorldGpu};
 use dwg_render::export::screen_rgb;
+use dwg_render::raster::{RasterOptions, render_overlay};
+use dwg_render::scene::{Affine, Geometry, WorldScene, WorldView};
 
-use crate::{Drawing, DwgError, background};
+use crate::{Drawing, DwgError, Window, background, background_pool};
 
 /// A layout's view in GPU buffers, ready to hand to a [`GlRenderer`].
 #[derive(uniffi::Object)]
@@ -31,43 +37,248 @@ pub struct GpuScene {
     /// The surfaces are the primitives `surfaces.start..surfaces.end`.
     surfaces: Range<usize>,
     dark: bool,
+    /// The built view: its text and the like are drawn on the CPU.
+    geometry: Arc<Geometry>,
+    /// The primitives of the overlay, ascending.
+    overlay_ids: Vec<u32>,
+    /// The 3D surfaces and lines, drawn with the depth buffer at any angle.
+    world: Option<WorldPart>,
+    /// The angle the 2D shapes were built for (see `Affine::view`).
+    azimuth: f64,
+    elevation: f64,
+    /// Where the model's centre lands in that view: the shapes' offset.
+    built_k: [f64; 2],
+    /// What shows all of it, relative to `built_k`.
+    fit: Option<[f64; 4]>,
+    is_3d: bool,
+}
+
+/// How much more than the screen an overlay shows on each side, as a share of
+/// the screen's size.
+const OVERLAY_MARGIN: f64 = 0.25;
+
+/// What the software renderer drew for a view: the pixels, and the window
+/// (in the built view's space) they show.
+#[derive(uniffi::Object)]
+pub struct OverlayImage {
+    id: u64,
+    /// The scene's buffers' version: an overlay only goes with its scene.
+    version: u64,
+    /// The view it was drawn for: centre (in the built view's space), units
+    /// a pixel, and the turn in radians.
+    center: [f64; 2],
+    units_per_pixel: f64,
+    spin: f64,
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+struct WorldPart {
+    scene: Arc<WorldScene>,
+    data: Mutex<Option<WorldGpu>>,
+    version: u64,
+}
+
+#[uniffi::export]
+impl GpuScene {
+    /// Whether the drawing has depth (it can be turned).
+    pub fn is_3d(&self) -> bool {
+        self.is_3d
+    }
+
+    /// Whether it has surfaces with height (a solid model, not a plan with a
+    /// few tall lines): one that opens as a plan is better turned to show its depth.
+    pub fn has_surfaces(&self) -> bool {
+        // Flat fills (hatches) are surfaces too: it must rise off the plane.
+        let Some(w) = &self.world else {
+            return false;
+        };
+        // The 5th to the 95th percentile of the heights: a few tall faces do
+        // not make a plan a model.
+        let mut z: Vec<f64> = w
+            .scene
+            .tris
+            .iter()
+            .map(|t| (t.p[0][2] + t.p[1][2] + t.p[2][2]) / 3.0)
+            .collect();
+        if z.is_empty() {
+            return false;
+        }
+        z.sort_by(f64::total_cmp);
+        let (lo, hi) = (z[z.len() / 20], z[z.len() - 1 - z.len() / 20]);
+        let b = w.scene.bbox;
+        hi - lo > 0.01 * (b[3] - b[0]).max(b[4] - b[1]).max(1e-9)
+    }
+
+    /// The window that shows all of it, relative to the model's centre in the
+    /// view (what [`ScreenView`] holds).
+    pub fn fit_window(&self) -> Option<Window> {
+        self.fit.map(Window::from)
+    }
+
+    /// Draws what the GPU does not (text and so on) for the part of the
+    /// drawing in `view` on a screen `width` x `height` pixels, and a margin
+    /// round it for the view to move into before the next one is ready (slow
+    /// for a busy view: off the GL thread).
+    pub fn render_overlay(
+        &self,
+        view: ScreenView,
+        width: u32,
+        height: u32,
+        density: f32,
+    ) -> Arc<OverlayImage> {
+        static ID: AtomicU64 = AtomicU64::new(1);
+        let d = &self.drawing;
+        let center = [view.center_x + self.built_k[0], view.center_y + self.built_k[1]];
+        let (width, height) = (
+            (width as f64 * (1.0 + 2.0 * OVERLAY_MARGIN)).ceil() as u32,
+            (height as f64 * (1.0 + 2.0 * OVERLAY_MARGIN)).ceil() as u32,
+        );
+        let layer_visible = d
+            .layer_visible
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut fonts = d.overlay_fonts.lock().unwrap_or_else(|e| e.into_inner());
+        let img = render_overlay(
+            &self.geometry.prims,
+            &self.overlay_ids,
+            center,
+            view.units_per_pixel,
+            view.rotation,
+            width as usize,
+            height as usize,
+            &RasterOptions {
+                width: width as usize,
+                margin: 0,
+                dark: self.dark,
+                layer_visible,
+                fonts: d.doc.font_specs(),
+                color: screen_rgb,
+            },
+            density as f64,
+            &mut fonts,
+        );
+        Arc::new(OverlayImage {
+            id: ID.fetch_add(1, Ordering::Relaxed),
+            version: self.index.version,
+            center,
+            units_per_pixel: view.units_per_pixel,
+            spin: view.rotation,
+            width: img.width as u32,
+            height: img.height as u32,
+            rgba: img.rgba,
+        })
+    }
+
+    pub fn azimuth(&self) -> f64 {
+        self.azimuth
+    }
+
+    pub fn elevation(&self) -> f64 {
+        self.elevation
+    }
 }
 
 #[uniffi::export]
 impl Drawing {
     /// Builds a layout's GPU buffers (slow for a large drawing: off the main
     /// thread). The colours are those of a dark or light background.
-    pub fn gpu_scene(self: Arc<Self>, layout: u32, dark: bool) -> Result<Arc<GpuScene>, DwgError> {
+    pub fn gpu_scene(
+        self: Arc<Self>,
+        layout: u32,
+        dark: bool,
+        azimuth: f64,
+        elevation: f64,
+    ) -> Result<Arc<GpuScene>, DwgError> {
         static VERSION: AtomicU64 = AtomicU64::new(1);
-        let g = self.view(layout)?;
-        let (prims, start) = dwg_render::lower::lower(
-            &g.prims,
-            g.tri_start,
-            &self.doc.font_specs(),
-            &|rgb, fill| screen_rgb(dark, rgb, fill),
-            background(dark),
-        );
+        if layout as usize >= self.doc.layouts.len() {
+            return Err(DwgError::NoLayout(layout));
+        }
+        // Built for this angle and not kept (a large drawing's takes as much
+        // memory as its buffers): the surfaces are left to the depth buffer.
+        self.views
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&layout);
+        let g = Arc::new(background_pool().install(|| {
+            self.doc.build_view(
+                layout as usize,
+                &Affine::view(azimuth, elevation),
+                true,
+                false,
+                true,
+            )
+        }));
+        let is_3d = g.is_3d();
+        let built_k = g.world.as_ref().map_or([0.0; 2], |w| [w.k[0], w.k[1]]);
+        // A plan opens at the view saved with the drawing, if any.
+        let saved = (layout == 0 && (elevation - 90.0).abs() < 1e-6)
+            .then(|| self.doc.saved_window())
+            .flatten();
+        let fit = saved.or(g.bounds).map(|b| {
+            [b[0] - built_k[0], b[1] - built_k[1], b[2] - built_k[0], b[3] - built_k[1]]
+        });
+        let version = VERSION.fetch_add(1, Ordering::Relaxed);
+        let world = g.world.as_ref().map(|w| {
+            let data = dwg_gl::build_world(
+                &w.scene,
+                self.doc.layers.len(),
+                version * 2 + dark as u64,
+                &|rgb, fill| {
+                    let c = screen_rgb(dark, rgb, fill);
+                    [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]
+                },
+            );
+            WorldPart {
+                scene: w.scene.clone(),
+                data: Mutex::new(Some(data)),
+                version: version * 2 + dark as u64,
+            }
+        });
+        let start = g.tri_start.min(g.prims.len());
         let extent = g.bounds.map(|b| (b[2] - b[0]).max(b[3] - b[1]));
-        let (index, data) = dwg_gl::build(
-            &prims,
+        let (index, data) = dwg_gl::build_with(
+            &g.prims,
             self.doc.layers.len(),
-            VERSION.fetch_add(1, Ordering::Relaxed),
+            version,
             extent,
             (start, &g.tri_z),
             None,
-            &|c, _| [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255],
+            &|c, fill| {
+                let c = screen_rgb(dark, c, fill);
+                [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]
+            },
+            true,
         );
         let surfaces = if g.tri_z.is_empty() {
             start..start
         } else {
-            start..prims.len()
+            start..g.prims.len()
         };
+        let mut overlay_ids: Vec<u32> = index
+            .exceptions
+            .iter()
+            .chain(&index.text)
+            .copied()
+            .collect();
+        overlay_ids.sort_unstable();
+        overlay_ids.dedup();
         Ok(Arc::new(GpuScene {
             drawing: self,
             index,
             data: Mutex::new(Some(data)),
             surfaces,
             dark,
+            geometry: g,
+            overlay_ids,
+            world,
+            azimuth,
+            elevation,
+            built_k,
+            fit,
+            is_3d,
         }))
     }
 }
@@ -79,17 +290,28 @@ pub struct ScreenView {
     pub center_x: f64,
     pub center_y: f64,
     pub units_per_pixel: f64,
+    /// A plan turned on the screen, counter-clockwise (radians).
+    pub rotation: f64,
 }
 
 struct Gl {
     gl: glow::Context,
     shared: Arc<GlShared>,
+    overlay: Option<OverlayGl>,
+}
+
+/// The program and texture that lay an [`OverlayImage`] over the frame.
+struct OverlayGl {
+    program: glow::Program,
+    texture: glow::Texture,
+    uploaded: u64,
 }
 
 #[derive(Default)]
 struct State {
     gl: Option<Gl>,
     scene: Option<Arc<GpuScene>>,
+    overlay: Option<Arc<OverlayImage>>,
     /// The scene's buffers went to a GL context that is gone.
     lost: bool,
 }
@@ -122,7 +344,11 @@ impl GlRenderer {
             return false;
         };
         st.lost = st.scene.is_some();
-        st.gl = Some(Gl { gl, shared });
+        st.gl = Some(Gl {
+            gl,
+            shared,
+            overlay: None,
+        });
         true
     }
 
@@ -131,18 +357,39 @@ impl GlRenderer {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).lost
     }
 
+    /// The text and the like, drawn for the view it was made for (any
+    /// thread): laid over the frame, stretched to the view until the next.
+    pub fn set_overlay(&self, overlay: Arc<OverlayImage>) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).overlay = Some(overlay);
+    }
+
     /// What to draw from the next frame on (any thread).
     pub fn show(&self, scene: Arc<GpuScene>) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.scene = Some(scene);
+        st.overlay = None;
         st.lost = false;
     }
 
     /// Draws a frame `width` x `height` pixels (`onDrawFrame`). `density`:
     /// pixels per point, which lines are wide.
-    pub fn draw(&self, width: u32, height: u32, view: ScreenView, density: f32) {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(Gl { gl, shared }) = &st.gl else {
+    pub fn draw(
+        &self,
+        width: u32,
+        height: u32,
+        view: ScreenView,
+        density: f32,
+        azimuth: f64,
+        elevation: f64,
+    ) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = &mut *st;
+        let Some(Gl {
+            gl,
+            shared,
+            overlay: overlay_gl,
+        }) = &mut st.gl
+        else {
             return;
         };
         let (w, h) = (width as i32, height as i32);
@@ -183,16 +430,81 @@ impl GlRenderer {
 
         let ix = &scene.index;
         let upp = view.units_per_pixel;
-        // Points per drawing unit.
         let scale = 1.0 / (upp * density as f64);
+        let vp = Viewport {
+            left: 0,
+            bottom: 0,
+            width: w,
+            height: h,
+        };
+        if let Some(world) = &scene.world {
+            if let Some(data) = world.data.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                shared.set_world(data);
+            }
+            // Turned live: the surfaces do not depend on the angle, the
+            // model's centre stays where it is on the screen.
+            let wv = WorldView::new(world.scene.clone(), &Affine::view(azimuth, elevation));
+            // A plan turned on the screen: about the screen's centre.
+            let (sn, cs) = view.rotation.sin_cos();
+            let turn = |r: [f64; 3]| [cs * r[0] - sn * r[1], sn * r[0] + cs * r[1], r[2]];
+            let mut m = wv.rot;
+            for c in 0..3 {
+                let col = turn([m[0][c], m[1][c], m[2][c]]);
+                (m[0][c], m[1][c], m[2][c]) = (col[0], col[1], col[2]);
+            }
+            let rot: [f32; 9] = std::array::from_fn(|i| m[i % 3][i / 3] as f32);
+            let off = turn(wv.offset([view.center_x + wv.k[0], view.center_y + wv.k[1]]));
+            let (lo, hi) = (wv.depth[0], wv.depth[1]);
+            shared.paint_world(
+                gl,
+                &WorldDraw {
+                    version: world.version,
+                    clear: true,
+                    surfaces: true,
+                    rot,
+                    off: [off[0] as f32, off[1] as f32, off[2] as f32],
+                    depth: [lo as f32, (hi - lo).max(1e-9) as f32],
+                    scale: scale as f32,
+                    clip: [0.0, 0.0, 1.0, 1e30],
+                    metal: false,
+                },
+                vp,
+                density,
+            );
+            // Its pass changed the blending.
+            unsafe {
+                gl.enable(glow::BLEND);
+                gl.blend_func_separate(
+                    glow::ONE,
+                    glow::ONE_MINUS_SRC_ALPHA,
+                    glow::ONE_MINUS_DST_ALPHA,
+                    glow::ONE,
+                );
+            }
+            // The flat shapes were built for one angle: only drawn there.
+            let same = (azimuth - scene.azimuth).abs() < 1e-6
+                && (elevation - scene.elevation).abs() < 1e-6;
+            if !same {
+                return;
+            }
+        }
+        let view = ScreenView {
+            center_x: view.center_x + scene.built_k[0],
+            center_y: view.center_y + scene.built_k[1],
+            units_per_pixel: view.units_per_pixel,
+            rotation: view.rotation,
+        };
         let (hw, hh) = (upp * w as f64 / 2.0, upp * h as f64 / 2.0);
-        // Within two points of the screen: a line's width.
+        // Within two points of the screen: a line's width. Turned, the box
+        // of the screen.
         let m = 2.0 / scale;
+        let (sn, cs) = view.rotation.sin_cos();
+        let (ex, ey) = (cs.abs() * hw + sn.abs() * hh, sn.abs() * hw + cs.abs() * hh);
         let window = [
-            view.center_x - hw - m,
-            view.center_y - hh - m,
-            view.center_x + hw + m,
-            view.center_y + hh + m,
+            view.center_x - ex - m,
+            view.center_y - ey - m,
+            view.center_x + ex + m,
+            view.center_y + ey + m,
         ];
         let params = ViewParams {
             center: [
@@ -201,12 +513,7 @@ impl GlRenderer {
             ],
             scale: scale as f32,
             lift: None,
-        };
-        let vp = Viewport {
-            left: 0,
-            bottom: 0,
-            width: w,
-            height: h,
+            spin: view.rotation as f32,
         };
         let (blocks, tiles) = ix.boxes(None);
         let fills = |from: usize, to: usize| -> Vec<Range<u32>> {
@@ -227,6 +534,31 @@ impl GlRenderer {
         passes.push(Pass::Line(level, ix.line_ranges(level, 0, s.start, window, &tiles)));
         for pass in &passes {
             shared.paint(gl, ix.version, pass, &params, vp, density);
+        }
+        if let Some(img) = st.overlay.as_ref().filter(|o| o.version == ix.version) {
+            // Where the overlay's corners lie in this view, in clip space.
+            let (so, co) = img.spin.sin_cos();
+            let (ohw, ohh) = (
+                img.width as f64 / 2.0 * img.units_per_pixel,
+                img.height as f64 / 2.0 * img.units_per_pixel,
+            );
+            let mut rect = [0f32; 8];
+            for id in 0..4 {
+                let (sx, sy) = (
+                    if id & 1 == 0 { -ohw } else { ohw },
+                    if id >> 1 == 0 { ohh } else { -ohh },
+                );
+                // To the drawing (undoing the overlay's turn), then to the
+                // screen now.
+                let p = [
+                    img.center[0] + co * sx + so * sy - view.center_x,
+                    img.center[1] - so * sx + co * sy - view.center_y,
+                ];
+                let (x, y) = (cs * p[0] - sn * p[1], sn * p[0] + cs * p[1]);
+                rect[id * 2] = (x / hw) as f32;
+                rect[id * 2 + 1] = (y / hh) as f32;
+            }
+            draw_overlay(gl, overlay_gl, img, rect);
         }
     }
 }
@@ -274,4 +606,117 @@ fn load() -> Option<glow::Context> {
 #[cfg(not(unix))]
 fn load() -> Option<glow::Context> {
     None
+}
+
+
+const OVERLAY_VS: &str = "#version 300 es
+precision highp float;
+uniform vec2 u_c[4];
+out vec2 v_uv;
+void main() {
+    v_uv = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    gl_Position = vec4(u_c[gl_VertexID], 0.0, 1.0);
+}
+";
+
+const OVERLAY_FS: &str = "#version 300 es
+precision mediump float;
+uniform sampler2D u_tex;
+in vec2 v_uv;
+out vec4 f_color;
+void main() {
+    f_color = texture(u_tex, v_uv);
+}
+";
+
+/// Lays `img` over the frame at `rect`, the clip coordinates of its top left,
+/// top right, bottom left and bottom right corners; its pixels are
+/// premultiplied.
+fn draw_overlay(
+    gl: &glow::Context,
+    state: &mut Option<OverlayGl>,
+    img: &OverlayImage,
+    rect: [f32; 8],
+) {
+    unsafe {
+        if state.is_none() {
+            let Ok(program) = overlay_program(gl) else {
+                return;
+            };
+            let Ok(texture) = gl.create_texture() else {
+                return;
+            };
+            *state = Some(OverlayGl {
+                program,
+                texture,
+                uploaded: 0,
+            });
+        }
+        let Some(o) = state else {
+            return;
+        };
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(o.texture));
+        if o.uploaded != img.id {
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                img.width as i32,
+                img.height as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(&img.rgba)),
+            );
+            for (p, v) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+            }
+            o.uploaded = img.id;
+        }
+        gl.disable(glow::DEPTH_TEST);
+        gl.enable(glow::BLEND);
+        gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+        gl.use_program(Some(o.program));
+        gl.uniform_2_f32_slice(gl.get_uniform_location(o.program, "u_c[0]").as_ref(), &rect);
+        gl.uniform_1_i32(gl.get_uniform_location(o.program, "u_tex").as_ref(), 0);
+        gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+        gl.use_program(None);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+    }
+}
+
+unsafe fn overlay_program(gl: &glow::Context) -> Result<glow::Program, String> {
+    unsafe {
+        let program = gl.create_program()?;
+        let mut shaders = Vec::new();
+        for (kind, src) in [
+            (glow::VERTEX_SHADER, OVERLAY_VS),
+            (glow::FRAGMENT_SHADER, OVERLAY_FS),
+        ] {
+            let sh = gl.create_shader(kind)?;
+            gl.shader_source(sh, src);
+            gl.compile_shader(sh);
+            if !gl.get_shader_compile_status(sh) {
+                return Err(gl.get_shader_info_log(sh));
+            }
+            gl.attach_shader(program, sh);
+            shaders.push(sh);
+        }
+        gl.link_program(program);
+        for sh in shaders {
+            gl.detach_shader(program, sh);
+            gl.delete_shader(sh);
+        }
+        if !gl.get_program_link_status(program) {
+            return Err(gl.get_program_info_log(program));
+        }
+        Ok(program)
+    }
 }

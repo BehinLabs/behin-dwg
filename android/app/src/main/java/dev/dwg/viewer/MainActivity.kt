@@ -46,6 +46,7 @@ class MainActivity : Activity() {
         val files = getExternalFilesDir(null)
         val path = intent.getStringExtra("path")?.let { File(files, it) }
         if (intent.hasExtra("cpu")) use(false)
+        if (intent.hasExtra("rotate")) (viewer as? GlDrawingView)?.rotateAfterFit(intent.getFloatExtra("rotate", 0f).toDouble())
         if (intent.hasExtra("zoom")) viewer.zoomAfterFit(intent.getFloatExtra("zoom", 1f).toDouble())
         when {
             path != null -> open(path, path.name)

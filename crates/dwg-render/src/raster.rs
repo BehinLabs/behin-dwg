@@ -35,6 +35,8 @@ struct Canvas {
     depth: Vec<f32>,
     /// The opacity a fill is blended with (255: it replaces).
     alpha: u8,
+    /// For an overlay: 255 where something was drawn (empty: not kept).
+    cover: Vec<u8>,
 }
 
 fn unpack(c: u32) -> [u8; 3] {
@@ -49,6 +51,7 @@ impl Canvas {
             px: vec![bg; w * h],
             depth: vec![f32::INFINITY; w * h],
             alpha: 255,
+            cover: Vec::new(),
         }
     }
 
@@ -127,6 +130,9 @@ impl Canvas {
                     continue;
                 }
                 for x in x0..=(x1 as usize) {
+                    if !self.cover.is_empty() {
+                        self.cover[y * self.w + x] = 255;
+                    }
                     let q = &mut self.px[y * self.w + x];
                     if self.alpha == 255 {
                         *q = c;
@@ -346,132 +352,7 @@ pub fn render(
         {
             continue;
         }
-        let stroke = unpack((o.color)(
-            o.dark,
-            if p.color == FOREGROUND {
-                FOREGROUND
-            } else {
-                p.color
-            },
-            false,
-        ));
-        let fill = unpack((o.color)(o.dark, p.color, true));
-        match &p.shape {
-            Shape::Poly { pts, closed } => {
-                let dash = p
-                    .dashing
-                    .as_ref()
-                    .and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * s));
-                let m = pts.len();
-                let mut phase = 0.0;
-                for i in 0..m.saturating_sub(1) + (*closed && m > 2) as usize {
-                    let (a, b) = (pts[i], pts[(i + 1) % m]);
-                    if !(a[0].is_finite()
-                        && a[1].is_finite()
-                        && b[0].is_finite()
-                        && b[1].is_finite())
-                    {
-                        continue;
-                    }
-                    let (pa, pb) = (pt(a), pt(b));
-                    cv.line(pa, pb, hair, stroke, dash.as_deref(), phase);
-                    phase += (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
-                }
-            }
-            Shape::Fill(pts) => {
-                cv.alpha = p.alpha;
-                cv.fill(&[pts.iter().map(|&q| pt(q)).collect()], fill);
-                cv.alpha = 255;
-            }
-            Shape::Point(q) => {
-                let c = pt(*q);
-                let r = 2.5 * SS as f64;
-                cv.line([c[0] - r, c[1]], [c[0] + r, c[1]], hair, stroke, None, 0.0);
-                cv.line([c[0], c[1] - r], [c[0], c[1] + r], hair, stroke, None, 0.0);
-            }
-            Shape::Ray { origin, dir, both } => {
-                let a = if *both {
-                    [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach]
-                } else {
-                    *origin
-                };
-                let b = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
-                cv.line(pt(a), pt(b), hair, stroke, None, 0.0);
-            }
-            Shape::Text(t) => {
-                let polys: Vec<Vec<[f64; 2]>> = text_polygons(t, &o.fonts, &mut fonts)
-                    .iter()
-                    .map(|poly| poly.iter().map(|&q| pt(q)).collect())
-                    .collect();
-                cv.fill_nonzero(&polys, stroke);
-            }
-            Shape::Hatch(hd) => {
-                let rings: Vec<Vec<[f64; 2]>> = hd
-                    .polys
-                    .iter()
-                    .flat_map(|poly| std::iter::once(&poly.outer).chain(poly.holes.iter()))
-                    .flat_map(|r| {
-                        r.split(|q| q[0].is_nan() || q[1].is_nan())
-                            .map(|piece| piece.iter().map(|&q| pt(q)).collect::<Vec<_>>())
-                            .collect::<Vec<_>>()
-                    })
-                    .collect();
-                if hd.solid || hd.gradient.is_some() {
-                    let c = match hd.gradient {
-                        Some((c1, c2, _)) => {
-                            // The middle of the two colours: no ramp here.
-                            let (a, b) = (
-                                unpack((o.color)(o.dark, c1, true)),
-                                unpack((o.color)(o.dark, c2, true)),
-                            );
-                            [
-                                ((a[0] as u16 + b[0] as u16) / 2) as u8,
-                                ((a[1] as u16 + b[1] as u16) / 2) as u8,
-                                ((a[2] as u16 + b[2] as u16) / 2) as u8,
-                            ]
-                        }
-                        None => fill,
-                    };
-                    cv.fill(&rings, c);
-                } else {
-                    let win = hd.bounds().unwrap_or(p.bbox);
-                    let mut dense = hd.lines.is_empty();
-                    for fam in &hd.lines {
-                        match crate::scene::pattern_segments(hd, fam, win, 3000) {
-                            Some(segs) => {
-                                let dashed = (!fam.dashes.is_empty())
-                                    .then(|| crate::svg::dash_lengths(&fam.dashes, s))
-                                    .flatten();
-                                for (seg, phase) in segs {
-                                    cv.line(
-                                        pt(seg[0]),
-                                        pt(seg[1]),
-                                        hair,
-                                        stroke,
-                                        dashed.as_deref(),
-                                        phase * s,
-                                    );
-                                }
-                            }
-                            None => dense = true,
-                        }
-                    }
-                    if dense {
-                        // Too many lines to draw: a light tint of the colour.
-                        let bgc = unpack(bg);
-                        let mix = |a: u8, b: u8| ((a as u16 * 4 + b as u16 * 6) / 10) as u8;
-                        cv.fill(
-                            &rings,
-                            [
-                                mix(fill[0], bgc[0]),
-                                mix(fill[1], bgc[1]),
-                                mix(fill[2], bgc[2]),
-                            ],
-                        );
-                    }
-                }
-            }
-        }
+        draw_prim(&mut cv, p, o, &mut fonts, &pt, s, hair, reach, hair * 2.5, bg);
     }
     // Average each SS x SS block.
     let (ow, oh) = (w / SS, h / SS);
@@ -496,6 +377,150 @@ pub fn render(
         width: ow,
         height: oh,
         rgb,
+    }
+}
+
+/// One primitive of the flat part of a view onto a canvas. `pt` maps drawing
+/// points to canvas pixels at `s` pixels a unit; `hair` is a stroke's width
+/// in canvas pixels, `cross` half the size of a point's cross.
+#[allow(clippy::too_many_arguments)]
+fn draw_prim(
+    cv: &mut Canvas,
+    p: &Prim,
+    o: &RasterOptions,
+    fonts: &mut Fonts,
+    pt: &dyn Fn(P) -> [f64; 2],
+    s: f64,
+    hair: f64,
+    reach: f64,
+    cross: f64,
+    bg: u32,
+) {
+    let stroke = unpack((o.color)(
+        o.dark,
+        if p.color == FOREGROUND {
+            FOREGROUND
+        } else {
+            p.color
+        },
+        false,
+    ));
+    let fill = unpack((o.color)(o.dark, p.color, true));
+    match &p.shape {
+        Shape::Poly { pts, closed } => {
+            let dash = p
+                .dashing
+                .as_ref()
+                .and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * s));
+            let m = pts.len();
+            let mut phase = 0.0;
+            for i in 0..m.saturating_sub(1) + (*closed && m > 2) as usize {
+                let (a, b) = (pts[i], pts[(i + 1) % m]);
+                if !(a[0].is_finite()
+                    && a[1].is_finite()
+                    && b[0].is_finite()
+                    && b[1].is_finite())
+                {
+                    continue;
+                }
+                let (pa, pb) = (pt(a), pt(b));
+                cv.line(pa, pb, hair, stroke, dash.as_deref(), phase);
+                phase += (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
+            }
+        }
+        Shape::Fill(pts) => {
+            cv.alpha = p.alpha;
+            cv.fill(&[pts.iter().map(|&q| pt(q)).collect()], fill);
+            cv.alpha = 255;
+        }
+        Shape::Point(q) => {
+            let c = pt(*q);
+            let r = cross;
+            cv.line([c[0] - r, c[1]], [c[0] + r, c[1]], hair, stroke, None, 0.0);
+            cv.line([c[0], c[1] - r], [c[0], c[1] + r], hair, stroke, None, 0.0);
+        }
+        Shape::Ray { origin, dir, both } => {
+            let a = if *both {
+                [origin[0] - dir[0] * reach, origin[1] - dir[1] * reach]
+            } else {
+                *origin
+            };
+            let b = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
+            cv.line(pt(a), pt(b), hair, stroke, None, 0.0);
+        }
+        Shape::Text(t) => {
+            let polys: Vec<Vec<[f64; 2]>> = text_polygons(t, &o.fonts, fonts)
+                .iter()
+                .map(|poly| poly.iter().map(|&q| pt(q)).collect())
+                .collect();
+            cv.fill_nonzero(&polys, stroke);
+        }
+        Shape::Hatch(hd) => {
+            let rings: Vec<Vec<[f64; 2]>> = hd
+                .polys
+                .iter()
+                .flat_map(|poly| std::iter::once(&poly.outer).chain(poly.holes.iter()))
+                .flat_map(|r| {
+                    r.split(|q| q[0].is_nan() || q[1].is_nan())
+                        .map(|piece| piece.iter().map(|&q| pt(q)).collect::<Vec<_>>())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            if hd.solid || hd.gradient.is_some() {
+                let c = match hd.gradient {
+                    Some((c1, c2, _)) => {
+                        // The middle of the two colours: no ramp here.
+                        let (a, b) = (
+                            unpack((o.color)(o.dark, c1, true)),
+                            unpack((o.color)(o.dark, c2, true)),
+                        );
+                        [
+                            ((a[0] as u16 + b[0] as u16) / 2) as u8,
+                            ((a[1] as u16 + b[1] as u16) / 2) as u8,
+                            ((a[2] as u16 + b[2] as u16) / 2) as u8,
+                        ]
+                    }
+                    None => fill,
+                };
+                cv.fill(&rings, c);
+            } else {
+                let win = hd.bounds().unwrap_or(p.bbox);
+                let mut dense = hd.lines.is_empty();
+                for fam in &hd.lines {
+                    match crate::scene::pattern_segments(hd, fam, win, 3000) {
+                        Some(segs) => {
+                            let dashed = (!fam.dashes.is_empty())
+                                .then(|| crate::svg::dash_lengths(&fam.dashes, s))
+                                .flatten();
+                            for (seg, phase) in segs {
+                                cv.line(
+                                    pt(seg[0]),
+                                    pt(seg[1]),
+                                    hair,
+                                    stroke,
+                                    dashed.as_deref(),
+                                    phase * s,
+                                );
+                            }
+                        }
+                        None => dense = true,
+                    }
+                }
+                if dense {
+                    // Too many lines to draw: a light tint of the colour.
+                    let bgc = unpack(bg);
+                    let mix = |a: u8, b: u8| ((a as u16 * 4 + b as u16 * 6) / 10) as u8;
+                    cv.fill(
+                        &rings,
+                        [
+                            mix(fill[0], bgc[0]),
+                            mix(fill[1], bgc[1]),
+                            mix(fill[2], bgc[2]),
+                        ],
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -612,5 +637,123 @@ mod tests {
         assert_eq!(at(2, 8), [0; 3]);
         assert_eq!(at(8, 8), [255; 3], "the counter stays open");
         assert_eq!(at(27, 8), [0; 3], "the overlap stays filled");
+    }
+}
+
+/// Glyph outlines kept between overlays.
+pub struct OverlayFonts(Fonts);
+
+impl OverlayFonts {
+    pub fn new() -> OverlayFonts {
+        OverlayFonts(Fonts::new())
+    }
+}
+
+impl Default for OverlayFonts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What was drawn over nothing: premultiplied RGBA, row-major.
+pub struct Overlay {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
+/// Draws the primitives `ids` of `prims` that are in view into an image
+/// `width` x `height` pixels, transparent where nothing is drawn. The view:
+/// `center` of the image in the drawing, `units_per_pixel`, and `spin` (the
+/// view turned counter-clockwise by this many radians). Primitives are
+/// looked for in `window`, the box of the view (`[min x, min y, max x, max
+/// y]`, y up). What is drawn: what a GPU drawing cannot hold (text, dashed
+/// lines, pattern hatches, points, rays), laid over it. `line_px` is a
+/// stroke's width in pixels. Text under a pixel high is left out.
+#[allow(clippy::too_many_arguments)]
+pub fn render_overlay(
+    prims: &[Prim],
+    ids: &[u32],
+    center: [f64; 2],
+    units_per_pixel: f64,
+    spin: f64,
+    width: usize,
+    height: usize,
+    o: &RasterOptions,
+    line_px: f64,
+    fonts: &mut OverlayFonts,
+) -> Overlay {
+    let (w, h) = (width.max(1) * SS, height.max(1) * SS);
+    let s = SS as f64 / units_per_pixel.max(1e-300);
+    let (sn, cs) = spin.sin_cos();
+    let (hw, hh) = (
+        units_per_pixel * width as f64 / 2.0,
+        units_per_pixel * height as f64 / 2.0,
+    );
+    let (ex, ey) = (cs.abs() * hw + sn.abs() * hh, sn.abs() * hw + cs.abs() * hh);
+    let window = [center[0] - ex, center[1] - ey, center[0] + ex, center[1] + ey];
+    let pt = |p: P| {
+        let (dx, dy) = (p[0] - center[0], p[1] - center[1]);
+        let (x, y) = (cs * dx - sn * dy, sn * dx + cs * dy);
+        [w as f64 / 2.0 + x * s, h as f64 / 2.0 - y * s]
+    };
+    let bg = if o.dark { 0x14161a } else { 0xffffff };
+    let mut cv = Canvas::new(w, h, unpack(bg));
+    cv.cover = vec![0; w * h];
+    cv.depth = Vec::new();
+    let hair = SS as f64 * line_px;
+    let reach = (window[2] - window[0]).hypot(window[3] - window[1]) * 2.0;
+    let min_text = units_per_pixel;
+    for &i in ids {
+        let p = &prims[i as usize];
+        let b = p.bbox;
+        let finite = b.iter().all(|v| v.is_finite());
+        if finite && (b[2] < window[0] || b[0] > window[2] || b[3] < window[1] || b[1] > window[3])
+        {
+            continue;
+        }
+        if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) {
+            continue;
+        }
+        if let Shape::Text(t) = &p.shape
+            && t.height < min_text
+        {
+            continue;
+        }
+        draw_prim(&mut cv, p, o, &mut fonts.0, &pt, s, hair, reach, hair * 2.5, bg);
+    }
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    let n = (SS * SS) as u32;
+    for y in 0..height {
+        for x in 0..width {
+            let (mut acc, mut cov) = ([0u32; 3], 0u32);
+            for dy in 0..SS {
+                for dx in 0..SS {
+                    let k = (y * SS + dy) * w + x * SS + dx;
+                    if cv.cover[k] != 0 {
+                        cov += 1;
+                        for c in 0..3 {
+                            acc[c] += cv.px[k][c] as u32;
+                        }
+                    }
+                }
+            }
+            if cov == 0 {
+                rgba.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                // Premultiplied: the colour's mean over the covered samples,
+                // times the covered share.
+                let a = cov * 255 / n;
+                for c in acc {
+                    rgba.push((c / n) as u8);
+                }
+                rgba.push(a as u8);
+            }
+        }
+    }
+    Overlay {
+        width,
+        height,
+        rgba,
     }
 }

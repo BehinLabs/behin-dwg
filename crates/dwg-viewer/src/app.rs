@@ -7631,6 +7631,7 @@ impl App {
                     off.map(|v| v as f32),
                 )
             }),
+            spin: 0.0,
         };
         let (blocks, tiles) = index.boxes(world.map(|wv| (&wv.rot, wv.k)));
         // The simplified copy of the polylines whose error is under a pixel

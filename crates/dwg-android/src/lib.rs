@@ -6,12 +6,14 @@
 
 mod gl;
 
+pub use gl::ScreenView;
+
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use dwg_render::export::{background_pool, screen_rgb};
-use dwg_render::raster::{RasterOptions, render};
+use dwg_render::raster::{OverlayFonts, RasterOptions, render};
 use dwg_render::scene::{Affine, Document, Geometry};
 
 uniffi::setup_scaffolding!();
@@ -60,6 +62,14 @@ impl Window {
     }
 }
 
+/// A viewing direction in degrees (see `Affine::view`): azimuth 0 looks from
+/// the front, elevation 90 straight down.
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct Angle {
+    pub azimuth: f64,
+    pub elevation: f64,
+}
+
 /// An image for `Bitmap.copyPixelsFromBuffer` (ARGB_8888: R, G, B, A bytes).
 #[derive(uniffi::Record)]
 pub struct Frame {
@@ -75,6 +85,8 @@ pub struct Drawing {
     /// and zooming only draw again.
     views: Mutex<HashMap<u32, Arc<Geometry>>>,
     layer_visible: Mutex<Vec<bool>>,
+    /// Glyph outlines kept from one overlay to the next.
+    overlay_fonts: Mutex<OverlayFonts>,
 }
 
 impl Drawing {
@@ -109,6 +121,7 @@ impl Drawing {
             doc,
             views: Mutex::new(HashMap::new()),
             layer_visible: Mutex::new(visible),
+            overlay_fonts: Mutex::new(OverlayFonts::new()),
         }))
     }
 
@@ -138,6 +151,16 @@ impl Drawing {
         }
     }
 
+    /// The viewing direction saved in the drawing, else the plan view.
+    pub fn initial_angle(&self, layout: u32) -> Angle {
+        let (azimuth, elevation) = if layout == 0 {
+            self.doc.default_view_angle().unwrap_or((0.0, 90.0))
+        } else {
+            (0.0, 90.0)
+        };
+        Angle { azimuth, elevation }
+    }
+
     /// What to show first: the saved view of model space, else everything.
     pub fn initial_window(&self, layout: u32) -> Result<Window, DwgError> {
         if layout == 0
@@ -145,10 +168,8 @@ impl Drawing {
         {
             return Ok(Window::from(w));
         }
-        self.view(layout)?
-            .bounds
-            .map(Window::from)
-            .ok_or(DwgError::Empty)
+        let b = self.view(layout)?.bounds;
+        b.map(Window::from).ok_or(DwgError::Empty)
     }
 
     /// Draws `window` of a layout `width` pixels wide, edge to edge; the

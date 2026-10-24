@@ -9,6 +9,8 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.GlRenderer
+import uniffi.dwg_android.GpuScene
+import uniffi.dwg_android.Window
 
 /**
  * Shows a drawing on the GPU (OpenGL ES 3.0). Its buffers are built once on a
@@ -29,10 +31,41 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     override var onMessage: (String?) -> Unit = {}
 
     private val renderer = GlRenderer()
-    private val nav = Navigator(context) { requestRender() }.apply { onDoubleTap = ::fit }
+    private val nav = Navigator(context) {
+        requestRender()
+        scheduleOverlay()
+    }.apply { onDoubleTap = ::fit }
+    private val orbit: (Float, Float) -> Unit = { dx, dy ->
+        // `dx`, `dy` are how far the finger moved back: the model follows it.
+        azimuth += dx * ORBIT_DEG_PER_PX
+        elevation = (elevation - dy * ORBIT_DEG_PER_PX).coerceIn(-89.0, 89.0)
+        requestRender()
+    }
     private val worker = Executors.newSingleThreadExecutor()
     private val density = resources.displayMetrics.density
     private var fitWhenSized = false
+
+    // The viewing direction (degrees, see Affine::view), read by the GL thread.
+    @Volatile
+    private var azimuth = 0.0
+
+    @Volatile
+    private var elevation = 90.0
+
+    // What the last build showed, and what is still to do about it.
+    private var fitWindow: Window? = null
+    private var fitWhenBuilt = false
+    private var isoTried = false
+    private var solid = false
+    private var generation = 0
+
+    // The text and the like are drawn by the CPU for the view the finger
+    // left, a moment after it stopped.
+    private var scene: GpuScene? = null
+    private var overlayPending = false
+    private var overlayBusy = false
+    private var overlayDirty = false
+    private val overlayTask = Runnable { renderOverlay() }
 
     // The surface's size, for the GL thread.
     @Volatile
@@ -42,6 +75,8 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         setEGLContextClientVersion(3)
         // A depth buffer for the surfaces of 3D solids.
         setEGLConfigChooser(8, 8, 8, 8, 24, 0)
+        // The flat shapes are built for one angle: again once it stops changing.
+        nav.onGestureEnd = { if (solid) prepare() }
         preserveEGLContextOnPause = true
         setRenderer(object : Renderer {
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -59,7 +94,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
             override fun onDrawFrame(gl: GL10?) {
                 val (w, h) = surfaceSize
                 try {
-                    renderer.draw(w.toUInt(), h.toUInt(), nav.view, density)
+                    renderer.draw(w.toUInt(), h.toUInt(), nav.view, density, azimuth, elevation)
                 } catch (e: Exception) {
                     Log.w(MainActivity.TAG, "drawing failed", e)
                 }
@@ -71,41 +106,131 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     override fun show(d: Drawing, layout: UInt) {
         drawing = d
         this.layout = layout
+        isoTried = false
+        resetAngle()
+        fitWhenBuilt = true
         prepare()
-        fit()
+    }
+
+    private fun resetAngle() {
+        val a = drawing?.initialAngle(layout) ?: return
+        azimuth = a.azimuth
+        elevation = a.elevation
     }
 
     /** Builds the GPU buffers of the drawing's layout, in the current colours. */
     private fun prepare() {
         val d = drawing ?: return
         val (l, dk) = layout to dark
+        val (az, el) = azimuth to elevation
+        val gen = ++generation
         onMessage("Preparing…")
         worker.execute {
-            val s = runCatching { d.gpuScene(l, dk) }
+            val s = runCatching { d.gpuScene(l, dk, az, el) }
             post {
-                s.onSuccess {
-                    renderer.show(it)
-                    onMessage(null)
-                    requestRender()
-                }.onFailure { failed(it) }
+                if (gen != generation) return@post
+                s.onSuccess(::built).onFailure { failed(it) }
             }
         }
     }
 
+    private fun built(s: GpuScene) {
+        // A solid model turns by one finger; a plan (even with a few tall
+        // lines) pans by one and turns by two.
+        solid = s.hasSurfaces()
+        nav.onOrbit = if (solid) orbit else null
+        nav.rotatable = !solid
+        // A 3D drawing that opens as a plan is turned to see its depth.
+        if (fitWhenBuilt && solid && !isoTried && elevation > 89.0) {
+            isoTried = true
+            azimuth = ISO_AZIMUTH
+            elevation = ISO_ELEVATION
+            prepare()
+            return
+        }
+        fitWindow = s.fitWindow()
+        scene = s
+        renderer.show(s)
+        scheduleOverlay()
+        onMessage(null)
+        if (fitWhenBuilt) {
+            fitWhenBuilt = false
+            applyFit()
+        } else {
+            requestRender()
+        }
+    }
+
     override fun fit() {
-        val d = drawing ?: return
+        if (solid) {
+            // Back to the opening angle.
+            resetAngle()
+            if (solid && elevation > 89.0) {
+                azimuth = ISO_AZIMUTH
+                elevation = ISO_ELEVATION
+            }
+            fitWhenBuilt = true
+            prepare()
+        } else {
+            applyFit()
+        }
+    }
+
+    private fun applyFit() {
+        if (drawing == null) return
         if (width == 0 || height == 0) {
             fitWhenSized = true
             return
         }
-        val l = layout
-        worker.execute {
-            val w = runCatching { d.initialWindow(l) }
-            post { w.onSuccess(nav::fit).onFailure { failed(it) } }
+        // Relative to the model's centre in the view.
+        fitWindow?.let(nav::fit)
+    }
+
+    override fun layersChanged() {
+        requestRender()
+        scheduleOverlay()
+    }
+
+    /** Asks for an overlay of the view as it is a moment from now; at most one at a time. */
+    private fun scheduleOverlay() {
+        if (overlayBusy) {
+            overlayDirty = true
+        } else if (!overlayPending) {
+            overlayPending = true
+            postDelayed(overlayTask, OVERLAY_DELAY_MS)
         }
     }
 
-    override fun layersChanged() = requestRender()
+    private fun renderOverlay() {
+        overlayPending = false
+        val s = scene ?: return
+        val (w, h) = surfaceSize
+        if (w == 0 || h == 0) return
+        val view = nav.view
+        overlayBusy = true
+        worker.execute {
+            val img = runCatching { s.renderOverlay(view, w.toUInt(), h.toUInt(), density) }
+            post {
+                overlayBusy = false
+                // Placed by the view it was drawn for, so a late one still shows.
+                img.onSuccess {
+                    if (s === scene) {
+                        renderer.setOverlay(it)
+                        requestRender()
+                    }
+                }.onFailure { failed(it) }
+                if (overlayDirty) {
+                    overlayDirty = false
+                    scheduleOverlay()
+                }
+            }
+        }
+    }
+
+    /** For testing with adb: the next fit turns a plan by `degrees`. */
+    fun rotateAfterFit(degrees: Double) {
+        nav.fitRotation = Math.toRadians(degrees)
+    }
 
     override fun zoomAfterFit(f: Double) {
         nav.fitZoom = f
@@ -122,7 +247,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         nav.height = h
         if (fitWhenSized) {
             fitWhenSized = false
-            fit()
+            applyFit()
         }
         requestRender()
     }
@@ -131,4 +256,11 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
 
     override fun onGenericMotionEvent(event: MotionEvent) =
         nav.onGeneric(event) || super.onGenericMotionEvent(event)
+
+    private companion object {
+        const val ORBIT_DEG_PER_PX = 0.4
+        const val OVERLAY_DELAY_MS = 80L
+        const val ISO_AZIMUTH = 45.0
+        const val ISO_ELEVATION = 35.264
+    }
 }
