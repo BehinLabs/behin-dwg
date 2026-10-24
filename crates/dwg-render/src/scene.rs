@@ -5313,6 +5313,29 @@ impl<'a> Builder<'a> {
                 loops.extend(path_rings(pieces));
             }
         }
+        // A solid fill in a shaded 3D view is a planar surface at its
+        // elevation, depth tested with the other surfaces (a flat fill would
+        // show over whatever is in front of it, as the SOLID's note says).
+        if self.shaded && h.solid_fill && h.gradient.is_gradient == 0 {
+            let loops: Vec<Vec<P>> = loops
+                .into_iter()
+                .filter(|l| {
+                    l.len() >= 3 && l.iter().all(|p| !p[0].is_infinite() && !p[1].is_infinite())
+                })
+                .collect();
+            if loops.is_empty() || self.skip_world {
+                return;
+            }
+            let mut data = HatchData::new(hatch_regions(loops, h.style), true, Vec::new(), None);
+            if h.style == 0 {
+                data = data.even_odd();
+            }
+            for t in &data.tris {
+                let pts = Self::ocs_world(t, h.extrusion, h.elevation);
+                self.shade_polygon(&pts, look);
+            }
+            return;
+        }
         let loops: Vec<Vec<P>> = loops
             .into_iter()
             .map(|l| l.into_iter().map(to_world).collect::<Vec<P>>())
