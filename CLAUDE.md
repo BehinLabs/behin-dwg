@@ -8,7 +8,10 @@
   rebuilds); details in the same file.
 - Layout: `crates/dwg` (decoder, encoder, ACIS, DXF), `crates/dwg-render`
   (scene, shading, SVG/PDF/PNG/GeoJSON/KML writers, no window system),
-  `crates/dwg-gl` (retained GL 3.3 / ES 3.0 drawing, no egui), `crates/dwg-viewer` (egui front end over it), `crates/dwg-cli` (`dwgdump`), `crates/dwg-gdal` + `gdal-plugin/` (read-only GDAL/OGR driver), `crates/dwg-android` (UniFFI/Kotlin bindings).
+  `crates/dwg-gl` (retained GL 3.3 / ES 3.0 drawing, no egui), `crates/dwg-viewer` (egui front end over it), `crates/dwg-cli` (`dwgdump`), `crates/dwg-gdal` + `gdal-plugin/` (read-only GDAL/OGR driver), `crates/dwg-android` (UniFFI/Kotlin bindings) + `android/` (the app).
+- Android: read [docs/android.md](docs/android.md) (build, the Waydroid test
+  loop, fonts). Test on the user's Waydroid through `adb`; never install or
+  start emulators.
 - Open work: `docs/next-steps.md`. Format notes: `ERRATA.md`,
   `docs/undecoded.md`.
 - Do not commit loose `*.dxf` files in the repo root.
