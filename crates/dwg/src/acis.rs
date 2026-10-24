@@ -2005,8 +2005,12 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                         axis: unit(dir(v3(3))),
                         major: dir(v3(6)),
                         ratio: r[9],
-                        sin: r[10],
-                        cos: r[11],
+                        // Stored with a negative cosine, the normal points
+                        // the other way than the (u, v) orientation: the
+                        // same cone with both negated has its sense turned
+                        // (below).
+                        sin: if r[11] < 0.0 { -r[10] } else { r[10] },
+                        cos: r[11].abs(),
                     },
                     "sphere-surface" if r.len() >= 10 => Surface::Sphere {
                         center: place(v3(0)),
@@ -2073,6 +2077,8 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
         }
         let inward = rec_at(recs, surf)
             .is_some_and(|s| s.name == "sphere-surface" && s.reals().get(3).is_some_and(|r| *r < 0.0));
+        let turned = rec_at(recs, surf)
+            .is_some_and(|s| s.name == "cone-surface" && s.reals().get(11).is_some_and(|c| *c < 0.0));
         let name = rec_at(recs, surf).map_or("none".to_string(), surface_name);
         // The colour the model gives this face, if it gives one.
         let color = colors.get(&(fi as i64)).copied();
@@ -2081,7 +2087,7 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                 loops,
                 surface,
                 // A sphere with a negative radius has its normal turned in.
-                reversed: sense_of(f) ^ inward,
+                reversed: sense_of(f) ^ inward ^ turned,
                 color,
                 material: materials.get(&(fi as i64)).copied(),
             },
