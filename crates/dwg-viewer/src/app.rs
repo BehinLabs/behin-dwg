@@ -7172,6 +7172,10 @@ impl App {
         if moving {
             painter.ctx().request_repaint_after(SETTLE);
         }
+        // A click on the canvas this frame came after `canvas` refreshed
+        // what goes with the selection: refreshed again, so the GPU
+        // selection is built once, for this selection.
+        self.refresh_selection();
         self.sync_gpu();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(&self.layer_visible, &mut hasher);
@@ -7192,6 +7196,7 @@ impl App {
             moving,
             selected: self.selected,
             also_ver: self.also_ver,
+            sel_gpu: self.gpu.as_ref().map_or(0, |g| g.sel_version),
             layers: std::hash::Hasher::finish(&hasher),
             geom: self.geom_version,
             atlas: painter.ctx().fonts(|f| f.font_image_size()),
@@ -8321,6 +8326,8 @@ struct PaintKey {
     moving: bool,
     selected: Option<u64>,
     also_ver: u64,
+    /// The GPU selection the shapes' selection pass draws (by version).
+    sel_gpu: u64,
     layers: u64,
     geom: u64,
     /// Text meshes carry atlas coordinates, valid for one atlas size.
