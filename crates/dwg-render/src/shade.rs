@@ -1444,15 +1444,22 @@ fn axis_cap(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut Vec<
     let d = sub(hi, lo);
     let n = l.len() as f64;
     let mid = mul(l.iter().fold([0.0; 3], |a, q| add(a, *q)), 1.0 / n);
-    // Goes round the axis, and is small beside the torus.
+    // Goes round the axis, centred on it, and lies in the cap's half of the
+    // torus, not far from the apex: a loop wide of the apex (a dome of a
+    // lens-shaped torus) is still the cap, the rest of the surface is not.
     let rel = sub(mid, *center);
     let up = dot(rel, *axis);
     let off = sub(rel, mul(*axis, up));
     let reach = major.abs() + minor.abs();
-    if turn < 0.9 * TAU || dot(d, d).sqrt() > 0.1 * reach || dot(off, off).sqrt() > 0.1 * reach {
+    let half = (minor * minor - major * major).sqrt();
+    let size = d[0].max(d[1]).max(d[2]);
+    if turn < 0.9 * TAU
+        || size > 1.2 * reach
+        || dot(off, off).sqrt() > 0.1 * size.max(0.1 * reach)
+        || up.abs() < 0.5 * half
+    {
         return false;
     }
-    let half = (minor * minor - major * major).sqrt();
     let apex = add(*center, mul(*axis, half.copysign(up)));
     let flip = if face.reversed { -1.0 } else { 1.0 };
     for i in 0..l.len() {
@@ -1903,6 +1910,41 @@ mod tests {
         assert!(!out.is_empty());
         let want = std::f64::consts::PI * 0.1 * 0.1;
         assert!((area(&out) - want).abs() / want < 0.1, "{}", area(&out));
+    }
+
+    #[test]
+    fn a_wide_dome_of_a_lens_shaped_torus_is_a_cap() {
+        // A tube of radius 12 on a ring of radius 0.1 is nearly a sphere,
+        // the roof of a boat's cabin a shallow dome of it: a loop of radius 6
+        // round the top (not a tiny ring at the apex) bounds the dome, not
+        // the rest of the sphere.
+        let (major, minor): (f64, f64) = (0.1, 12.0);
+        let z = (minor * minor - 36.0 - 0.0).sqrt();
+        let ring: Vec<V3> = (0..64)
+            .map(|i| {
+                let t = TAU * i as f64 / 64.0;
+                [6.0 * t.cos(), 6.0 * t.sin(), z]
+            })
+            .collect();
+        let f = Face {
+            loops: vec![ring],
+            surface: Surface::Torus {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major,
+                minor,
+                uvec: [1.0, 0.0, 0.0],
+            },
+            reversed: false,
+            color: None,
+            material: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        assert!(!out.is_empty());
+        // Nothing reaches below the rim: the rest of the sphere is not drawn.
+        let low = out.iter().flat_map(|t| t.p).map(|p| p[2]).fold(f64::MAX, f64::min);
+        assert!(low > z - 1e-6, "{low}");
     }
 
     #[test]
