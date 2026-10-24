@@ -2273,11 +2273,19 @@ impl App {
             self.layout_extents.resize(self.layout + 1, None);
         }
         self.layout_extents[self.layout] = geom.bounds;
+        // A 3D model space reached from a paper layout (the file opened on
+        // one) is shaded when first shown, as one opened on it is.
+        let first_3d_model = self.layout == 0 && self.model_3d.is_none() && geom.is_3d();
         if self.layout == 0 {
             self.model_3d = Some(geom.is_3d());
         }
         self.geom = geom;
         *self.cpu_cache.borrow_mut() = None;
+        if first_3d_model && !self.shaded && std::env::var_os("DWGVIEW_WIREFRAME").is_none() {
+            self.shaded = true;
+            self.rebuild();
+            return;
+        }
         if same_shapes {
             return;
         }
