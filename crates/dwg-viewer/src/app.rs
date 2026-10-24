@@ -2151,7 +2151,7 @@ impl App {
 
     /// Whether the view can be turned on the GPU (see `turn_on_gpu`).
     fn can_turn_on_gpu(&self) -> bool {
-        let key = (self.gpu_scene_key(), self.dark);
+        let key = (self.gpu_scene_key(), self.ink_dark());
         self.layout == 0
             && self.lifted_template().is_some()
             && self.gpu.as_ref().is_some_and(|g| {
@@ -5933,12 +5933,94 @@ impl App {
 
     // ---- canvas -----------------------------------------------------------
 
+    /// Whether drawing colours are mapped for a dark background. A paper
+    /// layout is drawn on white paper whatever the theme, as in AutoCAD.
+    fn ink_dark(&self) -> bool {
+        self.dark && self.sheet().is_none()
+    }
+
+    /// The current paper layout's sheet, in paper-space units. A sheet the
+    /// file does not place is centred on the drawing.
+    fn sheet(&self) -> Option<dwg_render::scene::Sheet> {
+        if self.layout == 0 {
+            return None;
+        }
+        let mut s = self.doc.as_ref()?.layouts.get(self.layout)?.sheet?;
+        if !s.placed {
+            let b = self.geom.bounds?;
+            let d = [
+                (b[0] + b[2] - s.paper[0] - s.paper[2]) / 2.0,
+                (b[1] + b[3] - s.paper[1] - s.paper[3]) / 2.0,
+            ];
+            for r in [&mut s.paper, &mut s.printable] {
+                *r = [r[0] + d[0], r[1] + d[1], r[2] + d[0], r[3] + d[1]];
+            }
+        }
+        Some(s)
+    }
+
+    /// The canvas's background: on a paper layout, AutoCAD's look of a white
+    /// sheet with a shadow on a grey surround and the printable area dashed.
+    fn paint_background(&self, painter: &egui::Painter, rect: Rect) {
+        let Some(sheet) = self.sheet() else {
+            painter.rect_filled(
+                rect,
+                0.0,
+                if self.dark {
+                    Color32::from_rgb(20, 22, 26)
+                } else {
+                    Color32::from_rgb(250, 250, 248)
+                },
+            );
+            return;
+        };
+        let (surround, shadow, dash) = if self.dark {
+            (
+                Color32::from_rgb(59, 64, 71),
+                Color32::from_rgb(30, 33, 37),
+                Color32::from_rgb(110, 110, 110),
+            )
+        } else {
+            (
+                Color32::from_rgb(172, 175, 180),
+                Color32::from_rgb(110, 113, 118),
+                Color32::from_rgb(110, 110, 110),
+            )
+        };
+        painter.rect_filled(rect, 0.0, surround);
+        let screen = |r: [f64; 4]| {
+            Rect::from_two_pos(
+                self.view.to_screen(rect, [r[0], r[1]]),
+                self.view.to_screen(rect, [r[2], r[3]]),
+            )
+        };
+        let paper = screen(sheet.paper);
+        painter.rect_filled(paper.translate(Vec2::new(5.0, 5.0)), 0.0, shadow);
+        painter.rect_filled(paper, 0.0, Color32::WHITE);
+        let p = screen(sheet.printable);
+        if sheet.printable != sheet.paper && p.width() > 8.0 && p.height() > 8.0 {
+            let corners = [
+                p.left_top(),
+                p.right_top(),
+                p.right_bottom(),
+                p.left_bottom(),
+                p.left_top(),
+            ];
+            painter.extend(egui::Shape::dashed_line(
+                &corners,
+                egui::Stroke::new(1.0_f32, dash),
+                6.0,
+                4.0,
+            ));
+        }
+    }
+
     /// Map a drawing colour to the on-screen colour for the current background.
     ///
     /// `fill`: a filled area keeps its true colour on a light background (the
     /// darkening that keeps thin yellow lines readable would distort it).
     fn screen_color(&self, rgb: u32, fill: bool) -> Color32 {
-        screen_color_for(self.dark, rgb, fill)
+        screen_color_for(self.ink_dark(), rgb, fill)
     }
 
     /// Take a screenshot of the canvas: ask for one once the menu is gone,
@@ -6776,15 +6858,7 @@ impl App {
                 });
                 self.canvas_rect = Some(rect);
                 let painter = ui.painter_at(rect);
-                painter.rect_filled(
-                    rect,
-                    0.0,
-                    if self.dark {
-                        Color32::from_rgb(20, 22, 26)
-                    } else {
-                        Color32::from_rgb(250, 250, 248)
-                    },
-                );
+                self.paint_background(&painter, rect);
 
                 // Pending zoom requests need the canvas size.
                 if self.want_saved
@@ -6822,7 +6896,26 @@ impl App {
                 if self.fit_all && !self.building && (self.geom.world.is_none() || self.cpu_ready())
                 {
                     self.fit_all = false;
-                    if let Some(b) = self.visible_bounds().or(self.geom.bounds) {
+                    // A paper layout shows its whole sheet, with a little of
+                    // the surround, as AutoCAD opens it.
+                    let b = self.visible_bounds().or(self.geom.bounds);
+                    let b = match (self.sheet(), b) {
+                        (Some(s), b) => {
+                            let p = s.paper;
+                            let b = b.map_or(p, |b| {
+                                [
+                                    b[0].min(p[0]),
+                                    b[1].min(p[1]),
+                                    b[2].max(p[2]),
+                                    b[3].max(p[3]),
+                                ]
+                            });
+                            let pad = (b[2] - b[0]).max(b[3] - b[1]) * 0.03;
+                            Some([b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad])
+                        }
+                        (None, b) => b,
+                    };
+                    if let Some(b) = b {
                         if std::env::var_os("DWGVIEW_FITDBG").is_some() {
                             eprintln!(
                                 "fit {:?} vis {:?} geom {:?} rect {:?}",
@@ -7095,7 +7188,7 @@ impl App {
                 rect.max.x.to_bits(),
                 rect.max.y.to_bits(),
             ],
-            dark: self.dark,
+            dark: self.ink_dark(),
             moving,
             selected: self.selected,
             also_ver: self.also_ver,
@@ -7234,15 +7327,16 @@ impl App {
             Some(l) => l.template.prims(),
             None => &self.geom.prims,
         };
+        let ink_dark = self.ink_dark();
         let Some(g) = self.gpu.as_mut() else {
             return;
         };
         // The shaded view's surfaces: built once per scene and colour mode,
         // whatever the view.
         if let Some(wv) = &self.geom.world {
-            let want = (wv.scene.id, self.dark);
+            let want = (wv.scene.id, ink_dark);
             if g.world_for != Some(want) {
-                let dark = self.dark;
+                let dark = ink_dark;
                 let data = crate::gpu::build_world(
                     &wv.scene,
                     self.layer_visible.len(),
@@ -7284,11 +7378,11 @@ impl App {
                 g.world_sel = Some(key);
             }
         }
-        let want = (scene_key, self.dark);
+        let want = (scene_key, ink_dark);
         if g.built_for != Some(want) {
             let t = std::time::Instant::now();
             g.version += 1;
-            let dark = self.dark;
+            let dark = ink_dark;
             let (index, data) = match &lifted {
                 Some(l) => crate::gpu::build(
                     prims,
@@ -7384,7 +7478,7 @@ impl App {
             rect,
             min,
             max,
-            dark: self.dark,
+            dark: self.ink_dark(),
             selected: self.selected,
             sel_users: &self.sel_users,
             also: &self.also,
@@ -7571,7 +7665,7 @@ impl App {
             all.push(crate::gpu::world_callback(
                 g.shared.clone(),
                 crate::gpu::WorldDraw {
-                    version: wv.scene.id * 2 + self.dark as u64,
+                    version: wv.scene.id * 2 + self.ink_dark() as u64,
                     clear: true,
                     surfaces: self.shaded,
                     rot,

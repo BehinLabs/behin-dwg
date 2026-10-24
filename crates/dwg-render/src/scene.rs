@@ -639,6 +639,77 @@ pub struct LayerInfo {
 pub struct LayoutInfo {
     pub name: String,
     pub block: u64,
+    /// A paper layout's sheet, in paper-space units (None for Model).
+    pub sheet: Option<Sheet>,
+}
+
+/// The paper a layout is laid out on, as AutoCAD shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sheet {
+    /// The paper's edges: min x, min y, max x, max y.
+    pub paper: [f64; 4],
+    /// The part the plotter prints on (the paper less its margins).
+    pub printable: [f64; 4],
+    /// False when the layout was never regenerated (its limits are still
+    /// AutoCAD's defaults): the size comes from the paper and the plot
+    /// scale, and the sheet is to be centred on what the layout draws.
+    pub placed: bool,
+}
+
+impl Sheet {
+    /// The sheet of a LAYOUT object. The layout's limits are the paper's
+    /// edges (AutoCAD keeps them so: the paper size times the plot scale);
+    /// the margins are in mm on the paper as it goes through the plotter,
+    /// so a layout plotted turned a quarter turn has them turned too.
+    fn of(l: &dwg::objects::nonentities::Layout) -> Option<Sheet> {
+        let p = &l.plot;
+        let turned = p.plot_rotation.rem_euclid(2) == 1;
+        let (pw, ph) = if turned {
+            (p.paper_height, p.paper_width)
+        } else {
+            (p.paper_width, p.paper_height)
+        };
+        let (mut a, mut b) = (l.limits_min, l.limits_max);
+        // Limits never set since the layout was made (12 x 9 inches or
+        // 420 x 297 mm at the origin, with no extents): the paper times
+        // the plot scale (paper units per drawing unit).
+        let default = a.x == 0.0
+            && a.y == 0.0
+            && ((b.x == 12.0 && b.y == 9.0) || (b.x == 420.0 && b.y == 297.0))
+            && l.extents_max.x <= l.extents_min.x;
+        let scale = p.drawing_units / p.real_world_units;
+        let placed = !(default && pw > 0.0 && ph > 0.0 && scale.is_finite() && scale > 0.0);
+        if !placed {
+            let mm = if p.paper_units == 0 { 25.4 } else { 1.0 };
+            (b.x, b.y) = (pw / mm * scale, ph / mm * scale);
+            (a.x, a.y) = (0.0, 0.0);
+        }
+        let paper = [a.x, a.y, b.x, b.y];
+        let (w, h) = (b.x - a.x, b.y - a.y);
+        if !(paper.iter().all(|v| v.is_finite()) && w > 0.0 && h > 0.0) {
+            return None;
+        }
+        let [ml, mb, mr, mt] = p.margins;
+        // Left, bottom, right, top as the layout shows them.
+        let m = match p.plot_rotation.rem_euclid(4) {
+            1 => [mb, mr, mt, ml],
+            2 => [mr, mt, ml, mb],
+            3 => [mt, ml, mb, mr],
+            _ => [ml, mb, mr, mt],
+        };
+        let k = if pw > 0.0 && ph > 0.0 { w / pw } else { 0.0 };
+        let m = m.map(|v| if v.is_finite() && v > 0.0 { v * k } else { 0.0 });
+        let printable = if m[0] + m[2] < w && m[1] + m[3] < h {
+            [a.x + m[0], a.y + m[1], b.x - m[2], b.y - m[3]]
+        } else {
+            paper
+        };
+        Some(Sheet {
+            paper,
+            printable,
+            placed,
+        })
+    }
 }
 
 /// One row of the object tree.
@@ -1126,12 +1197,12 @@ impl Document {
         }
         // The paper-space block records of R2004+ files are all called
         // *Paper_Space; the tab names and their order are in the LAYOUT objects.
-        let mut tabs: HashMap<u64, (String, i32)> = HashMap::new();
+        let mut tabs: HashMap<u64, (String, i32, Option<Sheet>)> = HashMap::new();
         for o in &drawing.objects {
             if let ObjectData::Layout(l) = &o.data
                 && let Some(h) = l.paper_space_block.resolve(Handle(o.handle.value))
             {
-                tabs.insert(h.0, (l.name.clone(), l.tab_order));
+                tabs.insert(h.0, (l.name.clone(), l.tab_order, Sheet::of(l)));
             }
         }
         // Model space first, then the paper spaces in tab order.
@@ -1154,6 +1225,11 @@ impl Document {
                         .unwrap_or(name)
                 },
                 block,
+                sheet: if model {
+                    None
+                } else {
+                    tabs.get(&block).and_then(|t| t.2)
+                },
             })
             .collect();
 
@@ -4966,22 +5042,25 @@ impl<'a> Builder<'a> {
             return;
         }
         let rect = [cx - hw, cy - hh, cx + hw, cy + hh];
-        self.poly(
-            vec![
-                [rect[0], rect[1]],
-                [rect[2], rect[1]],
-                [rect[2], rect[3]],
-                [rect[0], rect[3]],
-            ],
-            true,
-            look,
-        );
         // The sheet's own viewport (id 1) views the sheet: same centre, same
-        // height. Viewports that are switched off show nothing.
+        // height. AutoCAD draws no frame for it. Viewports that are switched
+        // off show nothing but their frame.
         let same = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (1.0 + a.abs().max(b.abs()));
         let is_sheet = same(v.view_height, v.height)
             && same(v.view_center.x, v.center.x)
             && same(v.view_center.y, v.center.y);
+        if !is_sheet {
+            self.poly(
+                vec![
+                    [rect[0], rect[1]],
+                    [rect[2], rect[1]],
+                    [rect[2], rect[3]],
+                    [rect[0], rect[3]],
+                ],
+                true,
+                look,
+            );
+        }
         let on = v.status_flags & 0x8000 != 0;
         if !self.viewports || is_sheet || !on || v.view_height.is_nan() || v.view_height <= 0.0 {
             return;
