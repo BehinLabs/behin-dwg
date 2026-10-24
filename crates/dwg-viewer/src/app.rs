@@ -1254,7 +1254,7 @@ impl App {
                 .gl
                 .as_ref()
                 .filter(|_| std::env::var_os("DWGVIEW_NOGPU").is_none())
-                .and_then(crate::gpu::GlShared::new)
+                .and_then(|gl| crate::gpu::GlShared::new(gl))
                 .map(|shared| GpuState {
                     shared,
                     index: None,
@@ -7354,7 +7354,7 @@ impl App {
                     &wv.scene,
                     self.layer_visible.len(),
                     wv.scene.id * 2 + dark as u64,
-                    &|rgb, fill| screen_color_for(dark, rgb, fill),
+                    &|rgb, fill| screen_color_for(dark, rgb, fill).to_array(),
                 );
                 g.shared.set_world(data);
                 g.world_for = Some(want);
@@ -7404,7 +7404,7 @@ impl App {
                     None,
                     (prims.len(), &[]),
                     Some(l),
-                    &|rgb, fill| screen_color_for(dark, rgb, fill),
+                    &|rgb, fill| screen_color_for(dark, rgb, fill).to_array(),
                 ),
                 None => crate::gpu::build(
                     prims,
@@ -7413,7 +7413,7 @@ impl App {
                     self.geom.bounds.map(|b| (b[2] - b[0]).max(b[3] - b[1])),
                     (self.geom.tri_start, &self.geom.tri_z),
                     None,
-                    &|rgb, fill| screen_color_for(dark, rgb, fill),
+                    &|rgb, fill| screen_color_for(dark, rgb, fill).to_array(),
                 ),
             };
             g.shared.set_data(data);
@@ -7470,7 +7470,7 @@ impl App {
                     &index,
                     self.layer_visible.len(),
                     g.sel_version,
-                    SEL_COLOR,
+                    SEL_COLOR.to_array(),
                     lifted.as_ref(),
                 );
                 g.shared.set_selection_lines(data);

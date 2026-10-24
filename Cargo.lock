@@ -665,6 +665,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dwg-gl"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "dwg-render",
+ "glow",
+ "rayon",
+]
+
+[[package]]
 name = "dwg-render"
 version = "0.1.0"
 dependencies = [
@@ -689,6 +699,7 @@ dependencies = [
  "ar-reshaper",
  "bytemuck",
  "dwg",
+ "dwg-gl",
  "dwg-render",
  "earcutr",
  "eframe",
