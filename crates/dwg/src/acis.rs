@@ -1627,7 +1627,15 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                     "torus-surface" if r.len() >= 8 => Surface::Torus {
                         center: place(v3(0)),
                         axis: unit(dir(v3(3))),
-                        major: r[6].abs() * scale,
+                        // Signed when the tube is wider than the ring: a
+                        // negative major radius there is the lemon (the
+                        // tube's inner arc, a pointed body), where the
+                        // positive one is the apple.
+                        major: if r[6] < 0.0 && r[7].abs() > r[6].abs() {
+                            r[6] * scale
+                        } else {
+                            r[6].abs() * scale
+                        },
                         // Signed: a negative minor radius is the same surface
                         // with the tube angle shifted by a half turn.
                         minor: r[7] * scale,

@@ -1432,6 +1432,9 @@ fn axis_cap(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut Vec<
     if major.abs() >= minor.abs() || l.len() < 3 {
         return false;
     }
+    if *major < 0.0 {
+        return lemon_body(face, prm, uv, (*major, *minor), out);
+    }
     let turn = uv.iter().map(|p| p[0]).fold(f64::MIN, f64::max)
         - uv.iter().map(|p| p[0]).fold(f64::MAX, f64::min);
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
@@ -1472,6 +1475,72 @@ fn axis_cap(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut Vec<
             color: None,
             material: None,
         });
+    }
+    true
+}
+
+/// A lemon (a torus of negative major radius whose tube is wider than the
+/// ring): the face is the tube's arc between its one loop and the apex on
+/// the axis, the longer way round, through the bulge. Its (u, v) region ends
+/// where the ring closes, which the fill does not know, and drawn as the
+/// rest of the surface it is an apple. `false` when the loop does not go
+/// round the axis or lies off the lemon.
+fn lemon_body(
+    face: &Face,
+    prm: &Param,
+    uv: &[[f64; 2]],
+    (major, minor): (f64, f64),
+    out: &mut Vec<Tri>,
+) -> bool {
+    use std::f64::consts::PI;
+    let loop_ = &face.loops[0];
+    let turn = uv.iter().map(|p| p[0]).fold(f64::MIN, f64::max)
+        - uv.iter().map(|p| p[0]).fold(f64::MAX, f64::min);
+    if turn < 0.9 * TAU {
+        return false;
+    }
+    // The arc of the tube where the ring's radius has the sign opposite to
+    // the major radius: round v = 0 for a positive minor radius, v = pi for
+    // a negative one.
+    let half = (major / minor).abs().acos();
+    let centre = if minor > 0.0 { 0.0 } else { PI };
+    let wrap = |v: f64| (v - centre + PI).rem_euclid(TAU) - PI;
+    let v_loop = wrap(uv.iter().map(|p| p[1]).sum::<f64>() / uv.len() as f64);
+    if v_loop.abs() >= half {
+        return false;
+    }
+    // To the apex on the far side of the middle of the arc.
+    let end = if v_loop >= 0.0 { -half } else { half };
+    let steps = ((end - v_loop).abs() / 0.05).ceil().max(2.0) as usize;
+    let ring = |k: usize| -> Vec<V3> {
+        if k == 0 {
+            return loop_.clone();
+        }
+        let v = centre + v_loop + (end - v_loop) * k as f64 / steps as f64;
+        uv.iter().map(|p| (prm.eval)(p[0], v)).collect()
+    };
+    let flip = if face.reversed { -1.0 } else { 1.0 };
+    let n = loop_.len();
+    let mut prev = ring(0);
+    for k in 1..=steps {
+        let next = ring(k);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            for p in [[prev[i], prev[j], next[j]], [prev[i], next[j], next[i]]] {
+                let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
+                if dot(sub(p[1], p[0]), sub(p[1], p[0])) + dot(sub(p[2], p[0]), sub(p[2], p[0])) < 1e-24 {
+                    continue;
+                }
+                out.push(Tri {
+                    p,
+                    n: mul((prm.normal)(mid), flip),
+                    vn: None,
+                    color: None,
+                    material: None,
+                });
+            }
+        }
+        prev = next;
     }
     true
 }
@@ -1945,6 +2014,47 @@ mod tests {
         // Nothing reaches below the rim: the rest of the sphere is not drawn.
         let low = out.iter().flat_map(|t| t.p).map(|p| p[2]).fold(f64::MAX, f64::min);
         assert!(low > z - 1e-6, "{low}");
+    }
+
+    #[test]
+    fn a_lemon_is_the_pointed_arc_of_the_tube_not_the_apple() {
+        // A tube of radius 3 on a ring of radius -2 (negative: the lemon):
+        // the body is at most 1 wide (3 - 2) and ends in points on the axis
+        // at z = +-sqrt(5). The face is the arc from a loop at z = -1 to the
+        // top point, not the apple that is 5 wide.
+        let (major, minor): (f64, f64) = (-2.0, 3.0);
+        let v0 = -(1.0f64 / 3.0).asin();
+        let ring: Vec<V3> = (0..64)
+            .map(|i| {
+                let t = TAU * i as f64 / 64.0;
+                let r = major + minor * v0.cos();
+                [r * t.cos(), r * t.sin(), minor * v0.sin()]
+            })
+            .collect();
+        let f = Face {
+            loops: vec![ring],
+            surface: Surface::Torus {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major,
+                minor,
+                uvec: [1.0, 0.0, 0.0],
+            },
+            reversed: false,
+            color: None,
+            material: None,
+        };
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        assert!(!out.is_empty());
+        let wide = out
+            .iter()
+            .flat_map(|t| t.p)
+            .map(|p| p[0].hypot(p[1]))
+            .fold(0.0, f64::max);
+        assert!((wide - 1.0).abs() < 0.01, "{wide}");
+        let top = out.iter().flat_map(|t| t.p).map(|p| p[2]).fold(f64::MIN, f64::max);
+        assert!((top - 5.0f64.sqrt()).abs() < 0.01, "{top}");
     }
 
     #[test]
