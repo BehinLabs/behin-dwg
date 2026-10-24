@@ -2136,27 +2136,50 @@ impl Document {
         self.layer_by_handle.get(&h.0).copied()
     }
 
-    /// The viewing direction saved in the drawing: that of the active
-    /// viewport (VPORT `*Active`), as (azimuth, elevation) in degrees for
-    /// [`Affine::view`]. `None` when there is none or it looks straight
-    /// down (the plan view).
     /// The layout a file opens on. A drawing saved with TILEMODE off was
     /// last worked on in paper space, so it opens on its first layout (by
-    /// tab order); otherwise on Model. The file does not record which layout
-    /// was current, so this is the best the format says. `DWGVIEW_MODEL=1`
-    /// (for testing) always opens on Model.
+    /// tab order) that shows something, skipping empty ones; otherwise (or
+    /// when every layout is empty) on Model. The file does not record which
+    /// layout was current, so this is the best the format says.
+    /// `DWGVIEW_MODEL=1` (for testing) always opens on Model.
     pub fn default_layout(&self) -> usize {
         if std::env::var_os("DWGVIEW_MODEL").is_some() {
             return 0;
         }
-        let paper_mode = self.drawing.header.int("TILEMODE") == Some(0);
-        if paper_mode && self.layouts.len() > 1 {
-            1
-        } else {
-            0
+        if self.drawing.header.int("TILEMODE") != Some(0) {
+            return 0;
         }
+        (1..self.layouts.len())
+            .find(|&i| !self.layout_is_empty(i))
+            .unwrap_or(0)
     }
 
+    /// Whether a layout holds nothing to show: no entities but its block's
+    /// BLOCK/ENDBLK markers, its own sheet viewport (which views the sheet
+    /// itself) and viewports that are switched off.
+    pub fn layout_is_empty(&self, layout: usize) -> bool {
+        let Some(l) = self.layouts.get(layout) else {
+            return true;
+        };
+        let same = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (1.0 + a.abs().max(b.abs()));
+        self.by_owner.get(&l.block).is_none_or(|v| {
+            v.iter().all(|&i| match &self.drawing.objects[i].data {
+                ObjectData::Viewport(v) => {
+                    let is_sheet = same(v.view_height, v.height)
+                        && same(v.view_center.x, v.center.x)
+                        && same(v.view_center.y, v.center.y);
+                    is_sheet || v.status_flags & 0x8000 == 0
+                }
+                ObjectData::Block(_) | ObjectData::Endblk(_) => true,
+                _ => false,
+            })
+        })
+    }
+
+    /// The viewing direction saved in the drawing: that of the active
+    /// viewport (VPORT `*Active`), as (azimuth, elevation) in degrees for
+    /// [`Affine::view`]. `None` when there is none or it looks straight
+    /// down (the plan view).
     pub fn default_view_angle(&self) -> Option<(f64, f64)> {
         let v = self.drawing.objects.iter().find_map(|o| match &o.data {
             ObjectData::Vport(v) if v.entry.name.eq_ignore_ascii_case("*Active") => Some(v),
