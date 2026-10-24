@@ -172,6 +172,8 @@ fn parse_sab(data: &[u8]) -> Result<Vec<Rec>> {
                     0x01 | 0x02 => Tok::Int(c.u8()? as i64),
                     0x03 => Tok::Int(i16::from_le_bytes(c.take(2)?.try_into().expect("2")) as i64),
                     0x04 | 0x15 | 0x16 => Tok::Int(c.i32()? as i64),
+                    // A 64-bit integer (newer modellers).
+                    0x17 => Tok::Int(i64::from_le_bytes(c.take(8)?.try_into().expect("8"))),
                     0x05 => Tok::Real(f32::from_le_bytes(c.take(4)?.try_into().expect("4")) as f64),
                     0x06 => Tok::Real(c.f64()?),
                     0x07 => {
