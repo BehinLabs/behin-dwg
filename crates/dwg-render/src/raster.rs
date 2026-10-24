@@ -54,6 +54,17 @@ impl Canvas {
 
     /// Fills a polygon (all rings together, even-odd) with a colour.
     fn fill(&mut self, rings: &[Vec<[f64; 2]>], c: [u8; 3]) {
+        self.fill_by(rings, c, false);
+    }
+
+    /// Fills glyph outlines: all rings together by the nonzero winding rule
+    /// (TrueType's), so a letter's counters stay open and contours that
+    /// overlap (as a variable font's do) stay filled.
+    fn fill_nonzero(&mut self, rings: &[Vec<[f64; 2]>], c: [u8; 3]) {
+        self.fill_by(rings, c, true);
+    }
+
+    fn fill_by(&mut self, rings: &[Vec<[f64; 2]>], c: [u8; 3], nonzero: bool) {
         let (mut lo, mut hi) = (f64::MAX, f64::MIN);
         for r in rings {
             for p in r {
@@ -68,7 +79,9 @@ impl Canvas {
         }
         let y0 = (lo.floor().max(0.0)) as usize;
         let y1 = (hi.ceil().min(self.h as f64 - 1.0)).max(0.0) as usize;
-        let mut xs: Vec<f64> = Vec::new();
+        // Crossings of the row (x, +1 for an edge going down the image, -1 up).
+        let mut xs: Vec<(f64, i32)> = Vec::new();
+        let mut spans: Vec<(f64, f64)> = Vec::new();
         for y in y0..=y1 {
             let sy = y as f64 + 0.5;
             xs.clear();
@@ -84,14 +97,32 @@ impl Canvas {
                         continue;
                     }
                     if (a[1] <= sy) != (b[1] <= sy) {
-                        xs.push(a[0] + (sy - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+                        xs.push((
+                            a[0] + (sy - a[1]) / (b[1] - a[1]) * (b[0] - a[0]),
+                            if b[1] > a[1] { 1 } else { -1 },
+                        ));
                     }
                 }
             }
-            xs.sort_by(|a, b| a.total_cmp(b));
-            for pair in xs.chunks_exact(2) {
-                let x0 = (pair[0] - 0.5).ceil().max(0.0) as usize;
-                let x1 = ((pair[1] - 0.5).floor().min(self.w as f64 - 1.0)).max(-1.0);
+            xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            spans.clear();
+            if nonzero {
+                let (mut wind, mut start) = (0, 0.0);
+                for &(x, d) in &xs {
+                    if wind == 0 {
+                        start = x;
+                    }
+                    wind += d;
+                    if wind == 0 {
+                        spans.push((start, x));
+                    }
+                }
+            } else {
+                spans.extend(xs.as_chunks::<2>().0.iter().map(|p| (p[0].0, p[1].0)));
+            }
+            for &(sx0, sx1) in &spans {
+                let x0 = (sx0 - 0.5).ceil().max(0.0) as usize;
+                let x1 = ((sx1 - 0.5).floor().min(self.w as f64 - 1.0)).max(-1.0);
                 if x1 < 0.0 {
                     continue;
                 }
@@ -368,10 +399,11 @@ pub fn render(
                 cv.line(pt(a), pt(b), hair, stroke, None, 0.0);
             }
             Shape::Text(t) => {
-                let polys = text_polygons(t, &o.fonts, &mut fonts);
-                for poly in polys {
-                    cv.fill(&[poly.iter().map(|&q| pt(q)).collect()], stroke);
-                }
+                let polys: Vec<Vec<[f64; 2]>> = text_polygons(t, &o.fonts, &mut fonts)
+                    .iter()
+                    .map(|poly| poly.iter().map(|&q| pt(q)).collect())
+                    .collect();
+                cv.fill_nonzero(&polys, stroke);
             }
             Shape::Hatch(hd) => {
                 let rings: Vec<Vec<[f64; 2]>> = hd
@@ -562,5 +594,23 @@ mod tests {
             (126..=130).contains(&p[0]) && p[0] == p[1] && p[1] == p[2],
             "{p:?}"
         );
+    }
+
+    #[test]
+    fn glyphs_fill_by_nonzero_winding() {
+        let sq = |x: f64, y: f64, s: f64| vec![[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
+        let mut cv = Canvas::new(40, 20, [255; 3]);
+        // An "o" (its counter wound the other way) and two squares that
+        // overlap, wound the same way (a variable font's stem and arch).
+        let mut counter = sq(4.0, 4.0, 8.0);
+        counter.reverse();
+        cv.fill_nonzero(
+            &[sq(0.0, 0.0, 16.0), counter, sq(20.0, 2.0, 10.0), sq(25.0, 2.0, 10.0)],
+            [0; 3],
+        );
+        let at = |x: usize, y: usize| cv.px[y * cv.w + x];
+        assert_eq!(at(2, 8), [0; 3]);
+        assert_eq!(at(8, 8), [255; 3], "the counter stays open");
+        assert_eq!(at(27, 8), [0; 3], "the overlap stays filled");
     }
 }

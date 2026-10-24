@@ -323,7 +323,9 @@ fn text(
         }
         out.push_str("h\n");
     }
-    out.push_str("f*\n");
+    // Nonzero winding, as TrueType fills glyphs (a variable font's contours
+    // overlap).
+    out.push_str("f\n");
 }
 
 /// Writes the primitives, whose union box is `bounds`, as a PDF file.
