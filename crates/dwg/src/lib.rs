@@ -17,6 +17,7 @@ pub mod eed;
 pub mod error;
 pub mod graphics;
 pub mod objects;
+pub mod ole;
 pub mod r12;
 pub mod rs;
 pub mod sections;

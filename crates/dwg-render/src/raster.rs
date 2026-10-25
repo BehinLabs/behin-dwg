@@ -19,6 +19,8 @@ pub struct RasterOptions {
     pub layer_visible: Vec<bool>,
     pub fonts: Vec<FontSpec>,
     pub color: fn(dark: bool, rgb: u32, fill: bool) -> u32,
+    /// The pictures drawn over the primitives (already selected).
+    pub pictures: Vec<crate::picture::Picture>,
 }
 
 pub struct Image {
@@ -279,6 +281,53 @@ impl Canvas {
     }
 }
 
+/// Draws a picture over the canvas: each canvas pixel inside its quad takes
+/// the picture's pixel at the same place in the quad (nearest), blended by
+/// the pixel's alpha. `pt` maps drawing points to canvas pixels.
+fn draw_picture(cv: &mut Canvas, pic: &crate::picture::Picture, pt: &dyn Fn(P) -> [f64; 2]) {
+    let r = &*pic.raster;
+    let c = pic.corners.map(pt);
+    // The quad as an affine map of the picture's unit square: the origin at
+    // the upper-left corner, `u` along the top edge, `v` down the left edge.
+    let (ux, uy) = (c[1][0] - c[0][0], c[1][1] - c[0][1]);
+    let (vx, vy) = (c[3][0] - c[0][0], c[3][1] - c[0][1]);
+    let det = ux * vy - uy * vx;
+    if !det.is_finite() || det.abs() < 1e-12 {
+        return;
+    }
+    let lo_x = c.iter().map(|q| q[0]).fold(f64::MAX, f64::min).floor().max(0.0);
+    let hi_x = c.iter().map(|q| q[0]).fold(f64::MIN, f64::max).ceil().min(cv.w as f64 - 1.0);
+    let lo_y = c.iter().map(|q| q[1]).fold(f64::MAX, f64::min).floor().max(0.0);
+    let hi_y = c.iter().map(|q| q[1]).fold(f64::MIN, f64::max).ceil().min(cv.h as f64 - 1.0);
+    if hi_x < lo_x || hi_y < lo_y {
+        return;
+    }
+    for y in lo_y as usize..=hi_y as usize {
+        for x in lo_x as usize..=hi_x as usize {
+            let (sx, sy) = (x as f64 + 0.5 - c[0][0], y as f64 + 0.5 - c[0][1]);
+            let u = (sx * vy - sy * vx) / det;
+            let v = (ux * sy - uy * sx) / det;
+            if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+                continue;
+            }
+            let (px, py) = (
+                ((u * r.width as f64) as usize).min(r.width as usize - 1),
+                ((v * r.height as f64) as usize).min(r.height as usize - 1),
+            );
+            let t = (py * r.width as usize + px) * 4;
+            let a = r.rgba[t + 3] as u32;
+            if a == 0 {
+                continue;
+            }
+            let i = y * cv.w + x;
+            for k in 0..3 {
+                cv.px[i][k] =
+                    ((r.rgba[t + k] as u32 * a + cv.px[i][k] as u32 * (255 - a) + 127) / 255) as u8;
+            }
+        }
+    }
+}
+
 /// Renders the primitives of a built view (see [`Geometry`]) into an image
 /// that fits their union box `bounds`. `keep` tells which primitives to draw
 /// (a selection, layers).
@@ -353,6 +402,12 @@ pub fn render(
             continue;
         }
         draw_prim(&mut cv, p, o, &mut fonts, &pt, s, hair, reach, hair * 2.5, bg);
+    }
+    for pic in &o.pictures {
+        let visible = o.layer_visible.get(pic.layer as usize).copied().unwrap_or(true);
+        if visible {
+            draw_picture(&mut cv, pic, &pt);
+        }
     }
     // Average each SS x SS block.
     let (ow, oh) = (w / SS, h / SS);
@@ -548,6 +603,7 @@ mod tests {
         let g = Geometry {
             heights: Vec::new(),
             z_range: None,
+            pictures: Vec::new(),
             prims: vec![
                 Prim {
                     shape: Shape::Poly {
@@ -589,6 +645,7 @@ mod tests {
             layer_visible: vec![true],
             fonts: Vec::new(),
             color: |_, c, _| c,
+            pictures: Vec::new(),
         };
         let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
         assert_eq!((img.width, img.height), (100, 100));
@@ -604,6 +661,34 @@ mod tests {
             .unwrap();
         assert!(reddest < 150, "{reddest}");
         assert_eq!(at(18, 18), [0, 0, 255]);
+    }
+
+    /// A 2 x 2 picture (red, green on top; blue, white below) over the square
+    /// of the drawing is drawn with its top row at the top and its left
+    /// column at the left: each quarter of the image shows its own colour.
+    #[test]
+    fn a_picture_keeps_its_rows_and_columns() {
+        use crate::picture::tests::test_picture;
+        let rgba = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, // red, green
+            0, 0, 255, 255, 255, 255, 255, 255, // blue, white
+        ];
+        let o = RasterOptions {
+            width: 100,
+            margin: 12,
+            dark: false,
+            layer_visible: vec![],
+            fonts: Vec::new(),
+            color: |_, c, _| c,
+            pictures: vec![test_picture(2, 2, rgba)],
+        };
+        let g = Geometry::default();
+        let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
+        let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
+        assert_eq!(at(25, 25), [255, 0, 0]);
+        assert_eq!(at(75, 25), [0, 255, 0]);
+        assert_eq!(at(25, 75), [0, 0, 255]);
+        assert_eq!(at(75, 75), [255, 255, 255]);
     }
 
     #[test]

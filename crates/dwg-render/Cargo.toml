@@ -13,7 +13,7 @@ dwg = { path = "../dwg" }
 earcutr = "0.5"
 encoding_rs = "0.8"
 fontdb = "0.24.0"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg", "gif"] }
 miniz_oxide = "0.8"
 proj4rs = { version = "0.2.1", features = ["crs-definitions"] }
 rayon = "1"

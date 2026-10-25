@@ -16,6 +16,18 @@ pub struct PdfOptions {
     pub layer_visible: Vec<bool>,
     pub fonts: Vec<FontSpec>,
     pub color: fn(dark: bool, rgb: u32, fill: bool) -> u32,
+    /// The pictures drawn over the primitives (already selected).
+    pub pictures: Vec<crate::picture::Picture>,
+}
+
+/// An object whose stream is `data`, deflated, with `dict` as its dictionary
+/// (without the closing `>>`).
+fn stream_obj(dict: &str, data: &[u8]) -> Vec<u8> {
+    let z = miniz_oxide::deflate::compress_to_vec_zlib(data, 6);
+    let mut out = format!("{dict} /Filter /FlateDecode /Length {} >>\nstream\n", z.len()).into_bytes();
+    out.extend_from_slice(&z);
+    out.extend_from_slice(b"\nendstream");
+    out
 }
 
 /// The paper sizes of the export dialog, in points (portrait).
@@ -540,6 +552,48 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
             }
         }
     }
+    // The pictures, over the primitives: an image XObject each (with a soft
+    // mask when some pixel is see-through). The objects follow the stream, so
+    // the first one is object 5.
+    let mut pic_objs: Vec<Vec<u8>> = Vec::new();
+    let mut pic_refs = String::new();
+    for (k, pic) in o.pictures.iter().enumerate() {
+        let shown = o.layer_visible.get(pic.layer as usize).copied().unwrap_or(true);
+        if !shown {
+            continue;
+        }
+        let r = &pic.raster;
+        // The image's unit square maps onto the quad: its origin at the lower
+        // left corner, its x along the bottom edge, its y up the left edge.
+        let [ul, _, lr, ll] = pic.corners.map(|q| [f.x(q), f.y(q)]);
+        let (xa, ya) = ([lr[0] - ll[0], lr[1] - ll[1]], [ul[0] - ll[0], ul[1] - ll[1]]);
+        let image_no = 5 + pic_objs.len();
+        let rgb: Vec<u8> = r.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+        let dims = format!("/Width {} /Height {} /BitsPerComponent 8", r.width, r.height);
+        if r.has_alpha() {
+            let alpha: Vec<u8> = r.rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+            let smask = format!("/SMask {} 0 R", image_no + 1);
+            pic_objs.push(stream_obj(
+                &format!("<< /Type /XObject /Subtype /Image {dims} /ColorSpace /DeviceRGB {smask}"),
+                &rgb,
+            ));
+            pic_objs.push(stream_obj(
+                &format!("<< /Type /XObject /Subtype /Image {dims} /ColorSpace /DeviceGray"),
+                &alpha,
+            ));
+        } else {
+            pic_objs.push(stream_obj(
+                &format!("<< /Type /XObject /Subtype /Image {dims} /ColorSpace /DeviceRGB"),
+                &rgb,
+            ));
+        }
+        let _ = write!(pic_refs, "/Im{k} {image_no} 0 R ");
+        let _ = writeln!(
+            c,
+            "q {:.4} {:.4} {:.4} {:.4} {:.2} {:.2} cm /Im{k} Do Q",
+            xa[0], xa[1], ya[0], ya[1], ll[0], ll[1]
+        );
+    }
     // The file: catalog, pages, page, contents, extgstate, shadings.
     let content = miniz_oxide::deflate::compress_to_vec_zlib(c.as_bytes(), 6);
     let mut objs: Vec<Vec<u8>> = Vec::new();
@@ -555,6 +609,9 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
             res.push_str(&format!("/GsA{a} << /ca {:.3} >> ", *a as f64 / 255.0));
         }
         res.push_str(">> ");
+    }
+    if !pic_refs.is_empty() {
+        res.push_str(&format!("/XObject << {pic_refs}>> "));
     }
     if !shadings.list.is_empty() {
         res.push_str("/Shading << ");
@@ -579,6 +636,7 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
     stream.extend_from_slice(&content);
     stream.extend_from_slice(b"\nendstream");
     objs.push(stream);
+    objs.extend(pic_objs);
     let mut out: Vec<u8> = b"%PDF-1.5\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets = Vec::new();
     for (i, body) in objs.iter().enumerate() {
@@ -629,6 +687,7 @@ mod tests {
             layer_visible: vec![],
             fonts: vec![],
             color: |_, rgb, _| rgb,
+            pictures: Vec::new(),
         };
         let b = write(&prims, [0.0, 0.0, 10.0, 5.0], &o);
         assert!(b.starts_with(b"%PDF-1.5"));
@@ -639,5 +698,33 @@ mod tests {
             "landscape A4 for a wide drawing"
         );
         assert!(s.contains("startxref"));
+    }
+
+    /// A picture is an image XObject (object 5 on), named in the page's
+    /// resources, and a see-through one has a soft mask too.
+    #[test]
+    fn a_picture_is_an_image_object_named_in_the_page() {
+        use crate::picture::tests::test_picture;
+        let opts = |pictures| PdfOptions {
+            page: None,
+            margin: 0.0,
+            dark: false,
+            background: false,
+            layer_visible: vec![],
+            fonts: vec![],
+            color: |_, rgb, _| rgb,
+            pictures,
+        };
+        let opaque = write(&[], [0.0, 0.0, 10.0, 10.0], &opts(vec![test_picture(2, 2, vec![255; 16])]));
+        let s = String::from_utf8_lossy(&opaque);
+        assert!(s.contains("/XObject << /Im0 5 0 R >>"), "{s}");
+        assert!(s.contains("/Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceRGB"));
+        assert!(!s.contains("/SMask"));
+        let mut rgba = vec![255; 16];
+        rgba[3] = 0;
+        let glass = write(&[], [0.0, 0.0, 10.0, 10.0], &opts(vec![test_picture(2, 2, rgba)]));
+        let s = String::from_utf8_lossy(&glass);
+        assert!(s.contains("/SMask 6 0 R"), "{s}");
+        assert!(s.contains("/ColorSpace /DeviceGray"));
     }
 }

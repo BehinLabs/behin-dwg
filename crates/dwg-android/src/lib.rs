@@ -202,6 +202,7 @@ impl Drawing {
                 layer_visible,
                 fonts: self.doc.font_specs(),
                 color: screen_rgb,
+                pictures: Vec::new(),
             },
             &|_| true,
         );

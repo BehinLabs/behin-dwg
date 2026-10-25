@@ -7417,6 +7417,11 @@ impl App {
                 ),
             };
             g.shared.set_data(data);
+            g.shared.set_pictures(
+                Arc::new(self.geom.pictures.clone()),
+                index.origin,
+                self.layer_visible.len(),
+            );
             g.index = Some(Arc::new(index));
             g.built_for = Some(want);
             g.sel = None;
@@ -7756,6 +7761,9 @@ impl App {
             selected.extend(c.selected);
             all.extend(text_lines.finish());
             all.extend(text.finish_textured(norm));
+        }
+        if !self.geom.pictures.is_empty() {
+            all.push(crate::gpu::pictures_callback(g.shared.clone(), view, rect));
         }
         if let Some(sel) = &g.sel_gpu {
             let c = SEL_COLOR.to_normalized_gamma_f32();

@@ -162,6 +162,7 @@ impl GpuScene {
                 layer_visible,
                 fonts: d.doc.font_specs(),
                 color: screen_rgb,
+                pictures: Vec::new(),
             },
             density as f64,
             &mut fonts,

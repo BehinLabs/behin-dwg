@@ -1,7 +1,8 @@
 //! Writing a drawing's view as SVG, PDF, GeoJSON or KML: the same code the
 //! viewer's Export dialog and `dwgdump export` run.
 
-use crate::scene::{Affine, BACKGROUND, Document, FOREGROUND, FontSpec, Prim};
+use crate::picture::Picture;
+use crate::scene::{Affine, BACKGROUND, Document, FOREGROUND, FontSpec, Geometry, Prim};
 use std::collections::HashSet;
 
 /// The threads for builds that run while a window is in use (a view being
@@ -82,10 +83,12 @@ pub fn vector_export(
         .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
         .cloned()
         .collect();
+    let pictures = selected_pictures(&g, group);
     let bounds = window.or_else(|| {
         prims
             .iter()
             .map(|p| p.bbox)
+            .chain(pictures.iter().map(picture_box))
             .filter(|b| b.iter().all(|v| v.is_finite()))
             .reduce(|a, b| {
                 [
@@ -108,6 +111,7 @@ pub fn vector_export(
                 layer_visible,
                 fonts,
                 color: screen_rgb,
+                pictures,
             },
         )
         .into_bytes(),
@@ -122,6 +126,7 @@ pub fn vector_export(
                 layer_visible,
                 fonts,
                 color: screen_rgb,
+                pictures,
             },
         ),
     };
@@ -189,11 +194,13 @@ pub fn png_export(
         )
     });
     let keep = |p: &Prim| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source));
+    let pictures = selected_pictures(&g, group);
     let bounds = window.or_else(|| {
         g.prims
             .iter()
             .filter(|p| keep(p))
             .map(|p| p.bbox)
+            .chain(pictures.iter().map(picture_box))
             .filter(|b| b.iter().all(|v| v.is_finite()))
             .reduce(|a, b| {
                 [
@@ -214,8 +221,32 @@ pub fn png_export(
             layer_visible,
             fonts,
             color: screen_rgb,
+            pictures,
         },
         &keep,
     );
     crate::raster::png(&img).ok()
+}
+
+/// The pictures of a built view that a group (or all, with none) keeps.
+fn selected_pictures(g: &Geometry, group: Option<&HashSet<u64>>) -> Vec<Picture> {
+    g.pictures
+        .iter()
+        .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
+        .cloned()
+        .collect()
+}
+
+/// The box of a picture's corners.
+fn picture_box(p: &Picture) -> [f64; 4] {
+    p.corners
+        .iter()
+        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, c| {
+            [
+                b[0].min(c[0]),
+                b[1].min(c[1]),
+                b[2].max(c[0]),
+                b[3].max(c[1]),
+            ]
+        })
 }

@@ -8,6 +8,7 @@ pub mod geojson;
 pub mod kml;
 pub mod label;
 pub mod pdf;
+pub mod picture;
 pub mod raster;
 pub mod scene;
 pub mod shade;

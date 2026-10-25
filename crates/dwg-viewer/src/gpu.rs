@@ -35,6 +35,17 @@ pub fn world_callback(shared: Arc<GlShared>, draw: WorldDraw, rect: egui::Rect) 
     )
 }
 
+/// The pictures of the OLE frames, drawn over the drawing (see
+/// [`GlShared::paint_pictures`]).
+pub fn pictures_callback(shared: Arc<GlShared>, view: ViewParams, rect: egui::Rect) -> egui::Shape {
+    shape(
+        rect,
+        egui_glow::CallbackFn::new(move |info, painter| {
+            shared.paint_pictures(painter.gl(), &view, viewport(&info), info.pixels_per_point);
+        }),
+    )
+}
+
 pub fn callback(
     shared: Arc<GlShared>,
     version: u64,

@@ -795,7 +795,11 @@ pub struct Document {
     hidden_parts: std::sync::Mutex<Option<Arc<(HashSet<u64>, HashSet<u64>)>>>,
     /// The model space's primitives (and their diagnostics), built once for
     /// every paper layout's viewports.
-    model_cache: std::sync::OnceLock<(Arc<Vec<Prim>>, Vec<Diagnostic>)>,
+    model_cache: std::sync::OnceLock<(
+        Arc<Vec<Prim>>,
+        Vec<Diagnostic>,
+        Arc<Vec<crate::picture::Picture>>,
+    )>,
     /// The edges of each solid (by handle).
     wire_cache: std::sync::Mutex<HashMap<u64, Arc<Wires>>>,
     layer_by_handle: HashMap<u64, usize>,
@@ -825,6 +829,9 @@ pub struct Document {
 #[derive(Default, Clone)]
 pub struct Geometry {
     pub prims: Vec<Prim>,
+    /// The pictures of OLE frames (see [`crate::picture`]), drawn over the
+    /// primitives by the GPU.
+    pub pictures: Vec<crate::picture::Picture>,
     /// With [`Document::build_heights`]: the height of each point of the
     /// 3D lines and points, by index into `prims` (one value for a point).
     pub heights: Vec<(usize, Vec<f64>)>,
@@ -2624,7 +2631,14 @@ impl Document {
 
     /// The model space's primitives, built on the first call (the slow part of
     /// a paper layout's load, which reports its progress).
-    fn model_prims(&self, progress: Option<&LoadProgress>) -> (Arc<Vec<Prim>>, Vec<Diagnostic>) {
+    fn model_prims(
+        &self,
+        progress: Option<&LoadProgress>,
+    ) -> (
+        Arc<Vec<Prim>>,
+        Vec<Diagnostic>,
+        Arc<Vec<crate::picture::Picture>>,
+    ) {
         let build = || {
             let m = self.build_inner(
                 0,
@@ -2636,14 +2650,14 @@ impl Document {
                 false,
                 false,
             );
-            (Arc::new(m.prims), m.diagnostics)
+            (Arc::new(m.prims), m.diagnostics, Arc::new(m.pictures))
         };
         // Isolating: the model is built as it is now, not kept.
         if self.only().is_some() {
             return build();
         }
-        let (p, d) = self.model_cache.get_or_init(build);
-        (p.clone(), d.clone())
+        let (p, d, pi) = self.model_cache.get_or_init(build);
+        (p.clone(), d.clone(), pi.clone())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4120,6 +4134,7 @@ impl<'a> Builder<'a> {
     fn absorb(&mut self, mut part: Builder<'a>) {
         let base = self.g.prims.len();
         self.g.prims.append(&mut part.g.prims);
+        self.g.pictures.append(&mut part.g.pictures);
         if let (Some(r), Some(p)) = (&mut self.rec, &mut part.rec) {
             r.append(p);
         }
@@ -4790,7 +4805,7 @@ impl<'a> Builder<'a> {
                     );
                 }
             }
-            ObjectData::Ole2Frame(_) => {}
+            ObjectData::Ole2Frame(f) => self.picture(f, look),
             ObjectData::Region(_) | ObjectData::Acis(_) | ObjectData::Surface(_) => {
                 self.solid(o, look)
             }
@@ -5286,7 +5301,7 @@ impl<'a> Builder<'a> {
             if self.doc.layouts.first().is_none_or(|l| l.name != "Model") {
                 return;
             }
-            let (prims, _) = self.doc.model_prims(self.progress);
+            let (prims, _, _) = self.doc.model_prims(self.progress);
             self.model = Some(prims.clone());
             self.uses_model = true;
         }
@@ -5309,6 +5324,34 @@ impl<'a> Builder<'a> {
             .filter_map(|h| self.doc.layer_by_handle.get(&h.0))
             .map(|&i| i as u32)
             .collect();
+        // The model's pictures at the viewport's transform. A picture that
+        // reaches the viewport is kept whole: it is not clipped to it.
+        let (_, _, pictures) = self.doc.model_prims(self.progress);
+        for pic in pictures.iter() {
+            if frozen.contains(&pic.layer) {
+                continue;
+            }
+            let corners = pic.corners.map(tf);
+            let (lo, hi) = corners.iter().fold(
+                ([f64::MAX; 2], [f64::MIN; 2]),
+                |(lo, hi), c| {
+                    (
+                        [lo[0].min(c[0]), lo[1].min(c[1])],
+                        [hi[0].max(c[0]), hi[1].max(c[1])],
+                    )
+                },
+            );
+            if hi[0] < rect[0] || lo[0] > rect[2] || hi[1] < rect[1] || lo[1] > rect[3] {
+                continue;
+            }
+            self.g.pictures.push(crate::picture::Picture {
+                corners,
+                layer: pic.layer,
+                entity: pic.entity,
+                source: pic.source,
+                raster: pic.raster.clone(),
+            });
+        }
         for p in model.iter() {
             if frozen.contains(&p.layer) || matches!(p.shape, Shape::Ray { .. }) {
                 continue;
@@ -6287,6 +6330,42 @@ impl<'a> Builder<'a> {
                 self.shade_polygon(&f, look);
             }
         }
+    }
+
+    /// An OLE frame's picture, at the frame's corners through the entity's
+    /// transform. A frame that holds no decodable picture draws nothing.
+    fn picture(&mut self, frame: &dwg::objects::entities::Ole2Frame, look: &Look) {
+        let Ok(Some(p)) = frame.picture() else {
+            return;
+        };
+        let Some(raster) = crate::picture::decode(p.format, &p.bytes) else {
+            return;
+        };
+        let corners = p.corners.map(|c| look.xf.apply([c.x, c.y]));
+        if !corners.iter().flatten().all(|v| v.is_finite()) {
+            self.degenerate += 1;
+            return;
+        }
+        let bbox = corners.iter().fold(
+            [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
+            |b, c| [b[0].min(c[0]), b[1].min(c[1]), b[2].max(c[0]), b[3].max(c[1])],
+        );
+        self.g.bounds = Some(match self.g.bounds {
+            None => bbox,
+            Some(b) => [
+                b[0].min(bbox[0]),
+                b[1].min(bbox[1]),
+                b[2].max(bbox[2]),
+                b[3].max(bbox[3]),
+            ],
+        });
+        self.g.pictures.push(crate::picture::Picture {
+            corners,
+            layer: look.layer,
+            entity: look.top,
+            source: look.source,
+            raster: Arc::new(raster),
+        });
     }
 
     fn poly(&mut self, pts: Vec<P>, closed: bool, look: &Look) {

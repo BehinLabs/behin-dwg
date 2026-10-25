@@ -62,6 +62,96 @@ pub struct Ole2Frame {
     pub unknown: u8,
 }
 
+/// The file format of an embedded picture, from its first bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFormat {
+    Bmp,
+    Png,
+    Jpeg,
+    Gif,
+    /// Enhanced metafile: vector, not pixels.
+    Emf,
+    /// Windows metafile (placeable or standard): vector, not pixels.
+    Wmf,
+}
+
+impl ImageFormat {
+    /// The format named by the magic bytes at the start of `data`, or None
+    /// when no known signature matches.
+    pub fn detect(data: &[u8]) -> Option<Self> {
+        let starts = |sig: &[u8]| data.starts_with(sig);
+        if starts(b"BM") {
+            Some(ImageFormat::Bmp)
+        } else if starts(b"\x89PNG\r\n\x1a\n") {
+            Some(ImageFormat::Png)
+        } else if starts(&[0xFF, 0xD8, 0xFF]) {
+            Some(ImageFormat::Jpeg)
+        } else if starts(b"GIF87a") || starts(b"GIF89a") {
+            Some(ImageFormat::Gif)
+        } else if starts(&[0x01, 0x00, 0x00, 0x00]) && data.get(40..44) == Some(b" EMF") {
+            Some(ImageFormat::Emf)
+        } else if starts(&[0xD7, 0xCD, 0xC6, 0x9A]) || starts(&[0x01, 0x00, 0x09, 0x00]) {
+            Some(ImageFormat::Wmf)
+        } else {
+            None
+        }
+    }
+}
+
+/// The picture an OLE2FRAME embeds, and where it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OlePicture {
+    /// The frame's corners in drawing units, in the order the data stores
+    /// them: upper-left, upper-right, lower-right, lower-left. The picture's
+    /// first row is at the upper edge.
+    pub corners: [Point2; 4],
+    pub format: ImageFormat,
+    /// The picture's file, as stored (the `CONTENTS` stream).
+    pub bytes: Vec<u8>,
+}
+
+/// The data's first 128 bytes are a wrapper that holds the frame's corners;
+/// the OLE compound file follows it.
+const OLE_WRAPPER: usize = 128;
+/// Where the four corners' x and y doubles start in the wrapper.
+const OLE_CORNERS: [usize; 4] = [2, 26, 50, 74];
+
+impl Ole2Frame {
+    /// The picture in the data. None when the data holds no compound file
+    /// with a `CONTENTS` stream (an embedded object that is not a picture),
+    /// or when the stream's bytes match no format `ImageFormat` knows.
+    pub fn picture(&self) -> Result<Option<OlePicture>> {
+        if self.data.len() < OLE_WRAPPER {
+            return Ok(None);
+        }
+        let Some(bytes) = crate::ole::stream(&self.data[OLE_WRAPPER..], "CONTENTS")? else {
+            return Ok(None);
+        };
+        let Some(format) = ImageFormat::detect(&bytes) else {
+            return Ok(None);
+        };
+        let corner = |at: usize| Point2 {
+            x: f64_at(&self.data, at),
+            y: f64_at(&self.data, at + 8),
+        };
+        let corners = OLE_CORNERS.map(corner);
+        if corners.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+            return Ok(None);
+        }
+        Ok(Some(OlePicture {
+            corners,
+            format,
+            bytes,
+        }))
+    }
+}
+
+fn f64_at(b: &[u8], at: usize) -> f64 {
+    let mut raw = [0u8; 8];
+    raw.copy_from_slice(&b[at..at + 8]);
+    f64::from_le_bytes(raw)
+}
+
 impl Body for Ole2Frame {
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         s.bs(&mut self.flags)?;

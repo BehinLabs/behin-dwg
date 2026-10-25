@@ -40,6 +40,7 @@ pub use glow;
 use glow::HasContext as _;
 use rayon::prelude::*;
 
+use dwg_render::picture::{self, Picture};
 use dwg_render::scene::{NO_LAYER, Prim, Shape, WorldLine, WorldScene};
 use dwg_render::turn::{Lift, Template};
 
@@ -1417,6 +1418,42 @@ void main() {
 }
 "#;
 
+/// One picture: a quad from its four corners, as a triangle strip from
+/// `gl_VertexID`. The corners are relative to the scene origin, as the fill
+/// shader's positions are, and the view is applied the same way.
+const PICTURE_VS: &str = r#"#version 330 core
+uniform vec2 u_corner[4];
+uniform vec2 u_center;
+uniform float u_scale;
+uniform vec2 u_half;
+uniform mat3 u_rot;
+uniform sampler2D u_layers;
+uniform int u_layer;
+out vec2 v_uv;
+const vec2 UV[4] = vec2[4](vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
+void main() {
+    // Strip order: upper-left, lower-left, upper-right, lower-right (the
+    // corners are upper-left, upper-right, lower-right, lower-left).
+    int k = gl_VertexID == 0 ? 0 : gl_VertexID == 1 ? 3 : gl_VertexID == 2 ? 1 : 2;
+    v_uv = UV[k];
+    if (texelFetch(u_layers, ivec2(u_layer & 1023, u_layer >> 10), 0).r < 0.5) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    vec2 p = (u_rot * vec3(u_corner[k] - u_center, 0.0)).xy;
+    gl_Position = vec4(p * u_scale / u_half, 0.0, 1.0);
+}
+"#;
+
+const PICTURE_FS: &str = r#"#version 330 core
+uniform sampler2D u_tex;
+in vec2 v_uv;
+out vec4 f_color;
+void main() {
+    f_color = texture(u_tex, v_uv);
+}
+"#;
+
 /// The shaded view's surfaces: the view is applied here, so turning it costs
 /// only new uniforms. Lit as the CPU path lights them; depth tested.
 const WORLD_VS: &str = r#"#version 330 core
@@ -1638,6 +1675,46 @@ struct SnapProgram {
     tex: Option<glow::UniformLocation>,
 }
 
+struct PictureProgram {
+    id: glow::Program,
+    corner: Option<glow::UniformLocation>,
+    center: Option<glow::UniformLocation>,
+    scale: Option<glow::UniformLocation>,
+    half: Option<glow::UniformLocation>,
+    rot: Option<glow::UniformLocation>,
+    layers: Option<glow::UniformLocation>,
+    layer: Option<glow::UniformLocation>,
+    tex: Option<glow::UniformLocation>,
+}
+
+fn compile_pictures(gl: &glow::Context) -> Result<PictureProgram, String> {
+    unsafe {
+        let id = link(gl, PICTURE_VS, PICTURE_FS)?;
+        let u = |n: &str| gl.get_uniform_location(id, n);
+        Ok(PictureProgram {
+            id,
+            corner: u("u_corner"),
+            center: u("u_center"),
+            scale: u("u_scale"),
+            half: u("u_half"),
+            rot: u("u_rot"),
+            layers: u("u_layers"),
+            layer: u("u_layer"),
+            tex: u("u_tex"),
+        })
+    }
+}
+
+/// The pictures drawn over the scene: the set the viewer last gave, and the
+/// textures of its pictures once uploaded (one per picture, `None` where the
+/// upload failed).
+struct PictureSet {
+    list: Arc<Vec<Picture>>,
+    /// The scene origin the corners are relative to.
+    origin: [f64; 2],
+    n_layers: usize,
+}
+
 /// The shaders are written for GL 3.3 core; ES 3.0 compiles the same code
 /// under its own header, with the precisions it wants declared.
 fn for_context(gl: &glow::Context, src: &str) -> String {
@@ -1652,7 +1729,8 @@ fn for_context(gl: &glow::Context, src: &str) -> String {
     }
 }
 
-fn compile(gl: &glow::Context, vs: &str, fs: &str) -> Result<Program, String> {
+/// A program from a vertex and a fragment shader.
+fn link(gl: &glow::Context, vs: &str, fs: &str) -> Result<glow::Program, String> {
     unsafe {
         let program = gl.create_program()?;
         let mut shaders = Vec::new();
@@ -1674,6 +1752,13 @@ fn compile(gl: &glow::Context, vs: &str, fs: &str) -> Result<Program, String> {
             gl.detach_shader(program, sh);
             gl.delete_shader(sh);
         }
+        Ok(program)
+    }
+}
+
+fn compile(gl: &glow::Context, vs: &str, fs: &str) -> Result<Program, String> {
+    unsafe {
+        let program = link(gl, vs, fs)?;
         let u = |n: &str| gl.get_uniform_location(program, n);
         Ok(Program {
             id: program,
@@ -1707,6 +1792,13 @@ struct Inner {
     /// Per entity (see `WVtx::ent`): 1 if selected.
     selection: Arc<Vec<u8>>,
     selection_gen: u64,
+    /// The picture pass (`None` if its shaders did not compile).
+    pictures_prog: Option<PictureProgram>,
+    picture_set: Option<PictureSet>,
+    /// One texture per picture of `picture_set` (once `picture_dirty` is
+    /// cleared by a paint).
+    picture_textures: Vec<Option<glow::Texture>>,
+    picture_dirty: bool,
 }
 
 impl GlShared {
@@ -1799,6 +1891,10 @@ impl GlShared {
                 layer_hash: 0,
                 selection: Arc::new(Vec::new()),
                 selection_gen: 0,
+                pictures_prog: compile_pictures(gl).ok(),
+                picture_set: None,
+                picture_textures: Vec::new(),
+                picture_dirty: false,
             }),
         }))
     }
@@ -2155,6 +2251,133 @@ impl GlShared {
             gl.active_texture(glow::TEXTURE0);
             gl.enable(glow::BLEND);
         }
+    }
+}
+
+impl GlShared {
+    /// The pictures drawn over the scene by [`GlShared::paint_pictures`]:
+    /// their corners are relative to `origin` (the scene's, as for
+    /// [`build`]), and `n_layers` is the layer count the layers were given
+    /// for. The textures are made by the next paint.
+    pub fn set_pictures(&self, pictures: Arc<Vec<Picture>>, origin: [f64; 2], n_layers: usize) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.picture_set = Some(PictureSet {
+                list: pictures,
+                origin,
+                n_layers,
+            });
+            g.picture_dirty = true;
+        }
+    }
+
+    /// Draw the pictures in the 2D view, in the viewport, over what is drawn
+    /// there (their layers' visibility applies). A lifted (3D) view has none.
+    pub fn paint_pictures(&self, gl: &glow::Context, view: &ViewParams, vp: Viewport, ppp: f32) {
+        if view.lift.is_some() {
+            return;
+        }
+        let Ok(mut g) = self.inner.lock() else {
+            return;
+        };
+        let Inner {
+            pictures_prog,
+            picture_set,
+            picture_textures,
+            picture_dirty,
+            res,
+            layers,
+            layer_hash,
+            ..
+        } = &mut *g;
+        let (Some(prog), Some(set)) = (pictures_prog.as_ref(), picture_set.as_ref()) else {
+            return;
+        };
+        let Some(res) = res.as_mut() else {
+            return;
+        };
+        unsafe {
+            if *picture_dirty {
+                for t in picture_textures.drain(..).flatten() {
+                    gl.delete_texture(t);
+                }
+                *picture_dirty = false;
+            }
+            while picture_textures.len() < set.list.len() {
+                let raster = &set.list[picture_textures.len()].raster;
+                picture_textures.push(upload_picture(gl, raster));
+            }
+            if res.layer_hash != *layer_hash {
+                upload_layers(gl, res, layers);
+                res.layer_hash = *layer_hash;
+            }
+            gl.use_program(Some(prog.id));
+            gl.uniform_2_f32(prog.center.as_ref(), view.center[0], view.center[1]);
+            gl.uniform_1_f32(prog.scale.as_ref(), view.scale * ppp);
+            gl.uniform_2_f32(
+                prog.half.as_ref(),
+                vp.width as f32 / 2.0,
+                vp.height as f32 / 2.0,
+            );
+            let (s, c) = view.spin.sin_cos();
+            gl.uniform_matrix_3_f32_slice(prog.rot.as_ref(), false, &[c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0]);
+            gl.uniform_1_i32(prog.layers.as_ref(), 1);
+            gl.uniform_1_i32(prog.tex.as_ref(), 0);
+            gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(glow::TEXTURE_2D, Some(res.layer_tex));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_vertex_array(Some(res.vao_snap));
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            for (p, tex) in set.list.iter().zip(picture_textures.iter()) {
+                let Some(tex) = tex else {
+                    continue;
+                };
+                let mut corners = [0f32; 8];
+                for (k, c) in p.corners.iter().enumerate() {
+                    corners[2 * k] = (c[0] - set.origin[0]) as f32;
+                    corners[2 * k + 1] = (c[1] - set.origin[1]) as f32;
+                }
+                let layer = layer_index(p.layer, set.n_layers) as i32;
+                gl.uniform_2_f32_slice(prog.corner.as_ref(), &corners);
+                gl.uniform_1_i32(prog.layer.as_ref(), layer);
+                gl.bind_texture(glow::TEXTURE_2D, Some(*tex));
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.bind_vertex_array(None);
+            gl.disable(glow::BLEND);
+        }
+    }
+}
+
+/// A picture's pixels as a texture (RGBA, linear, clamped). `None` if the
+/// GL cannot make one.
+unsafe fn upload_picture(gl: &glow::Context, r: &picture::Raster) -> Option<glow::Texture> {
+    unsafe {
+        let tex = gl.create_texture().ok()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+        for (pname, value) in [
+            (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+            (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, pname, value as i32);
+        }
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            r.width as i32,
+            r.height as i32,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(&r.rgba)),
+        );
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        Some(tex)
     }
 }
 

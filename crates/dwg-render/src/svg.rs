@@ -17,6 +17,8 @@ pub struct SvgOptions {
     pub fonts: Vec<FontSpec>,
     /// Maps a drawing colour (`0xRRGGBB`, FOREGROUND, ...) to `0xRRGGBB`.
     pub color: fn(dark: bool, rgb: u32, fill: bool) -> u32,
+    /// The pictures drawn over the primitives (already selected).
+    pub pictures: Vec<crate::picture::Picture>,
 }
 
 struct Frame {
@@ -260,6 +262,38 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
             Shape::Text(t) => text(&mut body, &f, t, &stroke, &o.fonts),
         }
     }
+    // The pictures, over the primitives. Each is a PNG in a data URI, placed
+    // by a matrix that maps its pixels onto its corners.
+    for pic in &o.pictures {
+        let shown = o.layer_visible.get(pic.layer as usize).copied().unwrap_or(true);
+        if !shown {
+            continue;
+        }
+        let r = &pic.raster;
+        let [ul, ur, _, ll] = pic.corners.map(|c| [f.x(c), f.y(c)]);
+        let (w, h) = (r.width as f64, r.height as f64);
+        let m = [
+            (ur[0] - ul[0]) / w,
+            (ur[1] - ul[1]) / w,
+            (ll[0] - ul[0]) / h,
+            (ll[1] - ul[1]) / h,
+            ul[0],
+            ul[1],
+        ];
+        let _ = writeln!(
+            body,
+            r#"<image width="{}" height="{}" transform="matrix({:.6} {:.6} {:.6} {:.6} {:.3} {:.3})" preserveAspectRatio="none" href="data:image/png;base64,{}"/>"#,
+            r.width,
+            r.height,
+            m[0],
+            m[1],
+            m[2],
+            m[3],
+            m[4],
+            m[5],
+            crate::picture::base64(&crate::picture::png(r)),
+        );
+    }
     if !defs.is_empty() {
         let _ = writeln!(out, "<defs>\n{defs}</defs>");
     }
@@ -432,5 +466,30 @@ mod tests {
             "M0.00 20.00L10.00 0.00"
         );
         assert_eq!(path(&f, &[[0.0, 0.0]], false), "");
+    }
+
+    /// A picture is an embedded PNG placed by a matrix, and a picture on a
+    /// hidden layer is left out.
+    #[test]
+    fn a_picture_is_an_embedded_png_on_its_corners() {
+        use crate::picture::tests::test_picture;
+        let pic = test_picture(2, 2, vec![255; 16]);
+        let opts = |pictures: Vec<_>, layer_visible: Vec<bool>| SvgOptions {
+            width: 100.0,
+            dark: false,
+            background: false,
+            layer_visible,
+            fonts: Vec::new(),
+            color: |_, c, _| c,
+            pictures,
+        };
+        let s = write(&[], [0.0, 0.0, 10.0, 10.0], &opts(vec![pic.clone()], vec![]));
+        assert!(s.contains("<image width=\"2\" height=\"2\""), "{s}");
+        assert!(s.contains("href=\"data:image/png;base64,iVBOR"), "a PNG: {s}");
+        // The upper-left corner is at the top left of the sheet: the matrix's
+        // origin is that corner, and the x scale is positive.
+        assert!(s.contains("transform=\"matrix(") && !s.contains("matrix(-"), "{s}");
+        let hidden = write(&[], [0.0, 0.0, 10.0, 10.0], &opts(vec![pic], vec![false]));
+        assert!(!hidden.contains("<image"), "{hidden}");
     }
 }
