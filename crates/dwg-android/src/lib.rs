@@ -78,6 +78,9 @@ pub struct Frame {
     pub rgba: Vec<u8>,
 }
 
+/// Surfaces smaller than this share of a big model's size are left out.
+const DETAIL_FLOOR: f64 = 2e-4;
+
 #[derive(uniffi::Object)]
 pub struct Drawing {
     doc: Document,
@@ -116,6 +119,8 @@ impl Drawing {
         // Text is drawn as glyph outlines, so the fonts are needed.
         dwg_render::fonts::load_now();
         let doc = Document::open(Path::new(&path), &[], None).map_err(DwgError::Open)?;
+        // A phone cannot hold the millions of tiny surfaces of a big model.
+        doc.set_detail_floor(DETAIL_FLOOR);
         let visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
         Ok(Arc::new(Drawing {
             doc,

@@ -775,6 +775,8 @@ pub struct Document {
     /// The triangles in `tess_cache`: a big model's would be gigabytes, so
     /// past [`TESS_CACHE_TRIS`] solids are tessellated again when asked for.
     tess_tris: std::sync::atomic::AtomicUsize,
+    /// See [`Document::set_detail_floor`]: the f64 bits, 0 for none.
+    detail_floor: std::sync::atomic::AtomicU64,
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
     world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
@@ -1352,6 +1354,7 @@ impl Document {
             data_storage: std::sync::OnceLock::new(),
             tess_cache: Default::default(),
             tess_tris: Default::default(),
+            detail_floor: Default::default(),
             wire_cache: Default::default(),
             world_cache: Default::default(),
             turn_cache: Default::default(),
@@ -2498,6 +2501,26 @@ impl Document {
         )
     }
 
+    /// For a model too big to keep whole (millions of triangles): once that
+    /// many are collected, surfaces whose every edge is shorter than `floor`
+    /// times the model's size are left out (`0` keeps all). Under a pixel at
+    /// a zoom that shows the whole model, so they cost memory and show nothing.
+    pub fn set_detail_floor(&self, floor: f64) {
+        self.detail_floor
+            .store(floor.max(0.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn detail_lod(&self) -> Option<Arc<Lod>> {
+        let floor = f64::from_bits(self.detail_floor.load(std::sync::atomic::Ordering::Relaxed));
+        (floor > 0.0).then(|| {
+            Arc::new(Lod {
+                floor,
+                state: std::sync::Mutex::new(([f64::MAX; 3], [f64::MIN; 3])),
+                count: std::sync::atomic::AtomicUsize::new(0),
+            })
+        })
+    }
+
     /// Lets go of the kept surfaces and 3D lines of every layout (they are
     /// built again when asked for): a big model's are gigabytes.
     pub fn forget_worlds(&self) {
@@ -2660,6 +2683,8 @@ impl Document {
             reuse: None,
             skip_world: false,
             capture: Vec::new(),
+            lod: self.detail_lod(),
+            min_edge2: 0.0,
             capturing: true,
             capture_lines: Vec::new(),
             fast: false,
@@ -2698,8 +2723,16 @@ impl Document {
             material: None,
         };
         b.block_entities(block, &Affine::IDENTITY, &top);
+        let mut tris = std::mem::take(&mut b.capture);
+        if let Some(l) = &b.lod {
+            // Now the whole extent is known: the same rule for all.
+            let e2 = l.min_edge2();
+            if e2 > 0.0 {
+                tris.retain(|t| max_edge2(&t.p) >= e2);
+            }
+        }
         let scene = Arc::new(WorldScene::new(
-            std::mem::take(&mut b.capture),
+            tris,
             std::mem::take(&mut b.capture_lines),
         ));
         if let Ok(mut m) = self.world_cache.lock() {
@@ -2800,6 +2833,8 @@ impl Document {
                 reuse: None,
                 skip_world: need_world,
                 capture: Vec::new(),
+                lod: None,
+                min_edge2: 0.0,
                 capturing: false,
                 capture_lines: Vec::new(),
                 fast,
@@ -2946,6 +2981,63 @@ pub struct WorldScene {
     /// whose box is. Empty when the lists were changed after.
     tri_chunks: Vec<([f64; 3], [f64; 3])>,
     line_chunks: Vec<([f64; 3], [f64; 3])>,
+}
+
+/// Surfaces collected so far by a capture that may leave the tiny ones out.
+struct Lod {
+    floor: f64,
+    /// The box of the surfaces kept so far.
+    state: std::sync::Mutex<([f64; 3], [f64; 3])>,
+    count: std::sync::atomic::AtomicUsize,
+}
+
+/// Surfaces kept whole up to this many; past it the tiny ones are left out.
+const LOD_AFTER_TRIS: usize = 500_000;
+
+impl Lod {
+    /// The squared edge below which a surface is left out now (`0`: none).
+    fn min_edge2(&self) -> f64 {
+        if self.count.load(std::sync::atomic::Ordering::Relaxed) < LOD_AFTER_TRIS {
+            return 0.0;
+        }
+        let Ok(s) = self.state.lock() else { return 0.0 };
+        let d2: f64 = (0..3).map(|k| (s.1[k] - s.0[k]).powi(2)).sum();
+        let e = self.floor;
+        if d2.is_finite() && d2 > 0.0 { e * e * d2 } else { 0.0 }
+    }
+
+    fn note(&self, tris: &[WorldTri]) {
+        if tris.is_empty() {
+            return;
+        }
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for t in tris {
+            for p in &t.p {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+        }
+        if let Ok(mut s) = self.state.lock() {
+            for k in 0..3 {
+                s.0[k] = s.0[k].min(lo[k]);
+                s.1[k] = s.1[k].max(hi[k]);
+            }
+        }
+        self.count
+            .fetch_add(tris.len(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The squared length of the longest edge of a triangle.
+fn max_edge2(p: &[[f64; 3]; 3]) -> f64 {
+    (0..3)
+        .map(|i| {
+            let (a, b) = (p[i], p[(i + 1) % 3]);
+            (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>()
+        })
+        .fold(0.0, f64::max)
 }
 
 /// How many triangles of solids a document keeps (about 200 bytes each).
@@ -3575,6 +3667,10 @@ struct Builder<'a> {
     /// Collects the surfaces' triangles and lines when making the world
     /// scene (`capturing`).
     capture: Vec<WorldTri>,
+    /// Set while capturing a model too big to keep whole (see [`Lod`]).
+    lod: Option<Arc<Lod>>,
+    /// Surfaces with every edge shorter than this (squared) are left out.
+    min_edge2: f64,
     capturing: bool,
     capture_lines: Vec<WorldLine>,
     /// Hidden surfaces judged coarsely, for speed.
@@ -3979,6 +4075,8 @@ impl<'a> Builder<'a> {
             reuse: self.reuse.clone(),
             skip_world: self.skip_world,
             capture: Vec::new(),
+            lod: self.lod.clone(),
+            min_edge2: 0.0,
             capturing: self.capturing,
             capture_lines: Vec::new(),
             fast: self.fast,
@@ -4105,11 +4203,20 @@ impl<'a> Builder<'a> {
                     if ctx.depth == 0 {
                         c.top = o.handle.value;
                     }
+                    let from = b.capture.len();
+                    b.min_edge2 = b.lod.as_ref().map_or(0.0, |l| l.min_edge2());
                     b.entity(o, xf, &c);
+                    if let Some(l) = &b.lod {
+                        l.note(&b.capture[from..]);
+                    }
                 }
                 b
             })
             .collect();
+        // The joined list at its final size at once: growing it by doubling
+        // holds the old and the new while a big model's is copied.
+        self.capture
+            .reserve_exact(parts.iter().map(|p| p.capture.len()).sum());
         for part in parts {
             self.absorb(part);
         }
@@ -4725,6 +4832,9 @@ impl<'a> Builder<'a> {
         };
         // In drawing coordinates (the view is the identity while capturing).
         let q: [[f64; 3]; 3] = std::array::from_fn(|k| xf.apply3(p[k]));
+        if self.min_edge2 > 0.0 && max_edge2(&q) < self.min_edge2 {
+            return;
+        }
         let nv = [
             xf.a * n[0] + xf.c * n[1] + xf.g * n[2],
             xf.b * n[0] + xf.d * n[1] + xf.h * n[2],
