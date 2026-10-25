@@ -2078,8 +2078,11 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                         // Signed when the tube is wider than the ring: a
                         // negative major radius there is the lemon (the
                         // tube's inner arc, a pointed body), where the
-                        // positive one is the apple.
-                        major: if r[6] < 0.0 && r[7].abs() > r[6].abs() {
+                        // positive one is the apple. A ring far thinner than
+                        // the tube (a twentieth of it) is a sphere either
+                        // way: the dome of a tank, whose lemon would bulge
+                        // into the body.
+                        major: if r[6] < 0.0 && r[7].abs() > r[6].abs() && r[6].abs() > 0.05 * r[7].abs() {
                             r[6] * scale
                         } else {
                             r[6].abs() * scale
