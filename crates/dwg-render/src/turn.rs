@@ -126,6 +126,9 @@ impl Template {
             ));
             return None;
         }
+        // The recording's own copy of the surfaces is not kept: `project` is
+        // given the scene, and a big model's is gigabytes.
+        geom.world = None;
         let view_inv = inverse_of_rotation(view0);
         let mut xfs: Vec<Affine> = Vec::new();
         let mut xf_of = Vec::with_capacity(rec.len());

@@ -642,22 +642,24 @@ pub fn build_world(
                 .map(move |i| (base + i) as u32)
         })
         .collect();
-    let tris: Vec<WVtx> = order
-        .par_iter()
-        .flat_map_iter(|&i| {
-            let t = &scene.tris[i as usize];
-            let mut col = color(t.base, true);
-            col[3] = t.alpha;
-            let layer = layer_index(t.layer, n_layers);
-            (0..3).map(move |k| WVtx {
+    // Filled in place: collecting from a flat_map holds the pieces and the
+    // joined list at once, which for a big model is gigabytes twice.
+    let mut tris: Vec<WVtx> = vec![bytemuck::Zeroable::zeroed(); order.len() * 3];
+    tris.par_chunks_mut(3).zip(order.par_iter()).for_each(|(out, &i)| {
+        let t = &scene.tris[i as usize];
+        let mut col = color(t.base, true);
+        col[3] = t.alpha;
+        let layer = layer_index(t.layer, n_layers);
+        for (k, v) in out.iter_mut().enumerate() {
+            *v = WVtx {
                 pos: rel(t.p[k]),
-                aux: t.vn[k].map(|x| x as f32),
+                aux: t.vn[k],
                 color: col,
                 layer,
                 ent: t.ent,
-            })
-        })
-        .collect();
+            };
+        }
+    });
     let chunks: Vec<([f32; 3], [f32; 3])> = tris
         .par_chunks(CHUNK * 3)
         .map(|c| {

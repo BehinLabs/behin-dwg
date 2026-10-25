@@ -772,6 +772,9 @@ pub struct Document {
     data_storage: std::sync::OnceLock<Option<dwg::sections::datastorage::DataStorage>>,
     /// The triangles of each solid (by handle), which no view changes.
     tess_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<crate::shade::Tri>>>>,
+    /// The triangles in `tess_cache`: a big model's would be gigabytes, so
+    /// past [`TESS_CACHE_TRIS`] solids are tessellated again when asked for.
+    tess_tris: std::sync::atomic::AtomicUsize,
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
     world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
@@ -1348,6 +1351,7 @@ impl Document {
             material_alpha,
             data_storage: std::sync::OnceLock::new(),
             tess_cache: Default::default(),
+            tess_tris: Default::default(),
             wire_cache: Default::default(),
             world_cache: Default::default(),
             turn_cache: Default::default(),
@@ -2378,8 +2382,13 @@ impl Document {
             })
             .collect();
         let t = Arc::new(parts.into_iter().flatten().collect::<Vec<_>>());
-        if let Ok(mut m) = self.tess_cache.lock() {
-            m.insert(o.handle.value, t.clone());
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.tess_tris.load(Relaxed) < TESS_CACHE_TRIS
+            && let Ok(mut m) = self.tess_cache.lock()
+        {
+            if m.insert(o.handle.value, t.clone()).is_none() {
+                self.tess_tris.fetch_add(t.len(), Relaxed);
+            }
         }
         t
     }
@@ -2487,6 +2496,19 @@ impl Document {
             false,
             false,
         )
+    }
+
+    /// Lets go of the kept surfaces and 3D lines of every layout (they are
+    /// built again when asked for): a big model's are gigabytes.
+    pub fn forget_worlds(&self) {
+        if let Ok(mut m) = self.world_cache.lock() {
+            m.clear();
+        }
+        // The solids' triangles they were made from.
+        if let Ok(mut m) = self.tess_cache.lock() {
+            m.clear();
+        }
+        self.tess_tris.store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// `viewports`: show model space through the layout's viewports (off
@@ -2868,10 +2890,10 @@ struct Ctx {
 pub struct WorldTri {
     pub p: [[f64; 3]; 3],
     /// The surface normal (not necessarily of unit length).
-    pub n: [f64; 3],
+    pub n: [f32; 3],
     /// The surface normal at each corner (the GPU lights per corner, so a
     /// curved surface shades smoothly).
-    pub vn: [[f64; 3]; 3],
+    pub vn: [[f32; 3]; 3],
     /// The colour before shading, 0xRRGGBB.
     pub base: u32,
     /// The opacity: 255 for a solid surface, less for glass.
@@ -2926,8 +2948,29 @@ pub struct WorldScene {
     line_chunks: Vec<([f64; 3], [f64; 3])>,
 }
 
+/// How many triangles of solids a document keeps (about 200 bytes each).
+const TESS_CACHE_TRIS: usize = 1_500_000;
+
 /// Items per box of a [`WorldScene`]'s picking index.
 const PICK_CHUNK: usize = 256;
+
+/// Puts `v[order[k].1]` at `k`, in place: a gathered copy of a big list (the
+/// triangles of a large model are gigabytes) doubles the memory at its peak.
+fn permute<T>(v: &mut [T], order: &[(u32, u32)]) {
+    let mut done = vec![false; v.len()];
+    for start in 0..v.len() {
+        let mut j = start;
+        while !done[j] {
+            done[j] = true;
+            let s = order[j].1 as usize;
+            if s == start {
+                break;
+            }
+            v.swap(j, s);
+            j = s;
+        }
+    }
+}
 
 /// The Morton code (3 x 10 bits) of a point in a box.
 fn morton3(p: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> u32 {
@@ -3049,10 +3092,7 @@ impl WorldScene {
             })
             .collect();
         order.par_sort_unstable();
-        let tris: Vec<WorldTri> = order
-            .par_iter()
-            .map(|&(_, i)| tris[i as usize].clone())
-            .collect();
+        permute(&mut tris, &order);
         let mut order: Vec<(u32, u32)> = lines
             .par_iter()
             .enumerate()
@@ -3062,10 +3102,7 @@ impl WorldScene {
             })
             .collect();
         order.par_sort_unstable();
-        let lines: Vec<WorldLine> = order
-            .par_iter()
-            .map(|&(_, i)| lines[i as usize].clone())
-            .collect();
+        permute(&mut lines, &order);
         let boxes = |pts: &mut dyn Iterator<Item = [f64; 3]>| -> ([f64; 3], [f64; 3]) {
             let (mut mn, mut mx) = ([f64::MAX; 3], [f64::MIN; 3]);
             for p in pts {
@@ -3093,6 +3130,22 @@ impl WorldScene {
             bbox,
             tri_chunks,
             line_chunks,
+        }
+    }
+
+    /// The same scene without its triangles and lines: what a viewer that
+    /// has handed them to the GPU keeps (the box, the names), a fraction of
+    /// the memory of a big model's.
+    pub fn without_items(&self) -> WorldScene {
+        WorldScene {
+            id: self.id,
+            tris: Vec::new(),
+            lines: Vec::new(),
+            tops: self.tops.clone(),
+            ids: self.ids.clone(),
+            bbox: self.bbox,
+            tri_chunks: Vec::new(),
+            line_chunks: Vec::new(),
         }
     }
 
@@ -3478,8 +3531,8 @@ fn split_long(tris: &mut Vec<WorldTri>) {
             let (j, k) = ((i + 1) % 3, (i + 2) % 3);
             let mid: [f64; 3] = std::array::from_fn(|m| (t.p[i][m] + t.p[j][m]) / 2.0);
             // The normal at the middle: the mean of the two ends'.
-            let vm: [f64; 3] = {
-                let s: [f64; 3] = std::array::from_fn(|m| t.vn[i][m] + t.vn[j][m]);
+            let vm: [f32; 3] = {
+                let s: [f32; 3] = std::array::from_fn(|m| t.vn[i][m] + t.vn[j][m]);
                 let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
                 if l > 1e-12 { s.map(|x| x / l) } else { t.vn[i] }
             };
@@ -4696,8 +4749,8 @@ impl<'a> Builder<'a> {
         };
         self.capture.push(WorldTri {
             p: q,
-            n: nv,
-            vn: vn.map(lin),
+            n: nv.map(|x| x as f32),
+            vn: vn.map(lin).map(|v| v.map(|x| x as f32)),
             base,
             alpha,
             layer: look.layer,
@@ -6201,7 +6254,7 @@ impl<'a> Builder<'a> {
 fn project_tri(t: &WorldTri, v: &Affine) -> ShadedTri {
     let q: [[f64; 3]; 3] = std::array::from_fn(|k| v.apply3(t.p[k]));
     // The normal in view space (the linear part of the view).
-    let n = t.n;
+    let n = t.n.map(f64::from);
     let nv = [
         v.a * n[0] + v.c * n[1] + v.g * n[2],
         v.b * n[0] + v.d * n[1] + v.h * n[2],

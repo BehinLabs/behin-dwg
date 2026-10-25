@@ -51,7 +51,12 @@ pub struct GpuScene {
     /// What shows all of it, relative to `built_k`.
     fit: Option<[f64; 4]>,
     is_3d: bool,
+    has_surfaces: bool,
 }
+
+/// A scene with more surfaces than this is not kept in memory beside its GPU
+/// buffers (200 bytes a triangle: a big model's is gigabytes).
+const LEAN_TRIS: usize = 2_000_000;
 
 /// How much more than the screen an overlay shows on each side, as a share of
 /// the screen's size.
@@ -80,6 +85,25 @@ struct WorldPart {
     version: u64,
 }
 
+/// Whether the surfaces rise off the plane (flat fills, hatches, are surfaces
+/// too): the 5th to the 95th percentile of the heights, so that a few tall
+/// faces do not make a plan a model.
+fn surfaces_rise(scene: &WorldScene) -> bool {
+    let mut z: Vec<f32> = scene
+        .tris
+        .iter()
+        .map(|t| ((t.p[0][2] + t.p[1][2] + t.p[2][2]) / 3.0) as f32)
+        .collect();
+    if z.is_empty() {
+        return false;
+    }
+    let n = z.len();
+    let lo = *z.select_nth_unstable_by(n / 20, f32::total_cmp).1;
+    let hi = *z.select_nth_unstable_by(n - 1 - n / 20, f32::total_cmp).1;
+    let b = scene.bbox;
+    f64::from(hi - lo) > 0.01 * (b[3] - b[0]).max(b[4] - b[1]).max(1e-9)
+}
+
 #[uniffi::export]
 impl GpuScene {
     /// Whether the drawing has depth (it can be turned).
@@ -90,25 +114,7 @@ impl GpuScene {
     /// Whether it has surfaces with height (a solid model, not a plan with a
     /// few tall lines): one that opens as a plan is better turned to show its depth.
     pub fn has_surfaces(&self) -> bool {
-        // Flat fills (hatches) are surfaces too: it must rise off the plane.
-        let Some(w) = &self.world else {
-            return false;
-        };
-        // The 5th to the 95th percentile of the heights: a few tall faces do
-        // not make a plan a model.
-        let mut z: Vec<f64> = w
-            .scene
-            .tris
-            .iter()
-            .map(|t| (t.p[0][2] + t.p[1][2] + t.p[2][2]) / 3.0)
-            .collect();
-        if z.is_empty() {
-            return false;
-        }
-        z.sort_by(f64::total_cmp);
-        let (lo, hi) = (z[z.len() / 20], z[z.len() - 1 - z.len() / 20]);
-        let b = w.scene.bbox;
-        hi - lo > 0.01 * (b[3] - b[0]).max(b[4] - b[1]).max(1e-9)
+        self.has_surfaces
     }
 
     /// The window that shows all of it, relative to the model's centre in the
@@ -202,7 +208,7 @@ impl Drawing {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&layout);
-        let g = Arc::new(background_pool().install(|| {
+        let mut g = background_pool().install(|| {
             self.doc.build_view(
                 layout as usize,
                 &Affine::view(azimuth, elevation),
@@ -210,7 +216,7 @@ impl Drawing {
                 false,
                 true,
             )
-        }));
+        });
         let is_3d = g.is_3d();
         let built_k = g.world.as_ref().map_or([0.0; 2], |w| [w.k[0], w.k[1]]);
         // A plan opens at the view saved with the drawing, if any.
@@ -221,7 +227,13 @@ impl Drawing {
             [b[0] - built_k[0], b[1] - built_k[1], b[2] - built_k[0], b[3] - built_k[1]]
         });
         let version = VERSION.fetch_add(1, Ordering::Relaxed);
-        let world = g.world.as_ref().map(|w| {
+        // The surfaces go to the GPU buffers; the view keeps no copy.
+        let world_view = g.world.take();
+        let mut has_surfaces = false;
+        let mut lean = false;
+        let world = world_view.as_ref().map(|w| {
+            has_surfaces = surfaces_rise(&w.scene);
+            lean = w.scene.tris.len() > LEAN_TRIS;
             let data = dwg_gl::build_world(
                 &w.scene,
                 self.doc.layers.len(),
@@ -232,11 +244,20 @@ impl Drawing {
                 },
             );
             WorldPart {
-                scene: w.scene.clone(),
+                scene: if lean {
+                    Arc::new(w.scene.without_items())
+                } else {
+                    w.scene.clone()
+                },
                 data: Mutex::new(Some(data)),
                 version: version * 2 + dark as u64,
             }
         });
+        drop(world_view);
+        if lean {
+            self.doc.forget_worlds();
+        }
+        let g = Arc::new(g);
         let start = g.tri_start.min(g.prims.len());
         let extent = g.bounds.map(|b| (b[2] - b[0]).max(b[3] - b[1]));
         let (index, data) = dwg_gl::build_with(
@@ -279,6 +300,7 @@ impl Drawing {
             built_k,
             fit,
             is_3d,
+            has_surfaces,
         }))
     }
 }
