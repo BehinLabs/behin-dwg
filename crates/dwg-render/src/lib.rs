@@ -14,4 +14,5 @@ pub mod shade;
 pub mod shaping;
 pub mod shx;
 pub mod svg;
+pub mod texture;
 pub mod turn;

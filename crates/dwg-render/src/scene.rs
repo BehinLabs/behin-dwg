@@ -1328,9 +1328,14 @@ impl Document {
                 .filter(|o| o.type_name == "MATERIAL")
                 .filter_map(|o| Some((o.handle.value, ent::Material::from_rest(&o.rest, ctx)?)))
                 .collect();
+            // A texture's family colour replaces the diffuse colour, which is
+            // a grey default for these materials (see `texture`).
             let colours = read
                 .iter()
-                .filter_map(|(h, m)| Some((*h, m.diffuse?)))
+                .filter_map(|(h, m)| {
+                    let texture = m.diffuse_map.as_deref().and_then(crate::texture::colour);
+                    Some((*h, texture.or(m.diffuse)?))
+                })
                 .collect();
             let alpha = read
                 .iter()
@@ -9224,6 +9229,21 @@ mod hatch_azimuth_tests {
                 "spoiler face is {base:06X}, not red"
             );
         }
+    }
+
+    /// The materials of `issues/estudio.dwg` have grey diffuse colours and
+    /// texture maps from the AutoCAD library. Each takes its texture's family
+    /// colour (tile for the floor, wood for the shelves), not the grey.
+    #[test]
+    fn a_textured_material_takes_its_texture_family_colour() {
+        let path = std::path::Path::new("~/Downloads/DWG_Files/More3D/issues/estudio.dwg");
+        let Ok(doc) = Document::open(path, &[], None) else {
+            return;
+        };
+        assert_eq!(doc.materials.get(&0x7E1), Some(&0xB0704F), "piso: tile");
+        assert_eq!(doc.materials.get(&0x893), Some(&0x9A6B3E), "divisiones: red birch");
+        assert_eq!(doc.materials.get(&0x1023), Some(&0x9A6B3E), "mueble-cds: rose myrtle");
+        assert_eq!(doc.materials.get(&0x1133), Some(&0x808080), "monitor: a BMP outside the library keeps its diffuse");
     }
 
     /// A hatch of overlapping loops (the roll bar of `issues/2740.dwg`) fills
