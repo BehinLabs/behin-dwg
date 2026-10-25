@@ -1632,6 +1632,15 @@ fn cone_edge_uv(prm: &Param, p: V3, q: V3, a: [f64; 2], b: [f64; 2], depth: u32,
         return;
     }
     let v = dot(sub(m, r0), dir) / d2;
+    // An edge along a parallel (the same height at both ends) is a piece of
+    // a circle stored as a polygon: its chord sags toward the axis by a
+    // hundredth of its length, and moving the middle there only turns the
+    // ring into a spiral that never settles (the 64-point circle of a wheel
+    // face became 16384 points drifting in v, and its fill came out inside
+    // out). Only an edge that climbs the cone is followed.
+    if (b[1] - a[1]).abs() * d2.sqrt() <= 1e-3 * len {
+        return;
+    }
     let mid = [u, v];
     cone_edge_uv(prm, p, m, a, mid, depth + 1, out);
     out.push(mid);
@@ -2023,6 +2032,7 @@ fn tessellate_thinned(face: &Face, out: &mut Vec<Tri>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::PI;
 
     fn square(z: f64) -> Face {
         Face {
@@ -2535,6 +2545,137 @@ mod tests {
             "{} of {want}",
             area(&out)
         );
+    }
+
+    /// A cone about +z through the origin: radius `r0 + k h` at height `h`.
+    fn cone_face(r0: f64, k: f64, loops: Vec<Vec<V3>>) -> Face {
+        let n = (1.0 + k * k).sqrt();
+        Face {
+            loops,
+            surface: Surface::Cone {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major: [r0, 0.0, 0.0],
+                ratio: 1.0,
+                sin: k / n,
+                cos: 1.0 / n,
+            },
+            reversed: false,
+            color: None,
+            material: None,
+        }
+    }
+
+    #[test]
+    fn a_polygon_circle_on_a_cone_is_not_refined() {
+        // The 64-point circle of a wheel face: each chord sags toward the axis
+        // by a hundredth of its length. Following that sag in 3D moved every
+        // middle off the circle, again at every level down to the limit
+        // (16384 points drifting in v), and the fill came out inside out.
+        let (r0, k) = (232.6875, 1.1538);
+        let h = -39.5;
+        let r = r0 + k * h;
+        let circle: Vec<V3> = (0..64)
+            .map(|i| {
+                let a = TAU * i as f64 / 64.0;
+                [r * a.cos(), r * a.sin(), h]
+            })
+            .collect();
+        let f = cone_face(r0, k, vec![circle.clone()]);
+        let prm = param_of(&f).unwrap();
+        let uv = cone_loop_uv(&prm, &circle);
+        assert_eq!(uv.len(), 64);
+        for p in &uv {
+            assert!((p[1] - h).abs() < 1e-9, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_steep_cone_ring_with_holes_is_a_ring() {
+        // AD14 of SCANIA S H.dwg, a wheel face: a ring between circles of
+        // radius 280.5 and 187.1 (a cone of slope 1.15) with two oval holes,
+        // all stored as 64-point polygons. It was filled as the disc inside
+        // the inner circle and the two holes.
+        let (r0, k) = (232.6875, 1.1538);
+        let (h_out, h_in) = (41.4, -39.5);
+        let at = |u: f64, h: f64| [(r0 + k * h) * u.cos(), (r0 + k * h) * u.sin(), h];
+        let ring = |h: f64| -> Vec<V3> {
+            (0..64).map(|i| at(TAU * i as f64 / 64.0, h)).collect()
+        };
+        let hole = |u0: f64| -> Vec<V3> {
+            (0..64)
+                .map(|i| {
+                    let a = TAU * i as f64 / 64.0;
+                    at(u0 + 0.12 * a.cos(), 0.0 + 14.0 * a.sin())
+                })
+                .collect()
+        };
+        // The loops in the order the file stores them: a hole, the two
+        // circles, the other hole; the hole and the inner circle run the
+        // other way round than the outer circle.
+        let rev = |mut l: Vec<V3>| {
+            l.reverse();
+            l
+        };
+        let loops = vec![
+            rev(hole(PI / 2.0)),
+            ring(h_out),
+            rev(ring(h_in)),
+            rev(hole(-PI / 2.0)),
+        ];
+        let f = cone_face(r0, k, loops);
+        let mut out = Vec::new();
+        tessellate(&f, &mut out);
+        assert!(!out.is_empty());
+        // Every corner lies on the ring, none inside the inner circle (the
+        // apex, at the middle of the wrong fill, is at radius 0).
+        let r_in = r0 + k * h_in;
+        for t in &out {
+            for p in t.p {
+                let rad = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                assert!(rad > r_in - 1.0, "a corner at radius {rad}");
+            }
+        }
+        // The slant area of the ring less the two holes (an oval of
+        // 0.12 rad by 14 on a cone of radius 232 and slant 1.53).
+        let slant = (1.0 + k * k).sqrt();
+        let ring_area = PI * (r0 + k * h_out + r_in) * (h_out - h_in) * slant;
+        let holes = 2.0 * PI * (0.12 * 232.0) * (14.0 * slant);
+        let want = ring_area - holes;
+        assert!(
+            (area(&out) - want).abs() / want < 0.05,
+            "{} of {want}",
+            area(&out)
+        );
+    }
+
+    #[test]
+    fn a_straight_edge_on_a_flat_cone_follows_its_3d_line() {
+        // The disc of LLANTA.dwg is a cone whose radius changes 28 times
+        // faster than its height. A spoke edge stored as two points is a
+        // straight line in space, which joined straight in (angle, height) is
+        // a spiral that bulges into the window: the middle is added, on its
+        // ruling, near the 3D middle.
+        let (r0, k) = (100.0, 28.0);
+        let at = |u: f64, r: f64| [r * u.cos(), r * u.sin(), (r - r0) / k];
+        let loop3 = vec![at(0.3, 150.0), at(0.9, 300.0), at(1.0, 310.0), at(0.2, 140.0)];
+        let f = cone_face(r0, k, vec![loop3.clone()]);
+        let prm = param_of(&f).unwrap();
+        let uv = cone_loop_uv(&prm, &loop3);
+        assert!(uv.len() > 4, "no point was added: {}", uv.len());
+        // The point added on the first edge is near that edge's 3D middle.
+        let (p, q) = (loop3[0], loop3[1]);
+        let m = mul(add(p, q), 0.5);
+        let len = dot(sub(q, p), sub(q, p)).sqrt();
+        let near = uv[1..]
+            .iter()
+            .take_while(|c| (c[0] - 0.3).abs() < 0.7 && c[1] < 20.0)
+            .map(|c| {
+                let e = (prm.eval)(c[0], c[1]);
+                dot(sub(e, m), sub(e, m)).sqrt()
+            })
+            .fold(f64::MAX, f64::min);
+        assert!(near < 0.05 * len, "{near} of {len}");
     }
 
     #[test]
