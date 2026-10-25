@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.ViewConfiguration
 import uniffi.dwg_android.ScreenView
 import uniffi.dwg_android.Window
 
@@ -85,19 +86,45 @@ class Navigator(context: Context, private val changed: () -> Unit) {
 
     private var lastTwist: Double? = null
 
+    /** What a two-finger gesture does, decided once the fingers have moved enough to tell: zooming or turning, never both. */
+    private enum class Pinch { UNDECIDED, ZOOM, TURN }
+
+    private var pinch = Pinch.UNDECIDED
+    private var startSpan = 0.0
+    private var turnArc = 0.0
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+
     private fun twist(event: MotionEvent) {
-        if (!rotatable) return
         if (event.pointerCount != 2) {
             lastTwist = null
+            pinch = Pinch.UNDECIDED
             return
         }
-        val angle = Math.atan2((event.getY(1) - event.getY(0)).toDouble(), (event.getX(1) - event.getX(0)).toDouble())
+        val (dx, dy) = (event.getX(1) - event.getX(0)).toDouble() to (event.getY(1) - event.getY(0)).toDouble()
+        val angle = Math.atan2(dy, dx)
+        val span = Math.hypot(dx, dy)
         val last = lastTwist
         lastTwist = angle
-        if (last == null || event.actionMasked != MotionEvent.ACTION_MOVE) return
+        if (last == null) {
+            startSpan = span
+            turnArc = 0.0
+            pinch = if (rotatable) Pinch.UNDECIDED else Pinch.ZOOM
+            return
+        }
+        if (event.actionMasked != MotionEvent.ACTION_MOVE) return
         var d = angle - last
         while (d > Math.PI) d -= 2 * Math.PI
         while (d < -Math.PI) d += 2 * Math.PI
+        if (pinch == Pinch.UNDECIDED) {
+            // Compare how far the fingers moved apart or together with how far they swung round (both in pixels).
+            turnArc += d * span / 2
+            val spread = Math.abs(span - startSpan) / 2
+            if (Math.max(spread, Math.abs(turnArc)) < slop) return
+            pinch = if (spread >= Math.abs(turnArc)) Pinch.ZOOM else Pinch.TURN
+            if (pinch == Pinch.TURN) d = turnArc / (span / 2)
+            else return
+        }
+        if (pinch != Pinch.TURN) return
         // The fingers' turn on the screen (y down) is clockwise for a positive angle.
         zoom(1.0, (event.getX(0) + event.getX(1)) / 2, (event.getY(0) + event.getY(1)) / 2, -d)
     }
@@ -115,7 +142,7 @@ class Navigator(context: Context, private val changed: () -> Unit) {
             val (dx, dy) = d.focusX - lastFocus.first to d.focusY - lastFocus.second
             lastFocus = d.focusX to d.focusY
             pan(-dx, -dy)
-            zoom(d.scaleFactor.toDouble(), d.focusX, d.focusY)
+            if (pinch == Pinch.ZOOM) zoom(d.scaleFactor.toDouble(), d.focusX, d.focusY)
             return true
         }
     })
