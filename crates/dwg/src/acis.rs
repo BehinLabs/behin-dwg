@@ -986,6 +986,9 @@ fn find_blend_surface(
 /// (a hole across the seam, a hub, the outline) into one. The walk is cut
 /// where it comes back to a point it has been at: the cycles are the loops,
 /// and an edge walked out and back is a cycle with no area and drops out.
+/// A walk that is left with one loop is kept whole: that loop is a circle
+/// round the surface (the cap of a flare above its rim), and only the seam
+/// walked out and back tells the fill which side of it the face is on.
 fn split_at_doubled_edges(pts: Vec<V3>) -> Vec<Vec<V3>> {
     let key = |p: &V3| p.map(|x| (x * 1e6).round() as i64);
     let mut stack: Vec<V3> = Vec::new();
@@ -1010,6 +1013,9 @@ fn split_at_doubled_edges(pts: Vec<V3>) -> Vec<Vec<V3>> {
                 stack.push(*q);
             }
         }
+    }
+    if loops.len() < 2 {
+        return vec![pts];
     }
     loops
 }
@@ -2278,6 +2284,47 @@ fn isolines(recs: &[Rec]) -> Vec<Vec<V3>> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn ring(r: f64, z: f64, n: usize) -> Vec<V3> {
+        (0..n)
+            .map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / n as f64;
+                [r * a.cos(), r * a.sin(), z]
+            })
+            .collect()
+    }
+
+    /// The walk of a band between two rings: down the seam, round the lower
+    /// ring, back up the seam, round the upper ring.
+    fn band(lower: f64, upper: f64) -> Vec<V3> {
+        let seam = |t: f64| [1.0, 0.0, upper + (lower - upper) * t];
+        let down: Vec<V3> = (0..=4).map(|i| seam(i as f64 / 4.0)).collect();
+        let mut walk = down.clone();
+        walk.extend(ring(1.0, lower, 16).into_iter().skip(1));
+        walk.extend(down.iter().rev().skip(1).cloned());
+        walk.extend(ring(1.0, upper, 16).into_iter().skip(1));
+        walk
+    }
+
+    #[test]
+    fn a_band_between_two_rings_splits_into_the_rings() {
+        let loops = split_at_doubled_edges(band(0.0, 1.0));
+        assert_eq!(loops.len(), 2, "{:?}", loops.iter().map(Vec::len).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn one_ring_and_its_seam_stay_whole() {
+        // The cap above a rim: only the seam, walked out and back, says
+        // which side of the ring the face is on (fuente.dwg's water flare).
+        let mut walk: Vec<V3> = (0..=4).map(|i| [1.0, 0.0, i as f64 / 4.0]).collect();
+        walk.extend(ring(1.0, 1.0, 16).into_iter().skip(1));
+        walk.extend((0..4).rev().map(|i| [1.0, 0.0, i as f64 / 4.0]));
+        let n = walk.len();
+        let loops = split_at_doubled_edges(walk);
+        assert_eq!(loops.len(), 1);
+        assert_eq!(loops[0].len(), n);
+    }
 
     #[test]
     fn analytic_normal_matches_finite_differences() {

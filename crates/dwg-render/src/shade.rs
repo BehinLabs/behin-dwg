@@ -690,13 +690,10 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
                 let (e, f) = (dot(su_, r), dot(sv_, r));
                 let du = (c * e - b * f) / det;
                 let dv = (a * f - b * e) / det;
-                // A parameter that closes on itself goes round the seam; one
-                // that does not stops at its end.
-                uv[0] = if periodic[0] {
-                    (uv[0] + du).rem_euclid(su)
-                } else {
-                    (uv[0] + du).clamp(0.0, su)
-                };
+                // The angle goes round the seam; the other parameter stops at
+                // its ends even when it is periodic (wrapping it cut the water
+                // flare of fuente.dwg short).
+                uv[0] = (uv[0] + du).clamp(0.0, su);
                 uv[1] = if periodic[1] {
                     (uv[1] + dv).rem_euclid(TAU)
                 } else {
