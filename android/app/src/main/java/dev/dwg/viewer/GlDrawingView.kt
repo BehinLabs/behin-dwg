@@ -10,6 +10,7 @@ import javax.microedition.khronos.opengles.GL10
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.GlRenderer
 import uniffi.dwg_android.GpuScene
+import uniffi.dwg_android.OverlayImage
 import uniffi.dwg_android.Window
 
 /**
@@ -61,7 +62,10 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
 
     // The text and the like are drawn by the CPU for the view the finger
     // left, a moment after it stopped.
+    // Their memory is native (an overlay is megabytes, a scene far more) and
+    // the garbage collector does not see it: each is closed once replaced.
     private var scene: GpuScene? = null
+    private var overlay: OverlayImage? = null
     private var overlayPending = false
     private var overlayBusy = false
     private var overlayDirty = false
@@ -128,7 +132,10 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         worker.execute {
             val s = runCatching { d.gpuScene(l, dk, az, el) }
             post {
-                if (gen != generation) return@post
+                if (gen != generation) {
+                    s.onSuccess { it.close() }
+                    return@post
+                }
                 s.onSuccess(::built).onFailure { failed(it) }
             }
         }
@@ -145,12 +152,18 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
             isoTried = true
             azimuth = ISO_AZIMUTH
             elevation = ISO_ELEVATION
+            s.close()
             prepare()
             return
         }
         fitWindow = s.fitWindow()
+        val old = scene
+        val oldOverlay = overlay
         scene = s
+        overlay = null
         renderer.show(s)
+        old?.close()
+        oldOverlay?.close()
         scheduleOverlay()
         onMessage(null)
         if (fitWhenBuilt) {
@@ -215,8 +228,13 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
                 // Placed by the view it was drawn for, so a late one still shows.
                 img.onSuccess {
                     if (s === scene) {
+                        val old = overlay
+                        overlay = it
                         renderer.setOverlay(it)
+                        old?.close()
                         requestRender()
+                    } else {
+                        it.close()
                     }
                 }.onFailure { failed(it) }
                 if (overlayDirty) {
