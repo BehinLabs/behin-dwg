@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.opengl.GLSurfaceView
@@ -68,7 +69,20 @@ class MainActivity : Activity() {
         if (old != null) {
             v.dark = old.dark
             old.drawing?.let { v.show(it, old.layout) }
+        } else {
+            v.dark = systemDark()
         }
+    }
+
+    private fun systemDark() =
+        resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    /** The system's light or dark setting changed: follow it (the menu can still override). */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val dark = systemDark()
+        if (viewer.dark != dark) viewer.dark = dark
+        note.setTextColor(if (dark) Color.LTGRAY else Color.DKGRAY)
     }
 
     private fun message(text: String?) {
