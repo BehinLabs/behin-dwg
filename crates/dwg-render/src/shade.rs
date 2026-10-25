@@ -1589,6 +1589,55 @@ fn lemon_body(
     true
 }
 
+/// The loop of a cone face in (u, v), with the edges that are only a few
+/// points long followed along their 3D line. The fill joins loop points
+/// straight in (u, v), which is a spiral on a nearly flat cone (the disc of
+/// a wheel: radius changes 28 times faster than height): a straight spoke
+/// edge stored as two points bulges into the window. Where the 3D midpoint
+/// of an edge does not lie on the chord's image, the midpoint is added, set
+/// on its ruling of the cone (linear in v) as near as the 3D point.
+fn cone_loop_uv(prm: &Param, l: &[V3]) -> Vec<[f64; 2]> {
+    let mut out = Vec::with_capacity(l.len());
+    for i in 0..l.len() {
+        let (p, q) = (l[i], l[(i + 1) % l.len()]);
+        let a = (prm.uv)(p);
+        out.push(a);
+        let b = (prm.uv)(q);
+        cone_edge_uv(prm, p, q, a, b, 0, &mut out);
+    }
+    out
+}
+
+fn cone_edge_uv(prm: &Param, p: V3, q: V3, a: [f64; 2], b: [f64; 2], depth: u32, out: &mut Vec<[f64; 2]>) {
+    let pq = sub(q, p);
+    let len = dot(pq, pq).sqrt();
+    if depth >= 8 || len < 1e-9 {
+        return;
+    }
+    // The chord in (u, v), the short way round in u.
+    let bu = a[0] + (b[0] - a[0] + TAU / 2.0).rem_euclid(TAU) - TAU / 2.0;
+    let chord = [0.5 * (a[0] + bu), 0.5 * (a[1] + b[1])];
+    let m = mul(add(p, q), 0.5);
+    let at = (prm.eval)(chord[0], chord[1]);
+    if dot(sub(at, m), sub(at, m)).sqrt() <= 2e-3 * len {
+        return;
+    }
+    // The ruling at the middle's angle, and the point of it nearest the middle.
+    let um = (prm.uv)(m)[0];
+    let u = um + TAU * ((chord[0] - um) / TAU).round();
+    let r0 = (prm.eval)(u, 0.0);
+    let dir = sub((prm.eval)(u, 1.0), r0);
+    let d2 = dot(dir, dir);
+    if d2 <= 1e-24 {
+        return;
+    }
+    let v = dot(sub(m, r0), dir) / d2;
+    let mid = [u, v];
+    cone_edge_uv(prm, p, m, a, mid, depth + 1, out);
+    out.push(mid);
+    cone_edge_uv(prm, m, q, mid, b, depth + 1, out);
+}
+
 fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
     let from = out.len();
     curved_flat(face, prm, out);
@@ -1596,10 +1645,17 @@ fn curved(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
 }
 
 fn curved_flat(face: &Face, prm: &Param, out: &mut Vec<Tri>) {
+    let cone = matches!(face.surface, Surface::Cone { .. });
     let mut loops_uv: Vec<Vec<[f64; 2]>> = face
         .loops
         .iter()
-        .map(|l| l.iter().map(|&p| (prm.uv)(p)).collect())
+        .map(|l| {
+            if cone {
+                cone_loop_uv(prm, l)
+            } else {
+                l.iter().map(|&p| (prm.uv)(p)).collect()
+            }
+        })
         .collect();
     for l in &mut loops_uv {
         if prm.periodic_u {
