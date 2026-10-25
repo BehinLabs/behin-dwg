@@ -5015,13 +5015,12 @@ impl<'a> Builder<'a> {
                 if self.skip_world {
                     return;
                 }
-                // A face's own material paints it over the solid's.
+                // A face's own material replaces the solid's, even one with no
+                // colour (Global): such a face takes the entity's colour, as in
+                // FERRARI BLACK.dwg, whose spoiler is red by its layer.
                 let entity_material = self.cur_material;
                 for t in tris.iter() {
-                    self.cur_material = t
-                        .material
-                        .filter(|h| self.doc.materials.contains_key(h))
-                        .or(entity_material);
+                    self.cur_material = t.material.or(entity_material);
                     self.shade_tri_smooth(t.p, t.n, t.vn.unwrap_or([t.n; 3]), look, t.color);
                 }
                 self.cur_material = entity_material;
@@ -9194,6 +9193,38 @@ mod tests {
 #[cfg(test)]
 mod hatch_azimuth_tests {
     use super::*;
+
+    /// The spoiler of `New3D/FERRARI BLACK.dwg` is on a red layer and its solid
+    /// has a black material, but each of its faces has the Global material,
+    /// which has no colour. The faces keep the layer's red, as the model's
+    /// preview draws them, instead of the solid's black.
+    #[test]
+    fn a_face_with_the_global_material_keeps_the_entity_colour() {
+        let path = std::path::Path::new("~/Downloads/DWG_Files/New3D/FERRARI BLACK.dwg");
+        let Ok(doc) = Document::open(path, &[], None) else {
+            return;
+        };
+        let g = doc.build_view(0, &Affine::view(-35.0, 25.0), true, false, true);
+        let Some(world) = g.world else {
+            panic!("a shaded view has no world scene");
+        };
+        // The spoiler's three solids that are drawn (1E2B, 1E3E, 1E50).
+        let spoiler: Vec<u32> = world
+            .scene
+            .tris
+            .iter()
+            .filter(|t| matches!(t.source, 0x1E2B | 0x1E3E | 0x1E50))
+            .map(|t| t.base)
+            .collect();
+        assert!(!spoiler.is_empty(), "the spoiler's triangles are drawn");
+        for base in spoiler {
+            let (r, g, b) = ((base >> 16) & 255, (base >> 8) & 255, base & 255);
+            assert!(
+                r > 2 * g && r > 2 * b,
+                "spoiler face is {base:06X}, not red"
+            );
+        }
+    }
 
     /// A hatch of overlapping loops (the roll bar of `issues/2740.dwg`) fills
     /// the same area at every azimuth of a plan view.
