@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Compose draws everything; this only sets the window behind it, seen
+     for a moment before the first frame. -->
+<resources>
+    <style name="Theme.DwgViewer" parent="@android:style/Theme.Material.Light.NoActionBar" />
+</resources>

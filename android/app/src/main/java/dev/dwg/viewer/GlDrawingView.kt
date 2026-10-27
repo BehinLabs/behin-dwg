@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import java.util.concurrent.Executors
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import uniffi.dwg_android.Bbox
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.GlRenderer
 import uniffi.dwg_android.GpuScene
@@ -26,10 +27,16 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         private set
     override var dark = false
         set(v) {
+            // Also the blank surface before the first scene is drawn.
+            renderer.setDark(v)
             field = v
             prepare()
         }
     override var onMessage: (String?) -> Unit = {}
+
+    /** The drawing has depth, and the extents of its 3D part: a section
+     *  plane can cut it. Set as each scene is built. */
+    var onSceneInfo: ((Boolean, Bbox?) -> Unit) = { _, _ -> }
 
     private val renderer = GlRenderer()
     private val nav = Navigator(context) {
@@ -145,6 +152,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         // A solid model turns by one finger; a plan (even with a few tall
         // lines) pans by one and turns by two.
         solid = s.hasSurfaces()
+        onSceneInfo(s.is3d(), s.bbox())
         nav.onOrbit = if (solid) orbit else null
         nav.rotatable = !solid
         // A 3D drawing that opens as a plan is turned to see its depth.
@@ -248,6 +256,19 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     /** For testing with adb: the next fit turns a plan by `degrees`. */
     fun rotateAfterFit(degrees: Double) {
         nav.fitRotation = Math.toRadians(degrees)
+    }
+
+    /** Cuts the drawing at a plane: axis 0 X, 1 Y, 2 Z, [at] along it;
+     *  [flip] keeps the other side. What lies beyond is cut away at once. */
+    fun setSection(axis: Int, at: Double, flip: Boolean) {
+        renderer.setSection(axis.toUInt(), at, flip)
+        requestRender()
+    }
+
+    /** No section plane. */
+    fun clearSection() {
+        renderer.clearSection()
+        requestRender()
     }
 
     override fun zoomAfterFit(f: Double) {

@@ -186,6 +186,20 @@ impl GpuScene {
     pub fn elevation(&self) -> f64 {
         self.elevation
     }
+
+    /// The extents of the 3D part of the drawing (the range of a section
+    /// plane's slider): the smallest and largest point on each axis.
+    pub fn bbox(&self) -> Option<Bbox> {
+        let b = self.world.as_ref()?.scene.bbox;
+        Some(Bbox {
+            min_x: b[0],
+            min_y: b[1],
+            min_z: b[2],
+            max_x: b[3],
+            max_y: b[4],
+            max_z: b[5],
+        })
+    }
 }
 
 #[uniffi::export]
@@ -317,6 +331,17 @@ pub struct ScreenView {
     pub rotation: f64,
 }
 
+/// A drawing's extents: the smallest and largest point on each axis.
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct Bbox {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub min_z: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+    pub max_z: f64,
+}
+
 struct Gl {
     gl: glow::Context,
     shared: Arc<GlShared>,
@@ -337,6 +362,11 @@ struct State {
     overlay: Option<Arc<OverlayImage>>,
     /// The scene's buffers went to a GL context that is gone.
     lost: bool,
+    /// What to clear with before a scene is shown (`GlDrawingView`'s).
+    dark: bool,
+    /// The section plane: the axis (0 X, 1 Y, 2 Z), its position along it,
+    /// and whether the other side is kept.
+    section: Option<(u32, f64, bool)>,
 }
 
 /// Draws [`GpuScene`]s into the current GL context. Call everything but
@@ -380,6 +410,30 @@ impl GlRenderer {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).lost
     }
 
+    /// What to clear with until a scene is shown (any thread); a scene's own
+    /// dark decides from [`GlRenderer::show`] on.
+    pub fn set_dark(&self, dark: bool) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).dark = dark;
+    }
+
+    /// A section plane: an axis (0 X, 1 Y, 2 Z), its position along it, and
+    /// whether the other side is kept (any thread). What lies beyond the
+    /// plane is cut away from the next frame on.
+    pub fn set_section(&self, axis: u32, at: f64, flip: bool) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .section = Some((axis, at, flip));
+    }
+
+    /// No section plane (any thread).
+    pub fn clear_section(&self) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .section = None;
+    }
+
     /// The text and the like, drawn for the view it was made for (any
     /// thread): laid over the frame, stretched to the view until the next.
     pub fn set_overlay(&self, overlay: Arc<OverlayImage>) {
@@ -416,7 +470,11 @@ impl GlRenderer {
             return;
         };
         let (w, h) = (width as i32, height as i32);
-        let dark = st.scene.as_ref().is_some_and(|s| s.dark);
+        let dark = st
+            .scene
+            .as_ref()
+            .map(|s| s.dark)
+            .unwrap_or(st.dark);
         let bg = background(dark);
         unsafe {
             gl.viewport(0, 0, w, h);
@@ -478,6 +536,21 @@ impl GlRenderer {
             let rot: [f32; 9] = std::array::from_fn(|i| m[i % 3][i / 3] as f32);
             let off = turn(wv.offset([view.center_x + wv.k[0], view.center_y + wv.k[1]]));
             let (lo, hi) = (wv.depth[0], wv.depth[1]);
+            // What lies beyond the section plane (`n·p > d`, kept: `<=`) is
+            // cut away. The vertices are relative to the scene's centre (see
+            // `build_world`), so the plane is as the desktop viewer's: the
+            // normal and the offset from the centre.
+            let clip = match st.section {
+                Some((axis, at, flip)) => {
+                    let c = world.scene.centre();
+                    let mut n = [0.0f64; 3];
+                    n[axis as usize % 3] = if flip { -1.0 } else { 1.0 };
+                    let d = if flip { -at } else { at };
+                    let d = d - (n[0] * c[0] + n[1] * c[1] + n[2] * c[2]);
+                    [n[0] as f32, n[1] as f32, n[2] as f32, d as f32]
+                }
+                None => [0.0, 0.0, 0.0, 1e30],
+            };
             shared.paint_world(
                 gl,
                 &WorldDraw {
@@ -488,7 +561,7 @@ impl GlRenderer {
                     off: [off[0] as f32, off[1] as f32, off[2] as f32],
                     depth: [lo as f32, (hi - lo).max(1e-9) as f32],
                     scale: scale as f32,
-                    clip: [0.0, 0.0, 1.0, 1e30],
+                    clip,
                     metal: false,
                 },
                 vp,

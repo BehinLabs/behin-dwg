@@ -1,0 +1,566 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package dev.dwg.viewer
+
+import android.view.View
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import uniffi.dwg_android.Bbox
+import uniffi.dwg_android.Layer
+
+/** A line to show at the bottom: progress ("Opening x…") or an error. */
+data class Notice(val text: String, val busy: Boolean = false, val isError: Boolean = false)
+
+enum class Sheet { Layouts, Layers, Section }
+
+/** A section plane: the axis (0 X, 1 Y, 2 Z), its position along it, and
+ *  whether the other side is kept. */
+data class SectionState(val axis: Int, val at: Double, val flip: Boolean)
+
+/** What the activity does when the UI asks. */
+interface AppActions {
+    fun open()
+    fun fit()
+    fun toggleDark()
+    fun toggleGpu()
+    fun showLayouts()
+    fun showLayers()
+    fun showSection()
+    fun chooseLayout(i: UInt)
+    fun setLayer(i: UInt, visible: Boolean)
+    fun setAllLayers(visible: Boolean)
+    fun setSection(axis: Int, at: Double, flip: Boolean)
+    fun clearSection()
+    fun dismissSheet()
+}
+
+/** The UI's state, written from any thread (snapshot state), read by the composition. */
+class AppState {
+    var name by mutableStateOf<String?>(null)
+    var notice by mutableStateOf<Notice?>(null)
+    var hasDrawing by mutableStateOf(false)
+    var layouts by mutableStateOf<List<String>>(emptyList())
+    var layout by mutableStateOf(0u)
+    var layers by mutableStateOf<List<Layer>>(emptyList())
+    var gpu by mutableStateOf(true)
+    var sheet by mutableStateOf<Sheet?>(null)
+    var darkOverride by mutableStateOf<Boolean?>(null)
+    var is3d by mutableStateOf(false)
+    var bbox by mutableStateOf<Bbox?>(null)
+    var section by mutableStateOf<SectionState?>(null)
+    lateinit var actions: AppActions
+    lateinit var host: View
+}
+
+/**
+ * The drawing fills the screen (a platform view: an OpenGL surface or a
+ * bitmap); the interface floats over it in Material 3.
+ */
+@Composable
+fun ViewerApp(state: AppState, dark: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxSize(), color = colors.background) {
+        Box(Modifier.fillMaxSize()) {
+            AndroidView(factory = { state.host }, modifier = Modifier.fillMaxSize())
+
+            AnimatedVisibility(
+                visible = !state.hasDrawing,
+                modifier = Modifier.fillMaxSize(),
+                exit = fadeOut(tween(200)),
+            ) {
+                Welcome(onOpen = { state.actions.open() })
+            }
+
+            TopBar(state, dark, Modifier.align(Alignment.TopStart))
+
+            AnimatedVisibility(
+                visible = state.hasDrawing,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(16.dp),
+                enter = scaleIn(
+                    spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+                ) + fadeIn(),
+                exit = scaleOut() + fadeOut(),
+            ) {
+                SmallFloatingActionButton(
+                    onClick = { state.actions.fit() },
+                    containerColor = colors.primaryContainer,
+                    contentColor = colors.onPrimaryContainer,
+                ) {
+                    Icon(AppIcons.Fit, "Fit drawing")
+                }
+            }
+
+            AnimatedVisibility(
+                visible = state.notice != null,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (state.hasDrawing) 84.dp else 24.dp),
+                enter = slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                val n = state.notice
+                if (n != null) NoticePill(n) else Spacer(Modifier.height(40.dp))
+            }
+
+            when (state.sheet) {
+                Sheet.Layouts -> LayoutsSheet(state)
+                Sheet.Layers -> LayersSheet(state)
+                Sheet.Section -> SectionSheet(state)
+                null -> {}
+            }
+        }
+    }
+}
+
+/** A short welcome: the app, what to open, and how to move about once open. */
+@Composable
+private fun Welcome(onOpen: () -> Unit) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        var shown by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { shown = true }
+        AnimatedVisibility(
+            visible = shown,
+            enter = fadeIn(tween(500)) + slideInVertically(tween(500)) { it / 6 },
+        ) {
+            Column(
+                Modifier.fillMaxSize().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                val colors = MaterialTheme.colorScheme
+                Box(
+                    Modifier
+                        .size(112.dp)
+                        .clip(CircleShape)
+                        .background(colors.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        AppIcons.Open,
+                        contentDescription = null,
+                        Modifier.size(48.dp),
+                        tint = colors.onPrimaryContainer,
+                    )
+                }
+                Spacer(Modifier.height(28.dp))
+                Text(
+                    "DWG Viewer",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "Open a DWG or DXF drawing to view it.\nDrag to pan, pinch to zoom, twist two " +
+                        "fingers to turn a plan; a 3D model turns with one finger.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(32.dp))
+                Button(onClick = onOpen) {
+                    Icon(AppIcons.Open, contentDescription = null, Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Choose drawing")
+                }
+            }
+        }
+    }
+}
+
+/** A translucent bar over the drawing: its name, the layout, and the actions. */
+@Composable
+private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier.fillMaxWidth()) {
+        // A scrim so the title stays readable over a busy drawing.
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(colors.surface.copy(alpha = 0.96f), Color.Transparent),
+                    ),
+                ),
+        )
+        TopAppBar(
+            title = {
+                Column {
+                    Text(state.name ?: "DWG Viewer", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (state.hasDrawing && state.layout.toInt() < state.layouts.size) {
+                        Text(
+                            state.layouts[state.layout.toInt()],
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            windowInsets = WindowInsets(0),
+            modifier = Modifier.statusBarsPadding(),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = Color.Transparent,
+                navigationIconContentColor = colors.onSurface,
+                titleContentColor = colors.onSurface,
+                actionIconContentColor = colors.onSurfaceVariant,
+            ),
+            actions = {
+                BarAction("Open", AppIcons.Open, { state.actions.open() })
+                if (state.hasDrawing) BarAction("Fit drawing", AppIcons.Fit, { state.actions.fit() })
+                if (state.hasDrawing) {
+                    BarAction("Layers", AppIcons.Layers, { state.actions.showLayers() })
+                }
+                IconButton(onClick = { menu = true }) {
+                    Icon(Icons.Filled.MoreVert, "More options")
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Layouts") },
+                        leadingIcon = { Icon(AppIcons.Layout, null) },
+                        enabled = state.hasDrawing,
+                        onClick = { menu = false; state.actions.showLayouts() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Section…") },
+                        leadingIcon = { Icon(AppIcons.Section, null) },
+                        enabled = state.hasDrawing && state.gpu && state.is3d,
+                        onClick = { menu = false; state.actions.showSection() },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Dark theme") },
+                        leadingIcon = { Icon(if (dark) AppIcons.Dark else AppIcons.Light, null) },
+                        trailingIcon = { Checkbox(checked = dark, onCheckedChange = null) },
+                        onClick = { state.actions.toggleDark() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("GPU drawing") },
+                        leadingIcon = { Icon(AppIcons.Gpu, null) },
+                        trailingIcon = { Checkbox(checked = state.gpu, onCheckedChange = null) },
+                        onClick = { state.actions.toggleGpu() },
+                    )
+                }
+            },
+        )
+    }
+}
+
+/** An icon button that says what it does on a long press. */
+@Composable
+private fun BarAction(label: String, icon: ImageVector, onClick: () -> Unit) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = onClick) {
+            Icon(icon, label)
+        }
+    }
+}
+
+@Composable
+private fun NoticePill(n: Notice) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (n.isError) colors.errorContainer else colors.inverseSurface,
+        contentColor = if (n.isError) colors.onErrorContainer else colors.inverseOnSurface,
+        tonalElevation = 2.dp,
+        shadowElevation = 6.dp,
+        modifier = Modifier.widthIn(max = 400.dp),
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (n.busy) {
+                CircularProgressIndicator(
+                    Modifier.size(16.dp),
+                    color = LocalContentColor.current,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.size(10.dp))
+            } else if (n.isError) {
+                Icon(Icons.Filled.Warning, null, Modifier.size(18.dp))
+                Spacer(Modifier.size(10.dp))
+            }
+            Text(
+                n.text,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetTitle(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        style = MaterialTheme.typography.headlineSmall,
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+    )
+}
+
+/** The drawing's range along a section axis. */
+private fun Bbox.lo(axis: Int) =
+    when (axis) {
+        0 -> minX
+        1 -> minY
+        else -> minZ
+    }
+
+private fun Bbox.hi(axis: Int) =
+    when (axis) {
+        0 -> maxX
+        1 -> maxY
+        else -> maxZ
+    }
+
+private fun Bbox.mid(axis: Int) = (lo(axis) + hi(axis)) / 2.0
+
+/**
+ * The section plane: an axis, a slider along it (the cut follows the finger:
+ * the buffers stay, only the shaders clip), and which side is kept.
+ */
+@Composable
+private fun SectionSheet(state: AppState) {
+    ModalBottomSheet(
+        onDismissRequest = { state.actions.dismissSheet() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        SheetTitle("Section")
+        val bbox = state.bbox
+        val section = state.section
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (a in 0..2) {
+                    FilterChip(
+                        selected = section?.axis == a,
+                        onClick = {
+                            state.actions.setSection(a, section?.at ?: bbox!!.mid(a), section?.flip ?: false)
+                        },
+                        label = { Text("XYZ"[a].toString()) },
+                        enabled = bbox != null,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (section != null) {
+                    TextButton({ state.actions.clearSection() }) { Text("Off") }
+                }
+            }
+            if (section != null && bbox != null) {
+                Slider(
+                    value = section.at.coerceIn(bbox.lo(section.axis), bbox.hi(section.axis)).toFloat(),
+                    onValueChange = {
+                        state.actions.setSection(section.axis, it.toDouble(), section.flip)
+                    },
+                    valueRange = bbox.lo(section.axis).toFloat()..bbox.hi(section.axis).toFloat(),
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Keep the other side",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = section.flip,
+                        onCheckedChange = { state.actions.setSection(section.axis, section.at, it) },
+                    )
+                }
+            } else {
+                Text(
+                    if (bbox == null) {
+                        "This drawing has no 3D part to cut."
+                    } else {
+                        "Pick an axis to cut the drawing at a plane."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                )
+            }
+            Text(
+                "Cuts the shaded 3D drawing beyond the plane.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun LayoutsSheet(state: AppState) {
+    ModalBottomSheet(
+        onDismissRequest = { state.actions.dismissSheet() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        SheetTitle("Layout")
+        LazyColumn(Modifier.heightIn(max = 460.dp)) {
+            itemsIndexed(state.layouts) { i, name ->
+                val selected = i.toUInt() == state.layout
+                ListItem(
+                    headlineContent = {
+                        Text(name, fontWeight = if (selected) FontWeight.SemiBold else null)
+                    },
+                    leadingContent = { RadioButton(selected = selected, onClick = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(selected = selected, role = Role.RadioButton) {
+                            state.actions.chooseLayout(i.toUInt())
+                        },
+                )
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun LayersSheet(state: AppState) {
+    ModalBottomSheet(
+        onDismissRequest = { state.actions.dismissSheet() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Layers", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "${state.layers.count { it.visible }} of ${state.layers.size} shown",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton({ state.actions.setAllLayers(true) }) { Text("All") }
+            TextButton({ state.actions.setAllLayers(false) }) { Text("None") }
+        }
+        LazyColumn(Modifier.heightIn(max = 460.dp)) {
+            itemsIndexed(state.layers) { i, layer ->
+                ListItem(
+                    headlineContent = {
+                        Text(layer.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    // The layer's own colour, as the drawing draws it.
+                    leadingContent = {
+                        Box(
+                            Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color((0xFF000000u or layer.color).toInt())),
+                        )
+                    },
+                    trailingContent = {
+                        Checkbox(
+                            checked = layer.visible,
+                            onCheckedChange = { on -> state.actions.setLayer(i.toUInt(), on) },
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                )
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
