@@ -199,13 +199,15 @@ enum ToolIcon {
 }
 
 /// A toolbar button with an icon and a label. `on` shows it pressed; `enabled`
-/// false greys it out.
+/// false greys it out. `flat` (the Modern theme) rests as bare icon and text —
+/// no frame until the pointer is over it, like a Windows 11 command bar.
 fn tool_button(
     ui: &mut egui::Ui,
     icon: ToolIcon,
     text: &str,
     on: bool,
     enabled: bool,
+    flat: bool,
 ) -> egui::Response {
     let font = egui::FontId::proportional(13.0);
     let text_width = ui
@@ -221,13 +223,18 @@ fn tool_button(
     };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let visuals = ui.visuals().clone();
-    // Off buttons are outlined too, so they read as buttons, not labels.
+    // Off buttons are outlined too (unless flat), so they read as buttons,
+    // not labels.
     let idle = &visuals.widgets.inactive;
     let (fill, ink, outline) = if !enabled {
         (
             Color32::TRANSPARENT,
             visuals.weak_text_color(),
-            visuals.widgets.noninteractive.bg_stroke,
+            if flat {
+                egui::Stroke::NONE
+            } else {
+                visuals.widgets.noninteractive.bg_stroke
+            },
         )
     } else if on {
         (
@@ -239,7 +246,17 @@ fn tool_button(
         (
             visuals.widgets.hovered.weak_bg_fill,
             visuals.text_color(),
-            visuals.widgets.hovered.bg_stroke,
+            if flat {
+                egui::Stroke::NONE
+            } else {
+                visuals.widgets.hovered.bg_stroke
+            },
+        )
+    } else if flat {
+        (
+            Color32::TRANSPARENT,
+            visuals.text_color(),
+            egui::Stroke::NONE,
         )
     } else {
         (idle.weak_bg_fill, visuals.text_color(), idle.bg_stroke)
@@ -259,6 +276,41 @@ fn tool_button(
         ink,
     );
     resp
+}
+
+/// The frame of a docked panel: the panel's fill and a margin that keeps the
+/// buttons off the panel's edges. (egui's own panel frame has 8 across but
+/// only 2 up and down, which leaves them stuck to the top and bottom.)
+fn panel_frame(ctx: &egui::Context, left: i8, right: i8, top: i8, bottom: i8) -> egui::Frame {
+    egui::Frame::new()
+        .inner_margin(egui::Margin {
+            left,
+            right,
+            top,
+            bottom,
+        })
+        .fill(ctx.style().visuals.panel_fill)
+}
+
+/// A menu in the top bar. `flat` (the Modern theme) draws the Office ribbon's
+/// signature: the tab is plain text, and while its menu is open an accent bar
+/// runs along its underside.
+fn menu_tab<R>(
+    ui: &mut egui::Ui,
+    flat: bool,
+    label: &'static str,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) {
+    let resp = ui.menu_button(label, add_contents);
+    if flat && egui::Popup::is_id_open(ui.ctx(), resp.response.id.with("popup")) {
+        let rect = resp.response.rect;
+        let bar = egui::Rect::from_min_max(
+            egui::pos2(rect.left(), rect.bottom() - 2.5),
+            egui::pos2(rect.right(), rect.bottom() - 0.5),
+        );
+        ui.painter()
+            .rect_filled(bar, 2.0, ui.visuals().hyperlink_color);
+    }
 }
 
 /// Draws one tool icon in `r` (16 by 16) with `ink`.
@@ -1044,6 +1096,9 @@ pub struct App {
     cursor: Option<P>,
 
     dark: bool,
+    /// Which look (see `theme::ThemeKind`), on top of the dark or light
+    /// background.
+    theme: crate::theme::ThemeKind,
     show_layers: bool,
     show_details: bool,
     show_diagnostics: bool,
@@ -1102,8 +1157,8 @@ pub struct App {
     building: bool,
     /// The height the View angle pane took when it was last shown.
     view_pane_height: f32,
-    /// Which theme (dark or not) the style was last set for.
-    themed: Option<bool>,
+    /// Which theme (kind, and dark or not) the style was last set for.
+    themed: Option<(crate::theme::ThemeKind, bool)>,
     /// The view (layout, angle, centre, scale) before an isolate or hide:
     /// showing everything again returns to it.
     pre_isolate: Option<(usize, (f64, f64), [f64; 2], f64)>,
@@ -1300,6 +1355,7 @@ impl App {
             hover_pick: None,
             cursor: None,
             dark: true,
+            theme: crate::theme::ThemeKind::Classic,
             show_layers: true,
             show_details: true,
             show_diagnostics: true,
@@ -1366,6 +1422,14 @@ impl App {
                 .map(std::path::PathBuf::from)
                 .collect();
         }
+        if let Some(kind) = _cc
+            .storage
+            .and_then(|s| s.get_string("theme"))
+            .as_deref()
+            .and_then(crate::theme::ThemeKind::parse)
+        {
+            app.theme = kind;
+        }
         // Debug: start with panes minimised / the About window open.
         if let Ok(ui) = std::env::var("DWGVIEW_UI") {
             app.min_layers = ui.contains("min-left");
@@ -1379,6 +1443,9 @@ impl App {
             app.cmd_focus = ui.contains("cmdfocus");
             if ui.contains("light") {
                 app.dark = false;
+            }
+            if ui.contains("modern") {
+                app.theme = crate::theme::ThemeKind::Modern;
             }
             app.shaded = ui.contains("shaded");
         }
@@ -3813,47 +3880,50 @@ impl App {
     // ---- panels -----------------------------------------------------------
 
     fn top_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui.button("Open…  Ctrl+O").clicked() {
-                        ui.close();
-                        self.pick_file(ctx);
-                    }
-                    if let Some(doc) = self.doc.clone()
-                        && ui.button("Compare with…").clicked()
-                    {
-                        ui.close();
-                        self.pick_compare(ctx, doc.drawing.clone());
-                    }
-                    if self.doc.is_some() {
-                        if ui.button("Export…").clicked() {
+        egui::TopBottomPanel::top("top")
+            .frame(panel_frame(ctx, 12, 12, 4, 4))
+            .show(ctx, |ui| {
+                let flat = self.theme == crate::theme::ThemeKind::Modern;
+                egui::MenuBar::new().ui(ui, |ui| {
+                    menu_tab(ui, flat, "File", |ui| {
+                        if ui.button("Open…  Ctrl+O").clicked() {
                             ui.close();
-                            self.export_selection = false;
-                            self.export_open = true;
+                            self.pick_file(ctx);
+                        }
+                        if let Some(doc) = self.doc.clone()
+                            && ui.button("Compare with…").clicked()
+                        {
+                            ui.close();
+                            self.pick_compare(ctx, doc.drawing.clone());
+                        }
+                        if self.doc.is_some() {
+                            if ui.button("Export…").clicked() {
+                                ui.close();
+                                self.export_selection = false;
+                                self.export_open = true;
+                            }
+                            if ui
+                                .add_enabled(
+                                    self.selected.is_some(),
+                                    egui::Button::new("Export selection…"),
+                                )
+                                .clicked()
+                            {
+                                ui.close();
+                                self.export_selection = true;
+                                self.export_open = true;
+                            }
                         }
                         if ui
-                            .add_enabled(
-                                self.selected.is_some(),
-                                egui::Button::new("Export selection…"),
-                            )
+                            .add_enabled(self.path.is_some(), egui::Button::new("Reload  Ctrl+R"))
                             .clicked()
                         {
                             ui.close();
-                            self.export_selection = true;
-                            self.export_open = true;
+                            if let Some(p) = self.path.clone() {
+                                self.load(ctx, p);
+                            }
                         }
-                    }
-                    if ui
-                        .add_enabled(self.path.is_some(), egui::Button::new("Reload  Ctrl+R"))
-                        .clicked()
-                    {
-                        ui.close();
-                        if let Some(p) = self.path.clone() {
-                            self.load(ctx, p);
-                        }
-                    }
-                    if ui
+                        if ui
                         .button("Add SHX font folder…")
                         .on_hover_text(
                             "Folder with .shx stroke fonts the drawing uses (kept between runs)",
@@ -3871,129 +3941,155 @@ impl App {
                             }
                         }
                     }
-                    if ui.button("Quit").clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
-                ui.menu_button("View", |ui| {
-                    if ui.button("Zoom extents  F").clicked() {
-                        self.fit_all = true;
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(self.saved_view.is_some(), egui::Button::new("Saved view"))
-                        .clicked()
-                    {
-                        self.restore_saved_view();
-                        ui.close();
-                    }
-                    if ui
-                        .add_enabled(
-                            self.selection_bounds().is_some(),
-                            egui::Button::new("Zoom to selection  Z"),
-                        )
-                        .on_disabled_hover_text("The selection is not drawn in this view")
-                        .clicked()
-                    {
-                        let b = self.selection_bounds();
-                        self.zoom_to(b);
-                        ui.close();
-                    }
-                    let mut shaded = self.shaded;
-                    if ui.checkbox(&mut shaded, "Shaded surfaces").changed() {
-                        self.set_shaded(shaded);
-                        ui.close();
-                    }
-                    ui.checkbox(&mut self.fast_zoom, "Fast zoom").on_hover_text(
-                        "While zooming in, show the last frame enlarged and draw the \
+                        if ui.button("Quit").clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+                    menu_tab(ui, flat, "View", |ui| {
+                        if ui.button("Zoom extents  F").clicked() {
+                            self.fit_all = true;
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(self.saved_view.is_some(), egui::Button::new("Saved view"))
+                            .clicked()
+                        {
+                            self.restore_saved_view();
+                            ui.close();
+                        }
+                        if ui
+                            .add_enabled(
+                                self.selection_bounds().is_some(),
+                                egui::Button::new("Zoom to selection  Z"),
+                            )
+                            .on_disabled_hover_text("The selection is not drawn in this view")
+                            .clicked()
+                        {
+                            let b = self.selection_bounds();
+                            self.zoom_to(b);
+                            ui.close();
+                        }
+                        let mut shaded = self.shaded;
+                        if ui.checkbox(&mut shaded, "Shaded surfaces").changed() {
+                            self.set_shaded(shaded);
+                            ui.close();
+                        }
+                        ui.checkbox(&mut self.fast_zoom, "Fast zoom").on_hover_text(
+                            "While zooming in, show the last frame enlarged and draw the \
                          drawing again once the view stops. For very large drawings.",
-                    );
-                    ui.menu_button("View angle", |ui| {
-                        for (name, angle) in VIEW_PRESETS {
-                            if ui
-                                .selectable_label(self.view_angle == *angle, *name)
-                                .clicked()
-                            {
-                                self.set_view_angle(*angle);
+                        );
+                        ui.menu_button("View angle", |ui| {
+                            for (name, angle) in VIEW_PRESETS {
+                                if ui
+                                    .selectable_label(self.view_angle == *angle, *name)
+                                    .clicked()
+                                {
+                                    self.set_view_angle(*angle);
+                                    ui.close();
+                                }
+                            }
+                            ui.separator();
+                            if ui.button("Custom angle…").clicked() {
+                                self.show_view = true;
+                                self.min_view = false;
                                 ui.close();
                             }
-                        }
+                        });
                         ui.separator();
-                        if ui.button("Custom angle…").clicked() {
-                            self.show_view = true;
-                            self.min_view = false;
+                        ui.checkbox(&mut self.show_layers, "Left panel  Ctrl+B");
+                        ui.checkbox(&mut self.show_details, "Details panel  Ctrl+I");
+                        ui.checkbox(&mut self.show_view, "View angle panel");
+                        ui.checkbox(&mut self.show_diagnostics, "Diagnostics panel  Ctrl+J");
+                        ui.separator();
+                        ui.checkbox(&mut self.dark, "Dark background  Ctrl+T");
+                        ui.menu_button("Theme", |ui| {
+                            ui.set_min_width(120.0);
+                            for kind in crate::theme::ThemeKind::ALL {
+                                if ui
+                                    .selectable_label(self.theme == kind, kind.label())
+                                    .on_hover_text(match kind {
+                                        crate::theme::ThemeKind::Classic => {
+                                            "The original look: slate, hairline borders"
+                                        }
+                                        crate::theme::ThemeKind::Modern => {
+                                            "Flat, like Office: underline menu tabs, a bare \
+                                         toolbar, Windows 11 greys and a blue accent"
+                                        }
+                                    })
+                                    .clicked()
+                                {
+                                    self.theme = kind;
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.separator();
+                        if ui.button("Full screen  F11").clicked() {
+                            self.fullscreen = !self.fullscreen;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+                                self.fullscreen,
+                            ));
+                            ui.close();
+                        }
+                    });
+                    menu_tab(ui, flat, "Help", |ui| {
+                        if ui.button("Keyboard shortcuts  F1").clicked() {
+                            self.show_help = true;
+                            ui.close();
+                        }
+                        if ui.button("About DWG viewer").clicked() {
+                            self.show_about = true;
                             ui.close();
                         }
                     });
                     ui.separator();
-                    ui.checkbox(&mut self.show_layers, "Left panel  Ctrl+B");
-                    ui.checkbox(&mut self.show_details, "Details panel  Ctrl+I");
-                    ui.checkbox(&mut self.show_view, "View angle panel");
-                    ui.checkbox(&mut self.show_diagnostics, "Diagnostics panel  Ctrl+J");
-                    ui.separator();
-                    ui.checkbox(&mut self.dark, "Dark background  Ctrl+T");
-                    ui.separator();
-                    if ui.button("Full screen  F11").clicked() {
-                        self.fullscreen = !self.fullscreen;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-                        ui.close();
+                    if ui.button("Open").clicked() {
+                        self.pick_file(ctx);
                     }
-                });
-                ui.menu_button("Help", |ui| {
-                    if ui.button("Keyboard shortcuts  F1").clicked() {
-                        self.show_help = true;
-                        ui.close();
-                    }
-                    if ui.button("About DWG viewer").clicked() {
-                        self.show_about = true;
-                        ui.close();
-                    }
-                });
-                ui.separator();
-                if ui.button("Open").clicked() {
-                    self.pick_file(ctx);
-                }
-                if self.doc.is_some() {
-                    let mut pick: Option<(f64, f64)> = None;
-                    // Paper space is flat; the angle is for model space.
-                    ui.add_enabled_ui(self.layout == 0, |ui| {
-                        egui::ComboBox::from_id_salt("view_angle")
-                            .selected_text(format!("View: {}", view_name(self.view_angle)))
-                            .show_ui(ui, |ui| {
-                                for (name, angle) in VIEW_PRESETS {
-                                    if ui
-                                        .selectable_label(self.view_angle == *angle, *name)
-                                        .clicked()
-                                    {
-                                        pick = Some(*angle);
+                    if self.doc.is_some() {
+                        let mut pick: Option<(f64, f64)> = None;
+                        // Paper space is flat; the angle is for model space.
+                        ui.add_enabled_ui(self.layout == 0, |ui| {
+                            egui::ComboBox::from_id_salt("view_angle")
+                                .selected_text(format!("View: {}", view_name(self.view_angle)))
+                                .show_ui(ui, |ui| {
+                                    for (name, angle) in VIEW_PRESETS {
+                                        if ui
+                                            .selectable_label(self.view_angle == *angle, *name)
+                                            .clicked()
+                                        {
+                                            pick = Some(*angle);
+                                        }
                                     }
-                                }
-                                ui.separator();
-                                if ui.button("Custom angle…").clicked() {
-                                    self.show_view = true;
-                                    self.min_view = false;
-                                    ui.close();
-                                }
-                            })
-                            .response
-                            .on_hover_text("Viewing direction");
-                    });
-                    if let Some(angle) = pick {
-                        self.set_view_angle(angle);
+                                    ui.separator();
+                                    if ui.button("Custom angle…").clicked() {
+                                        self.show_view = true;
+                                        self.min_view = false;
+                                        ui.close();
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Viewing direction");
+                        });
+                        if let Some(angle) = pick {
+                            self.set_view_angle(angle);
+                        }
                     }
-                }
-                if let Some(name) = &self.loading {
-                    ui.spinner();
-                    ui.label(format!("Loading {name}"));
-                } else if self.building {
-                    ui.spinner();
-                    ui.label("Building the view…");
-                }
+                    if let Some(name) = &self.loading {
+                        ui.spinner();
+                        ui.label(format!("Loading {name}"));
+                    } else if self.building {
+                        ui.spinner();
+                        ui.label("Building the view…");
+                    }
+                });
             });
-        });
         // The tools: their own strip under the menus.
         if self.doc.is_some() {
-            egui::TopBottomPanel::top("tools").show(ctx, |ui| {
+            let flat = self.theme == crate::theme::ThemeKind::Modern;
+            egui::TopBottomPanel::top("tools")
+                .frame(panel_frame(ctx, 12, 12, 5, 5))
+                .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(!self.view_back.is_empty(), egui::Button::new("Back"))
@@ -4010,14 +4106,21 @@ impl App {
                         self.view_redo();
                     }
                     ui.separator();
-                    if tool_button(ui, ToolIcon::Fit, "Fit", false, true)
+                    if tool_button(ui, ToolIcon::Fit, "Fit", false, true, flat)
                         .on_hover_text("Zoom extents (F / Home)")
                         .clicked()
                     {
                         self.fit_all = true;
                     }
                     let has_saved = self.saved_view.is_some();
-                    let mut saved = tool_button(ui, ToolIcon::SavedView, "Saved view", false, has_saved);
+                    let mut saved = tool_button(
+                        ui,
+                        ToolIcon::SavedView,
+                        "Saved view",
+                        false,
+                        has_saved,
+                        flat,
+                    );
                     saved = if has_saved {
                         saved.on_hover_text("Go back to the view the file was saved with (angle and extent)")
                     } else {
@@ -4026,7 +4129,7 @@ impl App {
                     if has_saved && saved.clicked() {
                         self.restore_saved_view();
                     }
-                    if tool_button(ui, ToolIcon::Shaded, "Shaded", self.shaded, true)
+                    if tool_button(ui, ToolIcon::Shaded, "Shaded", self.shaded, true, flat)
                         .on_hover_text("Draw surfaces (solids, regions, 3D faces) filled and shaded instead of as edges")
                         .clicked()
                     {
@@ -4035,19 +4138,26 @@ impl App {
                     ui.separator();
                     let can_isolate = self.selected.is_some() || self.isolated;
                     let label = if self.isolated { "Show all" } else { "Isolate" };
-                    if tool_button(ui, ToolIcon::Isolate, label, self.isolated, can_isolate)
+                    if tool_button(ui, ToolIcon::Isolate, label, self.isolated, can_isolate, flat)
                         .on_hover_text("Hides everything except the selection and the INSERT it belongs to. Temporary: press I (or click again) to show everything.")
                         .clicked()
                     {
                         self.toggle_isolate();
                     }
-                    if tool_button(ui, ToolIcon::HideSelection, "Hide", false, self.selected.is_some() && !self.isolated)
-                        .on_hover_text("The opposite: hides the selection (and the INSERT it belongs to) and keeps everything else. Temporary: press H, or I, or Show all to bring everything back.")
-                        .clicked()
+                    if tool_button(
+                        ui,
+                        ToolIcon::HideSelection,
+                        "Hide",
+                        false,
+                        self.selected.is_some() && !self.isolated,
+                        flat,
+                    )
+                    .on_hover_text("The opposite: hides the selection (and the INSERT it belongs to) and keeps everything else. Temporary: press H, or I, or Show all to bring everything back.")
+                    .clicked()
                     {
                         self.toggle_hide_selection();
                     }
-                    if tool_button(ui, ToolIcon::Measure, "Measure", self.measuring, true)
+                    if tool_button(ui, ToolIcon::Measure, "Measure", self.measuring, true, flat)
                         .on_hover_text("Click two points: the distance, the change across and up, and the angle. Measured on the screen's plane: use the Top view for true distances. Shortcut: M.")
                         .clicked()
                     {
@@ -4061,15 +4171,29 @@ impl App {
                     } else {
                         "Only for 3D drawings: this one has no depth to cut"
                     };
-                    if tool_button(ui, ToolIcon::Section, "Section", self.show_section && has_3d, has_3d)
-                        .on_hover_text(section_hint)
-                        .clicked()
+                    if tool_button(
+                        ui,
+                        ToolIcon::Section,
+                        "Section",
+                        self.show_section && has_3d,
+                        has_3d,
+                        flat,
+                    )
+                    .on_hover_text(section_hint)
+                    .clicked()
                     {
                         self.show_section = !self.show_section;
                     }
-                    if tool_button(ui, ToolIcon::Inside, "Select inside", self.select_inside, true)
-                        .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Alt+click does the other.")
-                        .clicked()
+                    if tool_button(
+                        ui,
+                        ToolIcon::Inside,
+                        "Select inside",
+                        self.select_inside,
+                        true,
+                        flat,
+                    )
+                    .on_hover_text("Off: a click selects the whole INSERT. On: it selects the part under the pointer. Alt+click does the other.")
+                    .clicked()
                     {
                         self.select_inside = !self.select_inside;
                     }
@@ -4901,7 +5025,10 @@ impl App {
             "THEME" => match arg.as_str() {
                 "DARK" => self.dark = true,
                 "LIGHT" => self.dark = false,
-                _ => self.say("THEME DARK | LIGHT"),
+                other => match crate::theme::ThemeKind::parse(other) {
+                    Some(kind) => self.theme = kind,
+                    None => self.say("THEME DARK | LIGHT | CLASSIC | MODERN"),
+                },
             },
             "SECTION" => self.show_section = true,
             "LAYOUT" => {
@@ -4969,28 +5096,30 @@ impl App {
     }
 
     fn status_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                match self.cursor {
-                    Some(p) => ui.monospace(format!("X {:>14.4}  Y {:>14.4}", p[0], p[1])),
-                    None => ui.monospace(format!("{:>34}", "")),
-                };
-                ui.separator();
-                if let Some((text, at)) = &self.note
-                    && at.elapsed().as_secs() < 8
-                {
-                    ui.label(text);
+        egui::TopBottomPanel::bottom("status")
+            .frame(panel_frame(ctx, 12, 12, 3, 4))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    match self.cursor {
+                        Some(p) => ui.monospace(format!("X {:>14.4}  Y {:>14.4}", p[0], p[1])),
+                        None => ui.monospace(format!("{:>34}", "")),
+                    };
                     ui.separator();
-                }
-                ui.label(format!("{} primitives", self.geom.primitive_count()));
-                ui.separator();
-                ui.label(format!("scale {:.4} px/unit", self.view.scale));
-                if let Some(p) = &self.path {
+                    if let Some((text, at)) = &self.note
+                        && at.elapsed().as_secs() < 8
+                    {
+                        ui.label(text);
+                        ui.separator();
+                    }
+                    ui.label(format!("{} primitives", self.geom.primitive_count()));
                     ui.separator();
-                    ui.label(p.display().to_string());
-                }
+                    ui.label(format!("scale {:.4} px/unit", self.view.scale));
+                    if let Some(p) = &self.path {
+                        ui.separator();
+                        ui.label(p.display().to_string());
+                    }
+                });
             });
-        });
     }
 
     /// Go to layout `i` (0 is model space), fitted.
@@ -5069,6 +5198,7 @@ impl App {
             let mut restore = false;
             egui::TopBottomPanel::bottom("diagnostics_min")
                 .resizable(false)
+                .frame(panel_frame(ctx, 12, 12, 4, 4))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         restore = restore_button(ui, "Restore the Diagnostics panel", "+");
@@ -5083,6 +5213,7 @@ impl App {
             .resizable(true)
             .default_height(150.0)
             .min_height(60.0)
+            .frame(panel_frame(ctx, 12, 12, 5, 5))
             .show(ctx, |ui| {
                 // Wraps: at a narrow width the chips go onto a second line
                 // instead of running under the panels beside it.
@@ -5463,8 +5594,12 @@ impl App {
                 .resizable(false)
                 .exact_width(28.0)
                 .frame(
-                    egui::Frame::side_top_panel(&ctx.style())
-                        .inner_margin(egui::Margin::symmetric(0, 2)),
+                    egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin {
+                        left: 0,
+                        right: 0,
+                        top: 4,
+                        bottom: 4,
+                    }),
                 )
                 .show(ctx, |ui| {
                     restore = ui
@@ -5478,6 +5613,7 @@ impl App {
             .resizable(true)
             .default_width(230.0)
             .width_range(PANEL_MIN_W..=side_panel_max(ctx, &["details", "details_min"]))
+            .frame(panel_frame(ctx, 10, 10, 6, 6))
             .show(ctx, |ui| {
                 // The Objects tab scrolls as a whole, so a long object never
                 // runs into the pane below; the layer list scrolls by itself
@@ -5722,8 +5858,12 @@ impl App {
                 .resizable(false)
                 .exact_width(28.0)
                 .frame(
-                    egui::Frame::side_top_panel(&ctx.style())
-                        .inner_margin(egui::Margin::symmetric(0, 2)),
+                    egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin {
+                        left: 0,
+                        right: 0,
+                        top: 4,
+                        bottom: 4,
+                    }),
                 )
                 .show(ctx, |ui| {
                     restore = ui
@@ -5739,6 +5879,7 @@ impl App {
             .resizable(true)
             .default_width(300.0)
             .width_range(PANEL_MIN_W..=side_panel_max(ctx, &["layers", "layers_min"]))
+            .frame(panel_frame(ctx, 10, 10, 6, 6))
             .show(ctx, |ui| {
                 // The pane under the details claims its space first.
                 if show_view {
@@ -5750,6 +5891,10 @@ impl App {
                     if self.view_pane_height <= most {
                         let shown = egui::TopBottomPanel::bottom("view_pane")
                             .resizable(false)
+                            // No side margins: the details panel's own margin
+                            // insets it, and the heading lines up under
+                            // "Details".
+                            .frame(panel_frame(ui.ctx(), 0, 0, 5, 6))
                             .show_inside(ui, |ui| self.view_pane(ui));
                         self.view_pane_height = shown.response.rect.height();
                     }
@@ -8735,6 +8880,7 @@ impl eframe::App for App {
             .collect();
         storage.set_string("shx_dirs", dirs.join("\n"));
         storage.set_string("fast_zoom", if self.fast_zoom { "1" } else { "0" }.into());
+        storage.set_string("theme", self.theme.key().into());
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -8822,9 +8968,9 @@ impl eframe::App for App {
         if self.progress.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
-        if self.themed != Some(self.dark) {
-            ctx.set_style(crate::theme::style(self.dark));
-            self.themed = Some(self.dark);
+        if self.themed != Some((self.theme, self.dark)) {
+            ctx.set_style(crate::theme::style(self.theme, self.dark));
+            self.themed = Some((self.theme, self.dark));
         }
 
         self.profile_step(ctx);
