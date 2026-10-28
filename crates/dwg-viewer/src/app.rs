@@ -1044,6 +1044,9 @@ pub struct App {
     goal: Goal,
     paint_cache: Option<(PaintKey, Vec<EShape>)>,
     gpu: Option<GpuState>,
+    /// The GPU's state while the CPU draws (View > GPU drawing): kept, as
+    /// its GL resources are made once; `None` without a GL context.
+    gpu_parked: Option<GpuState>,
     /// A finished load waiting for one frame with the full bar.
     finishing: Option<(PathBuf, Result<Loaded, String>)>,
     finishing_frames: u8,
@@ -1305,10 +1308,10 @@ impl App {
             auto_shot: std::env::var_os("DWGVIEW_SHOT").map(|p| (PathBuf::from(p), 0)),
             finishing: None,
             finishing_frames: 0,
+            gpu_parked: None,
             gpu: _cc
                 .gl
                 .as_ref()
-                .filter(|_| std::env::var_os("DWGVIEW_NOGPU").is_none())
                 .and_then(|gl| crate::gpu::GlShared::new(gl))
                 .map(|shared| GpuState {
                     shared,
@@ -1449,10 +1452,47 @@ impl App {
             }
             app.shaded = ui.contains("shaded");
         }
+        // `DWGVIEW_NOGPU=1`: start with the CPU drawing.
+        if std::env::var_os("DWGVIEW_NOGPU").is_some() {
+            app.gpu_parked = app.gpu.take();
+        }
         if let Some(p) = path {
             app.load(&_cc.egui_ctx, p);
         }
         app
+    }
+
+    /// Whether this machine can draw on the GPU at all (a GL context).
+    fn gpu_available(&self) -> bool {
+        self.gpu.is_some() || self.gpu_parked.is_some()
+    }
+
+    /// Draws on the GPU or on the CPU (egui's shapes) from now on, at any
+    /// time: the drawing is built again, as the two build it differently
+    /// (the GPU leaves surfaces to its depth buffer).
+    fn set_gpu(&mut self, on: bool) {
+        if on == self.gpu.is_some() {
+            return;
+        }
+        if on {
+            let Some(mut g) = self.gpu_parked.take() else {
+                return;
+            };
+            // Whatever was built before is out of date: made again.
+            g.index = None;
+            g.built_for = None;
+            g.layers_hash = u64::MAX;
+            g.sel = None;
+            g.sel_gpu = None;
+            g.world_for = None;
+            g.world_sel = None;
+            self.gpu = Some(g);
+        } else {
+            self.gpu_parked = self.gpu.take();
+        }
+        self.paint_cache = None;
+        self.snapshot = None;
+        self.rebuild();
     }
 
     /// Scripted view changes for `DWGVIEW_PROFILE`: 60 frames of panning,
@@ -1535,6 +1575,12 @@ impl App {
                 }
                 if frame == 42 && std::env::var_os("DWGVIEW_ISOLATE").is_some() {
                     self.toggle_isolate();
+                }
+                // `DWGVIEW_GPU=off` / `on`: switch the drawing at frame 20 (as the View menu does).
+                if frame == 20
+                    && let Ok(v) = std::env::var("DWGVIEW_GPU")
+                {
+                    self.set_gpu(v == "on");
                 }
                 if frame == 40 && std::env::var_os("DWGVIEW_SHADE").is_some() {
                     // Through the Shaded button's path (which rebuilds the drawing).
@@ -3972,6 +4018,22 @@ impl App {
                         let mut shaded = self.shaded;
                         if ui.checkbox(&mut shaded, "Shaded surfaces").changed() {
                             self.set_shaded(shaded);
+                            ui.close();
+                        }
+                        let mut gpu = self.gpu.is_some();
+                        if ui
+                            .add_enabled(
+                                self.gpu_available(),
+                                egui::Checkbox::new(&mut gpu, "GPU drawing"),
+                            )
+                            .on_hover_text(
+                                "Off: the CPU draws the drawing (slower on large ones). \
+                         Surfaces are then shaded by the CPU.",
+                            )
+                            .on_disabled_hover_text("No OpenGL context: the CPU draws")
+                            .changed()
+                        {
+                            self.set_gpu(gpu);
                             ui.close();
                         }
                         ui.checkbox(&mut self.fast_zoom, "Fast zoom").on_hover_text(
