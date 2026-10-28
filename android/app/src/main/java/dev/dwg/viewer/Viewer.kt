@@ -1,6 +1,7 @@
 package dev.dwg.viewer
 
 import android.view.View
+import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.ScreenView
 import uniffi.dwg_android.Window
@@ -32,6 +33,18 @@ interface Viewer {
 
     /** The view on screen now, and the surface's size in pixels. */
     fun screen(): Screen?
+
+    /** The angle the drawing is seen from (for a picture export). */
+    fun angle(): Angle
+
+    /** The views visited, to step back and forward through. */
+    val history: ViewHistory
+
+    /** [history] gained or lost a step to go to. */
+    var onHistoryChanged: () -> Unit
+
+    /** Draws this entity in the selection colour (null: none). */
+    fun setSelected(handle: ULong?)
 
     /** Back to what the drawing opens at. */
     fun fit()

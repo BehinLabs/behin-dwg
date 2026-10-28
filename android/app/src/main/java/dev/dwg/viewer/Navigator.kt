@@ -52,6 +52,12 @@ class Navigator(context: Context, private val changed: () -> Unit) {
         changed()
     }
 
+    /** Shows `v` again (from the view history). */
+    fun restore(v: ScreenView) {
+        view = v
+        changed()
+    }
+
     /** The drawing's rectangle on screen. */
     fun window(): Window {
         val v = view

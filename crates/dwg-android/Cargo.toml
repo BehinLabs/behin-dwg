@@ -19,6 +19,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+dwg = { path = "../dwg" }
 dwg-gl = { path = "../dwg-gl" }
 dwg-render = { path = "../dwg-render" }
 thiserror = "2"

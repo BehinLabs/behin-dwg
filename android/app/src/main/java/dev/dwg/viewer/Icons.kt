@@ -16,6 +16,9 @@ object AppIcons {
     val Layers by lazy { icon("Layers", LAYERS) }
     val Layout by lazy { icon("Layout", DASHBOARD) }
     val Section by lazy { icon("Section", CONTENT_CUT) }
+    val Back by lazy { icon("Back", ARROW_BACK) }
+    val Forward by lazy { icon("Forward", ARROW_FORWARD) }
+    val Save by lazy { icon("Save", SAVE) }
     val Isolate by lazy { icon("Isolate", CENTER_FOCUS) }
     val Hide by lazy { icon("Hide", VISIBILITY_OFF) }
     val ShowAll by lazy { icon("ShowAll", VISIBILITY) }
@@ -56,6 +59,16 @@ private const val CONTENT_CUT =
         "4-4c0-.59-.13-1.14-.36-1.64L12 14l7 7h3v-1L9.64 7.64zM6 8c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 "        +
         "2-.9 2-2 2zm0 12c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm6-7.5c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5z" +
         "M19 3l-6 6 2 2 7-7V3z"
+
+private const val ARROW_BACK =
+    "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"
+
+private const val ARROW_FORWARD =
+    "M12 4l-1.41 1.41L16.17 11H4v2h12.17l-5.58 5.59L12 20l8-8z"
+
+private const val SAVE =
+    "M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3" +
+        "s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"
 
 private const val CENTER_FOCUS =
     "M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm-7 7H3v4c0 1.1.9 2 2 2h4v-2H5v-4z" +

@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.View
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.Window
 
@@ -37,7 +38,10 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     override var onSelectionWindow: (ULong, Window?) -> Unit = { _, _ -> }
 
-    private val nav = Navigator(context, ::requestRender).apply {
+    private val nav: Navigator = Navigator(context) {
+        requestRender()
+        history.touch()
+    }.apply {
         onDoubleTap = ::fit
         onTap = { x, y -> pickAt(x, y) }
     }
@@ -51,7 +55,17 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
+    override val history: ViewHistory = ViewHistory(
+        this,
+        { ViewPoint(nav.view, 0.0, 90.0) },
+        { nav.restore(it.view) },
+        { onHistoryChanged() },
+    )
+
+    override var onHistoryChanged: () -> Unit = {}
+
     override fun show(d: Drawing, layout: UInt) {
+        history.reset()
         drawing = d
         this.layout = layout
         frame = null
@@ -69,11 +83,17 @@ class DrawingView(context: Context) : View(context), Viewer {
         }
     }
 
+    /** The CPU path shows the selection by its box only. */
+    override fun setSelected(handle: ULong?) {}
+
     override fun layersChanged() = requestRender()
 
     override fun zoomAfterFit(f: Double) {
         nav.fitZoom = f
     }
+
+    /** The CPU path draws the plan view only. */
+    override fun angle() = Angle(0.0, 90.0)
 
     override fun screen(): Screen? =
         if (width == 0 || height == 0) null else Screen(nav.view, width, height)

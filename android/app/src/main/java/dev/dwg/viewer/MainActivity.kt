@@ -8,6 +8,7 @@ import android.opengl.GLSurfaceView
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Log
+import android.widget.Toast
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -34,6 +35,16 @@ class MainActivity : ComponentActivity(), AppActions {
 
     private val picker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::open) }
+
+    /** What the save dialog is for: set when it opens, used when a file is chosen. */
+    private var pendingExport: ExportSpec? = null
+
+    private val saver =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            val spec = pendingExport
+            pendingExport = null
+            if (uri != null && spec != null) export(uri, spec)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,6 +102,10 @@ class MainActivity : ComponentActivity(), AppActions {
         v.onMessage = ::onViewerMessage
         v.onPicked = ::onPicked
         v.onSelectionWindow = ::onSelectionWindow
+        v.onHistoryChanged = {
+            state.canBack = v.history.canBack
+            state.canForward = v.history.canForward
+        }
         if (v is GlDrawingView) {
             v.onSceneInfo = { d3, b ->
                 state.is3d = d3
@@ -111,6 +126,7 @@ class MainActivity : ComponentActivity(), AppActions {
                 v.show(it, old.layout)
             }
             // The cut survives a switch (the CPU path cannot draw it).
+            state.selection?.let { s -> v.setSelected(s.handle) }
             state.section?.let { s -> (v as? GlDrawingView)?.setSection(s.axis, s.at, s.flip) }
         } else {
             v.dark = systemDark()
@@ -174,7 +190,10 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.bbox = null
                 state.section = null
                 state.selection = null
+                viewer.setSelected(null)
                 state.isolated = false
+                state.versions = it.versions()
+                state.papers = it.papers()
                 (viewer as? GlDrawingView)?.clearSection()
                 viewer.show(it)
             }.onFailure { failed(name, it) }
@@ -188,6 +207,10 @@ class MainActivity : ComponentActivity(), AppActions {
     }
 
     override fun fit() = viewer.fit()
+
+    override fun viewBack() = viewer.history.goBack()
+
+    override fun viewForward() = viewer.history.goForward()
 
     override fun toggleDark() {
         state.darkOverride = !(state.darkOverride ?: systemDark())
@@ -212,8 +235,55 @@ class MainActivity : ComponentActivity(), AppActions {
         state.sheet = Sheet.Section
     }
 
+    override fun showExport() {
+        if (drawing == null) return
+        state.sheet = Sheet.Export
+    }
+
+    /** Asks where to save, then writes (see [export]). */
+    override fun export(spec: ExportSpec) {
+        pendingExport = spec
+        val base = (state.name ?: "drawing").substringBeforeLast('.')
+        state.sheet = null
+        saver.launch("$base.${spec.format.extension}")
+    }
+
+    /** Builds the file off the main thread (slow for a large drawing) and writes it to [uri]. */
+    private fun export(uri: Uri, spec: ExportSpec) {
+        val d = drawing ?: return
+        val (layout, angle, dark) = Triple(state.layout, viewer.angle(), viewer.dark)
+        val name = (state.name ?: "drawing").substringBeforeLast('.')
+        state.notice = Notice("Saving ${spec.format.label}…", busy = true)
+        thread {
+            val result = runCatching {
+                val bytes = d.export(
+                    layout, spec.format.key, spec.version, dark, spec.paper,
+                    spec.width, angle, spec.crs, name,
+                )
+                val out = contentResolver.openOutputStream(uri, "wt")
+                    ?: error("cannot write to the chosen file")
+                out.use { it.write(bytes) }
+                bytes.size
+            }
+            runOnUiThread {
+                result.onSuccess {
+                    state.notice = null
+                    Toast.makeText(this, "Saved ${spec.format.label} (${it / 1024} KB)", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Log.w(TAG, "export failed", it)
+                    state.notice = Notice("Saving failed: ${it.message ?: "unknown error"}", isError = true)
+                }
+            }
+        }
+    }
+
     override fun chooseLayout(i: UInt) {
         val d = drawing ?: return
+        // Isolate, hide and the selection belong to the layout they were made in.
+        d.showAll()
+        state.isolated = false
+        state.selection = null
+        viewer.setSelected(null)
         state.layout = i
         state.sheet = null
         viewer.show(d, i)
@@ -246,6 +316,7 @@ class MainActivity : ComponentActivity(), AppActions {
     /** A tap picked an entity: show it, and fetch its details. */
     private fun onPicked(handle: ULong?, window: Window?) {
         val d = drawing
+        viewer.setSelected(handle)
         if (handle == null) {
             state.selection = null
             return
@@ -324,6 +395,7 @@ class MainActivity : ComponentActivity(), AppActions {
 
     override fun clearSelection() {
         state.selection = null
+        viewer.setSelected(null)
     }
 
     override fun dismissSheet() {

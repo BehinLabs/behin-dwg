@@ -12,7 +12,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use dwg_render::export::{background_pool, screen_rgb};
+use dwg_render::export::{
+    background_pool, geojson_text, kml_text, png_export, screen_rgb, vector_export,
+};
+use dwg_render::geojson::GeoOptions;
 use dwg_render::raster::{OverlayFonts, RasterOptions, render};
 use dwg_render::scene::{Affine, Document, Geometry};
 
@@ -47,6 +50,14 @@ pub struct Layer {
 pub struct EntityField {
     pub key: String,
     pub value: String,
+}
+
+/// A version a DWG or DXF can be written at: the key [`Drawing::export`]
+/// takes, and what the menu shows.
+#[derive(uniffi::Record)]
+pub struct VersionName {
+    pub key: String,
+    pub label: String,
 }
 
 /// A rectangle in drawing units.
@@ -90,7 +101,7 @@ const DETAIL_FLOOR: f64 = 2e-4;
 
 #[derive(uniffi::Object)]
 pub struct Drawing {
-    doc: Document,
+    doc: Arc<Document>,
     /// The built view of each layout: building is the slow part, so panning
     /// and zooming only draw again.
     views: Mutex<HashMap<u32, Arc<Geometry>>>,
@@ -109,8 +120,13 @@ impl Drawing {
             return Ok(g.clone());
         }
         let g = Arc::new(background_pool().install(|| {
-            self.doc
-                .build_view(layout as usize, &Affine::view(0.0, 90.0), true, false, false)
+            self.doc.build_view(
+                layout as usize,
+                &Affine::view(0.0, 90.0),
+                true,
+                false,
+                false,
+            )
         }));
         views.insert(layout, g.clone());
         Ok(g)
@@ -130,7 +146,7 @@ impl Drawing {
         doc.set_detail_floor(DETAIL_FLOOR);
         let visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
         Ok(Arc::new(Drawing {
-            doc,
+            doc: Arc::new(doc),
             views: Mutex::new(HashMap::new()),
             layer_visible: Mutex::new(visible),
             overlay_fonts: Mutex::new(OverlayFonts::new()),
@@ -254,6 +270,162 @@ impl Drawing {
             .unwrap_or(true)
     }
 
+    fn layer_shown_all(&self) -> Vec<bool> {
+        self.layer_visible
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The AutoCAD versions a DWG or DXF can be written at, oldest first.
+    pub fn versions(&self) -> Vec<VersionName> {
+        use dwg::Version;
+        Version::ALL
+            .iter()
+            .map(|&v| {
+                let label = match v {
+                    Version::R13 => "R13 (AC1012)",
+                    Version::R14 => "R14 (AC1014)",
+                    Version::R2000 => "2000 (AC1015)",
+                    Version::R2004 => "2004 (AC1018)",
+                    Version::R2007 => "2007 (AC1021)",
+                    Version::R2010 => "2010 (AC1024)",
+                    Version::R2013 => "2013 (AC1027)",
+                    Version::R2018 => "2018 (AC1032)",
+                };
+                VersionName {
+                    key: version_key(v),
+                    label: label.to_string(),
+                }
+            })
+            .collect()
+    }
+
+    /// The papers a PDF can be put on ("Fit to drawing" sizes the page to
+    /// the drawing).
+    pub fn papers(&self) -> Vec<String> {
+        ["Fit to drawing", "A4", "A3", "A2", "A1", "A0", "Letter"]
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Writes the drawing (as the desktop's Export dialog and `dwgdump
+    /// export` do). `format`: "dwg", "dxf", "dxf binary", "svg", "pdf",
+    /// "png", "geojson", "kml" or "kmz". `version` ("R2018") is a DWG/DXF
+    /// version, `paper` ("A3", or "Fit to drawing") the PDF's page, `dark`
+    /// and `angle` colour and place the svg/png, `width` is the png's
+    /// pixels, and for geojson/kml/kmz `crs` names the coordinate system
+    /// the drawing is in (they are written in WGS 84) and `name` names the
+    /// KML placemark. The picture formats draw the layout at `angle` with
+    /// what the CPU draws (a solid's surfaces as their edges). Slow for a
+    /// large drawing: off the main thread.
+    pub fn export(
+        &self,
+        layout: u32,
+        format: String,
+        version: Option<String>,
+        dark: bool,
+        paper: Option<String>,
+        width: u32,
+        angle: Angle,
+        crs: String,
+        name: String,
+    ) -> Result<Vec<u8>, DwgError> {
+        let e = |e: dwg::Error| DwgError::Open(e.to_string());
+        match format.as_str() {
+            "dwg" | "dxf" | "dxf binary" => {
+                let v = version
+                    .as_deref()
+                    .and_then(dwg::Version::parse)
+                    .unwrap_or(dwg::Version::R2018);
+                let drawing = &self.doc.drawing;
+                // A DWG written at another version goes through the DXF
+                // model, as `dwgdump convert` does.
+                if format == "dwg" && v == drawing.version && !drawing.has_unwritable_acis() {
+                    return drawing.to_bytes().map_err(e);
+                }
+                let (tags, _) = dwg::dxf::write::write_tags_as(drawing, v).map_err(e)?;
+                if format == "dwg" {
+                    let (d, _) = dwg::dxf::read::read_tags(
+                        &tags,
+                        &dwg::dxf::read::ReadOptions {
+                            version: Some(v),
+                            dwg_out: true,
+                        },
+                    )
+                    .map_err(e)?;
+                    d.to_bytes().map_err(e)
+                } else {
+                    let enc = if v >= dwg::Version::R2007 {
+                        dwg::dxf::tags::TextEncoding::Utf8
+                    } else {
+                        dwg::dxf::tags::TextEncoding::Codepage(dwg::text::Codepage(
+                            drawing.info.codepage,
+                        ))
+                    };
+                    Ok(if format == "dxf binary" {
+                        dwg::dxf::tags::write_binary(&tags, enc)
+                    } else {
+                        dwg::dxf::tags::write_ascii(&tags, enc)
+                    })
+                }
+            }
+            "svg" | "pdf" => {
+                let r = vector_export(
+                    &self.doc,
+                    layout as usize,
+                    (angle.azimuth, angle.elevation),
+                    None,
+                    dark,
+                    self.layer_shown_all(),
+                    self.doc.font_specs(),
+                    paper.as_deref(),
+                    None,
+                );
+                r.map(|(bytes, _)| bytes).ok_or(DwgError::Empty)
+            }
+            "png" => png_export(
+                &self.doc,
+                layout as usize,
+                (angle.azimuth, angle.elevation),
+                None,
+                dark,
+                self.layer_shown_all(),
+                self.doc.font_specs(),
+                width as usize,
+                false,
+                None,
+            )
+            .ok_or(DwgError::Empty),
+            "geojson" | "kml" | "kmz" => {
+                let mut opts = GeoOptions {
+                    source: crs,
+                    target: Some("EPSG:4326".to_string()),
+                    scale: 1.0,
+                    polygons: true,
+                    layer_names: self.doc.layers.iter().map(|l| l.name.clone()).collect(),
+                    layer_visible: self.layer_shown_all(),
+                    type_of: Box::new(|_| String::new()),
+                };
+                let doc = self.doc.clone();
+                opts.type_of =
+                    Box::new(move |h| doc.object(h).map_or(String::new(), |o| o.type_name.clone()));
+                let (text, _) = if format == "geojson" {
+                    geojson_text(&self.doc, None, &opts).map_err(DwgError::Open)?
+                } else {
+                    kml_text(&self.doc, None, &opts, &name).map_err(DwgError::Open)?
+                };
+                if format == "kmz" {
+                    Ok(dwg_render::kml::kmz(text.as_bytes()))
+                } else {
+                    Ok(text.into_bytes())
+                }
+            }
+            _ => Err(DwgError::Open(format!("unknown format {format}"))),
+        }
+    }
+
     /// The viewing direction saved in the drawing, else the plan view.
     pub fn initial_angle(&self, layout: u32) -> Angle {
         let (azimuth, elevation) = if layout == 0 {
@@ -314,4 +486,21 @@ impl Drawing {
             rgba,
         })
     }
+}
+
+/// The version's name as [`Drawing::export`] takes it (what
+/// `dwg::Version::parse` reads).
+fn version_key(v: dwg::Version) -> String {
+    use dwg::Version;
+    match v {
+        Version::R13 => "R13",
+        Version::R14 => "R14",
+        Version::R2000 => "R2000",
+        Version::R2004 => "R2004",
+        Version::R2007 => "R2007",
+        Version::R2010 => "R2010",
+        Version::R2013 => "R2013",
+        Version::R2018 => "R2018",
+    }
+    .to_string()
 }

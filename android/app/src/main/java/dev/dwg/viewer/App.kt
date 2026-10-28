@@ -22,6 +22,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,12 +35,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Warning
@@ -48,16 +53,19 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
@@ -97,17 +105,47 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.cos
+import kotlin.math.sin
 import uniffi.dwg_android.Bbox
 import uniffi.dwg_android.EntityField
 import uniffi.dwg_android.Layer
+import uniffi.dwg_android.VersionName
 import uniffi.dwg_android.Window
-import kotlin.math.cos
-import kotlin.math.sin
 
 /** A line to show at the bottom: progress ("Opening x…") or an error. */
 data class Notice(val text: String, val busy: Boolean = false, val isError: Boolean = false)
 
-enum class Sheet { Layouts, Layers, Section, Details }
+enum class Sheet { Layouts, Layers, Section, Details, Export }
+
+/** A file format the drawing can be saved as. */
+enum class ExportFormat(
+    val key: String,
+    val label: String,
+    val extension: String,
+    val mime: String,
+    val versioned: Boolean = false,
+    val geo: Boolean = false,
+) {
+    Dwg("dwg", "DWG", "dwg", "application/octet-stream", versioned = true),
+    Dxf("dxf", "DXF", "dxf", "application/dxf", versioned = true),
+    DxfBinary("dxf binary", "DXF (binary)", "dxf", "application/dxf", versioned = true),
+    Svg("svg", "SVG", "svg", "image/svg+xml"),
+    Pdf("pdf", "PDF", "pdf", "application/pdf"),
+    Png("png", "PNG", "png", "image/png"),
+    GeoJson("geojson", "GeoJSON", "geojson", "application/geo+json", geo = true),
+    Kml("kml", "KML", "kml", "application/vnd.google-earth.kml+xml", geo = true),
+    Kmz("kmz", "KMZ", "kmz", "application/vnd.google-earth.kmz", geo = true),
+}
+
+/** What to write: the format and its options (see `Drawing.export`). */
+data class ExportSpec(
+    val format: ExportFormat,
+    val version: String,
+    val paper: String,
+    val width: UInt,
+    val crs: String,
+)
 
 /** A section plane: the axis (0 X, 1 Y, 2 Z), its position along it, and
  *  whether the other side is kept. */
@@ -130,6 +168,10 @@ interface AppActions {
     fun showLayouts()
     fun showLayers()
     fun showSection()
+    fun showExport()
+    fun viewBack()
+    fun viewForward()
+    fun export(spec: ExportSpec)
     fun chooseLayout(i: UInt)
     fun setLayer(i: UInt, visible: Boolean)
     fun setAllLayers(visible: Boolean)
@@ -159,6 +201,10 @@ class AppState {
     var selection by mutableStateOf<SelectionUi?>(null)
     var isolated by mutableStateOf(false)
     var viewer by mutableStateOf<Viewer?>(null)
+    var canBack by mutableStateOf(false)
+    var canForward by mutableStateOf(false)
+    var versions by mutableStateOf<List<VersionName>>(emptyList())
+    var papers by mutableStateOf<List<String>>(emptyList())
     lateinit var actions: AppActions
     lateinit var host: View
 }
@@ -185,6 +231,22 @@ fun ViewerApp(state: AppState, dark: Boolean) {
             }
 
             TopBar(state, dark, Modifier.align(Alignment.TopStart))
+
+            HistoryButtons(
+                state,
+                Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 12.dp, top = 68.dp),
+            )
+
+            ShowAllButton(
+                state,
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(end = 12.dp, top = 68.dp),
+            )
 
             AnimatedVisibility(
                 visible = state.hasDrawing,
@@ -224,6 +286,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Sheet.Layers -> LayersSheet(state)
                 Sheet.Section -> SectionSheet(state)
                 Sheet.Details -> DetailsSheet(state)
+                Sheet.Export -> ExportSheet(state)
                 null -> {}
             }
         }
@@ -326,7 +389,6 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
             ),
             actions = {
                 BarAction("Open", AppIcons.Open, { state.actions.open() })
-                if (state.hasDrawing) BarAction("Fit drawing", AppIcons.Fit, { state.actions.fit() })
                 if (state.hasDrawing) {
                     BarAction("Layers", AppIcons.Layers, { state.actions.showLayers() })
                 }
@@ -345,6 +407,12 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
                         leadingIcon = { Icon(AppIcons.Section, null) },
                         enabled = state.hasDrawing && state.gpu && state.is3d,
                         onClick = { menu = false; state.actions.showSection() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Save as…") },
+                        leadingIcon = { Icon(AppIcons.Save, null) },
+                        enabled = state.hasDrawing,
+                        onClick = { menu = false; state.actions.showExport() },
                     )
                     DropdownMenuItem(
                         text = { Text("Isolate") },
@@ -382,6 +450,65 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
         )
     }
 }
+
+/** Back and Forward through the views visited: small, over the drawing's corner. */
+@Composable
+private fun HistoryButtons(state: AppState, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((label, icon, shown, act) in listOf(
+            HistoryButton("Previous view", AppIcons.Back, state.canBack) { state.actions.viewBack() },
+            HistoryButton("Next view", AppIcons.Forward, state.canForward) { state.actions.viewForward() },
+        )) {
+            AnimatedVisibility(
+                visible = state.hasDrawing && shown,
+                enter = scaleIn() + fadeIn(),
+                exit = scaleOut() + fadeOut(),
+            ) {
+                FilledIconButton(
+                    onClick = act,
+                    modifier = Modifier.size(32.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = colors.surfaceContainerHigh.copy(alpha = 0.85f),
+                        contentColor = colors.onSurface,
+                    ),
+                ) {
+                    Icon(icon, label, Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Brings everything back while an isolate or a hide is active. */
+@Composable
+private fun ShowAllButton(state: AppState, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    AnimatedVisibility(
+        visible = state.hasDrawing && state.isolated,
+        modifier = modifier,
+        enter = scaleIn() + fadeIn(),
+        exit = scaleOut() + fadeOut(),
+    ) {
+        FilledIconButton(
+            onClick = { state.actions.showAll() },
+            modifier = Modifier.size(32.dp),
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = colors.surfaceContainerHigh.copy(alpha = 0.85f),
+                contentColor = colors.onSurface,
+            ),
+        ) {
+            Icon(AppIcons.ShowAll, "Show all", Modifier.size(18.dp))
+        }
+    }
+}
+
+private data class HistoryButton(
+    val label: String,
+    val icon: ImageVector,
+    val shown: Boolean,
+    val onClick: () -> Unit,
+)
 
 /** An icon button that says what it does on a long press. */
 @Composable
@@ -668,6 +795,96 @@ private fun SectionSheet(state: AppState) {
             )
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** Which format to save the drawing as, and its options. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ExportSheet(state: AppState) {
+    var format by remember { mutableStateOf(ExportFormat.Dwg) }
+    var version by remember { mutableStateOf("R2018") }
+    var paper by remember { mutableStateOf(state.papers.firstOrNull() ?: "Fit to drawing") }
+    var width by remember { mutableStateOf(2048u) }
+    var crs by remember { mutableStateOf("EPSG:3857") }
+    ModalBottomSheet(
+        onDismissRequest = { state.actions.dismissSheet() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        SheetTitle("Save as")
+        Column(
+            Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (f in ExportFormat.entries) {
+                    FilterChip(selected = format == f, onClick = { format = f }, label = { Text(f.label) })
+                }
+            }
+            if (format.versioned) {
+                OptionRow("Version") {
+                    for (v in state.versions) {
+                        FilterChip(
+                            selected = version == v.key,
+                            onClick = { version = v.key },
+                            label = { Text(v.label) },
+                        )
+                    }
+                }
+            }
+            if (format == ExportFormat.Pdf) {
+                OptionRow("Paper") {
+                    for (p in state.papers) {
+                        FilterChip(selected = paper == p, onClick = { paper = p }, label = { Text(p) })
+                    }
+                }
+            }
+            if (format == ExportFormat.Png) {
+                OptionRow("Width") {
+                    for (w in listOf(1024u, 2048u, 4096u)) {
+                        FilterChip(selected = width == w, onClick = { width = w }, label = { Text("$w px") })
+                    }
+                }
+            }
+            if (format.geo) {
+                OutlinedTextField(
+                    value = crs,
+                    onValueChange = { crs = it.trim() },
+                    label = { Text("Coordinate system of the drawing") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Text(
+                when {
+                    format.versioned -> "Writes the whole drawing at the chosen AutoCAD version."
+                    format.geo -> "Written in WGS 84 (longitude, latitude)."
+                    else -> "Draws the current layout, as seen now, with the layers that are shown."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(
+                onClick = { state.actions.export(ExportSpec(format, version, paper, width, crs)) },
+                enabled = !format.geo || crs.isNotEmpty(),
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Icon(AppIcons.Save, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Save")
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** A labelled row of choices. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OptionRow(label: String, content: @Composable () -> Unit) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
     }
 }
 

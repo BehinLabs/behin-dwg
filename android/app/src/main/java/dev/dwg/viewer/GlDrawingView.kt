@@ -8,6 +8,7 @@ import java.util.concurrent.Executors
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import uniffi.dwg_android.Bbox
+import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.GlRenderer
 import uniffi.dwg_android.GpuScene
@@ -43,15 +44,17 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     override var onSelectionWindow: (ULong, Window?) -> Unit = { _, _ -> }
 
     private val renderer = GlRenderer()
-    private val nav = Navigator(context) {
+    private val nav: Navigator = Navigator(context) {
         requestRender()
         scheduleOverlay()
+        history.touch()
     }.apply { onDoubleTap = ::fit }
     private val orbit: (Float, Float) -> Unit = { dx, dy ->
         // `dx`, `dy` are how far the finger moved back: the model follows it.
         azimuth += dx * ORBIT_DEG_PER_PX
         elevation = (elevation - dy * ORBIT_DEG_PER_PX).coerceIn(-89.0, 89.0)
         requestRender()
+        history.touch()
     }
     private val worker = Executors.newSingleThreadExecutor()
     private val density = resources.displayMetrics.density
@@ -119,7 +122,26 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
+    override val history: ViewHistory = ViewHistory(
+        this,
+        { ViewPoint(nav.view, azimuth, elevation) },
+        ::restoreView,
+        { onHistoryChanged() },
+    )
+
+    override var onHistoryChanged: () -> Unit = {}
+
+    /** Shows a view from the history; a turned solid has its flat shapes built again. */
+    private fun restoreView(p: ViewPoint) {
+        val turned = p.azimuth != azimuth || p.elevation != elevation
+        azimuth = p.azimuth
+        elevation = p.elevation
+        nav.restore(p.view)
+        if (solid && turned) prepare()
+    }
+
     override fun show(d: Drawing, layout: UInt) {
+        history.reset()
         drawing = d
         this.layout = layout
         isoTried = false
@@ -212,6 +234,11 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         fitWindow?.let(nav::fit)
     }
 
+    override fun setSelected(handle: ULong?) {
+        renderer.setSelected(handle)
+        requestRender()
+    }
+
     override fun layersChanged() {
         requestRender()
         scheduleOverlay()
@@ -262,6 +289,8 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     fun rotateAfterFit(degrees: Double) {
         nav.fitRotation = Math.toRadians(degrees)
     }
+
+    override fun angle() = Angle(azimuth, elevation)
 
     override fun screen(): Screen? {
         val (w, h) = surfaceSize

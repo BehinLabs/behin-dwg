@@ -21,3 +21,44 @@ fn open_and_render() {
     d.gpu_scene(0, false, 0.0, 90.0).unwrap();
     eprintln!("gpu scene: {:?}", t.elapsed());
 }
+
+/// Every format writes something that starts as its format should, and a DWG
+/// written at another version reads back.
+#[test]
+fn export_formats() {
+    let Ok(path) = std::env::var("DWG_ANDROID_SAMPLE") else {
+        return;
+    };
+    let d = Drawing::open(path).unwrap();
+    assert!(d.versions().iter().any(|v| v.key == "R2018"));
+    assert!(d.papers().iter().any(|p| p == "A4"));
+    let a = d.initial_angle(0);
+    let out = |format: &str, version: Option<&str>, paper: Option<&str>| {
+        d.export(
+            0,
+            format.to_string(),
+            version.map(str::to_string),
+            false,
+            paper.map(str::to_string),
+            512,
+            a,
+            "EPSG:3857".to_string(),
+            "drawing".to_string(),
+        )
+    };
+    assert!(out("svg", None, None).unwrap().starts_with(b"<"));
+    assert!(out("pdf", None, Some("A4")).unwrap().starts_with(b"%PDF"));
+    assert!(out("png", None, None).unwrap().starts_with(b"\x89PNG"));
+    assert!(out("dxf", Some("R2000"), None).unwrap().len() > 100);
+    assert!(
+        out("dxf binary", Some("R2000"), None)
+            .unwrap()
+            .starts_with(b"AutoCAD Binary DXF")
+    );
+    let dwg = out("dwg", Some("R2000"), None).unwrap();
+    assert!(dwg.starts_with(b"AC1015"));
+    let f = std::env::temp_dir().join("dwg-android-export-test.dwg");
+    std::fs::write(&f, &dwg).unwrap();
+    assert!(Drawing::open(f.to_string_lossy().into_owned()).is_ok());
+    assert!(out("bogus", None, None).is_err());
+}

@@ -20,7 +20,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dwg_gl::glow::{self, HasContext as _};
-use dwg_gl::{GlShared, GpuData, GpuIndex, Pass, ViewParams, Viewport, WorldDraw, WorldGpu};
+use dwg_gl::{
+    GlShared, GpuData, GpuIndex, GpuSelection, Pass, ViewParams, Viewport, WorldDraw, WorldGpu,
+    build_selection,
+};
 use dwg_render::export::screen_rgb;
 use dwg_render::raster::{RasterOptions, render_overlay};
 use dwg_render::scene::{Affine, Geometry, WorldScene, WorldView};
@@ -449,7 +452,16 @@ struct State {
     /// The section plane: the axis (0 X, 1 Y, 2 Z), its position along it,
     /// and whether the other side is kept.
     section: Option<(u32, f64, bool)>,
+    /// The picked entity, drawn in [`SELECTION`] colour.
+    selected: Option<u64>,
+    /// What `sel` was built for: the scene's buffers and the entity.
+    sel_for: Option<(u64, Option<u64>)>,
+    sel: Option<GpuSelection>,
+    sel_version: u64,
 }
+
+/// The colour of the selection (as the desktop viewer's).
+const SELECTION: [u8; 4] = [255, 160, 0, 255];
 
 /// Draws [`GpuScene`]s into the current GL context. Call everything but
 /// [`GlRenderer::show`] on the GL thread.
@@ -479,6 +491,7 @@ impl GlRenderer {
             return false;
         };
         st.lost = st.scene.is_some();
+        st.sel_for = None;
         st.gl = Some(Gl {
             gl,
             shared,
@@ -514,6 +527,12 @@ impl GlRenderer {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .section = None;
+    }
+
+    /// The picked entity (its handle), or none: drawn in the selection's
+    /// colour from the next frame on (any thread).
+    pub fn set_selected(&self, handle: Option<u64>) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).selected = handle;
     }
 
     /// The text and the like, drawn for the view it was made for (any
@@ -592,6 +611,47 @@ impl GlRenderer {
         shared.set_layers(Arc::new(visible), hash);
 
         let ix = &scene.index;
+        // The selection is made again for a new scene or entity.
+        let key = (ix.version, st.selected);
+        if st.sel_for != Some(key) {
+            st.sel_for = Some(key);
+            st.sel_version += 1;
+            let ids: Vec<u32> = match st.selected {
+                Some(h) => scene
+                    .geometry
+                    .prims
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.entity != 0 && (p.entity == h || p.source == h))
+                    .map(|(i, _)| i as u32)
+                    .collect(),
+                None => Vec::new(),
+            };
+            st.sel = if ids.is_empty() {
+                None
+            } else {
+                let (sel, data) = build_selection(
+                    &scene.geometry.prims,
+                    &ids,
+                    ix,
+                    scene.drawing.doc.layers.len(),
+                    st.sel_version,
+                    SELECTION,
+                    None,
+                );
+                shared.set_selection_lines(data);
+                Some(sel)
+            };
+            if let Some(world) = &scene.world {
+                let flags: Vec<u8> = world
+                    .scene
+                    .ids
+                    .iter()
+                    .map(|&id| if st.selected == Some(id) { 255 } else { 0 })
+                    .collect();
+                shared.set_selection(Arc::new(flags), st.sel_version);
+            }
+        }
         let upp = view.units_per_pixel;
         let scale = 1.0 / (upp * density as f64);
         let vp = Viewport {
@@ -710,6 +770,17 @@ impl GlRenderer {
         passes.push(Pass::Fill(fills(0, s.start)));
         let level = ix.level_for(scale, 0.6);
         passes.push(Pass::Line(level, ix.line_ranges(level, 0, s.start, window, &tiles)));
+        if let Some(sel) = &st.sel {
+            // Selected polygons opaque, solid hatches half covering.
+            let c = [1.0, 160.0 / 255.0, 0.0, 1.0];
+            let half = [0.5, 80.0 / 255.0, 0.0, 0.5];
+            for (ranges, color) in [(&sel.fills, c), (&sel.hatches, half)] {
+                if !ranges.is_empty() {
+                    passes.push(Pass::Tint(ranges.clone(), color));
+                }
+            }
+            passes.push(Pass::Selection(level, st.sel_version));
+        }
         for pass in &passes {
             shared.paint(gl, ix.version, pass, &params, vp, density);
         }
