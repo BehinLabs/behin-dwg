@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.dp
  * of its own over the viewer (see [ViewerApp] for how it comes and goes).
  */
 @Composable
-fun SettingsScreen(state: AppState, onBack: () -> Unit) {
+fun SettingsScreen(state: AppState, onBack: () -> Unit, onAbout: () -> Unit) {
     val settings = state.settings
     val actions = state.actions
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -95,7 +95,11 @@ fun SettingsScreen(state: AppState, onBack: () -> Unit) {
             }
             SettingsHeader(stringResource(R.string.about))
             SettingsCard {
-                SettingsRow(AppIcons.Info, stringResource(R.string.app_name), "${stringResource(R.string.version)} ${state.appVersion}")
+                SettingsRow(
+                    AppIcons.Info, stringResource(R.string.app_name), "${stringResource(R.string.version)} ${state.appVersion}",
+                    onClick = onAbout,
+                    trailing = { Icon(AppIcons.Chevron, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                )
             }
             Spacer(Modifier.height(32.dp))
         }

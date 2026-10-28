@@ -37,6 +37,10 @@
     <string name="save_as">ذخیره به‌عنوان</string>
     <string name="version">نسخه</string>
     <string name="company">بهین رایانش آزاد</string>
+    <string name="about_app">CAD Viewer نقشه‌های DWG و DXF اتوکد را بدون نیاز به اتوکد و بدون اینترنت روی گوشی شما باز می‌کند. جابه‌جا کنید، بزرگ‌نمایی کنید، نقشه را بچرخانید، میان چیدمان‌ها و لایه‌ها جابه‌جا شوید، یک شیء را انتخاب کنید و کل نقشه یا فقط شیء انتخاب‌شده را با قالبی دیگر ذخیره کنید.</string>
+    <string name="about_free_title">رایگان و متن‌باز</string>
+    <string name="about_free">CAD Viewer رایگان است، بدون تبلیغ و بدون ردیابی، و متن‌باز است: کد آن با مجوزهای MIT و Apache 2.0 منتشر شده است تا بتوانید آن را بخوانید، دوباره به کار ببرید و بهبود دهید.</string>
+    <string name="about_more">وب‌جی‌آی‌اس ما و دیگر برنامه‌هایمان را در Web-GIS.ir ببینید.</string>
     <string name="paper">کاغذ</string>
     <string name="width">عرض</string>
     <string name="crs_label">سامانهٔ مختصات نقشه</string>

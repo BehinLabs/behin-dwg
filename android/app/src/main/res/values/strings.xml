@@ -5,6 +5,10 @@
 <resources>
     <string name="app_name" translatable="false">CAD Viewer</string>
     <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">CAD Viewer opens AutoCAD DWG and DXF drawings on your phone, with no AutoCAD and no internet connection. Pan, zoom, turn a plan, switch between layouts and layers, select an entity, and export a drawing or just the selected entity to another format.</string>
+    <string name="about_free_title">Free and open source</string>
+    <string name="about_free">CAD Viewer is free, with no ads and no tracking, and it is open source: the code is released under the MIT and Apache 2.0 licences, so you can read it, reuse it and improve it.</string>
+    <string name="about_more">Check out our WebGIS and our other apps at Web-GIS.ir.</string>
     <string name="website" translatable="false">Web-GIS.ir</string>
 
     <string name="welcome_body">Open a DWG or DXF drawing to view it.\nDrag to pan, pinch to zoom, twist two fingers to turn a plan; a 3D model turns with one finger.</string>

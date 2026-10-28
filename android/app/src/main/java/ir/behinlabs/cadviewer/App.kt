@@ -265,6 +265,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
     val colors = MaterialTheme.colorScheme
     // Saved, so the page survives the restart a language change causes.
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var aboutOpen by rememberSaveable { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { state.host }, modifier = Modifier.fillMaxSize())
@@ -281,7 +282,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Welcome(onOpen = { state.actions.open() })
             }
 
-            TopBar(state, dark, { settingsOpen = true }, Modifier.align(Alignment.TopStart))
+            TopBar(state, dark, { settingsOpen = true }, { aboutOpen = true }, Modifier.align(Alignment.TopStart))
 
             HistoryButtons(
                 state,
@@ -345,7 +346,11 @@ fun ViewerApp(state: AppState, dark: Boolean) {
             }
 
             SettingsPage(settingsOpen, onClose = { settingsOpen = false }) {
-                SettingsScreen(state, onBack = { settingsOpen = false })
+                SettingsScreen(state, onBack = { settingsOpen = false }, onAbout = { aboutOpen = true })
+            }
+            // After the settings page: the later back handler is the one that runs first.
+            SettingsPage(aboutOpen, onClose = { aboutOpen = false }) {
+                AboutScreen(state, onBack = { aboutOpen = false })
             }
         }
     }
@@ -407,7 +412,7 @@ private fun Welcome(onOpen: () -> Unit) {
 
 /** A translucent bar over the drawing: its name, the layout, and the actions. */
 @Composable
-private fun TopBar(state: AppState, dark: Boolean, onSettings: () -> Unit, modifier: Modifier = Modifier) {
+private fun TopBar(state: AppState, dark: Boolean, onSettings: () -> Unit, onAbout: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     Box(modifier.fillMaxWidth()) {
@@ -519,6 +524,11 @@ private fun TopBar(state: AppState, dark: Boolean, onSettings: () -> Unit, modif
                         text = { Text(stringResource(R.string.settings)) },
                         leadingIcon = { Icon(AppIcons.Settings, null) },
                         onClick = { menu = false; onSettings() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.about)) },
+                        leadingIcon = { Icon(AppIcons.Info, null) },
+                        onClick = { menu = false; onAbout() },
                     )
                 }
             },
