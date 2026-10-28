@@ -15,9 +15,24 @@ android {
         versionName = "0.2"
     }
 
+    // Signing comes from the environment (build-release.sh sets it), never from
+    // a file in the repository: without it the release APK is left unsigned.
+    val keystore = System.getenv("CAD_KEYSTORE")
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = System.getenv("CAD_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CAD_KEY_ALIAS")
+                keyPassword = System.getenv("CAD_KEY_PASSWORD") ?: System.getenv("CAD_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 
