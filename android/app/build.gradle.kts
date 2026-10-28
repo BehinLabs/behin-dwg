@@ -48,4 +48,5 @@ dependencies {
     // The UniFFI bindings call libdwg_android.so through JNA. The @aar
     // artifact bundles libjnidispatch.so for Android; the jar does not.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    testImplementation(libs.junit)
 }

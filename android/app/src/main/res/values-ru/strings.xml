@@ -63,4 +63,22 @@
     <string name="isolating">Изоляция…</string>
     <string name="hiding">Скрытие…</string>
     <string name="showing_all">Показ всего…</string>
+
+    <string name="settings">Настройки</string>
+    <string name="appearance">Оформление</string>
+    <string name="theme_system">Системная</string>
+    <string name="theme_light">Светлая</string>
+    <string name="theme_dark">Тёмная</string>
+    <string name="colors">Цвета</string>
+    <string name="color_dynamic">Обои</string>
+    <string name="color_dynamic_hint">Берёт цвета из ваших обоев.</string>
+    <string name="color_presets">Готовые</string>
+    <string name="color_custom">Свой цвет</string>
+    <string name="hue">Оттенок</string>
+    <string name="vividness">Насыщенность</string>
+    <string name="language_system">Как в системе</string>
+    <string name="rendering">Отрисовка</string>
+    <string name="gpu_hint">Рисует на GPU (OpenGL). Отключите, чтобы использовать программную отрисовку.</string>
+    <string name="about">О приложении</string>
+    <string name="back">Назад</string>
 </resources>

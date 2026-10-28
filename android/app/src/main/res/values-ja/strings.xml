@@ -63,4 +63,22 @@
     <string name="isolating">分離しています…</string>
     <string name="hiding">非表示にしています…</string>
     <string name="showing_all">すべて表示しています…</string>
+
+    <string name="settings">設定</string>
+    <string name="appearance">外観</string>
+    <string name="theme_system">システム</string>
+    <string name="theme_light">ライト</string>
+    <string name="theme_dark">ダーク</string>
+    <string name="colors">色</string>
+    <string name="color_dynamic">壁紙</string>
+    <string name="color_dynamic_hint">壁紙から色を取り込みます。</string>
+    <string name="color_presets">プリセット</string>
+    <string name="color_custom">カスタム</string>
+    <string name="hue">色相</string>
+    <string name="vividness">鮮やかさ</string>
+    <string name="language_system">システムのデフォルト</string>
+    <string name="rendering">レンダリング</string>
+    <string name="gpu_hint">GPU（OpenGL）で描画します。オフにするとソフトウェアレンダラーを使います。</string>
+    <string name="about">このアプリについて</string>
+    <string name="back">戻る</string>
 </resources>

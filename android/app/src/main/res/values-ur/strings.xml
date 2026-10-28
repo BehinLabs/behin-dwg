@@ -63,4 +63,22 @@
     <string name="isolating">الگ کیا جا رہا ہے…</string>
     <string name="hiding">چھپایا جا رہا ہے…</string>
     <string name="showing_all">سب دکھایا جا رہا ہے…</string>
+
+    <string name="settings">ترتیبات</string>
+    <string name="appearance">ظاہری شکل</string>
+    <string name="theme_system">سسٹم</string>
+    <string name="theme_light">روشن</string>
+    <string name="theme_dark">گہرا</string>
+    <string name="colors">رنگ</string>
+    <string name="color_dynamic">وال پیپر</string>
+    <string name="color_dynamic_hint">اپنے رنگ آپ کے وال پیپر سے لیتا ہے۔</string>
+    <string name="color_presets">پہلے سے طے شدہ</string>
+    <string name="color_custom">حسب ضرورت</string>
+    <string name="hue">رنگت</string>
+    <string name="vividness">شوخی</string>
+    <string name="language_system">سسٹم ڈیفالٹ</string>
+    <string name="rendering">رینڈرنگ</string>
+    <string name="gpu_hint">GPU (OpenGL) سے ڈرا کرتا ہے۔ سافٹ ویئر رینڈرر کے لیے بند کریں۔</string>
+    <string name="about">کے بارے میں</string>
+    <string name="back">واپس</string>
 </resources>

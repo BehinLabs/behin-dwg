@@ -63,4 +63,22 @@
     <string name="isolating">Ізоляція…</string>
     <string name="hiding">Приховування…</string>
     <string name="showing_all">Показ усього…</string>
+
+    <string name="settings">Налаштування</string>
+    <string name="appearance">Вигляд</string>
+    <string name="theme_system">Системна</string>
+    <string name="theme_light">Світла</string>
+    <string name="theme_dark">Темна</string>
+    <string name="colors">Кольори</string>
+    <string name="color_dynamic">Шпалери</string>
+    <string name="color_dynamic_hint">Бере кольори зі ваших шпалер.</string>
+    <string name="color_presets">Готові</string>
+    <string name="color_custom">Власний</string>
+    <string name="hue">Відтінок</string>
+    <string name="vividness">Насиченість</string>
+    <string name="language_system">Як у системі</string>
+    <string name="rendering">Відтворення</string>
+    <string name="gpu_hint">Малює на GPU (OpenGL). Вимкніть, щоб використовувати програмне відтворення.</string>
+    <string name="about">Про застосунок</string>
+    <string name="back">Назад</string>
 </resources>

@@ -63,4 +63,22 @@
     <string name="isolating">กำลังแยกเดี่ยว…</string>
     <string name="hiding">กำลังซ่อน…</string>
     <string name="showing_all">กำลังแสดงทั้งหมด…</string>
+
+    <string name="settings">การตั้งค่า</string>
+    <string name="appearance">รูปลักษณ์</string>
+    <string name="theme_system">ระบบ</string>
+    <string name="theme_light">สว่าง</string>
+    <string name="theme_dark">มืด</string>
+    <string name="colors">สี</string>
+    <string name="color_dynamic">วอลเปเปอร์</string>
+    <string name="color_dynamic_hint">ดึงสีจากวอลเปเปอร์ของคุณ</string>
+    <string name="color_presets">ชุดสีสำเร็จรูป</string>
+    <string name="color_custom">กำหนดเอง</string>
+    <string name="hue">เฉดสี</string>
+    <string name="vividness">ความสดของสี</string>
+    <string name="language_system">ค่าเริ่มต้นของระบบ</string>
+    <string name="rendering">การเรนเดอร์</string>
+    <string name="gpu_hint">วาดด้วย GPU (OpenGL) ปิดเพื่อใช้ตัวเรนเดอร์ซอฟต์แวร์</string>
+    <string name="about">เกี่ยวกับ</string>
+    <string name="back">กลับ</string>
 </resources>

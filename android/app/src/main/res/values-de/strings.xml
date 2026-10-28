@@ -63,4 +63,22 @@
     <string name="isolating">Isolieren…</string>
     <string name="hiding">Ausblenden…</string>
     <string name="showing_all">Alles wird eingeblendet…</string>
+
+    <string name="settings">Einstellungen</string>
+    <string name="appearance">Darstellung</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Hell</string>
+    <string name="theme_dark">Dunkel</string>
+    <string name="colors">Farben</string>
+    <string name="color_dynamic">Hintergrundbild</string>
+    <string name="color_dynamic_hint">Übernimmt die Farben deines Hintergrundbilds.</string>
+    <string name="color_presets">Vorgaben</string>
+    <string name="color_custom">Eigene</string>
+    <string name="hue">Farbton</string>
+    <string name="vividness">Intensität</string>
+    <string name="language_system">Systemstandard</string>
+    <string name="rendering">Rendering</string>
+    <string name="gpu_hint">Zeichnet mit der GPU (OpenGL). Ausschalten, um den Software-Renderer zu verwenden.</string>
+    <string name="about">Info</string>
+    <string name="back">Zurück</string>
 </resources>

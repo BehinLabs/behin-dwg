@@ -63,4 +63,22 @@
     <string name="isolating">正在隔离…</string>
     <string name="hiding">正在隐藏…</string>
     <string name="showing_all">正在全部显示…</string>
+
+    <string name="settings">设置</string>
+    <string name="appearance">外观</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
+    <string name="colors">颜色</string>
+    <string name="color_dynamic">壁纸</string>
+    <string name="color_dynamic_hint">从壁纸中取色。</string>
+    <string name="color_presets">预设</string>
+    <string name="color_custom">自定义</string>
+    <string name="hue">色相</string>
+    <string name="vividness">鲜艳度</string>
+    <string name="language_system">系统默认</string>
+    <string name="rendering">渲染</string>
+    <string name="gpu_hint">使用 GPU（OpenGL）绘制。关闭后使用软件渲染。</string>
+    <string name="about">关于</string>
+    <string name="back">返回</string>
 </resources>

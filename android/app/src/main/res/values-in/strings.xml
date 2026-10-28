@@ -63,4 +63,22 @@
     <string name="isolating">Mengisolasi…</string>
     <string name="hiding">Menyembunyikan…</string>
     <string name="showing_all">Menampilkan semua…</string>
+
+    <string name="settings">Setelan</string>
+    <string name="appearance">Tampilan</string>
+    <string name="theme_system">Sistem</string>
+    <string name="theme_light">Terang</string>
+    <string name="theme_dark">Gelap</string>
+    <string name="colors">Warna</string>
+    <string name="color_dynamic">Wallpaper</string>
+    <string name="color_dynamic_hint">Mengambil warnanya dari wallpaper Anda.</string>
+    <string name="color_presets">Preset</string>
+    <string name="color_custom">Kustom</string>
+    <string name="hue">Rona</string>
+    <string name="vividness">Kecerahan warna</string>
+    <string name="language_system">Default sistem</string>
+    <string name="rendering">Rendering</string>
+    <string name="gpu_hint">Menggambar dengan GPU (OpenGL). Matikan untuk memakai perender perangkat lunak.</string>
+    <string name="about">Tentang</string>
+    <string name="back">Kembali</string>
 </resources>

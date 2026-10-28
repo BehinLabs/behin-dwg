@@ -63,4 +63,22 @@
     <string name="isolating">분리하는 중…</string>
     <string name="hiding">숨기는 중…</string>
     <string name="showing_all">모두 표시하는 중…</string>
+
+    <string name="settings">설정</string>
+    <string name="appearance">모양</string>
+    <string name="theme_system">시스템</string>
+    <string name="theme_light">라이트</string>
+    <string name="theme_dark">다크</string>
+    <string name="colors">색상</string>
+    <string name="color_dynamic">배경화면</string>
+    <string name="color_dynamic_hint">배경화면에서 색상을 가져옵니다.</string>
+    <string name="color_presets">프리셋</string>
+    <string name="color_custom">사용자 지정</string>
+    <string name="hue">색조</string>
+    <string name="vividness">선명도</string>
+    <string name="language_system">시스템 기본값</string>
+    <string name="rendering">렌더링</string>
+    <string name="gpu_hint">GPU(OpenGL)로 그립니다. 끄면 소프트웨어 렌더러를 사용합니다.</string>
+    <string name="about">정보</string>
+    <string name="back">뒤로</string>
 </resources>

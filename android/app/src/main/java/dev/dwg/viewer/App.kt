@@ -90,6 +90,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -187,9 +188,10 @@ interface AppActions {
     fun fit()
     fun toggleDark()
     fun toggleGpu()
-    /** Opens the system's per-app language screen (Android 13+); false when there is none. */
-    fun openLanguageSettings(): Boolean
-    val canPickLanguage: Boolean
+    /** Stores and applies new [AppSettings] (theme, colours, drawing path). */
+    fun updateSettings(settings: AppSettings)
+    /** Sets the app's language (null: the system's); the activity restarts (Android 13+). */
+    fun chooseLanguage(tag: String?)
     fun showLayouts()
     fun showLayers()
     fun showSection()
@@ -224,7 +226,13 @@ class AppState {
     var layers by mutableStateOf<List<Layer>>(emptyList())
     var gpu by mutableStateOf(true)
     var sheet by mutableStateOf<Sheet?>(null)
-    var darkOverride by mutableStateOf<Boolean?>(null)
+    var settings by mutableStateOf(AppSettings())
+    /** Light or dark forced by the settings; null follows the system. */
+    val darkOverride: Boolean? get() = settings.darkOverride
+    var languages by mutableStateOf<List<LanguageOption>>(emptyList())
+    /** The language the user picked (null: the system's). */
+    var languageTag by mutableStateOf<String?>(null)
+    var appVersion by mutableStateOf("")
     var is3d by mutableStateOf(false)
     var bbox by mutableStateOf<Bbox?>(null)
     var section by mutableStateOf<SectionState?>(null)
@@ -252,6 +260,8 @@ class AppState {
 @Composable
 fun ViewerApp(state: AppState, dark: Boolean) {
     val colors = MaterialTheme.colorScheme
+    // Saved, so the page survives the restart a language change causes.
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { state.host }, modifier = Modifier.fillMaxSize())
@@ -268,7 +278,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Welcome(onOpen = { state.actions.open() })
             }
 
-            TopBar(state, dark, Modifier.align(Alignment.TopStart))
+            TopBar(state, dark, { settingsOpen = true }, Modifier.align(Alignment.TopStart))
 
             HistoryButtons(
                 state,
@@ -330,6 +340,10 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Sheet.Export -> ExportSheet(state)
                 null -> {}
             }
+
+            SettingsPage(settingsOpen, onClose = { settingsOpen = false }) {
+                SettingsScreen(state, onBack = { settingsOpen = false })
+            }
         }
     }
 }
@@ -390,7 +404,7 @@ private fun Welcome(onOpen: () -> Unit) {
 
 /** A translucent bar over the drawing: its name, the layout, and the actions. */
 @Composable
-private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier) {
+private fun TopBar(state: AppState, dark: Boolean, onSettings: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     Box(modifier.fillMaxWidth()) {
@@ -498,13 +512,11 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
                         trailingIcon = { Checkbox(checked = state.gpu, onCheckedChange = null) },
                         onClick = { state.actions.toggleGpu() },
                     )
-                    if (state.actions.canPickLanguage) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.language)) },
-                            leadingIcon = { Icon(AppIcons.Language, null) },
-                            onClick = { menu = false; state.actions.openLanguageSettings() },
-                        )
-                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.settings)) },
+                        leadingIcon = { Icon(AppIcons.Settings, null) },
+                        onClick = { menu = false; onSettings() },
+                    )
                 }
             },
         )

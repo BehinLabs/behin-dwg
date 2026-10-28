@@ -63,4 +63,22 @@
     <string name="isolating">Yalıtılıyor…</string>
     <string name="hiding">Gizleniyor…</string>
     <string name="showing_all">Tümü gösteriliyor…</string>
+
+    <string name="settings">Ayarlar</string>
+    <string name="appearance">Görünüm</string>
+    <string name="theme_system">Sistem</string>
+    <string name="theme_light">Açık</string>
+    <string name="theme_dark">Koyu</string>
+    <string name="colors">Renkler</string>
+    <string name="color_dynamic">Duvar kâğıdı</string>
+    <string name="color_dynamic_hint">Renklerini duvar kâğıdınızdan alır.</string>
+    <string name="color_presets">Hazır renkler</string>
+    <string name="color_custom">Özel</string>
+    <string name="hue">Ton</string>
+    <string name="vividness">Canlılık</string>
+    <string name="language_system">Sistem varsayılanı</string>
+    <string name="rendering">Oluşturma</string>
+    <string name="gpu_hint">GPU (OpenGL) ile çizer. Yazılım oluşturucuyu kullanmak için kapatın.</string>
+    <string name="about">Hakkında</string>
+    <string name="back">Geri</string>
 </resources>

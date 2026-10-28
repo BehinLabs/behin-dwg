@@ -63,4 +63,22 @@
     <string name="isolating">جارٍ العزل…</string>
     <string name="hiding">جارٍ الإخفاء…</string>
     <string name="showing_all">جارٍ إظهار الكل…</string>
+
+    <string name="settings">الإعدادات</string>
+    <string name="appearance">المظهر</string>
+    <string name="theme_system">النظام</string>
+    <string name="theme_light">فاتح</string>
+    <string name="theme_dark">داكن</string>
+    <string name="colors">الألوان</string>
+    <string name="color_dynamic">الخلفية</string>
+    <string name="color_dynamic_hint">يأخذ ألوانه من خلفية الشاشة.</string>
+    <string name="color_presets">جاهزة</string>
+    <string name="color_custom">مخصص</string>
+    <string name="hue">التدرج اللوني</string>
+    <string name="vividness">الحيوية</string>
+    <string name="language_system">افتراضي النظام</string>
+    <string name="rendering">العرض</string>
+    <string name="gpu_hint">يرسم باستخدام وحدة GPU ‏(OpenGL). أوقفه لاستخدام العرض البرمجي.</string>
+    <string name="about">حول</string>
+    <string name="back">رجوع</string>
 </resources>

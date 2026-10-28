@@ -63,4 +63,22 @@
     <string name="isolating">Aislando…</string>
     <string name="hiding">Ocultando…</string>
     <string name="showing_all">Mostrando todo…</string>
+
+    <string name="settings">Ajustes</string>
+    <string name="appearance">Apariencia</string>
+    <string name="theme_system">Sistema</string>
+    <string name="theme_light">Claro</string>
+    <string name="theme_dark">Oscuro</string>
+    <string name="colors">Colores</string>
+    <string name="color_dynamic">Fondo de pantalla</string>
+    <string name="color_dynamic_hint">Toma sus colores del fondo de pantalla.</string>
+    <string name="color_presets">Predefinidos</string>
+    <string name="color_custom">Personalizado</string>
+    <string name="hue">Tono</string>
+    <string name="vividness">Intensidad</string>
+    <string name="language_system">Predeterminado del sistema</string>
+    <string name="rendering">Renderizado</string>
+    <string name="gpu_hint">Dibuja con la GPU (OpenGL). Desactívalo para usar el renderizado por software.</string>
+    <string name="about">Acerca de</string>
+    <string name="back">Atrás</string>
 </resources>

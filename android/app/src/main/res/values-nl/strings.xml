@@ -63,4 +63,22 @@
     <string name="isolating">Isoleren…</string>
     <string name="hiding">Verbergen…</string>
     <string name="showing_all">Alles tonen…</string>
+
+    <string name="settings">Instellingen</string>
+    <string name="appearance">Weergave</string>
+    <string name="theme_system">Systeem</string>
+    <string name="theme_light">Licht</string>
+    <string name="theme_dark">Donker</string>
+    <string name="colors">Kleuren</string>
+    <string name="color_dynamic">Achtergrond</string>
+    <string name="color_dynamic_hint">Neemt de kleuren over van je achtergrond.</string>
+    <string name="color_presets">Voorinstellingen</string>
+    <string name="color_custom">Aangepast</string>
+    <string name="hue">Tint</string>
+    <string name="vividness">Levendigheid</string>
+    <string name="language_system">Systeemstandaard</string>
+    <string name="rendering">Rendering</string>
+    <string name="gpu_hint">Tekent met de GPU (OpenGL). Zet uit voor de softwarerenderer.</string>
+    <string name="about">Over</string>
+    <string name="back">Terug</string>
 </resources>

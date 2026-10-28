@@ -63,4 +63,22 @@
     <string name="isolating">מבודד…</string>
     <string name="hiding">מסתיר…</string>
     <string name="showing_all">מציג הכול…</string>
+
+    <string name="settings">הגדרות</string>
+    <string name="appearance">מראה</string>
+    <string name="theme_system">מערכת</string>
+    <string name="theme_light">בהיר</string>
+    <string name="theme_dark">כהה</string>
+    <string name="colors">צבעים</string>
+    <string name="color_dynamic">טפט</string>
+    <string name="color_dynamic_hint">לוקח את הצבעים מהטפט שלך.</string>
+    <string name="color_presets">מוגדרים מראש</string>
+    <string name="color_custom">מותאם אישית</string>
+    <string name="hue">גוון</string>
+    <string name="vividness">עוצמת צבע</string>
+    <string name="language_system">ברירת המחדל של המערכת</string>
+    <string name="rendering">עיבוד</string>
+    <string name="gpu_hint">מצייר באמצעות ה-GPU (‏OpenGL). כבו כדי להשתמש בעיבוד תוכנתי.</string>
+    <string name="about">אודות</string>
+    <string name="back">חזרה</string>
 </resources>

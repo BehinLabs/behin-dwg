@@ -75,4 +75,22 @@
     <string name="isolating">Isolating…</string>
     <string name="hiding">Hiding…</string>
     <string name="showing_all">Showing all…</string>
+
+    <string name="settings">Settings</string>
+    <string name="appearance">Appearance</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="colors">Colors</string>
+    <string name="color_dynamic">Wallpaper</string>
+    <string name="color_dynamic_hint">Takes its colors from your wallpaper.</string>
+    <string name="color_presets">Presets</string>
+    <string name="color_custom">Custom</string>
+    <string name="hue">Hue</string>
+    <string name="vividness">Vividness</string>
+    <string name="language_system">System default</string>
+    <string name="rendering">Rendering</string>
+    <string name="gpu_hint">Draws with the GPU (OpenGL). Turn off to use the software renderer.</string>
+    <string name="about">About</string>
+    <string name="back">Back</string>
 </resources>

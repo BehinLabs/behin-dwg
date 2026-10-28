@@ -8,6 +8,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
@@ -67,16 +68,28 @@ private val DarkColors = darkColorScheme(
     outlineVariant = Color(0xFF44474E),
 )
 
-/** Material 3 in the system's own colours (Material You) from Android 12. */
+/** Whether the wallpaper's Material You colours exist on this device. */
+val dynamicColorAvailable: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+/**
+ * Material 3 in the colours the settings ask for: the system's own (Material
+ * You, from Android 12; the blueprint blue before), a preset, or a custom one.
+ */
 @Composable
-fun DwgTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val scheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val context = LocalContext.current
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else if (darkTheme) {
-        DarkColors
-    } else {
-        LightColors
+fun DwgTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    settings: AppSettings = AppSettings(),
+    content: @Composable () -> Unit,
+) {
+    val context = LocalContext.current
+    val scheme = remember(darkTheme, settings.colorSource, settings.seed) {
+        when {
+            settings.colorSource != ColorSource.System -> SeedPalette.scheme(settings.seed, darkTheme)
+            dynamicColorAvailable ->
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            darkTheme -> DarkColors
+            else -> LightColors
+        }
     }
     MaterialTheme(colorScheme = scheme, content = content)
 }

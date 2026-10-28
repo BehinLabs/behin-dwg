@@ -63,4 +63,22 @@
     <string name="isolating">Isoleer…</string>
     <string name="hiding">Versteek…</string>
     <string name="showing_all">Wys alles…</string>
+
+    <string name="settings">Instellings</string>
+    <string name="appearance">Voorkoms</string>
+    <string name="theme_system">Stelsel</string>
+    <string name="theme_light">Lig</string>
+    <string name="theme_dark">Donker</string>
+    <string name="colors">Kleure</string>
+    <string name="color_dynamic">Muurpapier</string>
+    <string name="color_dynamic_hint">Neem sy kleure van jou muurpapier.</string>
+    <string name="color_presets">Voorafbepaald</string>
+    <string name="color_custom">Pasgemaak</string>
+    <string name="hue">Tint</string>
+    <string name="vividness">Lewendigheid</string>
+    <string name="language_system">Stelselstandaard</string>
+    <string name="rendering">Weergawe</string>
+    <string name="gpu_hint">Teken met die GPU (OpenGL). Skakel af om die sagteware-teken te gebruik.</string>
+    <string name="about">Oor</string>
+    <string name="back">Terug</string>
 </resources>

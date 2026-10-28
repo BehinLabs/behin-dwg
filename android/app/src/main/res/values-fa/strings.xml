@@ -63,4 +63,22 @@
     <string name="isolating">در حال جداسازی…</string>
     <string name="hiding">در حال پنهان کردن…</string>
     <string name="showing_all">در حال نمایش همه…</string>
+
+    <string name="settings">تنظیمات</string>
+    <string name="appearance">ظاهر</string>
+    <string name="theme_system">سامانه</string>
+    <string name="theme_light">روشن</string>
+    <string name="theme_dark">تیره</string>
+    <string name="colors">رنگ‌ها</string>
+    <string name="color_dynamic">تصویر زمینه</string>
+    <string name="color_dynamic_hint">رنگ‌ها را از تصویر زمینه می‌گیرد.</string>
+    <string name="color_presets">آماده</string>
+    <string name="color_custom">سفارشی</string>
+    <string name="hue">فام</string>
+    <string name="vividness">شدت رنگ</string>
+    <string name="language_system">پیش‌فرض سامانه</string>
+    <string name="rendering">ترسیم</string>
+    <string name="gpu_hint">با GPU ‏(OpenGL) ترسیم می‌کند. برای استفاده از ترسیم نرم‌افزاری خاموش کنید.</string>
+    <string name="about">درباره</string>
+    <string name="back">بازگشت</string>
 </resources>

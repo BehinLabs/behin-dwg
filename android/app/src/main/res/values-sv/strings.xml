@@ -63,4 +63,22 @@
     <string name="isolating">Isolerar…</string>
     <string name="hiding">Döljer…</string>
     <string name="showing_all">Visar alla…</string>
+
+    <string name="settings">Inställningar</string>
+    <string name="appearance">Utseende</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Ljust</string>
+    <string name="theme_dark">Mörkt</string>
+    <string name="colors">Färger</string>
+    <string name="color_dynamic">Bakgrund</string>
+    <string name="color_dynamic_hint">Hämtar sina färger från din bakgrund.</string>
+    <string name="color_presets">Förval</string>
+    <string name="color_custom">Anpassad</string>
+    <string name="hue">Nyans</string>
+    <string name="vividness">Färgstyrka</string>
+    <string name="language_system">Systemstandard</string>
+    <string name="rendering">Rendering</string>
+    <string name="gpu_hint">Ritar med GPU:n (OpenGL). Stäng av för att använda mjukvarurendering.</string>
+    <string name="about">Om</string>
+    <string name="back">Tillbaka</string>
 </resources>

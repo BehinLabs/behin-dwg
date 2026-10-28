@@ -1,16 +1,13 @@
 package dev.dwg.viewer
 
 import android.app.ActivityManager
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.opengl.GLSurfaceView
-import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
-import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -38,6 +35,7 @@ class MainActivity : ComponentActivity(), AppActions {
     private var drawing: Drawing? = null
 
     private val state = AppState()
+    private lateinit var settingsStore: SettingsStore
 
     private val picker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::open) }
@@ -57,11 +55,18 @@ class MainActivity : ComponentActivity(), AppActions {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         state.actions = this
+        settingsStore = SettingsStore(this)
+        state.settings = settingsStore.load()
+        state.appVersion = appVersion()
+        if (inAppLanguagePicker) {
+            state.languages = shippedLanguages(this)
+            state.languageTag = chosenLanguage(this)
+        }
         root = FrameLayout(this)
         state.host = root
         val es3 = (getSystemService(ACTIVITY_SERVICE) as ActivityManager)
             .deviceConfigurationInfo.reqGlEsVersion >= 0x30000
-        use(es3)
+        use(es3 && state.settings.gpu)
         setContent {
             // The drawing and the interface share one light or dark setting.
             val systemDark = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -76,9 +81,9 @@ class MainActivity : ComponentActivity(), AppActions {
             }
             // Only on a cold start: not after a rotation or a recreate.
             var splash by rememberSaveable { mutableStateOf(savedInstanceState == null) }
-            DwgTheme(darkTheme = dark) {
+            DwgTheme(darkTheme = dark, settings = state.settings) {
                 ViewerApp(state, dark)
-                if (splash) SplashOverlay(appVersion()) { splash = false }
+                if (splash) SplashOverlay(state.appVersion) { splash = false }
             }
         }
         // `--es path <file>` (for testing with adb: a name is looked for in the
@@ -236,19 +241,25 @@ class MainActivity : ComponentActivity(), AppActions {
     override fun viewForward() = viewer.history.goForward()
 
     override fun toggleDark() {
-        state.darkOverride = !(state.darkOverride ?: systemDark())
+        val dark = !(state.darkOverride ?: systemDark())
+        updateSettings(state.settings.copy(themeMode = if (dark) ThemeMode.Dark else ThemeMode.Light))
     }
 
-    override fun toggleGpu() = use(viewer !is GlDrawingView)
+    override fun toggleGpu() = updateSettings(state.settings.copy(gpu = viewer !is GlDrawingView))
 
-    override val canPickLanguage: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    /** Keeps [settings] and applies what is not drawn from them by the composition (the renderer). */
+    override fun updateSettings(settings: AppSettings) {
+        state.settings = settings
+        runCatching { settingsStore.save(settings) }
+            .onFailure { Log.w(TAG, "settings not saved", it) }
+        if (settings.gpu != state.gpu) use(settings.gpu)
+    }
 
-    override fun openLanguageSettings(): Boolean {
-        if (!canPickLanguage) return false
-        val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", packageName, null))
-        return runCatching { startActivity(intent) }
-            .onFailure { Log.w(TAG, "no language settings screen", it) }
-            .isSuccess
+    override fun chooseLanguage(tag: String?) {
+        if (!inAppLanguagePicker) return
+        state.languageTag = tag
+        runCatching { dev.dwg.viewer.chooseLanguage(this, tag) }
+            .onFailure { Log.w(TAG, "language not set", it) }
     }
 
     override fun showLayouts() {

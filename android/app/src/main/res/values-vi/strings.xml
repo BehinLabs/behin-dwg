@@ -63,4 +63,22 @@
     <string name="isolating">Đang cô lập…</string>
     <string name="hiding">Đang ẩn…</string>
     <string name="showing_all">Đang hiện tất cả…</string>
+
+    <string name="settings">Cài đặt</string>
+    <string name="appearance">Giao diện</string>
+    <string name="theme_system">Hệ thống</string>
+    <string name="theme_light">Sáng</string>
+    <string name="theme_dark">Tối</string>
+    <string name="colors">Màu sắc</string>
+    <string name="color_dynamic">Hình nền</string>
+    <string name="color_dynamic_hint">Lấy màu từ hình nền của bạn.</string>
+    <string name="color_presets">Có sẵn</string>
+    <string name="color_custom">Tùy chỉnh</string>
+    <string name="hue">Sắc độ</string>
+    <string name="vividness">Độ rực</string>
+    <string name="language_system">Mặc định hệ thống</string>
+    <string name="rendering">Kết xuất</string>
+    <string name="gpu_hint">Vẽ bằng GPU (OpenGL). Tắt để dùng trình kết xuất phần mềm.</string>
+    <string name="about">Giới thiệu</string>
+    <string name="back">Quay lại</string>
 </resources>

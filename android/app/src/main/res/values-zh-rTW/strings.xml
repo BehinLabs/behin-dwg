@@ -63,4 +63,22 @@
     <string name="isolating">隔離中…</string>
     <string name="hiding">隱藏中…</string>
     <string name="showing_all">全部顯示中…</string>
+
+    <string name="settings">設定</string>
+    <string name="appearance">外觀</string>
+    <string name="theme_system">跟隨系統</string>
+    <string name="theme_light">淺色</string>
+    <string name="theme_dark">深色</string>
+    <string name="colors">顏色</string>
+    <string name="color_dynamic">桌布</string>
+    <string name="color_dynamic_hint">從桌布取色。</string>
+    <string name="color_presets">預設</string>
+    <string name="color_custom">自訂</string>
+    <string name="hue">色相</string>
+    <string name="vividness">鮮豔度</string>
+    <string name="language_system">系統預設</string>
+    <string name="rendering">算繪</string>
+    <string name="gpu_hint">使用 GPU（OpenGL）繪製。關閉後使用軟體算繪。</string>
+    <string name="about">關於</string>
+    <string name="back">返回</string>
 </resources>

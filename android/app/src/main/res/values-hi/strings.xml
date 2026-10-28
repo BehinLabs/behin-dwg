@@ -63,4 +63,22 @@
     <string name="isolating">अलग किया जा रहा है…</string>
     <string name="hiding">छिपाया जा रहा है…</string>
     <string name="showing_all">सभी दिखाए जा रहे हैं…</string>
+
+    <string name="settings">सेटिंग</string>
+    <string name="appearance">दिखावट</string>
+    <string name="theme_system">सिस्टम</string>
+    <string name="theme_light">हल्का</string>
+    <string name="theme_dark">गहरा</string>
+    <string name="colors">रंग</string>
+    <string name="color_dynamic">वॉलपेपर</string>
+    <string name="color_dynamic_hint">अपने रंग आपके वॉलपेपर से लेता है।</string>
+    <string name="color_presets">प्रीसेट</string>
+    <string name="color_custom">कस्टम</string>
+    <string name="hue">रंगत</string>
+    <string name="vividness">गहराई</string>
+    <string name="language_system">सिस्टम डिफ़ॉल्ट</string>
+    <string name="rendering">रेंडरिंग</string>
+    <string name="gpu_hint">GPU (OpenGL) से चित्र बनाता है। सॉफ़्टवेयर रेंडरर के लिए बंद करें।</string>
+    <string name="about">जानकारी</string>
+    <string name="back">वापस</string>
 </resources>
