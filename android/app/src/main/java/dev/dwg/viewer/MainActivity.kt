@@ -265,11 +265,11 @@ class MainActivity : ComponentActivity(), AppActions {
     private fun onMeasurePoint(x: Double, y: Double, refined: Boolean) {
         if (refined) {
             // The vertex the last tap snapped to takes its place.
-            if (state.measure.isNotEmpty()) state.measure = state.measure.dropLast(1) + (x to y)
+            if (state.measure.isNotEmpty()) state.measure = state.measure.dropLast(1) + MeasurePoint(x, y, snapped = true)
             return
         }
         val kept = if (state.measure.size >= 2) emptyList() else state.measure
-        state.measure = kept + (x to y)
+        state.measure = kept + MeasurePoint(x, y)
         state.measureAngle = viewer.angle()
     }
 

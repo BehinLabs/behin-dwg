@@ -169,6 +169,9 @@ data class ExportSpec(
  *  whether the other side is kept. */
 data class SectionState(val axis: Int, val at: Double, val flip: Boolean)
 
+/** A point of the measure tool, in the view; `snapped`: it is a vertex of the drawing, not where the finger was. */
+data class MeasurePoint(val x: Double, val y: Double, val snapped: Boolean = false)
+
 /** A picked entity: its handle, the rectangle holding it, and its details
  *  (while they load: null). */
 data class SelectionUi(
@@ -224,7 +227,7 @@ class AppState {
     var viewer by mutableStateOf<Viewer?>(null)
     /** The measure tool is on; its points (in the view) and the angle they were set at. */
     var measuring by mutableStateOf(false)
-    var measure by mutableStateOf<List<Pair<Double, Double>>>(emptyList())
+    var measure by mutableStateOf<List<MeasurePoint>>(emptyList())
     var measureAngle: Angle? = null
     var canBack by mutableStateOf(false)
     var canForward by mutableStateOf(false)
@@ -713,9 +716,9 @@ private fun MeasureOverlay(state: AppState) {
         tick.let { }
         val screen = state.viewer?.screen() ?: return@Canvas
         val v = screen.view
-        fun at(p: Pair<Double, Double>): Offset {
-            val dx = p.first - v.centerX
-            val dy = p.second - v.centerY
+        fun at(p: MeasurePoint): Offset {
+            val dx = p.x - v.centerX
+            val dy = p.y - v.centerY
             val (sn, cs) = sin(v.rotation) to cos(v.rotation)
             return Offset(
                 (screen.width / 2f + (cs * dx + sn * dy) / v.unitsPerPixel).toFloat(),
@@ -725,19 +728,26 @@ private fun MeasureOverlay(state: AppState) {
         val a = at(points[0])
         val width = 2.dp.toPx()
         // A ring over a soft disc: seen beside a fingertip.
-        fun mark(p: Offset) {
-            drawCircle(accent.copy(alpha = 0.25f), 9.dp.toPx(), p)
-            drawCircle(accent, 7.dp.toPx(), p, style = Stroke(width))
+        // A ring where the finger was, a square where it snapped to a vertex.
+        fun mark(p: Offset, snapped: Boolean) {
+            if (snapped) {
+                val r = 7.dp.toPx()
+                drawRect(accent.copy(alpha = 0.25f), Offset(p.x - 9.dp.toPx(), p.y - 9.dp.toPx()), Size(18.dp.toPx(), 18.dp.toPx()))
+                drawRect(accent, Offset(p.x - r, p.y - r), Size(2 * r, 2 * r), style = Stroke(width))
+            } else {
+                drawCircle(accent.copy(alpha = 0.25f), 9.dp.toPx(), p)
+                drawCircle(accent, 7.dp.toPx(), p, style = Stroke(width))
+            }
             drawCircle(accent, 1.5.dp.toPx(), p)
         }
         if (points.size == 2) {
             val b = at(points[1])
             drawLine(accent, a, b, width)
-            mark(b)
+            mark(b, points[1].snapped)
         }
-        mark(a)
+        mark(a, points[0].snapped)
         if (points.size == 2) {
-            val (dx, dy) = points[1].first - points[0].first to points[1].second - points[0].second
+            val (dx, dy) = points[1].x - points[0].x to points[1].y - points[0].y
             val angle = Math.toDegrees(atan2(dy, dx))
             val label = buildAnnotatedString {
                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp)) {
