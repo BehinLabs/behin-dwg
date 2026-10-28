@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -34,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -157,6 +160,29 @@ fun SplashOverlay(version: String, onDone: () -> Unit) {
                 modifier = Modifier
                     .graphicsLayer { translationY = (1f - stage(t, 0.62f, 0.87f)) * 12.dp.toPx() }
                     .alpha(stage(t, 0.62f, 0.87f)),
+            )
+            val credit = stage(t, 0.68f, 0.93f)
+            val site = stringResource(R.string.website)
+            val uriHandler = LocalUriHandler.current
+            Text(
+                stringResource(R.string.company),
+                color = Color.White.copy(alpha = 0.7f),
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .graphicsLayer { translationY = (1f - credit) * 12.dp.toPx() }
+                    .alpha(credit),
+            )
+            Text(
+                site,
+                color = Amber,
+                fontSize = 14.sp,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier
+                    .graphicsLayer { translationY = (1f - credit) * 12.dp.toPx() }
+                    .alpha(credit)
+                    .clickable { uriHandler.openUri("https://$site") }
+                    .padding(8.dp),
             )
         }
     }

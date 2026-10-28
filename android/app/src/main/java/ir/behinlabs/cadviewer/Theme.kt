@@ -3,6 +3,7 @@ package ir.behinlabs.cadviewer
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -10,7 +11,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 
 // A blueprint blue, for devices before Android 12 (which have no Material
 // You wallpaper colours).
@@ -68,6 +74,40 @@ private val DarkColors = darkColorScheme(
     outlineVariant = Color(0xFF44474E),
 )
 
+/** Vazirmatn (OFL), bundled for Persian: Roboto, the system font, has no good Persian glyphs. */
+private val Vazirmatn = FontFamily(
+    Font(R.font.vazirmatn_regular, FontWeight.Normal),
+    Font(R.font.vazirmatn_medium, FontWeight.Medium),
+    Font(R.font.vazirmatn_semibold, FontWeight.SemiBold),
+    Font(R.font.vazirmatn_bold, FontWeight.Bold),
+)
+
+private fun TextStyle.inFamily(family: FontFamily) = copy(fontFamily = family)
+
+/** Material 3's type scale set in [family]. */
+private fun typographyIn(family: FontFamily): Typography = Typography().run {
+    copy(
+        displayLarge = displayLarge.inFamily(family),
+        displayMedium = displayMedium.inFamily(family),
+        displaySmall = displaySmall.inFamily(family),
+        headlineLarge = headlineLarge.inFamily(family),
+        headlineMedium = headlineMedium.inFamily(family),
+        headlineSmall = headlineSmall.inFamily(family),
+        titleLarge = titleLarge.inFamily(family),
+        titleMedium = titleMedium.inFamily(family),
+        titleSmall = titleSmall.inFamily(family),
+        bodyLarge = bodyLarge.inFamily(family),
+        bodyMedium = bodyMedium.inFamily(family),
+        bodySmall = bodySmall.inFamily(family),
+        labelLarge = labelLarge.inFamily(family),
+        labelMedium = labelMedium.inFamily(family),
+        labelSmall = labelSmall.inFamily(family),
+    )
+}
+
+private val PersianTypography = typographyIn(Vazirmatn)
+private val DefaultTypography = Typography()
+
 /** Whether the wallpaper's Material You colours exist on this device. */
 val dynamicColorAvailable: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
@@ -82,6 +122,7 @@ fun DwgTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val persian = LocalConfiguration.current.locales[0]?.language == "fa"
     val scheme = remember(darkTheme, settings.colorSource, settings.seed) {
         when {
             settings.colorSource != ColorSource.System -> SeedPalette.scheme(settings.seed, darkTheme)
@@ -91,5 +132,9 @@ fun DwgTheme(
             else -> LightColors
         }
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(
+        colorScheme = scheme,
+        typography = if (persian) PersianTypography else DefaultTypography,
+        content = content,
+    )
 }

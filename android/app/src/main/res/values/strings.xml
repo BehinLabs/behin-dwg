@@ -4,6 +4,8 @@
      format names (DWG, DXF, PDF…), "GPU", "WGS 84", "px", "KB". -->
 <resources>
     <string name="app_name" translatable="false">CAD Viewer</string>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="website" translatable="false">Web-GIS.ir</string>
 
     <string name="welcome_body">Open a DWG or DXF drawing to view it.\nDrag to pan, pinch to zoom, twist two fingers to turn a plan; a 3D model turns with one finger.</string>
     <string name="choose_drawing">Choose drawing</string>
