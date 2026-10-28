@@ -588,8 +588,17 @@ impl TextShape {
     /// right, both ways or to the left by the alignment, and turned with
     /// the text.
     pub fn bbox(&self) -> [f64; 4] {
-        let chars = self.text.lines().map(|l| l.chars().count()).max().unwrap_or(1)
-            + self.extra.iter().map(|r| r.text.chars().count()).sum::<usize>();
+        let chars = self
+            .text
+            .lines()
+            .map(|l| l.chars().count())
+            .max()
+            .unwrap_or(1)
+            + self
+                .extra
+                .iter()
+                .map(|r| r.text.chars().count())
+                .sum::<usize>();
         let w = self.height * 0.75 * chars as f64 * self.style.width.max(0.1);
         let hh = self.height * 1.2 * self.text.lines().count().max(1) as f64;
         let (x0, x1) = match self.h {
@@ -599,13 +608,20 @@ impl TextShape {
         };
         let (sn, cs) = self.rotation.sin_cos();
         [(x0, -hh), (x1, -hh), (x0, hh), (x1, hh)].iter().fold(
-            [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
+            [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
             |b, &(x, y)| {
-                let q = [
-                    self.pos[0] + cs * x - sn * y,
-                    self.pos[1] + sn * x + cs * y,
-                ];
-                [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]
+                let q = [self.pos[0] + cs * x - sn * y, self.pos[1] + sn * x + cs * y];
+                [
+                    b[0].min(q[0]),
+                    b[1].min(q[1]),
+                    b[2].max(q[0]),
+                    b[3].max(q[1]),
+                ]
             },
         )
     }
@@ -2547,8 +2563,10 @@ impl Document {
     /// times the model's size are left out (`0` keeps all). Under a pixel at
     /// a zoom that shows the whole model, so they cost memory and show nothing.
     pub fn set_detail_floor(&self, floor: f64) {
-        self.detail_floor
-            .store(floor.max(0.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        self.detail_floor.store(
+            floor.max(0.0).to_bits(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     fn detail_lod(&self) -> Option<Arc<Lod>> {
@@ -2572,7 +2590,8 @@ impl Document {
         if let Ok(mut m) = self.tess_cache.lock() {
             m.clear();
         }
-        self.tess_tris.store(0, std::sync::atomic::Ordering::Relaxed);
+        self.tess_tris
+            .store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// `viewports`: show model space through the layout's viewports (off
@@ -2779,10 +2798,7 @@ impl Document {
                 tris.retain(|t| max_edge2(&t.p) >= e2);
             }
         }
-        let scene = Arc::new(WorldScene::new(
-            tris,
-            std::mem::take(&mut b.capture_lines),
-        ));
+        let scene = Arc::new(WorldScene::new(tris, std::mem::take(&mut b.capture_lines)));
         if let Ok(mut m) = self.world_cache.lock() {
             m.insert((block, shaded), scene.clone());
         }
@@ -3051,7 +3067,11 @@ impl Lod {
         let Ok(s) = self.state.lock() else { return 0.0 };
         let d2: f64 = (0..3).map(|k| (s.1[k] - s.0[k]).powi(2)).sum();
         let e = self.floor;
-        if d2.is_finite() && d2 > 0.0 { e * e * d2 } else { 0.0 }
+        if d2.is_finite() && d2 > 0.0 {
+            e * e * d2
+        } else {
+            0.0
+        }
     }
 
     fn note(&self, tris: &[WorldTri]) {
@@ -5372,15 +5392,14 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let corners = pic.corners.map(tf);
-            let (lo, hi) = corners.iter().fold(
-                ([f64::MAX; 2], [f64::MIN; 2]),
-                |(lo, hi), c| {
+            let (lo, hi) = corners
+                .iter()
+                .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), c| {
                     (
                         [lo[0].min(c[0]), lo[1].min(c[1])],
                         [hi[0].max(c[0]), hi[1].max(c[1])],
                     )
-                },
-            );
+                });
             if hi[0] < rect[0] || lo[0] > rect[2] || hi[1] < rect[1] || lo[1] > rect[3] {
                 continue;
             }
@@ -6079,8 +6098,7 @@ impl<'a> Builder<'a> {
                 .collect(),
         };
         let bbox = shape.bbox();
-        self.push_bbox(Shape::Text(shape), bbox,             look,
-        );
+        self.push_bbox(Shape::Text(shape), bbox, look);
     }
 
     /// Apply OCS → WCS (arbitrary axis algorithm) to 2D points at elevation
@@ -6381,8 +6399,20 @@ impl<'a> Builder<'a> {
             return;
         }
         let bbox = corners.iter().fold(
-            [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
-            |b, c| [b[0].min(c[0]), b[1].min(c[1]), b[2].max(c[0]), b[3].max(c[1])],
+            [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
+            |b, c| {
+                [
+                    b[0].min(c[0]),
+                    b[1].min(c[1]),
+                    b[2].max(c[0]),
+                    b[3].max(c[1]),
+                ]
+            },
         );
         self.g.bounds = Some(match self.g.bounds {
             None => bbox,
@@ -7607,10 +7637,7 @@ fn thin_samples(pts: &[P], tol: f64) -> Vec<P> {
             })
         })
     };
-    let Some(m) = (2..=segs / 2)
-        .rev()
-        .find(|&m| segs % m == 0 && fits(m))
-    else {
+    let Some(m) = (2..=segs / 2).rev().find(|&m| segs % m == 0 && fits(m)) else {
         return pts.to_vec();
     };
     pts.iter().step_by(m).copied().collect()
@@ -9352,7 +9379,8 @@ mod hatch_azimuth_tests {
     /// preview draws them, instead of the solid's black.
     #[test]
     fn a_face_with_the_global_material_keeps_the_entity_colour() {
-        let path = std::path::Path::new("~/Downloads/DWG_Files/New3D/FERRARI BLACK.dwg");
+        let path =
+            std::path::Path::new("~/Downloads/DWG_Files/New3D/FERRARI BLACK.dwg");
         let Ok(doc) = Document::open(path, &[], None) else {
             return;
         };
@@ -9383,14 +9411,27 @@ mod hatch_azimuth_tests {
     /// colour (tile for the floor, wood for the shelves), not the grey.
     #[test]
     fn a_textured_material_takes_its_texture_family_colour() {
-        let path = std::path::Path::new("~/Downloads/DWG_Files/More3D/issues/estudio.dwg");
+        let path =
+            std::path::Path::new("~/Downloads/DWG_Files/More3D/issues/estudio.dwg");
         let Ok(doc) = Document::open(path, &[], None) else {
             return;
         };
         assert_eq!(doc.materials.get(&0x7E1), Some(&0xB0704F), "piso: tile");
-        assert_eq!(doc.materials.get(&0x893), Some(&0x9A6B3E), "divisiones: red birch");
-        assert_eq!(doc.materials.get(&0x1023), Some(&0x9A6B3E), "mueble-cds: rose myrtle");
-        assert_eq!(doc.materials.get(&0x1133), Some(&0x808080), "monitor: a BMP outside the library keeps its diffuse");
+        assert_eq!(
+            doc.materials.get(&0x893),
+            Some(&0x9A6B3E),
+            "divisiones: red birch"
+        );
+        assert_eq!(
+            doc.materials.get(&0x1023),
+            Some(&0x9A6B3E),
+            "mueble-cds: rose myrtle"
+        );
+        assert_eq!(
+            doc.materials.get(&0x1133),
+            Some(&0x808080),
+            "monitor: a BMP outside the library keeps its diffuse"
+        );
     }
 
     /// A hatch of overlapping loops (the roll bar of `issues/2740.dwg`) fills

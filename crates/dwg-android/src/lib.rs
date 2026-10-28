@@ -299,7 +299,10 @@ impl Drawing {
         self.restricted.store(only.is_some(), Ordering::Relaxed);
         self.doc.set_only(only);
         self.views.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.turned.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.turned
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     /// The top-level entity under a tap at screen pixel (`x`, `y`) (y down)
@@ -315,7 +318,18 @@ impl Drawing {
         width: f64,
         height: f64,
     ) -> Option<u64> {
-        self.pick_at(layout, Angle { azimuth: 0.0, elevation: 90.0 }, view, x, y, width, height)
+        self.pick_at(
+            layout,
+            Angle {
+                azimuth: 0.0,
+                elevation: 90.0,
+            },
+            view,
+            x,
+            y,
+            width,
+            height,
+        )
     }
 
     /// [`Drawing::pick`] in the layout seen from `angle`.
@@ -347,7 +361,14 @@ impl Drawing {
     /// The rectangle holding an entity, in the view the app navigates (for
     /// the selection's box on screen).
     pub fn entity_window(&self, layout: u32, handle: u64) -> Option<Window> {
-        self.entity_window_at(layout, Angle { azimuth: 0.0, elevation: 90.0 }, handle)
+        self.entity_window_at(
+            layout,
+            Angle {
+                azimuth: 0.0,
+                elevation: 90.0,
+            },
+            handle,
+        )
     }
 
     /// [`Drawing::entity_window`] in the layout seen from `angle`.
@@ -375,7 +396,8 @@ impl Drawing {
         let p = screen_point(view, x, y, width, height);
         let reach = SNAP_REACH_PX * view.units_per_pixel;
         let g = self.view_at(layout, angle).ok()?;
-        nearest_vertex(&g, p, reach, &|l| self.layer_shown(l)).map(|(q, _)| Point { x: q[0], y: q[1] })
+        nearest_vertex(&g, p, reach, &|l| self.layer_shown(l))
+            .map(|(q, _)| Point { x: q[0], y: q[1] })
     }
 
     fn layer_shown(&self, layer: u32) -> bool {
@@ -601,7 +623,17 @@ impl Drawing {
         width: u32,
         dark: bool,
     ) -> Result<Frame, DwgError> {
-        self.render_at(layout, Angle { azimuth: 0.0, elevation: 90.0 }, window, width, dark, None)
+        self.render_at(
+            layout,
+            Angle {
+                azimuth: 0.0,
+                elevation: 90.0,
+            },
+            window,
+            width,
+            dark,
+            None,
+        )
     }
 
     /// [`Drawing::render`] of the layout seen from `angle` (a solid's
@@ -708,7 +740,8 @@ pub(crate) fn nearest_vertex(
     for pr in g.prims.iter().filter(|pr| visible(pr.layer)) {
         // The shape's box is far from the tap: none of its vertices is near.
         let b = pr.bbox;
-        if p[0] < b[0] - reach || p[0] > b[2] + reach || p[1] < b[1] - reach || p[1] > b[3] + reach {
+        if p[0] < b[0] - reach || p[0] > b[2] + reach || p[1] < b[1] - reach || p[1] > b[3] + reach
+        {
             continue;
         }
         match &pr.shape {
@@ -757,7 +790,10 @@ mod tests {
         let handle = g
             .prims
             .iter()
-            .filter_map(|p| g.bounds_matching(|q| q.entity == p.entity).map(|b| (p.entity, b)))
+            .filter_map(|p| {
+                g.bounds_matching(|q| q.entity == p.entity)
+                    .map(|b| (p.entity, b))
+            })
             .min_by(|a, b| {
                 let ar = |b: &[f64; 4]| (b[2] - b[0]) * (b[3] - b[1]);
                 ar(&a.1).total_cmp(&ar(&b.1))
@@ -766,7 +802,12 @@ mod tests {
             .unwrap();
         d.isolate(handle);
         let one = d.initial_window(0).unwrap();
-        assert!(area(&one) < area(&all) * 0.5, "isolated {} vs all {}", area(&one), area(&all));
+        assert!(
+            area(&one) < area(&all) * 0.5,
+            "isolated {} vs all {}",
+            area(&one),
+            area(&all)
+        );
         d.show_all();
         let back = d.initial_window(0).unwrap();
         assert!((area(&back) - area(&all)).abs() <= area(&all) * 1e-9);
@@ -800,7 +841,8 @@ mod tests {
             units_per_pixel: 1.0,
             rotation: 0.0,
         };
-        let at = |dx: f64, dy: f64| d.snap_at(0, plan, view, 500.0 + dx, 500.0 + dy, 1000.0, 1000.0);
+        let at =
+            |dx: f64, dy: f64| d.snap_at(0, plan, view, 500.0 + dx, 500.0 + dy, 1000.0, 1000.0);
         let hit = at(0.0, 0.0).expect("a vertex under the tap");
         assert!((hit.x - v[0]).hypot(hit.y - v[1]) < SNAP_REACH_PX);
         // Zoomed far in, 400 pixels away is nowhere near anything.
@@ -834,14 +876,20 @@ fn summary_rows(
         row("Objects", objects.to_string()),
         row("Dimensions", if is_3d { "3D" } else { "2D" }.to_string()),
         row("Layers", layers.to_string()),
-        row("Drawn", format!("{entities} entities, {primitives} primitives")),
+        row(
+            "Drawn",
+            format!("{entities} entities, {primitives} primitives"),
+        ),
     ];
     if let Some(b) = bounds {
         rows.push(row(
             "Extents",
             format!("({:.3}, {:.3}) – ({:.3}, {:.3})", b[0], b[1], b[2], b[3]),
         ));
-        rows.push(row("Size", format!("{:.3} × {:.3}", b[2] - b[0], b[3] - b[1])));
+        rows.push(row(
+            "Size",
+            format!("{:.3} × {:.3}", b[2] - b[0], b[3] - b[1]),
+        ));
     }
     rows
 }
@@ -852,11 +900,27 @@ mod summary_tests {
 
     #[test]
     fn rows_match_the_desktop_panel() {
-        let r = summary_rows("DWG R2018".into(), 10, 3, false, 4, 7, Some([0.0, 1.0, 5.0, 3.0]));
+        let r = summary_rows(
+            "DWG R2018".into(),
+            10,
+            3,
+            false,
+            4,
+            7,
+            Some([0.0, 1.0, 5.0, 3.0]),
+        );
         let keys: Vec<_> = r.iter().map(|f| f.key.as_str()).collect();
         assert_eq!(
             keys,
-            ["Format", "Objects", "Dimensions", "Layers", "Drawn", "Extents", "Size"]
+            [
+                "Format",
+                "Objects",
+                "Dimensions",
+                "Layers",
+                "Drawn",
+                "Extents",
+                "Size"
+            ]
         );
         assert_eq!(r[2].value, "2D");
         assert_eq!(r[4].value, "4 entities, 7 primitives");

@@ -86,7 +86,15 @@ fn export_selection() {
     let Some(h) = (0..20)
         .flat_map(|i| (0..20).map(move |j| (i, j)))
         .find_map(|(i, j)| {
-            d.pick_at(0, a, view, 25.0 + 50.0 * i as f64, 25.0 + 50.0 * j as f64, 1000.0, 1000.0)
+            d.pick_at(
+                0,
+                a,
+                view,
+                25.0 + 50.0 * i as f64,
+                25.0 + 50.0 * j as f64,
+                1000.0,
+                1000.0,
+            )
         })
     else {
         return;
@@ -108,7 +116,12 @@ fn export_selection() {
     };
     for format in ["dxf", "svg"] {
         let (all, one) = (export(format, None), export(format, Some(h)));
-        assert!(!one.is_empty() && one.len() < all.len(), "{format}: {} vs {}", one.len(), all.len());
+        assert!(
+            !one.is_empty() && one.len() < all.len(),
+            "{format}: {} vs {}",
+            one.len(),
+            all.len()
+        );
     }
     assert!(export("dwg", Some(h)).starts_with(b"AC1015"));
 }
@@ -127,7 +140,10 @@ fn pictures_are_drawn() {
     let a = d.initial_angle(start);
     let f = d.render_at(start, a, w, 600, false, None).unwrap();
     // Photos are not flat colour: many distinct pixels.
-    let distinct: std::collections::HashSet<[u8; 4]> =
-        f.rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect();
+    let distinct: std::collections::HashSet<[u8; 4]> = f
+        .rgba
+        .chunks_exact(4)
+        .map(|p| [p[0], p[1], p[2], p[3]])
+        .collect();
     assert!(distinct.len() > 500, "{} colours", distinct.len());
 }

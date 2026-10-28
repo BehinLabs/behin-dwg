@@ -265,7 +265,11 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &SvgOptions) -> String {
     // The pictures, over the primitives. Each is a PNG in a data URI, placed
     // by a matrix that maps its pixels onto its corners.
     for pic in &o.pictures {
-        let shown = o.layer_visible.get(pic.layer as usize).copied().unwrap_or(true);
+        let shown = o
+            .layer_visible
+            .get(pic.layer as usize)
+            .copied()
+            .unwrap_or(true);
         if !shown {
             continue;
         }
@@ -483,12 +487,22 @@ mod tests {
             color: |_, c, _| c,
             pictures,
         };
-        let s = write(&[], [0.0, 0.0, 10.0, 10.0], &opts(vec![pic.clone()], vec![]));
+        let s = write(
+            &[],
+            [0.0, 0.0, 10.0, 10.0],
+            &opts(vec![pic.clone()], vec![]),
+        );
         assert!(s.contains("<image width=\"2\" height=\"2\""), "{s}");
-        assert!(s.contains("href=\"data:image/png;base64,iVBOR"), "a PNG: {s}");
+        assert!(
+            s.contains("href=\"data:image/png;base64,iVBOR"),
+            "a PNG: {s}"
+        );
         // The upper-left corner is at the top left of the sheet: the matrix's
         // origin is that corner, and the x scale is positive.
-        assert!(s.contains("transform=\"matrix(") && !s.contains("matrix(-"), "{s}");
+        assert!(
+            s.contains("transform=\"matrix(") && !s.contains("matrix(-"),
+            "{s}"
+        );
         let hidden = write(&[], [0.0, 0.0, 10.0, 10.0], &opts(vec![pic], vec![false]));
         assert!(!hidden.contains("<image"), "{hidden}");
     }

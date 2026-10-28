@@ -24,7 +24,11 @@ pub struct PdfOptions {
 /// (without the closing `>>`).
 fn stream_obj(dict: &str, data: &[u8]) -> Vec<u8> {
     let z = miniz_oxide::deflate::compress_to_vec_zlib(data, 6);
-    let mut out = format!("{dict} /Filter /FlateDecode /Length {} >>\nstream\n", z.len()).into_bytes();
+    let mut out = format!(
+        "{dict} /Filter /FlateDecode /Length {} >>\nstream\n",
+        z.len()
+    )
+    .into_bytes();
     out.extend_from_slice(&z);
     out.extend_from_slice(b"\nendstream");
     out
@@ -558,7 +562,11 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
     let mut pic_objs: Vec<Vec<u8>> = Vec::new();
     let mut pic_refs = String::new();
     for (k, pic) in o.pictures.iter().enumerate() {
-        let shown = o.layer_visible.get(pic.layer as usize).copied().unwrap_or(true);
+        let shown = o
+            .layer_visible
+            .get(pic.layer as usize)
+            .copied()
+            .unwrap_or(true);
         if !shown {
             continue;
         }
@@ -566,10 +574,22 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
         // The image's unit square maps onto the quad: its origin at the lower
         // left corner, its x along the bottom edge, its y up the left edge.
         let [ul, _, lr, ll] = pic.corners.map(|q| [f.x(q), f.y(q)]);
-        let (xa, ya) = ([lr[0] - ll[0], lr[1] - ll[1]], [ul[0] - ll[0], ul[1] - ll[1]]);
+        let (xa, ya) = (
+            [lr[0] - ll[0], lr[1] - ll[1]],
+            [ul[0] - ll[0], ul[1] - ll[1]],
+        );
         let image_no = 5 + pic_objs.len();
-        let rgb: Vec<u8> = r.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-        let dims = format!("/Width {} /Height {} /BitsPerComponent 8", r.width, r.height);
+        let rgb: Vec<u8> = r
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
+        let dims = format!(
+            "/Width {} /Height {} /BitsPerComponent 8",
+            r.width, r.height
+        );
         if r.has_alpha() {
             let alpha: Vec<u8> = r.rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
             let smask = format!("/SMask {} 0 R", image_no + 1);
@@ -715,14 +735,24 @@ mod tests {
             color: |_, rgb, _| rgb,
             pictures,
         };
-        let opaque = write(&[], [0.0, 0.0, 10.0, 10.0], &opts(vec![test_picture(2, 2, vec![255; 16])]));
+        let opaque = write(
+            &[],
+            [0.0, 0.0, 10.0, 10.0],
+            &opts(vec![test_picture(2, 2, vec![255; 16])]),
+        );
         let s = String::from_utf8_lossy(&opaque);
         assert!(s.contains("/XObject << /Im0 5 0 R >>"), "{s}");
-        assert!(s.contains("/Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceRGB"));
+        assert!(s.contains(
+            "/Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceRGB"
+        ));
         assert!(!s.contains("/SMask"));
         let mut rgba = vec![255; 16];
         rgba[3] = 0;
-        let glass = write(&[], [0.0, 0.0, 10.0, 10.0], &opts(vec![test_picture(2, 2, rgba)]));
+        let glass = write(
+            &[],
+            [0.0, 0.0, 10.0, 10.0],
+            &opts(vec![test_picture(2, 2, rgba)]),
+        );
         let s = String::from_utf8_lossy(&glass);
         assert!(s.contains("/SMask 6 0 R"), "{s}");
         assert!(s.contains("/ColorSpace /DeviceGray"));

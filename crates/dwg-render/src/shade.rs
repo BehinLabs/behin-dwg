@@ -804,8 +804,7 @@ fn spline_param(nb: &std::sync::Arc<dwg::acis::NurbsSurface>) -> Option<Param> {
         // A one-span arc (a bent pipe) still needs a round outline, and a
         // surface of revolution as round as the circles it meets: a polygon
         // of 32 sides leaves cracks against them.
-        v_steps_per_turn: (4 * nb.spans(1)).max(if nb.periodic[1] { 256 } else { 32 }) as f64
-            / TAU,
+        v_steps_per_turn: (4 * nb.spans(1)).max(if nb.periodic[1] { 256 } else { 32 }) as f64 / TAU,
         poles: Vec::new(),
         u_cols: (8 * nb.spans(0)).max(96),
     })
@@ -1569,7 +1568,9 @@ fn lemon_body(
             let j = (i + 1) % n;
             for p in [[prev[i], prev[j], next[j]], [prev[i], next[j], next[i]]] {
                 let mid = mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0);
-                if dot(sub(p[1], p[0]), sub(p[1], p[0])) + dot(sub(p[2], p[0]), sub(p[2], p[0])) < 1e-24 {
+                if dot(sub(p[1], p[0]), sub(p[1], p[0])) + dot(sub(p[2], p[0]), sub(p[2], p[0]))
+                    < 1e-24
+                {
                     continue;
                 }
                 out.push(Tri {
@@ -1605,7 +1606,15 @@ fn cone_loop_uv(prm: &Param, l: &[V3]) -> Vec<[f64; 2]> {
     out
 }
 
-fn cone_edge_uv(prm: &Param, p: V3, q: V3, a: [f64; 2], b: [f64; 2], depth: u32, out: &mut Vec<[f64; 2]>) {
+fn cone_edge_uv(
+    prm: &Param,
+    p: V3,
+    q: V3,
+    a: [f64; 2],
+    b: [f64; 2],
+    depth: u32,
+    out: &mut Vec<[f64; 2]>,
+) {
     let pq = sub(q, p);
     let len = dot(pq, pq).sqrt();
     if depth >= 8 || len < 1e-9 {
@@ -1753,7 +1762,11 @@ pub fn grid(pts: &[V3], m: usize, n: usize, m_closed: bool, n_closed: bool, out:
             let p: Vec<V3> = idx.iter().map(|&(a, b)| at(a, b)).collect();
             let nn: Vec<V3> = idx
                 .iter()
-                .map(|&(a, b)| unit_or(corner(a, b, flat)).or(flat).unwrap_or([0.0, 0.0, 1.0]))
+                .map(|&(a, b)| {
+                    unit_or(corner(a, b, flat))
+                        .or(flat)
+                        .unwrap_or([0.0, 0.0, 1.0])
+                })
                 .collect();
             for t in [[0, 1, 2], [0, 2, 3]] {
                 let q = [p[t[0]], p[t[1]], p[t[2]]];
@@ -2218,7 +2231,11 @@ mod tests {
         tessellate(&f, &mut out);
         assert!(!out.is_empty());
         // Nothing reaches below the rim: the rest of the sphere is not drawn.
-        let low = out.iter().flat_map(|t| t.p).map(|p| p[2]).fold(f64::MAX, f64::min);
+        let low = out
+            .iter()
+            .flat_map(|t| t.p)
+            .map(|p| p[2])
+            .fold(f64::MAX, f64::min);
         assert!(low > z - 1e-6, "{low}");
     }
 
@@ -2259,7 +2276,11 @@ mod tests {
             .map(|p| p[0].hypot(p[1]))
             .fold(0.0, f64::max);
         assert!((wide - 1.0).abs() < 0.01, "{wide}");
-        let top = out.iter().flat_map(|t| t.p).map(|p| p[2]).fold(f64::MIN, f64::max);
+        let top = out
+            .iter()
+            .flat_map(|t| t.p)
+            .map(|p| p[2])
+            .fold(f64::MIN, f64::max);
         assert!((top - 5.0f64.sqrt()).abs() < 0.01, "{top}");
     }
 
@@ -2596,9 +2617,7 @@ mod tests {
         let (r0, k) = (232.6875, 1.1538);
         let (h_out, h_in) = (41.4, -39.5);
         let at = |u: f64, h: f64| [(r0 + k * h) * u.cos(), (r0 + k * h) * u.sin(), h];
-        let ring = |h: f64| -> Vec<V3> {
-            (0..64).map(|i| at(TAU * i as f64 / 64.0, h)).collect()
-        };
+        let ring = |h: f64| -> Vec<V3> { (0..64).map(|i| at(TAU * i as f64 / 64.0, h)).collect() };
         let hole = |u0: f64| -> Vec<V3> {
             (0..64)
                 .map(|i| {
@@ -2655,7 +2674,12 @@ mod tests {
         // ruling, near the 3D middle.
         let (r0, k) = (100.0, 28.0);
         let at = |u: f64, r: f64| [r * u.cos(), r * u.sin(), (r - r0) / k];
-        let loop3 = vec![at(0.3, 150.0), at(0.9, 300.0), at(1.0, 310.0), at(0.2, 140.0)];
+        let loop3 = vec![
+            at(0.3, 150.0),
+            at(0.9, 300.0),
+            at(1.0, 310.0),
+            at(0.2, 140.0),
+        ];
         let f = cone_face(r0, k, vec![loop3.clone()]);
         let prm = param_of(&f).unwrap();
         let uv = cone_loop_uv(&prm, &loop3);
