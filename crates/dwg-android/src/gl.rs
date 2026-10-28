@@ -25,7 +25,7 @@ use dwg_gl::{
     build_selection,
 };
 use dwg_render::export::screen_rgb;
-use dwg_render::raster::{RasterOptions, render_overlay};
+use dwg_render::raster::{RasterOptions, render_overlay_selected};
 use dwg_render::scene::{Affine, Geometry, WorldScene, WorldView};
 
 use crate::{
@@ -138,10 +138,14 @@ impl GpuScene {
         width: u32,
         height: u32,
         density: f32,
+        selected: Option<u64>,
     ) -> Arc<OverlayImage> {
         static ID: AtomicU64 = AtomicU64::new(1);
         let d = &self.drawing;
-        let center = [view.center_x + self.built_k[0], view.center_y + self.built_k[1]];
+        let center = [
+            view.center_x + self.built_k[0],
+            view.center_y + self.built_k[1],
+        ];
         let (width, height) = (
             (width as f64 * (1.0 + 2.0 * OVERLAY_MARGIN)).ceil() as u32,
             (height as f64 * (1.0 + 2.0 * OVERLAY_MARGIN)).ceil() as u32,
@@ -152,7 +156,7 @@ impl GpuScene {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let mut fonts = d.overlay_fonts.lock().unwrap_or_else(|e| e.into_inner());
-        let img = render_overlay(
+        let img = render_overlay_selected(
             &self.geometry.prims,
             &self.overlay_ids,
             center,
@@ -171,6 +175,7 @@ impl GpuScene {
             },
             density as f64,
             &mut fonts,
+            selected,
         );
         Arc::new(OverlayImage {
             id: ID.fetch_add(1, Ordering::Relaxed),
@@ -311,8 +316,8 @@ impl GpuScene {
         let mut b: Option<[f64; 4]> = None;
         // The flat shapes are built for one angle: turned away from it only
         // the 3D part, which is projected live, has a box.
-        let same = (azimuth - self.azimuth).abs() < 1e-6
-            && (elevation - self.elevation).abs() < 1e-6;
+        let same =
+            (azimuth - self.azimuth).abs() < 1e-6 && (elevation - self.elevation).abs() < 1e-6;
         if same && let Some(f) = self.geometry.bounds_matching(|pr| pr.entity == handle) {
             grow(&mut b, [f[0] - self.built_k[0], f[1] - self.built_k[1]]);
             grow(&mut b, [f[2] - self.built_k[0], f[3] - self.built_k[1]]);
@@ -388,7 +393,12 @@ impl Drawing {
             .then(|| self.saved_window())
             .flatten();
         let fit = saved.or(g.bounds).map(|b| {
-            [b[0] - built_k[0], b[1] - built_k[1], b[2] - built_k[0], b[3] - built_k[1]]
+            [
+                b[0] - built_k[0],
+                b[1] - built_k[1],
+                b[2] - built_k[0],
+                b[3] - built_k[1],
+            ]
         });
         let version = VERSION.fetch_add(1, Ordering::Relaxed);
         // The surfaces go to the GPU buffers; the view keeps no copy.
@@ -579,24 +589,21 @@ impl GlRenderer {
     /// whether the other side is kept (any thread). What lies beyond the
     /// plane is cut away from the next frame on.
     pub fn set_section(&self, axis: u32, at: f64, flip: bool) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .section = Some((axis, at, flip));
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).section = Some((axis, at, flip));
     }
 
     /// No section plane (any thread).
     pub fn clear_section(&self) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .section = None;
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).section = None;
     }
 
     /// The picked entity (its handle), or none: drawn in the selection's
     /// colour from the next frame on (any thread).
     pub fn set_selected(&self, handle: Option<u64>) {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).selected = handle;
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .selected = handle;
     }
 
     /// The text and the like, drawn for the view it was made for (any
@@ -635,11 +642,7 @@ impl GlRenderer {
             return;
         };
         let (w, h) = (width as i32, height as i32);
-        let dark = st
-            .scene
-            .as_ref()
-            .map(|s| s.dark)
-            .unwrap_or(st.dark);
+        let dark = st.scene.as_ref().map(|s| s.dark).unwrap_or(st.dark);
         let bg = background(dark);
         unsafe {
             gl.viewport(0, 0, w, h);
@@ -840,7 +843,10 @@ impl GlRenderer {
         }
         passes.push(Pass::Fill(fills(0, s.start)));
         let level = ix.level_for(scale, 0.6);
-        passes.push(Pass::Line(level, ix.line_ranges(level, 0, s.start, window, &tiles)));
+        passes.push(Pass::Line(
+            level,
+            ix.line_ranges(level, 0, s.start, window, &tiles),
+        ));
         if let Some(sel) = &st.sel {
             // Selected polygons opaque, solid hatches half covering.
             let c = [1.0, 160.0 / 255.0, 0.0, 1.0];
@@ -930,7 +936,6 @@ fn load() -> Option<glow::Context> {
 fn load() -> Option<glow::Context> {
     None
 }
-
 
 const OVERLAY_VS: &str = "#version 300 es
 precision highp float;
@@ -1078,7 +1083,10 @@ mod tests {
             };
             // Only what the isolated entity drew is in the fit.
             let own = one.geometry.bounds_matching(|p| p.entity == handle);
-            let empty_world = one.world.as_ref().is_none_or(|w| w.scene.tris.is_empty() && w.scene.lines.is_empty());
+            let empty_world = one
+                .world
+                .as_ref()
+                .is_none_or(|w| w.scene.tris.is_empty() && w.scene.lines.is_empty());
             if let (Some(b), true) = (own, empty_world) {
                 let pairs = [
                     (w.min_x, b[0]),
@@ -1086,7 +1094,10 @@ mod tests {
                     (w.max_x, b[2]),
                     (w.max_y, b[3]),
                 ];
-                if !pairs.iter().all(|(a, b)| (a - b).abs() <= 1e-6 * (1.0 + b.abs())) {
+                if !pairs
+                    .iter()
+                    .all(|(a, b)| (a - b).abs() <= 1e-6 * (1.0 + b.abs()))
+                {
                     failed.push((handle, "fit is not the entity's box"));
                 }
             }
@@ -1101,6 +1112,7 @@ mod tests {
                 400,
                 400,
                 1.0,
+                None,
             );
             if !img.rgba.chunks_exact(4).any(|p| p[3] != 0) {
                 failed.push((handle, "empty overlay"));

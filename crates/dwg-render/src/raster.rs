@@ -10,6 +10,9 @@ use crate::scene::{FOREGROUND, FontSpec, Geometry, P, Prim, Shape};
 /// Drawing oversampled this much in each direction, then averaged down.
 const SS: usize = 2;
 
+/// The colour of the selection (`0xRRGGBB`), as the viewers draw it.
+const SELECTION_RGB: u32 = 0xFF_A0_00;
+
 pub struct RasterOptions {
     /// Image width in pixels; the height follows the drawing.
     pub width: usize,
@@ -295,10 +298,30 @@ fn draw_picture(cv: &mut Canvas, pic: &crate::picture::Picture, pt: &dyn Fn(P) -
     if !det.is_finite() || det.abs() < 1e-12 {
         return;
     }
-    let lo_x = c.iter().map(|q| q[0]).fold(f64::MAX, f64::min).floor().max(0.0);
-    let hi_x = c.iter().map(|q| q[0]).fold(f64::MIN, f64::max).ceil().min(cv.w as f64 - 1.0);
-    let lo_y = c.iter().map(|q| q[1]).fold(f64::MAX, f64::min).floor().max(0.0);
-    let hi_y = c.iter().map(|q| q[1]).fold(f64::MIN, f64::max).ceil().min(cv.h as f64 - 1.0);
+    let lo_x = c
+        .iter()
+        .map(|q| q[0])
+        .fold(f64::MAX, f64::min)
+        .floor()
+        .max(0.0);
+    let hi_x = c
+        .iter()
+        .map(|q| q[0])
+        .fold(f64::MIN, f64::max)
+        .ceil()
+        .min(cv.w as f64 - 1.0);
+    let lo_y = c
+        .iter()
+        .map(|q| q[1])
+        .fold(f64::MAX, f64::min)
+        .floor()
+        .max(0.0);
+    let hi_y = c
+        .iter()
+        .map(|q| q[1])
+        .fold(f64::MIN, f64::max)
+        .ceil()
+        .min(cv.h as f64 - 1.0);
     if hi_x < lo_x || hi_y < lo_y {
         return;
     }
@@ -401,10 +424,25 @@ pub fn render(
         {
             continue;
         }
-        draw_prim(&mut cv, p, o, &mut fonts, &pt, s, hair, reach, hair * 2.5, bg);
+        draw_prim(
+            &mut cv,
+            p,
+            o,
+            &mut fonts,
+            &pt,
+            s,
+            hair,
+            reach,
+            hair * 2.5,
+            bg,
+        );
     }
     for pic in &o.pictures {
-        let visible = o.layer_visible.get(pic.layer as usize).copied().unwrap_or(true);
+        let visible = o
+            .layer_visible
+            .get(pic.layer as usize)
+            .copied()
+            .unwrap_or(true);
         if visible {
             draw_picture(&mut cv, pic, &pt);
         }
@@ -471,11 +509,7 @@ fn draw_prim(
             let mut phase = 0.0;
             for i in 0..m.saturating_sub(1) + (*closed && m > 2) as usize {
                 let (a, b) = (pts[i], pts[(i + 1) % m]);
-                if !(a[0].is_finite()
-                    && a[1].is_finite()
-                    && b[0].is_finite()
-                    && b[1].is_finite())
-                {
+                if !(a[0].is_finite() && a[1].is_finite() && b[0].is_finite() && b[1].is_finite()) {
                     continue;
                 }
                 let (pa, pb) = (pt(a), pt(b));
@@ -597,6 +631,80 @@ pub fn png(img: &Image) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scene::{HatchData, HatchLines, HatchPoly};
+
+    /// A pattern hatch (which only the overlay draws) turns to the
+    /// selection's colour when its entity is selected.
+    #[test]
+    fn a_selected_pattern_hatch_is_drawn_in_the_selection_colour() {
+        let ring = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let prims = vec![Prim {
+            shape: Shape::Hatch(std::sync::Arc::new(HatchData {
+                polys: vec![HatchPoly {
+                    outer: ring,
+                    holes: Vec::new(),
+                }],
+                tris: Vec::new(),
+                solid: false,
+                lines: vec![HatchLines {
+                    origin: [0.0, 0.0],
+                    dir: [1.0, 0.0],
+                    step: [0.0, 1.0],
+                    dashes: Vec::new(),
+                }],
+                gradient: None,
+                source: 7,
+                clip: None,
+            })),
+            layer: 0,
+            color: 0x0000ff,
+            entity: 7,
+            source: 7,
+            bbox: [0.0, 0.0, 10.0, 10.0],
+            dashing: None,
+            alpha: 255,
+        }];
+        let o = RasterOptions {
+            width: 40,
+            margin: 0,
+            dark: false,
+            layer_visible: vec![true],
+            fonts: Vec::new(),
+            color: |_, rgb, _| rgb,
+            pictures: Vec::new(),
+        };
+        let draw = |selected| {
+            render_overlay_selected(
+                &prims,
+                &[0],
+                [5.0, 5.0],
+                0.25,
+                0.0,
+                40,
+                40,
+                &o,
+                1.0,
+                &mut OverlayFonts::new(),
+                selected,
+            )
+        };
+        // Premultiplied and anti-aliased: judged by the dominant channel.
+        let blue = |img: &Overlay| img.rgba.chunks_exact(4).any(|p| p[3] > 0 && p[2] > p[0]);
+        let orange = |img: &Overlay| img.rgba.chunks_exact(4).any(|p| p[3] > 0 && p[0] > p[2]);
+        let (plain, sel, other) = (draw(None), draw(Some(7)), draw(Some(8)));
+        assert!(
+            blue(&plain) && !orange(&plain),
+            "the hatch is drawn in its colour"
+        );
+        assert!(
+            orange(&sel) && !blue(&sel),
+            "selected: in the selection colour"
+        );
+        assert!(
+            blue(&other) && !orange(&other),
+            "another entity selected: unchanged"
+        );
+    }
 
     #[test]
     fn a_line_and_a_filled_square_are_drawn() {
@@ -715,7 +823,12 @@ mod tests {
         let mut counter = sq(4.0, 4.0, 8.0);
         counter.reverse();
         cv.fill_nonzero(
-            &[sq(0.0, 0.0, 16.0), counter, sq(20.0, 2.0, 10.0), sq(25.0, 2.0, 10.0)],
+            &[
+                sq(0.0, 0.0, 16.0),
+                counter,
+                sq(20.0, 2.0, 10.0),
+                sq(25.0, 2.0, 10.0),
+            ],
             [0; 3],
         );
         let at = |x: usize, y: usize| cv.px[y * cv.w + x];
@@ -768,6 +881,46 @@ pub fn render_overlay(
     line_px: f64,
     fonts: &mut OverlayFonts,
 ) -> Overlay {
+    render_overlay_selected(
+        prims,
+        ids,
+        center,
+        units_per_pixel,
+        spin,
+        width,
+        height,
+        o,
+        line_px,
+        fonts,
+        None,
+    )
+}
+
+/// [`render_overlay`] with the entity `selected` (its handle) drawn in the
+/// selection's colour: its pattern hatches, text and dashes too.
+#[allow(clippy::too_many_arguments)]
+pub fn render_overlay_selected(
+    prims: &[Prim],
+    ids: &[u32],
+    center: [f64; 2],
+    units_per_pixel: f64,
+    spin: f64,
+    width: usize,
+    height: usize,
+    o: &RasterOptions,
+    line_px: f64,
+    fonts: &mut OverlayFonts,
+    selected: Option<u64>,
+) -> Overlay {
+    let picked = selected.map(|_| RasterOptions {
+        width: o.width,
+        margin: o.margin,
+        dark: o.dark,
+        layer_visible: o.layer_visible.clone(),
+        fonts: o.fonts.clone(),
+        color: |_, _, _| SELECTION_RGB,
+        pictures: Vec::new(),
+    });
     let (w, h) = (width.max(1) * SS, height.max(1) * SS);
     let s = SS as f64 / units_per_pixel.max(1e-300);
     let (sn, cs) = spin.sin_cos();
@@ -776,7 +929,12 @@ pub fn render_overlay(
         units_per_pixel * height as f64 / 2.0,
     );
     let (ex, ey) = (cs.abs() * hw + sn.abs() * hh, sn.abs() * hw + cs.abs() * hh);
-    let window = [center[0] - ex, center[1] - ey, center[0] + ex, center[1] + ey];
+    let window = [
+        center[0] - ex,
+        center[1] - ey,
+        center[0] + ex,
+        center[1] + ey,
+    ];
     let pt = |p: P| {
         let (dx, dy) = (p[0] - center[0], p[1] - center[1]);
         let (x, y) = (cs * dx - sn * dy, sn * dx + cs * dy);
@@ -797,7 +955,12 @@ pub fn render_overlay(
         {
             continue;
         }
-        if !o.layer_visible.get(p.layer as usize).copied().unwrap_or(true) {
+        if !o
+            .layer_visible
+            .get(p.layer as usize)
+            .copied()
+            .unwrap_or(true)
+        {
             continue;
         }
         if let Shape::Text(t) = &p.shape
@@ -805,7 +968,22 @@ pub fn render_overlay(
         {
             continue;
         }
-        draw_prim(&mut cv, p, o, &mut fonts.0, &pt, s, hair, reach, hair * 2.5, bg);
+        let o = match (&picked, selected) {
+            (Some(sel), Some(h)) if p.entity == h || p.source == h => sel,
+            _ => o,
+        };
+        draw_prim(
+            &mut cv,
+            p,
+            o,
+            &mut fonts.0,
+            &pt,
+            s,
+            hair,
+            reach,
+            hair * 2.5,
+            bg,
+        );
     }
     let mut rgba = Vec::with_capacity(width * height * 4);
     let n = (SS * SS) as u32;

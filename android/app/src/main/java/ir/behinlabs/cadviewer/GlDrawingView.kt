@@ -304,6 +304,8 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         selectedHandle = handle
         renderer.setSelected(handle)
         requestRender()
+        // The pattern hatches and text are in the overlay.
+        scheduleOverlay()
     }
 
     override fun layersChanged() {
@@ -327,9 +329,10 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         val (w, h) = surfaceSize
         if (w == 0 || h == 0) return
         val view = nav.view
+        val sel = selectedHandle
         overlayBusy = true
         worker.execute {
-            val img = runCatching { s.renderOverlay(view, w.toUInt(), h.toUInt(), density) }
+            val img = runCatching { s.renderOverlay(view, w.toUInt(), h.toUInt(), density, sel) }
             post {
                 overlayBusy = false
                 // Placed by the view it was drawn for, so a late one still shows.
