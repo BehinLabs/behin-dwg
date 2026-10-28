@@ -38,6 +38,10 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
      *  plane can cut it. Set as each scene is built. */
     var onSceneInfo: ((Boolean, Bbox?) -> Unit) = { _, _ -> }
 
+    override var onPicked: (ULong?, Window?) -> Unit = { _, _ -> }
+
+    override var onSelectionWindow: (ULong, Window?) -> Unit = { _, _ -> }
+
     private val renderer = GlRenderer()
     private val nav = Navigator(context) {
         requestRender()
@@ -88,6 +92,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         setEGLConfigChooser(8, 8, 8, 8, 24, 0)
         // The flat shapes are built for one angle: again once it stops changing.
         nav.onGestureEnd = { if (solid) prepare() }
+        nav.onTap = { x, y -> pickAt(x, y) }
         preserveEGLContextOnPause = true
         setRenderer(object : Renderer {
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -256,6 +261,34 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     /** For testing with adb: the next fit turns a plan by `degrees`. */
     fun rotateAfterFit(degrees: Double) {
         nav.fitRotation = Math.toRadians(degrees)
+    }
+
+    override fun screen(): Screen? {
+        val (w, h) = surfaceSize
+        return if (w == 0 || h == 0) null else Screen(nav.view, w, h)
+    }
+
+    override fun pickAt(x: Float, y: Float) {
+        val s = scene ?: return
+        val (w, h) = surfaceSize
+        if (w == 0 || h == 0) return
+        val (v, az, el) = Triple(nav.view, azimuth, elevation)
+        worker.execute {
+            val r = runCatching {
+                val handle = s.pick(v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble(), az, el)
+                handle to handle?.let { s.entityWindow(it, az, el) }
+            }
+            post { onPicked(r.getOrNull()?.first, r.getOrNull()?.second) }
+        }
+    }
+
+    override fun selectionWindow(handle: ULong) {
+        val s = scene ?: return
+        val (az, el) = azimuth to elevation
+        worker.execute {
+            val win = runCatching { s.entityWindow(handle, az, el) }
+            post { onSelectionWindow(handle, win.getOrNull()) }
+        }
     }
 
     /** Cuts the drawing at a plane: axis 0 X, 1 Y, 2 Z, [at] along it;

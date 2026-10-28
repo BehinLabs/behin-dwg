@@ -33,7 +33,14 @@ class DrawingView(context: Context) : View(context), Viewer {
         }
     override var onMessage: (String?) -> Unit = {}
 
-    private val nav = Navigator(context, ::requestRender).apply { onDoubleTap = ::fit }
+    override var onPicked: (ULong?, Window?) -> Unit = { _, _ -> }
+
+    override var onSelectionWindow: (ULong, Window?) -> Unit = { _, _ -> }
+
+    private val nav = Navigator(context, ::requestRender).apply {
+        onDoubleTap = ::fit
+        onTap = { x, y -> pickAt(x, y) }
+    }
 
     private var frame: Bitmap? = null
     private var frameWindow: Window? = null
@@ -66,6 +73,31 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     override fun zoomAfterFit(f: Double) {
         nav.fitZoom = f
+    }
+
+    override fun screen(): Screen? =
+        if (width == 0 || height == 0) null else Screen(nav.view, width, height)
+
+    override fun pickAt(x: Float, y: Float) {
+        val d = drawing ?: return
+        val (v, w, h) = Triple(nav.view, width, height)
+        val l = layout
+        worker.execute {
+            val r = runCatching {
+                val handle = d.pick(l, v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble())
+                handle to handle?.let { d.entityWindow(l, it) }
+            }
+            post { onPicked(r.getOrNull()?.first, r.getOrNull()?.second) }
+        }
+    }
+
+    override fun selectionWindow(handle: ULong) {
+        val d = drawing ?: return
+        val l = layout
+        worker.execute {
+            val win = runCatching { d.entityWindow(l, handle) }
+            post { onSelectionWindow(handle, win.getOrNull()) }
+        }
     }
 
     private fun failed(e: Throwable) {

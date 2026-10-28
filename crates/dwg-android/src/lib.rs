@@ -42,6 +42,13 @@ pub struct Layer {
     pub visible: bool,
 }
 
+/// One row of an entity's details.
+#[derive(uniffi::Record)]
+pub struct EntityField {
+    pub key: String,
+    pub value: String,
+}
+
 /// A rectangle in drawing units.
 #[derive(Clone, Copy, uniffi::Record)]
 pub struct Window {
@@ -154,6 +161,97 @@ impl Drawing {
         if let Some(x) = v.get_mut(index as usize) {
             *x = visible;
         }
+    }
+
+    /// The key/value summary of an object, for the details sheet.
+    pub fn details(&self, handle: u64) -> Vec<EntityField> {
+        self.doc
+            .describe(handle)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(k, v)| EntityField {
+                key: k.to_string(),
+                value: v,
+            })
+            .collect()
+    }
+
+    /// Shows only this top-level entity (isolate). The next view built
+    /// (CPU `render`, `gpu_scene`) draws it alone.
+    pub fn isolate(&self, handle: u64) {
+        let mut only = std::collections::HashSet::new();
+        only.insert(handle);
+        self.set_only(Some(only));
+    }
+
+    /// Shows everything but this top-level entity (hide). `Err` when nothing
+    /// would be left.
+    pub fn hide(&self, layout: u32, handle: u64) -> Result<(), DwgError> {
+        let mut keep = self.doc.layout_entities(layout as usize);
+        keep.remove(&handle);
+        if keep.is_empty() {
+            return Err(DwgError::Empty);
+        }
+        self.set_only(Some(keep));
+        Ok(())
+    }
+
+    /// Shows everything again (after an isolate or a hide).
+    pub fn show_all(&self) {
+        self.set_only(None);
+    }
+
+    /// `Document::set_only`, and the built views differ now.
+    fn set_only(&self, only: Option<std::collections::HashSet<u64>>) {
+        self.doc.set_only(only);
+        self.views.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// The top-level entity under a tap at screen pixel (`x`, `y`) (y down)
+    /// of a `width` x `height` view: the nearest flat shape within reach (a
+    /// finger's width). An INSERT's parts give the INSERT. The CPU path (see
+    /// `GpuScene::pick` on the GPU one).
+    pub fn pick(
+        &self,
+        layout: u32,
+        view: ScreenView,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) -> Option<u64> {
+        let (sn, cs) = view.rotation.sin_cos();
+        let dx = (x - width / 2.0) * view.units_per_pixel;
+        let dy = (height / 2.0 - y) * view.units_per_pixel;
+        let p = [
+            view.center_x + cs * dx + sn * dy,
+            view.center_y - sn * dx + cs * dy,
+        ];
+        let tol = 12.0 * view.units_per_pixel;
+        let visible = |layer: u32| self.layer_shown(layer);
+        self.view(layout)
+            .ok()?
+            .pick_both(p, tol, visible)
+            .map(|(entity, _)| entity)
+    }
+
+    /// The rectangle holding an entity, in the view the app navigates (for
+    /// the selection's box on screen).
+    pub fn entity_window(&self, layout: u32, handle: u64) -> Option<Window> {
+        let b = self
+            .view(layout)
+            .ok()?
+            .bounds_matching(|p| p.entity == handle)?;
+        Some(Window::from(b))
+    }
+
+    fn layer_shown(&self, layer: u32) -> bool {
+        self.layer_visible
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(layer as usize)
+            .copied()
+            .unwrap_or(true)
     }
 
     /// The viewing direction saved in the drawing, else the plan view.

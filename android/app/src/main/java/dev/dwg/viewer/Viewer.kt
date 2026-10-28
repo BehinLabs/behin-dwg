@@ -2,6 +2,8 @@ package dev.dwg.viewer
 
 import android.view.View
 import uniffi.dwg_android.Drawing
+import uniffi.dwg_android.ScreenView
+import uniffi.dwg_android.Window
 
 /** A view that shows a drawing: on the GPU ([GlDrawingView]) or the CPU ([DrawingView]). */
 interface Viewer {
@@ -13,7 +15,23 @@ interface Viewer {
     /** A line to show over the view (preparing, an error), or null for none. */
     var onMessage: (String?) -> Unit
 
+    /** The entity under a tap, and the rectangle holding it (in the view the
+     *  app navigates), or nulls when nothing is there. */
+    var onPicked: ((ULong?, Window?) -> Unit)
+
+    /** [onPicked] again for a selection's box, after the drawing was rebuilt. */
+    var onSelectionWindow: ((ULong, Window?) -> Unit)
+
     fun show(d: Drawing, layout: UInt = 0u)
+
+    /** Looks for an entity under a tap at a pixel of the view. */
+    fun pickAt(x: Float, y: Float)
+
+    /** The rectangle holding an entity (see [onSelectionWindow]). */
+    fun selectionWindow(handle: ULong)
+
+    /** The view on screen now, and the surface's size in pixels. */
+    fun screen(): Screen?
 
     /** Back to what the drawing opens at. */
     fun fit()
@@ -24,3 +42,6 @@ interface Viewer {
     /** The drawing's layer visibility changed. */
     fun layersChanged()
 }
+
+/** What a [Viewer] shows: the view and the surface's pixel size. */
+data class Screen(val view: ScreenView, val width: Int, val height: Int)

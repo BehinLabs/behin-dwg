@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import java.io.File
 import kotlin.concurrent.thread
 import uniffi.dwg_android.Drawing
+import uniffi.dwg_android.Window
 
 class MainActivity : ComponentActivity(), AppActions {
     private lateinit var root: FrameLayout
@@ -88,16 +89,21 @@ class MainActivity : ComponentActivity(), AppActions {
         if (old != null && (old is GlDrawingView) == gpu) return
         val v: Viewer = if (gpu) GlDrawingView(this) { use(false) } else DrawingView(this)
         v.onMessage = ::onViewerMessage
+        v.onPicked = ::onPicked
+        v.onSelectionWindow = ::onSelectionWindow
         if (v is GlDrawingView) {
             v.onSceneInfo = { d3, b ->
                 state.is3d = d3
                 state.bbox = b
+                // The drawing was rebuilt: where the selection sits now.
+                state.selection?.let { s -> viewer.selectionWindow(s.handle) }
             }
         }
         root.removeAllViews()
         root.addView(v.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         viewer = v
         state.gpu = v is GlDrawingView
+        state.viewer = v
         if (old != null) {
             v.dark = old.dark
             old.drawing?.let {
@@ -167,6 +173,8 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.is3d = false
                 state.bbox = null
                 state.section = null
+                state.selection = null
+                state.isolated = false
                 (viewer as? GlDrawingView)?.clearSection()
                 viewer.show(it)
             }.onFailure { failed(name, it) }
@@ -233,6 +241,89 @@ class MainActivity : ComponentActivity(), AppActions {
     override fun clearSection() {
         state.section = null
         (viewer as? GlDrawingView)?.clearSection()
+    }
+
+    /** A tap picked an entity: show it, and fetch its details. */
+    private fun onPicked(handle: ULong?, window: Window?) {
+        val d = drawing
+        if (handle == null) {
+            state.selection = null
+            return
+        }
+        state.selection = SelectionUi(handle, window, null)
+        state.sheet = Sheet.Details
+        val fetched = handle
+        thread {
+            val rows = runCatching { d?.details(fetched) }.getOrNull()
+            runOnUiThread {
+                if (state.selection?.handle == fetched) {
+                    state.selection = state.selection?.copy(details = rows)
+                }
+            }
+        }
+    }
+
+    /** The box of the selection, for the drawing as it is now. */
+    private fun onSelectionWindow(handle: ULong, window: Window?) {
+        if (state.selection?.handle == handle) {
+            state.selection = state.selection?.copy(window = window)
+        }
+    }
+
+    override fun isolate() {
+        val d = drawing ?: return
+        val sel = state.selection ?: return
+        state.notice = Notice("Isolating…", busy = true)
+        thread {
+            runCatching { d.isolate(sel.handle) }
+                .onSuccess {
+                    runOnUiThread {
+                        state.isolated = true
+                        state.sheet = null
+                        state.notice = null
+                        viewer.show(d, state.layout)
+                    }
+                }
+                .onFailure { failed("isolate", it) }
+        }
+    }
+
+    override fun hideSelection() {
+        val d = drawing ?: return
+        val sel = state.selection ?: return
+        state.notice = Notice("Hiding…", busy = true)
+        thread {
+            runCatching { d.hide(state.layout, sel.handle) }
+                .onSuccess {
+                    runOnUiThread {
+                        state.isolated = true
+                        state.sheet = null
+                        state.notice = null
+                        viewer.show(d, state.layout)
+                    }
+                }
+                .onFailure { failed("hide", it) }
+        }
+    }
+
+    override fun showAll() {
+        val d = drawing ?: return
+        state.notice = Notice("Showing all…", busy = true)
+        thread {
+            runCatching { d.showAll() }
+                .onSuccess {
+                    runOnUiThread {
+                        state.isolated = false
+                        state.notice = null
+                        viewer.show(d, state.layout)
+                    }
+                }
+                .onFailure { failed("show all", it) }
+        }
+    }
+
+    override fun clearSelection() {
+        state.selection = null
     }
 
     override fun dismissSheet() {

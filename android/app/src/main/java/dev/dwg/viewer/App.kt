@@ -4,7 +4,11 @@ package dev.dwg.viewer
 
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -13,6 +17,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +49,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,8 +81,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -85,16 +98,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import uniffi.dwg_android.Bbox
+import uniffi.dwg_android.EntityField
 import uniffi.dwg_android.Layer
+import uniffi.dwg_android.Window
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** A line to show at the bottom: progress ("Opening x…") or an error. */
 data class Notice(val text: String, val busy: Boolean = false, val isError: Boolean = false)
 
-enum class Sheet { Layouts, Layers, Section }
+enum class Sheet { Layouts, Layers, Section, Details }
 
 /** A section plane: the axis (0 X, 1 Y, 2 Z), its position along it, and
  *  whether the other side is kept. */
 data class SectionState(val axis: Int, val at: Double, val flip: Boolean)
+
+/** A picked entity: its handle, the rectangle holding it, and its details
+ *  (while they load: null). */
+data class SelectionUi(
+    val handle: ULong,
+    val window: Window?,
+    val details: List<EntityField>?,
+)
 
 /** What the activity does when the UI asks. */
 interface AppActions {
@@ -110,6 +135,10 @@ interface AppActions {
     fun setAllLayers(visible: Boolean)
     fun setSection(axis: Int, at: Double, flip: Boolean)
     fun clearSection()
+    fun isolate()
+    fun hideSelection()
+    fun showAll()
+    fun clearSelection()
     fun dismissSheet()
 }
 
@@ -127,6 +156,9 @@ class AppState {
     var is3d by mutableStateOf(false)
     var bbox by mutableStateOf<Bbox?>(null)
     var section by mutableStateOf<SectionState?>(null)
+    var selection by mutableStateOf<SelectionUi?>(null)
+    var isolated by mutableStateOf(false)
+    var viewer by mutableStateOf<Viewer?>(null)
     lateinit var actions: AppActions
     lateinit var host: View
 }
@@ -141,6 +173,8 @@ fun ViewerApp(state: AppState, dark: Boolean) {
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { state.host }, modifier = Modifier.fillMaxSize())
+
+            SelectionMarquee(state)
 
             AnimatedVisibility(
                 visible = !state.hasDrawing,
@@ -189,6 +223,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Sheet.Layouts -> LayoutsSheet(state)
                 Sheet.Layers -> LayersSheet(state)
                 Sheet.Section -> SectionSheet(state)
+                Sheet.Details -> DetailsSheet(state)
                 null -> {}
             }
         }
@@ -311,6 +346,24 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
                         enabled = state.hasDrawing && state.gpu && state.is3d,
                         onClick = { menu = false; state.actions.showSection() },
                     )
+                    DropdownMenuItem(
+                        text = { Text("Isolate") },
+                        leadingIcon = { Icon(AppIcons.Isolate, null) },
+                        enabled = state.selection != null && !state.isolated,
+                        onClick = { menu = false; state.actions.isolate() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Hide") },
+                        leadingIcon = { Icon(AppIcons.Hide, null) },
+                        enabled = state.selection != null && !state.isolated,
+                        onClick = { menu = false; state.actions.hideSelection() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Show all") },
+                        leadingIcon = { Icon(AppIcons.ShowAll, null) },
+                        enabled = state.isolated,
+                        onClick = { menu = false; state.actions.showAll() },
+                    )
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Dark theme") },
@@ -377,6 +430,139 @@ private fun NoticePill(n: Notice) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/**
+ * The selection's box: a marching-ants rounded rectangle over the picked
+ * entity, drawn each frame so it follows a pan or a zoom as the finger
+ * moves it (the view is read in the draw, not held in the composition).
+ */
+@Composable
+private fun SelectionMarquee(state: AppState) {
+    val window = state.selection?.window ?: return
+    val colors = MaterialTheme.colorScheme
+    val march = rememberInfiniteTransition(label = "selection")
+    val phase by march.animateFloat(
+        0f,
+        1f,
+        infiniteRepeatable(tween(900, easing = LinearEasing)),
+        label = "phase",
+    )
+    Canvas(Modifier.fillMaxSize()) {
+        val screen = state.viewer?.screen() ?: return@Canvas
+        val v = screen.view
+        fun at(x: Double, y: Double): Offset {
+            // Drawing offset from the centre, turned with the plan (see the
+            // Navigator), then to pixels.
+            val dx = x - v.centerX
+            val dy = y - v.centerY
+            val (sn, cs) = sin(v.rotation) to cos(v.rotation)
+            return Offset(
+                (screen.width / 2f + (cs * dx + sn * dy) / v.unitsPerPixel).toFloat(),
+                (screen.height / 2f - (-sn * dx + cs * dy) / v.unitsPerPixel).toFloat(),
+            )
+        }
+        val corners = listOf(
+            at(window.minX, window.minY),
+            at(window.maxX, window.minY),
+            at(window.maxX, window.maxY),
+            at(window.minX, window.maxY),
+        )
+        val left = corners.minOf { it.x }
+        val top = corners.minOf { it.y }
+        val right = corners.maxOf { it.x }
+        val bottom = corners.maxOf { it.y }
+        val outline = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    Rect(left, top, right, bottom),
+                    CornerRadius(6.dp.toPx()),
+                ),
+            )
+        }
+        val dash = 7.dp.toPx()
+        drawPath(
+            outline,
+            colors.primary,
+            style = Stroke(
+                1.5.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash * 0.7f), -phase * dash * 1.7f),
+            ),
+        )
+    }
+}
+
+/** What was picked: its details, and what to do with it. */
+@Composable
+private fun DetailsSheet(state: AppState) {
+    val sel = state.selection ?: return
+    ModalBottomSheet(
+        onDismissRequest = { state.actions.dismissSheet() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        SheetTitle("Details")
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            val details = sel.details
+            if (details == null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            } else if (details.isEmpty()) {
+                Text(
+                    "Nothing known about it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                )
+            } else {
+                details.forEachIndexed { i, f ->
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(
+                            f.key,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(0.42f).padding(vertical = 7.dp),
+                        )
+                        Text(
+                            f.value,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(0.58f).padding(vertical = 7.dp),
+                        )
+                    }
+                    if (i < details.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!state.isolated) {
+                    FilledTonalButton({ state.actions.isolate() }, Modifier.weight(1f)) {
+                        Icon(AppIcons.Isolate, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Isolate")
+                    }
+                    FilledTonalButton({ state.actions.hideSelection() }, Modifier.weight(1f)) {
+                        Icon(AppIcons.Hide, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Hide")
+                    }
+                } else {
+                    FilledTonalButton({ state.actions.showAll() }, Modifier.fillMaxWidth()) {
+                        Icon(AppIcons.ShowAll, null, Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Show all")
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 

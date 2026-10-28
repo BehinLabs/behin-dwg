@@ -200,6 +200,88 @@ impl GpuScene {
             max_z: b[5],
         })
     }
+
+    /// The top-level entity under a tap at screen pixel (`x`, `y`) (y down)
+    /// of a `width` x `height` view at the angle the scene is drawn: the
+    /// nearest surface or 3D line, else the nearest flat shape (text and the
+    /// like). An INSERT's parts give the INSERT. Off the GL thread.
+    pub fn pick(
+        &self,
+        view: ScreenView,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        azimuth: f64,
+        elevation: f64,
+    ) -> Option<u64> {
+        // The screen's offset from the centre, in drawing units, turned with
+        // the plan; the flat shapes live in the built view's space, which is
+        // the navigated one moved by the world view's offset (see
+        // `render_overlay`).
+        let (sn, cs) = view.rotation.sin_cos();
+        let dx = (x - width / 2.0) * view.units_per_pixel;
+        let dy = (height / 2.0 - y) * view.units_per_pixel;
+        let p = [
+            view.center_x + self.built_k[0] + cs * dx + sn * dy,
+            view.center_y + self.built_k[1] - sn * dx + cs * dy,
+        ];
+        // A finger is wider than a mouse pointer.
+        let tol = 12.0 * view.units_per_pixel;
+        let visible = |layer: u32| self.drawing.layer_shown(layer);
+        // What the GPU draws first (the surfaces and 3D lines at this angle)
+        // is what is picked, as on the desktop's shaded view.
+        let world = self.world.as_ref().and_then(|w| {
+            let wv = WorldView::new(w.scene.clone(), &Affine::view(azimuth, elevation));
+            wv.pick_world(p, tol * 1.5, visible, None)
+        });
+        world
+            .or_else(|| self.geometry.pick_both(p, tol, visible))
+            .map(|(entity, _)| entity)
+    }
+
+    /// The rectangle holding an entity, in the view the app navigates (the
+    /// built view's space less its offset): a selection's box on screen.
+    /// The 3D part is projected at the angle given. Off the GL thread.
+    pub fn entity_window(&self, handle: u64, azimuth: f64, elevation: f64) -> Option<Window> {
+        fn grow(b: &mut Option<[f64; 4]>, q: [f64; 2]) {
+            match b {
+                Some(o) => {
+                    o[0] = o[0].min(q[0]);
+                    o[1] = o[1].min(q[1]);
+                    o[2] = o[2].max(q[0]);
+                    o[3] = o[3].max(q[1]);
+                }
+                None => *b = Some([q[0], q[1], q[0], q[1]]),
+            }
+        }
+        let mut b = self.geometry.bounds_matching(|pr| pr.entity == handle);
+        if let Some(w) = self.world.as_ref()
+            && w.scene.tops.contains(&handle)
+        {
+            let wv = WorldView::new(w.scene.clone(), &Affine::view(azimuth, elevation));
+            for t in &w.scene.tris {
+                if t.top == handle {
+                    for q in t.p {
+                        grow(&mut b, wv.project(q));
+                    }
+                }
+            }
+            for l in &w.scene.lines {
+                if l.top == handle {
+                    grow(&mut b, wv.project(l.a));
+                    grow(&mut b, wv.project(l.b));
+                }
+            }
+        }
+        let b = b?;
+        Some(Window {
+            min_x: b[0] - self.built_k[0],
+            min_y: b[1] - self.built_k[1],
+            max_x: b[2] - self.built_k[0],
+            max_y: b[3] - self.built_k[1],
+        })
+    }
 }
 
 #[uniffi::export]

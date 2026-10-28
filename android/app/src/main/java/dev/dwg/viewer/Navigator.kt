@@ -23,6 +23,9 @@ class Navigator(context: Context, private val changed: () -> Unit) {
     var height = 0
     var onDoubleTap: () -> Unit = {}
 
+    /** A tap (not a drag, not the first half of a double): at its pixel. */
+    var onTap: (Float, Float) -> Unit = { _, _ -> }
+
     /** Two fingers turning the view (a plan; a 3D view turns by one finger instead). */
     var rotatable = false
 
@@ -148,6 +151,11 @@ class Navigator(context: Context, private val changed: () -> Unit) {
     })
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            onTap(e.x, e.y)
+            return true
+        }
+
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             val orbit = onOrbit
             if (orbit != null && e2.pointerCount == 1) {
