@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Mid-point of the launcher icon's blueprint gradient. -->
+    <color name="splash_background">#FF2E5398</color>
+</resources>

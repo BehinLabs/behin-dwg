@@ -3,4 +3,12 @@
      for a moment before the first frame. -->
 <resources>
     <style name="Theme.DwgViewer" parent="@android:style/Theme.Material.Light.NoActionBar" />
+
+    <!-- Launch theme: the system splash (API 31+) or the compat one (older),
+         then the activity switches to Theme.DwgViewer. -->
+    <style name="Theme.DwgViewer.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.DwgViewer</item>
+    </style>
 </resources>
