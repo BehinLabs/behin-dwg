@@ -2,6 +2,7 @@ package dev.dwg.viewer
 
 import android.app.ActivityManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
@@ -23,6 +24,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import java.io.File
@@ -72,8 +74,11 @@ class MainActivity : ComponentActivity(), AppActions {
                 )
                 viewer.dark = dark
             }
+            // Only on a cold start: not after a rotation or a recreate.
+            var splash by rememberSaveable { mutableStateOf(savedInstanceState == null) }
             DwgTheme(darkTheme = dark) {
                 ViewerApp(state, dark)
+                if (splash) SplashOverlay(appVersion()) { splash = false }
             }
         }
         // `--es path <file>` (for testing with adb: a name is looked for in the
@@ -88,6 +93,14 @@ class MainActivity : ComponentActivity(), AppActions {
             path != null -> open(path, path.name)
             intent.data != null -> open(intent.data!!)
         }
+    }
+
+    /** "v0.2": the installed version, or nothing if the package manager will not say. */
+    private fun appVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName?.let { "v$it" }.orEmpty()
+    } catch (e: PackageManager.NameNotFoundException) {
+        Log.w("DwgViewer", "version unavailable", e)
+        ""
     }
 
     private fun systemDark() =
