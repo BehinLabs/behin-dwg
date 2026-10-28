@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import android.app.LocaleConfig
 import android.app.LocaleManager

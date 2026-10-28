@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.dwg.viewer"
+    namespace = "ir.behinlabs.cadviewer"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.dwg.viewer"
+        applicationId = "ir.behinlabs.cadviewer"
         minSdk = 24
         targetSdk = 36
         versionCode = 1

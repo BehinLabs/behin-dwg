@@ -1,6 +1,6 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility

@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import android.view.View
 import uniffi.dwg_android.Angle

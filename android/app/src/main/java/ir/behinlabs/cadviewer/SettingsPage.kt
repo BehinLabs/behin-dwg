@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler

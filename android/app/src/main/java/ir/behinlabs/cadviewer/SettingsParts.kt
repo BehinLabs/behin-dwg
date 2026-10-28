@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background

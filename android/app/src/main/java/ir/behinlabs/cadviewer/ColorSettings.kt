@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement

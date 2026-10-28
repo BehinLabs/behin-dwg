@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import android.content.Context
 import android.opengl.GLSurfaceView

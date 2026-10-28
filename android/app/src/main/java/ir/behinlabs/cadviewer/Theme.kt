@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme

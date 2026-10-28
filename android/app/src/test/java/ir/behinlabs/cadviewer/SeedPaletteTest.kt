@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import androidx.compose.ui.graphics.toArgb
 import kotlin.math.abs

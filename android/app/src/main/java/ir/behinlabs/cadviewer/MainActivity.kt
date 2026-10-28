@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import android.app.ActivityManager
 import android.content.pm.PackageManager
@@ -259,7 +259,7 @@ class MainActivity : ComponentActivity(), AppActions {
     override fun chooseLanguage(tag: String?) {
         if (!inAppLanguagePicker) return
         state.languageTag = tag
-        runCatching { dev.dwg.viewer.chooseLanguage(this, tag) }
+        runCatching { ir.behinlabs.cadviewer.chooseLanguage(this, tag) }
             .onFailure { Log.w(TAG, "language not set", it) }
     }
 

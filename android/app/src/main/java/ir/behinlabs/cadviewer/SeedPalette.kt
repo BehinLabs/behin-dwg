@@ -1,4 +1,4 @@
-package dev.dwg.viewer
+package ir.behinlabs.cadviewer
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
