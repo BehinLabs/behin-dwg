@@ -93,7 +93,7 @@ struct WorldPart {
 /// Whether the surfaces rise off the plane (flat fills, hatches, are surfaces
 /// too): the 5th to the 95th percentile of the heights, so that a few tall
 /// faces do not make a plan a model.
-fn surfaces_rise(scene: &WorldScene) -> bool {
+pub(crate) fn surfaces_rise(scene: &WorldScene) -> bool {
     let mut z: Vec<f32> = scene
         .tris
         .iter()

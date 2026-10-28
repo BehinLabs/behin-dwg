@@ -120,6 +120,8 @@ pub struct Drawing {
     /// (degrees, as bits) it was built for, and the last one only, as a
     /// turn builds a new one at every step.
     turned: Mutex<HashMap<u32, ((u64, u64), Arc<Geometry>)>>,
+    /// Per layout, whether its surfaces rise ([`Drawing::is_3d`]).
+    solid: Mutex<HashMap<u32, bool>>,
     layer_visible: Mutex<Vec<bool>>,
     /// An isolate or a hide is on: the drawing's saved view no longer shows
     /// what is drawn, so a fit goes to the shapes instead.
@@ -204,6 +206,7 @@ impl Drawing {
             doc: Arc::new(doc),
             views: Mutex::new(HashMap::new()),
             turned: Mutex::new(HashMap::new()),
+            solid: Mutex::new(HashMap::new()),
             layer_visible: Mutex::new(visible),
             restricted: AtomicBool::new(false),
             overlay_fonts: Mutex::new(OverlayFonts::new()),
@@ -592,9 +595,32 @@ impl Drawing {
         Angle { azimuth, elevation }
     }
 
-    /// Whether the layout has a 3D part worth turning (as the GPU scene says).
+    /// Whether the layout is a solid model worth turning: as the GPU scene's
+    /// `has_surfaces`, so a plan with elevations (a survey) stays a plan on
+    /// the CPU path too.
     pub fn is_3d(&self, layout: u32) -> bool {
-        self.view(layout).map(|g| g.is_3d()).unwrap_or(false)
+        if let Some(&s) = self
+            .solid
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&layout)
+        {
+            return s;
+        }
+        if layout as usize >= self.doc.layouts.len() {
+            return false;
+        }
+        let solid = background_pool().install(|| {
+            self.doc
+                .build_view(layout as usize, &Affine::view(0.0, 90.0), true, false, true)
+                .world
+                .is_some_and(|w| gl::surfaces_rise(&w.scene))
+        });
+        self.solid
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(layout, solid);
+        solid
     }
 
     /// The rectangle holding everything in the layout seen from `angle`.
@@ -897,6 +923,15 @@ fn summary_rows(
 #[cfg(test)]
 mod summary_tests {
     use super::summary_rows;
+
+    #[test]
+    fn a_flat_survey_is_not_a_solid() {
+        let Ok(path) = std::env::var("DWG_ANDROID_FLAT_SAMPLE") else {
+            return;
+        };
+        let d = crate::Drawing::open(path).unwrap();
+        assert!(!d.is_3d(0), "elevations alone do not make a solid");
+    }
 
     #[test]
     fn rows_match_the_desktop_panel() {
