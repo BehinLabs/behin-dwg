@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Grava todo o desenho na versão do AutoCAD escolhida.</string>
     <string name="export_hint_geo">Gravado em WGS 84 (longitude, latitude).</string>
     <string name="export_hint_view">Desenha o layout atual, como visto agora, com as camadas visíveis.</string>
+    <string name="export_hint_versioned_selected">Grava apenas o objeto selecionado na versão do AutoCAD escolhida.</string>
+    <string name="export_hint_view_selected">Desenha apenas o objeto selecionado, como é visto agora.</string>
+    <string name="selected_only">Apenas o objeto selecionado</string>
     <string name="save">Salvar</string>
     <string name="layout">Layout</string>
     <string name="search_layers">Pesquisar camadas</string>

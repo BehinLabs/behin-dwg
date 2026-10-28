@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">เขียนทั้งแบบด้วย AutoCAD เวอร์ชันที่เลือก</string>
     <string name="export_hint_geo">เขียนใน WGS 84 (ลองจิจูด ละติจูด)</string>
     <string name="export_hint_view">วาดเลย์เอาต์ปัจจุบันตามที่เห็นในตอนนี้ พร้อมเลเยอร์ที่แสดงอยู่</string>
+    <string name="export_hint_versioned_selected">เขียนเฉพาะวัตถุที่เลือกในเวอร์ชัน AutoCAD ที่เลือก</string>
+    <string name="export_hint_view_selected">วาดเฉพาะวัตถุที่เลือก ตามที่เห็นอยู่ตอนนี้</string>
+    <string name="selected_only">เฉพาะวัตถุที่เลือก</string>
     <string name="save">บันทึก</string>
     <string name="layout">เลย์เอาต์</string>
     <string name="search_layers">ค้นหาเลเยอร์</string>

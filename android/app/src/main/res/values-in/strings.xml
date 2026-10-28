@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Menulis seluruh gambar pada versi AutoCAD yang dipilih.</string>
     <string name="export_hint_geo">Ditulis dalam WGS 84 (bujur, lintang).</string>
     <string name="export_hint_view">Menggambar tata letak saat ini, seperti yang terlihat sekarang, dengan layer yang ditampilkan.</string>
+    <string name="export_hint_versioned_selected">Menulis hanya objek yang dipilih pada versi AutoCAD yang dipilih.</string>
+    <string name="export_hint_view_selected">Menggambar hanya objek yang dipilih, seperti yang terlihat sekarang.</string>
+    <string name="selected_only">Hanya objek yang dipilih</string>
     <string name="save">Simpan</string>
     <string name="layout">Tata letak</string>
     <string name="search_layers">Cari layer</string>

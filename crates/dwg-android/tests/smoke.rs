@@ -1,7 +1,7 @@
 //! Opens a drawing and draws it through the exported API (on the host).
 //! `DWG_ANDROID_SAMPLE=path cargo test -p dwg-android`; skipped without it.
 
-use dwg_android::Drawing;
+use dwg_android::{Drawing, ScreenView};
 
 #[test]
 fn open_and_render() {
@@ -47,6 +47,7 @@ fn export_formats() {
             a,
             "EPSG:3857".to_string(),
             "drawing".to_string(),
+            None,
         )
     };
     assert!(out("svg", None, None).unwrap().starts_with(b"<"));
@@ -64,6 +65,52 @@ fn export_formats() {
     std::fs::write(&f, &dwg).unwrap();
     assert!(Drawing::open(f.to_string_lossy().into_owned()).is_ok());
     assert!(out("bogus", None, None).is_err());
+}
+
+/// Exporting a picked entity writes less than the whole drawing, in every
+/// format that can hold a selection.
+#[test]
+fn export_selection() {
+    let Ok(path) = std::env::var("DWG_ANDROID_SAMPLE") else {
+        return;
+    };
+    let d = Drawing::open(path).unwrap();
+    let a = d.initial_angle(0);
+    let w = d.initial_window(0).unwrap();
+    let view = ScreenView {
+        center_x: (w.min_x + w.max_x) / 2.0,
+        center_y: (w.min_y + w.max_y) / 2.0,
+        units_per_pixel: ((w.max_x - w.min_x) / 1000.0).max(1e-9),
+        rotation: 0.0,
+    };
+    let Some(h) = (0..20)
+        .flat_map(|i| (0..20).map(move |j| (i, j)))
+        .find_map(|(i, j)| {
+            d.pick_at(0, a, view, 25.0 + 50.0 * i as f64, 25.0 + 50.0 * j as f64, 1000.0, 1000.0)
+        })
+    else {
+        return;
+    };
+    let export = |format: &str, selection| {
+        d.export(
+            0,
+            format.to_string(),
+            Some("R2000".to_string()),
+            false,
+            None,
+            512,
+            a,
+            "EPSG:3857".to_string(),
+            "drawing".to_string(),
+            selection,
+        )
+        .unwrap()
+    };
+    for format in ["dxf", "svg"] {
+        let (all, one) = (export(format, None), export(format, Some(h)));
+        assert!(!one.is_empty() && one.len() < all.len(), "{format}: {} vs {}", one.len(), all.len());
+    }
+    assert!(export("dwg", Some(h)).starts_with(b"AC1015"));
 }
 
 /// A drawing with embedded pictures (`DWG_ANDROID_PICTURES=path`, e.g. one

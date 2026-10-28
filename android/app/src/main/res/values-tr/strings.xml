@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Çizimin tamamını seçilen AutoCAD sürümünde yazar.</string>
     <string name="export_hint_geo">WGS 84 olarak (boylam, enlem) yazılır.</string>
     <string name="export_hint_view">Geçerli yerleşimi, şu an göründüğü gibi, görünen katmanlarla çizer.</string>
+    <string name="export_hint_versioned_selected">Yalnızca seçili nesneyi seçilen AutoCAD sürümünde yazar.</string>
+    <string name="export_hint_view_selected">Yalnızca seçili nesneyi şu an göründüğü gibi çizer.</string>
+    <string name="selected_only">Yalnızca seçili nesne</string>
     <string name="save">Kaydet</string>
     <string name="layout">Yerleşim</string>
     <string name="search_layers">Katmanlarda ara</string>

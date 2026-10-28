@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Skriver hela ritningen i den valda AutoCAD-versionen.</string>
     <string name="export_hint_geo">Skrivs i WGS 84 (longitud, latitud).</string>
     <string name="export_hint_view">Ritar den aktuella layouten, som den ser ut nu, med de lager som visas.</string>
+    <string name="export_hint_versioned_selected">Skriver bara det valda objektet i vald AutoCAD-version.</string>
+    <string name="export_hint_view_selected">Ritar bara det valda objektet, som det syns nu.</string>
+    <string name="selected_only">Endast det valda objektet</string>
     <string name="save">Spara</string>
     <string name="layout">Layout</string>
     <string name="search_layers">Sök lager</string>

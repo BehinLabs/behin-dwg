@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Ghi toàn bộ bản vẽ ở phiên bản AutoCAD đã chọn.</string>
     <string name="export_hint_geo">Được ghi theo WGS 84 (kinh độ, vĩ độ).</string>
     <string name="export_hint_view">Vẽ bố cục hiện tại như đang thấy, cùng các lớp đang hiển thị.</string>
+    <string name="export_hint_versioned_selected">Chỉ ghi đối tượng đã chọn theo phiên bản AutoCAD đã chọn.</string>
+    <string name="export_hint_view_selected">Chỉ vẽ đối tượng đã chọn, như đang thấy.</string>
+    <string name="selected_only">Chỉ đối tượng đã chọn</string>
     <string name="save">Lưu</string>
     <string name="layout">Bố cục</string>
     <string name="search_layers">Tìm lớp</string>

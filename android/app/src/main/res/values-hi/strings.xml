@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">चुने हुए AutoCAD संस्करण में पूरी ड्रॉइंग लिखता है।</string>
     <string name="export_hint_geo">WGS 84 (देशांतर, अक्षांश) में लिखा जाता है।</string>
     <string name="export_hint_view">मौजूदा लेआउट को वैसा ही बनाता है जैसा अभी दिख रहा है, दिखाई दे रही लेयर के साथ।</string>
+    <string name="export_hint_versioned_selected">चुने गए AutoCAD संस्करण में केवल चयनित ऑब्जेक्ट लिखता है।</string>
+    <string name="export_hint_view_selected">केवल चयनित ऑब्जेक्ट को, जैसा अभी दिखता है, बनाता है।</string>
+    <string name="selected_only">केवल चयनित ऑब्जेक्ट</string>
     <string name="save">सहेजें</string>
     <string name="layout">लेआउट</string>
     <string name="search_layers">लेयर खोजें</string>

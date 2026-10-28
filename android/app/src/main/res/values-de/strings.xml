@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Schreibt die ganze Zeichnung in der gewählten AutoCAD-Version.</string>
     <string name="export_hint_geo">Wird in WGS 84 (Längengrad, Breitengrad) geschrieben.</string>
     <string name="export_hint_view">Zeichnet das aktuelle Layout, wie es jetzt zu sehen ist, mit den sichtbaren Layern.</string>
+    <string name="export_hint_versioned_selected">Schreibt nur das ausgewählte Objekt in der gewählten AutoCAD-Version.</string>
+    <string name="export_hint_view_selected">Zeichnet nur das ausgewählte Objekt, wie es jetzt zu sehen ist.</string>
+    <string name="selected_only">Nur das ausgewählte Objekt</string>
     <string name="save">Speichern</string>
     <string name="layout">Layout</string>
     <string name="search_layers">Layer suchen</string>

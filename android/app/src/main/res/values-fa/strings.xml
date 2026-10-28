@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">کل نقشه را با نسخهٔ انتخاب‌شدهٔ AutoCAD می‌نویسد.</string>
     <string name="export_hint_geo">در WGS 84 (طول و عرض جغرافیایی) نوشته می‌شود.</string>
     <string name="export_hint_view">چیدمان فعلی را همان‌طور که اکنون دیده می‌شود و با لایه‌های نمایان ترسیم می‌کند.</string>
+    <string name="export_hint_versioned_selected">فقط شیء انتخاب‌شده را با نسخهٔ AutoCAD انتخابی می‌نویسد.</string>
+    <string name="export_hint_view_selected">فقط شیء انتخاب‌شده را، همان‌گونه که اکنون دیده می‌شود، می‌کشد.</string>
+    <string name="selected_only">فقط شیء انتخاب‌شده</string>
     <string name="save">ذخیره</string>
     <string name="layout">چیدمان</string>
     <string name="search_layers">جستجوی لایه‌ها</string>

@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Schrijft de hele tekening in de gekozen AutoCAD-versie.</string>
     <string name="export_hint_geo">Geschreven in WGS 84 (lengtegraad, breedtegraad).</string>
     <string name="export_hint_view">Tekent de huidige lay-out, zoals nu te zien, met de zichtbare lagen.</string>
+    <string name="export_hint_versioned_selected">Schrijft alleen het geselecteerde object in de gekozen AutoCAD-versie.</string>
+    <string name="export_hint_view_selected">Tekent alleen het geselecteerde object, zoals nu te zien.</string>
+    <string name="selected_only">Alleen het geselecteerde object</string>
     <string name="save">Opslaan</string>
     <string name="layout">Lay-out</string>
     <string name="search_layers">Lagen zoeken</string>

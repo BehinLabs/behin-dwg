@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Записує все креслення у вибраній версії AutoCAD.</string>
     <string name="export_hint_geo">Записується у WGS 84 (довгота, широта).</string>
     <string name="export_hint_view">Малює поточний аркуш так, як він видимий зараз, з видимими шарами.</string>
+    <string name="export_hint_versioned_selected">Записує лише вибраний об\'єкт у вибраній версії AutoCAD.</string>
+    <string name="export_hint_view_selected">Малює лише вибраний об\'єкт, як він видимий зараз.</string>
+    <string name="selected_only">Лише вибраний об\'єкт</string>
     <string name="save">Зберегти</string>
     <string name="layout">Аркуш</string>
     <string name="search_layers">Пошук шарів</string>

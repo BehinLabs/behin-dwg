@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">כותב את כל השרטוט בגרסת AutoCAD שנבחרה.</string>
     <string name="export_hint_geo">נכתב ב-WGS 84 (קו אורך, קו רוחב).</string>
     <string name="export_hint_view">מצייר את הפריסה הנוכחית כפי שהיא נראית עכשיו, עם השכבות המוצגות.</string>
+    <string name="export_hint_versioned_selected">כותב רק את האובייקט הנבחר בגרסת AutoCAD שנבחרה.</string>
+    <string name="export_hint_view_selected">משרטט רק את האובייקט הנבחר, כפי שנראה עכשיו.</string>
+    <string name="selected_only">האובייקט הנבחר בלבד</string>
     <string name="save">שמירה</string>
     <string name="layout">פריסה</string>
     <string name="search_layers">חיפוש שכבות</string>

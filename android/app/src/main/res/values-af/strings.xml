@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Skryf die hele tekening in die gekose AutoCAD-weergawe.</string>
     <string name="export_hint_geo">Geskryf in WGS 84 (lengte, breedte).</string>
     <string name="export_hint_view">Teken die huidige uitleg, soos nou gesien, met die lae wat gewys word.</string>
+    <string name="export_hint_versioned_selected">Skryf net die gekose voorwerp in die gekose AutoCAD-weergawe.</string>
+    <string name="export_hint_view_selected">Teken net die gekose voorwerp, soos nou gesien.</string>
+    <string name="selected_only">Net die gekose voorwerp</string>
     <string name="save">Stoor</string>
     <string name="layout">Uitleg</string>
     <string name="search_layers">Soek lae</string>

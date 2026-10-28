@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">يكتب الرسم كاملًا بإصدار AutoCAD المختار.</string>
     <string name="export_hint_geo">يُكتب بنظام WGS 84 (خط الطول، خط العرض).</string>
     <string name="export_hint_view">يرسم التخطيط الحالي كما يظهر الآن مع الطبقات المعروضة.</string>
+    <string name="export_hint_versioned_selected">يكتب الكائن المحدد فقط بإصدار AutoCAD المختار.</string>
+    <string name="export_hint_view_selected">يرسم الكائن المحدد فقط، كما يُرى الآن.</string>
+    <string name="selected_only">الكائن المحدد فقط</string>
     <string name="save">حفظ</string>
     <string name="layout">التخطيط</string>
     <string name="search_layers">بحث في الطبقات</string>

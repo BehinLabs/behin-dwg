@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Zapisuje cały rysunek w wybranej wersji AutoCAD.</string>
     <string name="export_hint_geo">Zapisywane w WGS 84 (długość, szerokość geograficzna).</string>
     <string name="export_hint_view">Rysuje bieżący układ tak, jak jest teraz widoczny, z widocznymi warstwami.</string>
+    <string name="export_hint_versioned_selected">Zapisuje tylko zaznaczony obiekt w wybranej wersji AutoCAD.</string>
+    <string name="export_hint_view_selected">Rysuje tylko zaznaczony obiekt, tak jak jest teraz widoczny.</string>
+    <string name="selected_only">Tylko zaznaczony obiekt</string>
     <string name="save">Zapisz</string>
     <string name="layout">Układ</string>
     <string name="search_layers">Szukaj warstw</string>

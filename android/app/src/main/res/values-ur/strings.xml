@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">منتخب AutoCAD ورژن میں پوری ڈرائنگ لکھتا ہے۔</string>
     <string name="export_hint_geo">WGS 84 (طول بلد، عرض بلد) میں لکھا جاتا ہے۔</string>
     <string name="export_hint_view">موجودہ لے آؤٹ کو ویسا ہی بناتا ہے جیسا اب نظر آ رہا ہے، دکھائی دینے والی پرتوں کے ساتھ۔</string>
+    <string name="export_hint_versioned_selected">منتخب AutoCAD ورژن میں صرف منتخب شے لکھتا ہے۔</string>
+    <string name="export_hint_view_selected">صرف منتخب شے کو، جیسی اب نظر آتی ہے، بناتا ہے۔</string>
+    <string name="selected_only">صرف منتخب شے</string>
     <string name="save">محفوظ کریں</string>
     <string name="layout">لے آؤٹ</string>
     <string name="search_layers">پرتیں تلاش کریں</string>

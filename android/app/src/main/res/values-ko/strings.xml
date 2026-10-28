@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">선택한 AutoCAD 버전으로 도면 전체를 기록합니다.</string>
     <string name="export_hint_geo">WGS 84(경도, 위도)로 기록됩니다.</string>
     <string name="export_hint_view">현재 배치를 지금 보이는 대로, 표시된 레이어와 함께 그립니다.</string>
+    <string name="export_hint_versioned_selected">선택한 개체만 선택한 AutoCAD 버전으로 씁니다.</string>
+    <string name="export_hint_view_selected">선택한 개체만 현재 보이는 대로 그립니다.</string>
+    <string name="selected_only">선택한 개체만</string>
     <string name="save">저장</string>
     <string name="layout">배치</string>
     <string name="search_layers">레이어 검색</string>

@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Écrit tout le dessin à la version AutoCAD choisie.</string>
     <string name="export_hint_geo">Écrit en WGS 84 (longitude, latitude).</string>
     <string name="export_hint_view">Dessine la présentation actuelle, telle qu\'affichée, avec les calques visibles.</string>
+    <string name="export_hint_versioned_selected">Écrit uniquement l\'objet sélectionné dans la version AutoCAD choisie.</string>
+    <string name="export_hint_view_selected">Dessine uniquement l\'objet sélectionné, tel qu\'il est vu maintenant.</string>
+    <string name="selected_only">Objet sélectionné uniquement</string>
     <string name="save">Enregistrer</string>
     <string name="layout">Présentation</string>
     <string name="search_layers">Rechercher des calques</string>

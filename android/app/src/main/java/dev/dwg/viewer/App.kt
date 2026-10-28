@@ -52,6 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -165,6 +166,8 @@ data class ExportSpec(
     val paper: String,
     val width: UInt,
     val crs: String,
+    /** The picked entity's handle when only it is written. */
+    val selection: ULong? = null,
 )
 
 /** A section plane: the axis (0 X, 1 Y, 2 Z), its position along it, and
@@ -1049,6 +1052,11 @@ private fun ExportSheet(state: AppState) {
     var paper by remember { mutableStateOf(state.papers.firstOrNull() ?: "Fit to drawing") }
     var width by remember { mutableStateOf(2048u) }
     var crs by remember { mutableStateOf("EPSG:3857") }
+    val picked = state.selection?.handle
+    var selectedOnly by remember { mutableStateOf(false) }
+    // A picture is of the view, not of an entity.
+    val canSelect = picked != null && format != ExportFormat.Png
+    val selecting = canSelect && selectedOnly
     ModalBottomSheet(
         onDismissRequest = { state.actions.dismissSheet() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1097,17 +1105,29 @@ private fun ExportSheet(state: AppState) {
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            if (canSelect) {
+                Row(
+                    Modifier.fillMaxWidth().toggleable(selectedOnly, onValueChange = { selectedOnly = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = selectedOnly, onCheckedChange = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.selected_only))
+                }
+            }
             Text(
                 when {
+                    format.versioned && selecting -> stringResource(R.string.export_hint_versioned_selected)
                     format.versioned -> stringResource(R.string.export_hint_versioned)
                     format.geo -> stringResource(R.string.export_hint_geo)
+                    selecting -> stringResource(R.string.export_hint_view_selected)
                     else -> stringResource(R.string.export_hint_view)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(
-                onClick = { state.actions.export(ExportSpec(format, version, paper, width, crs)) },
+                onClick = { state.actions.export(ExportSpec(format, version, paper, width, crs, picked.takeIf { selecting })) },
                 enabled = !format.geo || crs.isNotEmpty(),
                 modifier = Modifier.align(Alignment.End),
             ) {

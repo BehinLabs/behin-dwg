@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">選択した AutoCAD バージョンで図面全体を書き込みます。</string>
     <string name="export_hint_geo">WGS 84（経度、緯度）で書き込まれます。</string>
     <string name="export_hint_view">現在のレイアウトを、表示中のレイヤーとともに見たままに描画します。</string>
+    <string name="export_hint_versioned_selected">選択したオブジェクトのみを、選んだ AutoCAD バージョンで書き出します。</string>
+    <string name="export_hint_view_selected">選択したオブジェクトのみを、現在の表示のまま描画します。</string>
+    <string name="selected_only">選択したオブジェクトのみ</string>
     <string name="save">保存</string>
     <string name="layout">レイアウト</string>
     <string name="search_layers">レイヤーを検索</string>

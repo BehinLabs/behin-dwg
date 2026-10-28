@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Записывает весь чертёж в выбранной версии AutoCAD.</string>
     <string name="export_hint_geo">Записывается в WGS 84 (долгота, широта).</string>
     <string name="export_hint_view">Рисует текущий лист так, как он виден сейчас, с видимыми слоями.</string>
+    <string name="export_hint_versioned_selected">Записывает только выбранный объект в выбранной версии AutoCAD.</string>
+    <string name="export_hint_view_selected">Рисует только выбранный объект, как он виден сейчас.</string>
+    <string name="selected_only">Только выбранный объект</string>
     <string name="save">Сохранить</string>
     <string name="layout">Лист</string>
     <string name="search_layers">Поиск слоёв</string>

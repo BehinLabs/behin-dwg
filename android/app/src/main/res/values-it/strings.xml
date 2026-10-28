@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">Scrive l\'intero disegno nella versione di AutoCAD scelta.</string>
     <string name="export_hint_geo">Scritto in WGS 84 (longitudine, latitudine).</string>
     <string name="export_hint_view">Disegna il layout corrente, come appare ora, con i livelli visibili.</string>
+    <string name="export_hint_versioned_selected">Scrive solo l\'oggetto selezionato nella versione AutoCAD scelta.</string>
+    <string name="export_hint_view_selected">Disegna solo l\'oggetto selezionato, come appare ora.</string>
+    <string name="selected_only">Solo l\'oggetto selezionato</string>
     <string name="save">Salva</string>
     <string name="layout">Layout</string>
     <string name="search_layers">Cerca livelli</string>

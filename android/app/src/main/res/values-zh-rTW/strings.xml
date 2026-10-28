@@ -42,6 +42,9 @@
     <string name="export_hint_versioned">以所選的 AutoCAD 版本寫出整張圖面。</string>
     <string name="export_hint_geo">以 WGS 84（經度、緯度）寫出。</string>
     <string name="export_hint_view">依目前所見繪製目前的配置，包含顯示中的圖層。</string>
+    <string name="export_hint_versioned_selected">僅以所選 AutoCAD 版本寫入所選物件。</string>
+    <string name="export_hint_view_selected">僅繪製所選物件，依目前檢視。</string>
+    <string name="selected_only">僅所選物件</string>
     <string name="save">儲存</string>
     <string name="layout">配置</string>
     <string name="search_layers">搜尋圖層</string>

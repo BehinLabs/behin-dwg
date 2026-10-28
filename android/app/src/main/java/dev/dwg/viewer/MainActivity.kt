@@ -331,8 +331,9 @@ class MainActivity : ComponentActivity(), AppActions {
     override fun export(spec: ExportSpec) {
         pendingExport = spec
         val base = (state.name ?: "drawing").substringBeforeLast('.')
+        val suffix = if (spec.selection != null) "-selection" else ""
         state.sheet = null
-        saver.launch("$base.${spec.format.extension}")
+        saver.launch("$base$suffix.${spec.format.extension}")
     }
 
     /** Builds the file off the main thread (slow for a large drawing) and writes it to [uri]. */
@@ -345,7 +346,7 @@ class MainActivity : ComponentActivity(), AppActions {
             val result = runCatching {
                 val bytes = d.export(
                     layout, spec.format.key, spec.version, dark, spec.paper,
-                    spec.width, angle, spec.crs, name,
+                    spec.width, angle, spec.crs, name, spec.selection,
                 )
                 val out = contentResolver.openOutputStream(uri, "wt")
                     ?: error(getString(R.string.cannot_write))

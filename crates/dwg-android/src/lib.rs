@@ -435,8 +435,10 @@ impl Drawing {
     /// pixels, and for geojson/kml/kmz `crs` names the coordinate system
     /// the drawing is in (they are written in WGS 84) and `name` names the
     /// KML placemark. The picture formats draw the layout at `angle` with
-    /// what the CPU draws (a solid's surfaces as their edges). Slow for a
-    /// large drawing: off the main thread.
+    /// what the CPU draws (a solid's surfaces as their edges). With
+    /// `selection` (a picked entity's handle) only that entity is written;
+    /// a picture (png) is of the view, so it ignores it. Slow for a large
+    /// drawing: off the main thread.
     pub fn export(
         &self,
         layout: u32,
@@ -448,8 +450,10 @@ impl Drawing {
         angle: Angle,
         crs: String,
         name: String,
+        selection: Option<u64>,
     ) -> Result<Vec<u8>, DwgError> {
         let e = |e: dwg::Error| DwgError::Open(e.to_string());
+        let group: Option<std::collections::HashSet<u64>> = selection.map(|h| [h].into());
         match format.as_str() {
             "dwg" | "dxf" | "dxf binary" => {
                 let v = version
@@ -459,10 +463,17 @@ impl Drawing {
                 let drawing = &self.doc.drawing;
                 // A DWG written at another version goes through the DXF
                 // model, as `dwgdump convert` does.
-                if format == "dwg" && v == drawing.version && !drawing.has_unwritable_acis() {
+                if format == "dwg"
+                    && group.is_none()
+                    && v == drawing.version
+                    && !drawing.has_unwritable_acis()
+                {
                     return drawing.to_bytes().map_err(e);
                 }
-                let (tags, _) = dwg::dxf::write::write_tags_as(drawing, v).map_err(e)?;
+                let (mut tags, _) = dwg::dxf::write::write_tags_as(drawing, v).map_err(e)?;
+                if let Some(g) = &group {
+                    tags = dwg::dxf::subset::keep_entities(&tags, g);
+                }
                 if format == "dwg" {
                     let (d, _) = dwg::dxf::read::read_tags(
                         &tags,
@@ -493,7 +504,7 @@ impl Drawing {
                     &self.doc,
                     layout as usize,
                     (angle.azimuth, angle.elevation),
-                    None,
+                    group.as_ref(),
                     dark,
                     self.layer_shown_all(),
                     self.doc.font_specs(),
@@ -529,9 +540,9 @@ impl Drawing {
                 opts.type_of =
                     Box::new(move |h| doc.object(h).map_or(String::new(), |o| o.type_name.clone()));
                 let (text, _) = if format == "geojson" {
-                    geojson_text(&self.doc, None, &opts).map_err(DwgError::Open)?
+                    geojson_text(&self.doc, group.as_ref(), &opts).map_err(DwgError::Open)?
                 } else {
-                    kml_text(&self.doc, None, &opts, &name).map_err(DwgError::Open)?
+                    kml_text(&self.doc, group.as_ref(), &opts, &name).map_err(DwgError::Open)?
                 };
                 if format == "kmz" {
                     Ok(dwg_render::kml::kmz(text.as_bytes()))
