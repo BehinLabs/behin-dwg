@@ -582,6 +582,35 @@ pub struct TextShape {
     pub extra: Vec<TextRun>,
 }
 
+impl TextShape {
+    /// A box that holds the text: as wide as an average letter makes it
+    /// (the real glyph widths are the renderer's), from the anchor to the
+    /// right, both ways or to the left by the alignment, and turned with
+    /// the text.
+    pub fn bbox(&self) -> [f64; 4] {
+        let chars = self.text.lines().map(|l| l.chars().count()).max().unwrap_or(1)
+            + self.extra.iter().map(|r| r.text.chars().count()).sum::<usize>();
+        let w = self.height * 0.75 * chars as f64 * self.style.width.max(0.1);
+        let hh = self.height * 1.2 * self.text.lines().count().max(1) as f64;
+        let (x0, x1) = match self.h {
+            1 => (-w / 2.0, w / 2.0),
+            2 => (-w, 0.0),
+            _ => (0.0, w),
+        };
+        let (sn, cs) = self.rotation.sin_cos();
+        [(x0, -hh), (x1, -hh), (x0, hh), (x1, hh)].iter().fold(
+            [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
+            |b, &(x, y)| {
+                let q = [
+                    self.pos[0] + cs * x - sn * y,
+                    self.pos[1] + sn * x + cs * y,
+                ];
+                [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]
+            },
+        )
+    }
+}
+
 /// A run that continues a [`TextShape`] on its baseline.
 #[derive(Debug, Clone)]
 pub struct TextRun {
@@ -3289,6 +3318,25 @@ impl WorldView {
         self.scene.tris.len() + self.scene.lines.len()
     }
 
+    /// `bounds` grown by the scene's. An empty scene (everything else
+    /// isolated or hidden away) has no extent: its placeholder box at the
+    /// origin would pull a fit there.
+    pub fn merged_bounds(&self, bounds: Option<[f64; 4]>) -> Option<[f64; 4]> {
+        if self.count() == 0 {
+            return bounds;
+        }
+        let w = self.bounds;
+        Some(match bounds {
+            None => w,
+            Some(b) => [
+                b[0].min(w[0]),
+                b[1].min(w[1]),
+                b[2].max(w[2]),
+                b[3].max(w[3]),
+            ],
+        })
+    }
+
     pub fn new(scene: Arc<WorldScene>, v: &Affine) -> WorldView {
         let origin = scene.centre();
         let rot = [[v.a, v.c, v.g], [v.b, v.d, v.h], [v.i, v.j, v.k]];
@@ -3895,15 +3943,7 @@ impl<'a> Builder<'a> {
                 // view: nothing is projected here.
                 let wv = WorldView::new(w, &self.view);
                 self.g.depth = Some(wv.depth);
-                self.g.bounds = Some(match self.g.bounds {
-                    None => wv.bounds,
-                    Some(b) => [
-                        b[0].min(wv.bounds[0]),
-                        b[1].min(wv.bounds[1]),
-                        b[2].max(wv.bounds[2]),
-                        b[3].max(wv.bounds[3]),
-                    ],
-                });
+                self.g.bounds = wv.merged_bounds(self.g.bounds);
                 self.g.world = Some(wv);
             } else {
                 self.project_world_lines(&w);
@@ -5419,9 +5459,7 @@ impl<'a> Builder<'a> {
                     let q = tf(t.pos);
                     if inside_rect(q, rect) {
                         let height = t.height * scale;
-                        let w = height * 0.6 * t.text.chars().count().max(1) as f64;
-                        let bbox = [q[0] - w, q[1] - height, q[0] + w, q[1] + height];
-                        let shape = Shape::Text(TextShape {
+                        let shape = TextShape {
                             pos: q,
                             height,
                             rotation: t.rotation - v.twist_angle,
@@ -5437,8 +5475,9 @@ impl<'a> Builder<'a> {
                                     ..r.clone()
                                 })
                                 .collect(),
-                        });
-                        self.push_bbox(shape, bbox, &l);
+                        };
+                        let bbox = shape.bbox();
+                        self.push_bbox(Shape::Text(shape), bbox, &l);
                     }
                 }
                 Shape::Hatch(hd) => {
@@ -6023,29 +6062,24 @@ impl<'a> Builder<'a> {
         let p = look.xf.apply(pos);
         let height = height * look.xf.y_scale();
         let rotation = rot + look.xf.rotation();
-        let w = height * 0.6 * text.lines().map(|l| l.chars().count()).max().unwrap_or(1) as f64;
-        let lines = text.lines().count().max(1) as f64;
-        let hh = height * 1.2 * lines;
-        let bbox = [p[0] - w, p[1] - hh, p[0] + w, p[1] + hh];
-        self.push_bbox(
-            Shape::Text(TextShape {
-                pos: p,
-                height,
-                rotation,
-                text: text.to_string(),
-                h,
-                v,
-                style,
-                extra: extra
-                    .into_iter()
-                    .map(|r| TextRun {
-                        height: r.height * look.xf.y_scale(),
-                        ..r
-                    })
-                    .collect(),
-            }),
-            bbox,
-            look,
+        let shape = TextShape {
+            pos: p,
+            height,
+            rotation,
+            text: text.to_string(),
+            h,
+            v,
+            style,
+            extra: extra
+                .into_iter()
+                .map(|r| TextRun {
+                    height: r.height * look.xf.y_scale(),
+                    ..r
+                })
+                .collect(),
+        };
+        let bbox = shape.bbox();
+        self.push_bbox(Shape::Text(shape), bbox,             look,
         );
     }
 
@@ -8269,6 +8303,40 @@ fn inside(p: P, pts: &[P]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A text's box starts at its anchor for left-aligned text, ends there
+    /// for right-aligned, is centred on it for centred, and turns with it.
+    #[test]
+    fn text_box_follows_alignment_and_rotation() {
+        let at = |h: u8, rotation: f64| {
+            TextShape {
+                pos: [100.0, 50.0],
+                height: 10.0,
+                rotation,
+                text: "abcd".into(),
+                h,
+                v: 0,
+                style: TextStyle {
+                    font: 0,
+                    width: 1.0,
+                    oblique: 0.0,
+                    backward: false,
+                    upside_down: false,
+                },
+                extra: Vec::new(),
+            }
+            .bbox()
+        };
+        let left = at(0, 0.0);
+        assert_eq!((left[0], left[2]), (100.0, 130.0));
+        let right = at(2, 0.0);
+        assert_eq!((right[0], right[2]), (70.0, 100.0));
+        let mid = at(1, 0.0);
+        assert!((mid[0] - 85.0).abs() < 1e-9 && (mid[2] - 115.0).abs() < 1e-9);
+        // Turned a quarter: the run goes up from the anchor.
+        let up = at(0, std::f64::consts::FRAC_PI_2);
+        assert!(up[3] > 50.0 + 29.0 && up[0] < 100.0 && up[2] < 100.0 + 1e-9 + 12.0);
+    }
 
     #[test]
     fn affine_insert_applies_rotation_scale_and_base() {

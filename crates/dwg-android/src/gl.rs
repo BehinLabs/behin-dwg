@@ -1033,3 +1033,70 @@ unsafe fn overlay_program(gl: &glow::Context) -> Result<glow::Program, String> {
         Ok(program)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dwg_render::scene::Shape;
+
+    /// Isolating a text: the scene fits the text (not the origin as well),
+    /// and its overlay (text is drawn there, not by the GPU buffers) has
+    /// pixels. `DWG_ANDROID_SAMPLE=path` (a drawing with text).
+    #[test]
+    fn isolated_text_is_fitted_and_drawn() {
+        let Ok(path) = std::env::var("DWG_ANDROID_SAMPLE") else {
+            return;
+        };
+        let d = Drawing::open(path).unwrap();
+        let all = d.clone().gpu_scene(0, false, 0.0, 90.0).unwrap();
+        let mut handles: Vec<u64> = all
+            .geometry
+            .prims
+            .iter()
+            .filter(|p| matches!(p.shape, Shape::Text(_)))
+            .map(|p| p.entity)
+            .collect();
+        handles.sort_unstable();
+        handles.dedup();
+        let mut failed = Vec::new();
+        for handle in handles {
+            d.isolate(handle);
+            let one = d.clone().gpu_scene(0, false, 0.0, 90.0).unwrap();
+            let Some(w) = one.fit_window() else {
+                failed.push((handle, "no fit window"));
+                continue;
+            };
+            // Only what the isolated entity drew is in the fit.
+            let own = one.geometry.bounds_matching(|p| p.entity == handle);
+            let empty_world = one.world.as_ref().is_none_or(|w| w.scene.tris.is_empty() && w.scene.lines.is_empty());
+            if let (Some(b), true) = (own, empty_world) {
+                let pairs = [
+                    (w.min_x, b[0]),
+                    (w.min_y, b[1]),
+                    (w.max_x, b[2]),
+                    (w.max_y, b[3]),
+                ];
+                if !pairs.iter().all(|(a, b)| (a - b).abs() <= 1e-6 * (1.0 + b.abs())) {
+                    failed.push((handle, "fit is not the entity's box"));
+                }
+            }
+            let upp = ((w.max_x - w.min_x) / 400.0).max((w.max_y - w.min_y) / 400.0);
+            let img = one.render_overlay(
+                ScreenView {
+                    center_x: (w.min_x + w.max_x) / 2.0,
+                    center_y: (w.min_y + w.max_y) / 2.0,
+                    units_per_pixel: upp,
+                    rotation: 0.0,
+                },
+                400,
+                400,
+                1.0,
+            );
+            if !img.rgba.chunks_exact(4).any(|p| p[3] != 0) {
+                failed.push((handle, "empty overlay"));
+            }
+        }
+        d.show_all();
+        assert!(failed.is_empty(), "isolated texts: {failed:?}");
+    }
+}

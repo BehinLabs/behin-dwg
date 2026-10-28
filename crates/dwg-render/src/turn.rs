@@ -293,15 +293,7 @@ impl Template {
         // The 3D scene is drawn by the GPU through the view's matrix.
         let wv = WorldView::new(scene, view);
         g.depth = Some(wv.depth);
-        g.bounds = Some(match bounds {
-            None => wv.bounds,
-            Some(b) => [
-                b[0].min(wv.bounds[0]),
-                b[1].min(wv.bounds[1]),
-                b[2].max(wv.bounds[2]),
-                b[3].max(wv.bounds[3]),
-            ],
-        });
+        g.bounds = wv.merged_bounds(bounds);
         g.world = Some(wv);
         g.turn = Some(self.clone());
         if std::env::var_os("DWGVIEW_PROFILE").is_some() {
@@ -427,10 +419,7 @@ fn turned(p: &Prim, t: &Tx) -> Prim {
                 1.0
             };
             let height = s.height * r;
-            let w =
-                height * 0.6 * s.text.lines().map(|l| l.chars().count()).max().unwrap_or(1) as f64;
-            let hh = height * 1.2 * s.text.lines().count().max(1) as f64;
-            let shape = Shape::Text(TextShape {
+            let shape = TextShape {
                 pos,
                 height,
                 rotation: s.rotation - t.rot0 + t.rot1,
@@ -446,8 +435,9 @@ fn turned(p: &Prim, t: &Tx) -> Prim {
                         ..e.clone()
                     })
                     .collect(),
-            });
-            (shape, [pos[0] - w, pos[1] - hh, pos[0] + w, pos[1] + hh])
+            };
+            let bbox = shape.bbox();
+            (Shape::Text(shape), bbox)
         }
         Shape::Hatch(h) => {
             let data = turned_hatch(h, t);
