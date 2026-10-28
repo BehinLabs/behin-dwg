@@ -219,6 +219,7 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.selection = null
                 viewer.setSelected(null)
                 state.isolated = false
+                viewBeforeIsolate = null
                 state.measure = emptyList()
                 state.versions = it.versions()
                 state.papers = it.papers()
@@ -368,6 +369,7 @@ class MainActivity : ComponentActivity(), AppActions {
         // Isolate, hide and the selection belong to the layout they were made in.
         d.showAll()
         state.isolated = false
+        viewBeforeIsolate = null
         state.selection = null
         viewer.setSelected(null)
         state.layout = i
@@ -435,10 +437,14 @@ class MainActivity : ComponentActivity(), AppActions {
         }
     }
 
+    /** The view an isolate was made from, to return to when everything is shown again. */
+    private var viewBeforeIsolate: ViewPoint? = null
+
     override fun isolate() {
         val d = drawing ?: return
         val sel = state.selection ?: return
         state.notice = Notice(getString(R.string.isolating), busy = true)
+        viewBeforeIsolate = viewer.screen()?.let { ViewPoint(it.view, viewer.angle().azimuth, viewer.angle().elevation) }
         thread {
             runCatching { d.isolate(sel.handle) }
                 .onSuccess {
@@ -446,7 +452,8 @@ class MainActivity : ComponentActivity(), AppActions {
                         state.isolated = true
                         state.sheet = null
                         state.notice = null
-                        viewer.show(d, state.layout)
+                        viewer.history.suspend()
+                        viewer.refresh(fit = true)
                     }
                 }
                 .onFailure { failed(getString(R.string.isolate), it) }
@@ -464,7 +471,7 @@ class MainActivity : ComponentActivity(), AppActions {
                         state.isolated = true
                         state.sheet = null
                         state.notice = null
-                        viewer.show(d, state.layout)
+                        viewer.refresh()
                     }
                 }
                 .onFailure { failed(getString(R.string.hide), it) }
@@ -480,7 +487,12 @@ class MainActivity : ComponentActivity(), AppActions {
                     runOnUiThread {
                         state.isolated = false
                         state.notice = null
-                        viewer.show(d, state.layout)
+                        // After an isolate, back to where it was made; after a hide, as it is.
+                        val back = viewBeforeIsolate
+                        viewBeforeIsolate = null
+                        viewer.refresh(restore = back)
+                        // A hide never suspended it; an isolate resumes once the view is back.
+                        if (back == null) viewer.history.resume()
                     }
                 }
                 .onFailure { failed(getString(R.string.show_all), it) }

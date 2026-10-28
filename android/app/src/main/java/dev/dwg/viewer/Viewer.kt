@@ -67,6 +67,13 @@ interface Viewer {
     /** The next fit zooms in this much more (for testing with adb). */
     fun zoomAfterFit(f: Double)
 
+    /**
+     * The drawing's shown entities changed (isolate, hide): rebuilt in place,
+     * keeping the view and its history. `fit` shows all of what is left;
+     * `restore` goes back to a view saved before.
+     */
+    fun refresh(fit: Boolean = false, restore: ViewPoint? = null)
+
     /** The drawing's layer visibility changed. */
     fun layersChanged()
 }

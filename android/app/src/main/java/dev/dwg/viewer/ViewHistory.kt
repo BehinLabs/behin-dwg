@@ -25,8 +25,11 @@ class ViewHistory(
     private var committed: ViewPoint? = null
     private val settle = Runnable { commit() }
 
-    val canBack get() = back.isNotEmpty()
-    val canForward get() = forward.isNotEmpty()
+    /** Set while an isolate is shown: its views are not recorded, and the steps are out of reach. */
+    private var suspended = false
+
+    val canBack get() = !suspended && back.isNotEmpty()
+    val canForward get() = !suspended && forward.isNotEmpty()
 
     /** A new drawing or layout: nothing to go back to yet. */
     fun reset() {
@@ -34,11 +37,40 @@ class ViewHistory(
         back.clear()
         forward.clear()
         committed = null
+        suspended = false
         changed()
+    }
+
+    /** Stops recording (and hides the steps) until [resume]; the view now is the last one recorded. */
+    fun suspend() {
+        if (suspended) return
+        host.removeCallbacks(settle)
+        if (committed != current()) commit()
+        suspended = true
+        changed()
+    }
+
+    /** Records again, from `view` (null: the view now), which is not a step from what came before. */
+    fun resume(view: ViewPoint? = null) {
+        if (!suspended) return
+        suspended = false
+        committed = view ?: current()
+        changed()
+    }
+
+    /** The drawing's origin moved by (`dx`, `dy`): the views kept move with it. */
+    fun shift(dx: Double, dy: Double) {
+        fun ViewPoint.moved() = copy(view = view.copy(centerX = view.centerX + dx, centerY = view.centerY + dy))
+        val b = back.map { it.moved() }
+        val f = forward.map { it.moved() }
+        back.clear(); back.addAll(b)
+        forward.clear(); forward.addAll(f)
+        committed = committed?.moved()
     }
 
     /** The view may have changed: record it once it settles. */
     fun touch() {
+        if (suspended) return
         host.removeCallbacks(settle)
         host.postDelayed(settle, SETTLE_MS)
     }
@@ -60,6 +92,7 @@ class ViewHistory(
     fun goForward() = go(forward, back)
 
     private fun go(from: ArrayDeque<ViewPoint>, to: ArrayDeque<ViewPoint>) {
+        if (suspended) return
         // A pending change is recorded first, so that Back returns to it.
         host.removeCallbacks(settle)
         if (committed != current()) commit()

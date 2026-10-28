@@ -204,6 +204,17 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     override fun layersChanged() = requestRender()
 
+    override fun refresh(fit: Boolean, restore: ViewPoint?) {
+        when {
+            restore != null -> {
+                nav.restore(restore.view)
+                history.resume(restore)
+            }
+            fit -> fit()
+        }
+        requestRender()
+    }
+
     override fun zoomAfterFit(f: Double) {
         nav.fitZoom = f
     }

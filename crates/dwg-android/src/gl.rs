@@ -184,6 +184,16 @@ impl GpuScene {
         })
     }
 
+    /// The scene's centre, which the navigated view is relative to: it moves
+    /// when what is shown changes (isolate, hide), so a view kept across
+    /// scenes is moved by the difference.
+    pub fn offset(&self) -> Point {
+        Point {
+            x: self.built_k[0],
+            y: self.built_k[1],
+        }
+    }
+
     pub fn azimuth(&self) -> f64 {
         self.azimuth
     }

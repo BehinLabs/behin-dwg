@@ -12,6 +12,7 @@ import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.GlRenderer
 import uniffi.dwg_android.GpuScene
+import uniffi.dwg_android.ScreenView
 import uniffi.dwg_android.OverlayImage
 import uniffi.dwg_android.Window
 
@@ -153,6 +154,20 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         prepare()
     }
 
+    private var restoreWhenBuilt: ViewPoint? = null
+
+    /** The next scene is of the same view with other entities shown: its centre may have moved. */
+    private var keepViewWhenBuilt = false
+
+    override fun refresh(fit: Boolean, restore: ViewPoint?) {
+        fitWhenBuilt = fit
+        restoreWhenBuilt = restore
+        keepViewWhenBuilt = true
+        // Not the opening angle: the view stays as it is turned.
+        isoTried = true
+        prepare()
+    }
+
     private fun resetAngle() {
         val a = drawing?.initialAngle(layout) ?: return
         azimuth = a.azimuth
@@ -196,6 +211,18 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         fitWindow = s.fitWindow()
         val old = scene
         val oldOverlay = overlay
+        val keepViewWhenBuilt = this.keepViewWhenBuilt
+        this.keepViewWhenBuilt = false
+        // The view is relative to the scene's centre: a kept view is moved to
+        // where the same part of the drawing is in the new one.
+        if (keepViewWhenBuilt && !fitWhenBuilt && restoreWhenBuilt == null && old != null) {
+            val (a, b) = old.offset() to s.offset()
+            val (dx, dy) = (a.x - b.x) to (a.y - b.y)
+            if (dx != 0.0 || dy != 0.0) {
+                nav.restore(nav.view.let { ScreenView(it.centerX + dx, it.centerY + dy, it.unitsPerPixel, it.rotation) })
+                history.shift(dx, dy)
+            }
+        }
         scene = s
         overlay = null
         renderer.show(s)
@@ -205,7 +232,13 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         oldOverlay?.close()
         scheduleOverlay()
         onMessage(null)
-        if (fitWhenBuilt) {
+        val back = restoreWhenBuilt
+        restoreWhenBuilt = null
+        if (back != null) {
+            nav.restore(back.view)
+            history.resume(back)
+            requestRender()
+        } else if (fitWhenBuilt) {
             fitWhenBuilt = false
             applyFit()
         } else {
