@@ -16,8 +16,9 @@ object AppIcons {
     val Layers by lazy { icon("Layers", LAYERS) }
     val Layout by lazy { icon("Layout", DASHBOARD) }
     val Section by lazy { icon("Section", CONTENT_CUT) }
-    val Back by lazy { icon("Back", ARROW_BACK) }
-    val Forward by lazy { icon("Forward", ARROW_FORWARD) }
+    val Back by lazy { icon("Back", ARROW_BACK, mirror = true) }
+    val Forward by lazy { icon("Forward", ARROW_FORWARD, mirror = true) }
+    val Language by lazy { icon("Language", TRANSLATE) }
     val Search by lazy { icon("Search", SEARCH) }
     val Close by lazy { icon("Close", CLOSE) }
     val Measure by lazy { icon("Measure", STRAIGHTEN) }
@@ -31,17 +32,32 @@ object AppIcons {
     val Gpu by lazy { icon("Gpu", MEMORY) }
 
     /** The icon is black; [androidx.compose.material3.Icon] tints it. */
-    private fun icon(name: String, path: String) = ImageVector.Builder(
+    /** [mirror]: an arrow that points the other way in a right-to-left language. */
+    private fun icon(name: String, path: String, mirror: Boolean = false) = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
         viewportHeight = 24f,
+        autoMirror = mirror,
     ).addPath(
         pathData = PathParser().parsePathString(path).toNodes(),
         fill = SolidColor(Color.Black),
     ).build()
 }
+
+/** Material "language": a globe. */
+private const val TRANSLATE =
+    "M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2z" +
+        "m6.93 6h-2.95c-.32-1.25-.78-2.45-1.38-3.56 1.84.63 3.37 1.91 4.33 3.56z" +
+        "M12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82c.43-1.43 1.08-2.76 1.91-3.96z" +
+        "M4.26 14C4.1 13.36 4 12.69 4 12s.1-1.36.26-2h3.38c-.08.66-.14 1.32-.14 2s.06 1.34.14 2H4.26z" +
+        "m.82 2h2.95c.32 1.25.78 2.45 1.38 3.56-1.84-.63-3.37-1.9-4.33-3.56z" +
+        "m2.95-8H5.08c.96-1.66 2.49-2.93 4.33-3.56C8.81 5.55 8.35 6.75 8.03 8z" +
+        "M12 19.96c-.83-1.2-1.48-2.53-1.91-3.96h3.82c-.43 1.43-1.08 2.76-1.91 3.96z" +
+        "M14.34 14H9.66c-.09-.66-.16-1.32-.16-2s.07-1.35.16-2h4.68c.09.65.16 1.32.16 2s-.07 1.34-.16 2z" +
+        "m.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95c-.96 1.65-2.49 2.93-4.33 3.56z" +
+        "M16.36 14c.08-.66.14-1.32.14-2s-.06-1.34-.14-2h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z"
 
 private const val FOLDER_OPEN =
     "M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2z" +

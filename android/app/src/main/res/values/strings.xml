@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- English: the default. Each language is a values-<code>/strings.xml with
+     the same names (see docs/android.md, "Languages"). Do not translate: the
+     format names (DWG, DXF, PDF…), "GPU", "WGS 84", "px", "KB". -->
+<resources>
+    <string name="app_name" translatable="false">DWG Viewer</string>
+
+    <string name="welcome_body">Open a DWG or DXF drawing to view it.\nDrag to pan, pinch to zoom, twist two fingers to turn a plan; a 3D model turns with one finger.</string>
+    <string name="choose_drawing">Choose drawing</string>
+
+    <string name="fit_drawing">Fit drawing</string>
+    <string name="open">Open</string>
+    <string name="layers">Layers</string>
+    <string name="more_options">More options</string>
+    <string name="layouts">Layouts</string>
+    <string name="drawing_details">Drawing details</string>
+    <string name="section_menu">Section…</string>
+    <string name="measure">Measure</string>
+    <string name="save_as_menu">Save as…</string>
+    <string name="isolate">Isolate</string>
+    <string name="hide">Hide</string>
+    <string name="show_all">Show all</string>
+    <string name="dark_theme">Dark theme</string>
+    <string name="gpu_drawing">GPU drawing</string>
+    <string name="language">Language</string>
+    <string name="previous_view">Previous view</string>
+    <string name="next_view">Next view</string>
+
+    <string name="measure_first">Tap the first point</string>
+    <string name="measure_second">Tap the second point</string>
+    <string name="measure_again">Tap for a new measurement</string>
+    <string name="done">Done</string>
+
+    <string name="details_unreadable">The drawing\'s details could not be read.</string>
+    <string name="details">Details</string>
+    <string name="nothing_known">Nothing known about it.</string>
+    <string name="zoom_to">Zoom to</string>
+    <string name="deselect">Deselect</string>
+
+    <string name="section">Section</string>
+    <string name="off">Off</string>
+    <string name="keep_other_side">Keep the other side</string>
+    <string name="no_3d_part">This drawing has no 3D part to cut.</string>
+    <string name="pick_axis">Pick an axis to cut the drawing at a plane.</string>
+    <string name="section_hint">Cuts the shaded 3D drawing beyond the plane.</string>
+
+    <string name="save_as">Save as</string>
+    <string name="version">Version</string>
+    <string name="paper">Paper</string>
+    <string name="width">Width</string>
+    <string name="crs_label">Coordinate system of the drawing</string>
+    <string name="export_hint_versioned">Writes the whole drawing at the chosen AutoCAD version.</string>
+    <string name="export_hint_geo">Written in WGS 84 (longitude, latitude).</string>
+    <string name="export_hint_view">Draws the current layout, as seen now, with the layers that are shown.</string>
+    <string name="save">Save</string>
+
+    <string name="layout">Layout</string>
+    <string name="search_layers">Search layers</string>
+    <string name="clear_search">Clear search</string>
+    <string name="layers_title">Layers</string>
+    <string name="layers_match">%1$d of %2$d match · %3$d shown</string>
+    <string name="layers_shown">%1$d of %2$d shown</string>
+    <string name="all">All</string>
+    <string name="none">None</string>
+    <string name="no_layer_matches">No layer matches.</string>
+
+    <string name="preparing">Preparing…</string>
+    <string name="opening">Opening %1$s…</string>
+    <string name="opening_failed">opening failed</string>
+    <string name="saving">Saving %1$s…</string>
+    <string name="saved">Saved %1$s (%2$d KB)</string>
+    <string name="saving_failed">Saving failed: %1$s</string>
+    <string name="unknown_error">unknown error</string>
+    <string name="cannot_write">cannot write to the chosen file</string>
+    <string name="isolating">Isolating…</string>
+    <string name="hiding">Hiding…</string>
+    <string name="showing_all">Showing all…</string>
+</resources>

@@ -26,6 +26,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // res/xml/_generated_res_locale_config.xml lists every values-<lang> folder, so
+    // the system's per-app language screen offers exactly the translations shipped.
+    androidResources {
+        generateLocaleConfig = true
+    }
+
     buildFeatures {
         compose = true
     }

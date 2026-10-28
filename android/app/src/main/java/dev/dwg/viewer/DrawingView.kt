@@ -33,7 +33,7 @@ class DrawingView(context: Context) : View(context), Viewer {
             field = v
             requestRender()
         }
-    override var onMessage: (String?) -> Unit = {}
+    override var onMessage: (Notice?) -> Unit = {}
 
     override var onPicked: (ULong?, Window?) -> Unit = { _, _ -> }
 
@@ -256,7 +256,7 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     private fun failed(e: Throwable) {
         Log.w(MainActivity.TAG, "drawing failed", e)
-        onMessage(e.message)
+        onMessage(e.message?.let { Notice(it, isError = true) })
     }
 
     /** Draws the current window; requests during a render are folded into one. */

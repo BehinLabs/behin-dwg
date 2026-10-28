@@ -14,7 +14,7 @@ interface Viewer {
     var dark: Boolean
 
     /** A line to show over the view (preparing, an error), or null for none. */
-    var onMessage: (String?) -> Unit
+    var onMessage: (Notice?) -> Unit
 
     /** The entity under a tap, and the rectangle holding it (in the view the
      *  app navigates), or nulls when nothing is there. */

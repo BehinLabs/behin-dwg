@@ -33,7 +33,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
             field = v
             prepare()
         }
-    override var onMessage: (String?) -> Unit = {}
+    override var onMessage: (Notice?) -> Unit = {}
 
     /** The drawing has depth, and the extents of its 3D part: a section
      *  plane can cut it. Set as each scene is built. */
@@ -165,7 +165,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         val (l, dk) = layout to dark
         val (az, el) = azimuth to elevation
         val gen = ++generation
-        onMessage("Preparing…")
+        onMessage(Notice(context.getString(R.string.preparing), busy = true))
         worker.execute {
             val s = runCatching { d.gpuScene(l, dk, az, el) }
             post {
@@ -393,7 +393,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
 
     private fun failed(e: Throwable) {
         Log.w(MainActivity.TAG, "drawing failed", e)
-        onMessage(e.message)
+        onMessage(e.message?.let { Notice(it, isError = true) })
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

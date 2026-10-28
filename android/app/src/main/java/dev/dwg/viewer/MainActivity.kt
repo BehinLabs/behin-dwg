@@ -1,12 +1,15 @@
 package dev.dwg.viewer
 
 import android.app.ActivityManager
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.opengl.GLSurfaceView
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -139,13 +142,9 @@ class MainActivity : ComponentActivity(), AppActions {
         }
     }
 
-    /** Messages from the viewers: a line ending in "…" is progress, the rest an error. */
-    private fun onViewerMessage(text: String?) {
-        state.notice = when {
-            text == null -> null
-            text.endsWith("…") -> Notice(text, busy = true)
-            else -> Notice(text, isError = true)
-        }
+    /** Messages from the viewers: progress or an error, or null to clear. */
+    private fun onViewerMessage(notice: Notice?) {
+        state.notice = notice
     }
 
     override fun onPause() {
@@ -168,7 +167,7 @@ class MainActivity : ComponentActivity(), AppActions {
             val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (i >= 0 && c.moveToFirst()) c.getString(i) else null
         } ?: "drawing"
-        state.notice = Notice("Opening $name…", busy = true)
+        state.notice = Notice(getString(R.string.opening, name), busy = true)
         thread {
             val f = File(cacheDir, "open.bin")
             runCatching {
@@ -179,7 +178,7 @@ class MainActivity : ComponentActivity(), AppActions {
     }
 
     private fun open(file: File, name: String) {
-        state.notice = Notice("Opening $name…", busy = true)
+        state.notice = Notice(getString(R.string.opening, name), busy = true)
         thread {
             val d = runCatching { Drawing.open(file.absolutePath) }
             runOnUiThread {
@@ -212,7 +211,7 @@ class MainActivity : ComponentActivity(), AppActions {
 
     private fun failed(name: String, e: Throwable) {
         Log.w(TAG, "$name: opening failed", e)
-        state.notice = Notice("$name: ${e.message ?: "opening failed"}", isError = true)
+        state.notice = Notice("$name: ${e.message ?: getString(R.string.opening_failed)}", isError = true)
     }
 
     override fun fit() = viewer.fit()
@@ -226,6 +225,16 @@ class MainActivity : ComponentActivity(), AppActions {
     }
 
     override fun toggleGpu() = use(viewer !is GlDrawingView)
+
+    override val canPickLanguage: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    override fun openLanguageSettings(): Boolean {
+        if (!canPickLanguage) return false
+        val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", packageName, null))
+        return runCatching { startActivity(intent) }
+            .onFailure { Log.w(TAG, "no language settings screen", it) }
+            .isSuccess
+    }
 
     override fun showLayouts() {
         val d = drawing ?: return
@@ -304,7 +313,7 @@ class MainActivity : ComponentActivity(), AppActions {
         val d = drawing ?: return
         val (layout, angle, dark) = Triple(state.layout, viewer.angle(), viewer.dark)
         val name = (state.name ?: "drawing").substringBeforeLast('.')
-        state.notice = Notice("Saving ${spec.format.label}…", busy = true)
+        state.notice = Notice(getString(R.string.saving, spec.format.label), busy = true)
         thread {
             val result = runCatching {
                 val bytes = d.export(
@@ -312,17 +321,17 @@ class MainActivity : ComponentActivity(), AppActions {
                     spec.width, angle, spec.crs, name,
                 )
                 val out = contentResolver.openOutputStream(uri, "wt")
-                    ?: error("cannot write to the chosen file")
+                    ?: error(getString(R.string.cannot_write))
                 out.use { it.write(bytes) }
                 bytes.size
             }
             runOnUiThread {
                 result.onSuccess {
                     state.notice = null
-                    Toast.makeText(this, "Saved ${spec.format.label} (${it / 1024} KB)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.saved, spec.format.label, it / 1024), Toast.LENGTH_SHORT).show()
                 }.onFailure {
                     Log.w(TAG, "export failed", it)
-                    state.notice = Notice("Saving failed: ${it.message ?: "unknown error"}", isError = true)
+                    state.notice = Notice(getString(R.string.saving_failed, it.message ?: getString(R.string.unknown_error)), isError = true)
                 }
             }
         }
@@ -403,7 +412,7 @@ class MainActivity : ComponentActivity(), AppActions {
     override fun isolate() {
         val d = drawing ?: return
         val sel = state.selection ?: return
-        state.notice = Notice("Isolating…", busy = true)
+        state.notice = Notice(getString(R.string.isolating), busy = true)
         thread {
             runCatching { d.isolate(sel.handle) }
                 .onSuccess {
@@ -414,14 +423,14 @@ class MainActivity : ComponentActivity(), AppActions {
                         viewer.show(d, state.layout)
                     }
                 }
-                .onFailure { failed("isolate", it) }
+                .onFailure { failed(getString(R.string.isolate), it) }
         }
     }
 
     override fun hideSelection() {
         val d = drawing ?: return
         val sel = state.selection ?: return
-        state.notice = Notice("Hiding…", busy = true)
+        state.notice = Notice(getString(R.string.hiding), busy = true)
         thread {
             runCatching { d.hide(state.layout, sel.handle) }
                 .onSuccess {
@@ -432,13 +441,13 @@ class MainActivity : ComponentActivity(), AppActions {
                         viewer.show(d, state.layout)
                     }
                 }
-                .onFailure { failed("hide", it) }
+                .onFailure { failed(getString(R.string.hide), it) }
         }
     }
 
     override fun showAll() {
         val d = drawing ?: return
-        state.notice = Notice("Showing all…", busy = true)
+        state.notice = Notice(getString(R.string.showing_all), busy = true)
         thread {
             runCatching { d.showAll() }
                 .onSuccess {
@@ -448,7 +457,7 @@ class MainActivity : ComponentActivity(), AppActions {
                         viewer.show(d, state.layout)
                     }
                 }
-                .onFailure { failed("show all", it) }
+                .onFailure { failed(getString(R.string.show_all), it) }
         }
     }
 

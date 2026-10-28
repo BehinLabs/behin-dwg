@@ -108,6 +108,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -186,6 +187,9 @@ interface AppActions {
     fun fit()
     fun toggleDark()
     fun toggleGpu()
+    /** Opens the system's per-app language screen (Android 13+); false when there is none. */
+    fun openLanguageSettings(): Boolean
+    val canPickLanguage: Boolean
     fun showLayouts()
     fun showLayers()
     fun showSection()
@@ -300,7 +304,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                     containerColor = colors.primaryContainer,
                     contentColor = colors.onPrimaryContainer,
                 ) {
-                    Icon(AppIcons.Fit, "Fit drawing")
+                    Icon(AppIcons.Fit, stringResource(R.string.fit_drawing))
                 }
             }
 
@@ -362,14 +366,13 @@ private fun Welcome(onOpen: () -> Unit) {
                 }
                 Spacer(Modifier.height(28.dp))
                 Text(
-                    "DWG Viewer",
+                    stringResource(R.string.app_name),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Open a DWG or DXF drawing to view it.\nDrag to pan, pinch to zoom, twist two " +
-                        "fingers to turn a plan; a 3D model turns with one finger.",
+                    stringResource(R.string.welcome_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -378,7 +381,7 @@ private fun Welcome(onOpen: () -> Unit) {
                 Button(onClick = onOpen) {
                     Icon(AppIcons.Open, contentDescription = null, Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
-                    Text("Choose drawing")
+                    Text(stringResource(R.string.choose_drawing))
                 }
             }
         }
@@ -404,7 +407,7 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
         TopAppBar(
             title = {
                 Column {
-                    Text(state.name ?: "DWG Viewer", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(state.name ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (state.hasDrawing && state.layout.toInt() < state.layouts.size) {
                         Text(
                             state.layouts[state.layout.toInt()],
@@ -425,76 +428,83 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
                 actionIconContentColor = colors.onSurfaceVariant,
             ),
             actions = {
-                BarAction("Open", AppIcons.Open, { state.actions.open() })
+                BarAction(stringResource(R.string.open), AppIcons.Open, { state.actions.open() })
                 if (state.hasDrawing) {
-                    BarAction("Layers", AppIcons.Layers, { state.actions.showLayers() })
+                    BarAction(stringResource(R.string.layers), AppIcons.Layers, { state.actions.showLayers() })
                 }
                 IconButton(onClick = { menu = true }) {
-                    Icon(Icons.Filled.MoreVert, "More options")
+                    Icon(Icons.Filled.MoreVert, stringResource(R.string.more_options))
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
-                        text = { Text("Layouts") },
+                        text = { Text(stringResource(R.string.layouts)) },
                         leadingIcon = { Icon(AppIcons.Layout, null) },
                         enabled = state.hasDrawing,
                         onClick = { menu = false; state.actions.showLayouts() },
                     )
                     DropdownMenuItem(
-                        text = { Text("Drawing details") },
+                        text = { Text(stringResource(R.string.drawing_details)) },
                         leadingIcon = { Icon(AppIcons.Info, null) },
                         enabled = state.hasDrawing,
                         onClick = { menu = false; state.actions.showInfo() },
                     )
                     DropdownMenuItem(
-                        text = { Text("Section…") },
+                        text = { Text(stringResource(R.string.section_menu)) },
                         leadingIcon = { Icon(AppIcons.Section, null) },
                         enabled = state.hasDrawing && state.gpu && state.is3d,
                         onClick = { menu = false; state.actions.showSection() },
                     )
                     DropdownMenuItem(
-                        text = { Text("Measure") },
+                        text = { Text(stringResource(R.string.measure)) },
                         leadingIcon = { Icon(AppIcons.Measure, null) },
                         trailingIcon = { Checkbox(checked = state.measuring, onCheckedChange = null) },
                         enabled = state.hasDrawing,
                         onClick = { menu = false; state.actions.toggleMeasure() },
                     )
                     DropdownMenuItem(
-                        text = { Text("Save as…") },
+                        text = { Text(stringResource(R.string.save_as_menu)) },
                         leadingIcon = { Icon(AppIcons.Save, null) },
                         enabled = state.hasDrawing,
                         onClick = { menu = false; state.actions.showExport() },
                     )
                     DropdownMenuItem(
-                        text = { Text("Isolate") },
+                        text = { Text(stringResource(R.string.isolate)) },
                         leadingIcon = { Icon(AppIcons.Isolate, null) },
                         enabled = state.selection != null && !state.isolated,
                         onClick = { menu = false; state.actions.isolate() },
                     )
                     DropdownMenuItem(
-                        text = { Text("Hide") },
+                        text = { Text(stringResource(R.string.hide)) },
                         leadingIcon = { Icon(AppIcons.Hide, null) },
                         enabled = state.selection != null && !state.isolated,
                         onClick = { menu = false; state.actions.hideSelection() },
                     )
                     DropdownMenuItem(
-                        text = { Text("Show all") },
+                        text = { Text(stringResource(R.string.show_all)) },
                         leadingIcon = { Icon(AppIcons.ShowAll, null) },
                         enabled = state.isolated,
                         onClick = { menu = false; state.actions.showAll() },
                     )
                     HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text("Dark theme") },
+                        text = { Text(stringResource(R.string.dark_theme)) },
                         leadingIcon = { Icon(if (dark) AppIcons.Dark else AppIcons.Light, null) },
                         trailingIcon = { Checkbox(checked = dark, onCheckedChange = null) },
                         onClick = { state.actions.toggleDark() },
                     )
                     DropdownMenuItem(
-                        text = { Text("GPU drawing") },
+                        text = { Text(stringResource(R.string.gpu_drawing)) },
                         leadingIcon = { Icon(AppIcons.Gpu, null) },
                         trailingIcon = { Checkbox(checked = state.gpu, onCheckedChange = null) },
                         onClick = { state.actions.toggleGpu() },
                     )
+                    if (state.actions.canPickLanguage) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.language)) },
+                            leadingIcon = { Icon(AppIcons.Language, null) },
+                            onClick = { menu = false; state.actions.openLanguageSettings() },
+                        )
+                    }
                 }
             },
         )
@@ -509,8 +519,8 @@ private fun HistoryButtons(state: AppState, modifier: Modifier = Modifier) {
         // Back stays in its place while Forward is shown (greyed out when there
         // is nothing to go back to), so a tap aimed at Back never lands on Forward.
         for ((label, icon, shown, enabled, act) in listOf(
-            HistoryButton("Previous view", AppIcons.Back, state.canBack || state.canForward, state.canBack) { state.actions.viewBack() },
-            HistoryButton("Next view", AppIcons.Forward, state.canForward, true) { state.actions.viewForward() },
+            HistoryButton(stringResource(R.string.previous_view), AppIcons.Back, state.canBack || state.canForward, state.canBack) { state.actions.viewBack() },
+            HistoryButton(stringResource(R.string.next_view), AppIcons.Forward, state.canForward, true) { state.actions.viewForward() },
         )) {
             AnimatedVisibility(
                 visible = state.hasDrawing && shown,
@@ -551,7 +561,7 @@ private fun ShowAllButton(state: AppState, modifier: Modifier = Modifier) {
                 contentColor = colors.onSurface,
             ),
         ) {
-            Icon(AppIcons.ShowAll, "Show all", Modifier.size(18.dp))
+            Icon(AppIcons.ShowAll, stringResource(R.string.show_all), Modifier.size(18.dp))
         }
     }
 }
@@ -692,14 +702,14 @@ private fun MeasurePrompt(state: AppState, modifier: Modifier = Modifier) {
             Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when (state.measure.size) {
-                        0 -> "Tap the first point"
-                        1 -> "Tap the second point"
-                        else -> "Tap for a new measurement"
+                        0 -> stringResource(R.string.measure_first)
+                        1 -> stringResource(R.string.measure_second)
+                        else -> stringResource(R.string.measure_again)
                     },
                     style = MaterialTheme.typography.labelLarge,
                 )
                 TextButton({ state.actions.toggleMeasure() }, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                    Text("Done")
+                    Text(stringResource(R.string.done))
                 }
             }
         }
@@ -813,7 +823,7 @@ private fun InfoSheet(state: AppState) {
         onDismissRequest = { state.actions.dismissSheet() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        SheetTitle("Drawing details")
+        SheetTitle(stringResource(R.string.drawing_details))
         Column(Modifier.padding(horizontal = 16.dp)) {
             val info = state.info
             if (info == null) {
@@ -825,7 +835,7 @@ private fun InfoSheet(state: AppState) {
                 }
             } else if (info.isEmpty()) {
                 Text(
-                    "The drawing's details could not be read.",
+                    stringResource(R.string.details_unreadable),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
@@ -846,7 +856,7 @@ private fun DetailsSheet(state: AppState) {
         onDismissRequest = { state.actions.dismissSheet() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        SheetTitle("Details")
+        SheetTitle(stringResource(R.string.details))
         Column(Modifier.padding(horizontal = 16.dp)) {
             val details = sel.details
             if (details == null) {
@@ -858,7 +868,7 @@ private fun DetailsSheet(state: AppState) {
                 }
             } else if (details.isEmpty()) {
                 Text(
-                    "Nothing known about it.",
+                    stringResource(R.string.nothing_known),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
@@ -877,12 +887,12 @@ private fun DetailsSheet(state: AppState) {
                 ) {
                     Icon(AppIcons.Fit, null, Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text("Zoom to")
+                    Text(stringResource(R.string.zoom_to))
                 }
                 FilledTonalButton({ state.actions.clearSelection(); state.actions.dismissSheet() }, Modifier.weight(1f)) {
                     Icon(AppIcons.Close, null, Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text("Deselect")
+                    Text(stringResource(R.string.deselect))
                 }
             }
             Row(
@@ -893,18 +903,18 @@ private fun DetailsSheet(state: AppState) {
                     FilledTonalButton({ state.actions.isolate() }, Modifier.weight(1f)) {
                         Icon(AppIcons.Isolate, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Isolate")
+                        Text(stringResource(R.string.isolate))
                     }
                     FilledTonalButton({ state.actions.hideSelection() }, Modifier.weight(1f)) {
                         Icon(AppIcons.Hide, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Hide")
+                        Text(stringResource(R.string.hide))
                     }
                 } else {
                     FilledTonalButton({ state.actions.showAll() }, Modifier.fillMaxWidth()) {
                         Icon(AppIcons.ShowAll, null, Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
-                        Text("Show all")
+                        Text(stringResource(R.string.show_all))
                     }
                 }
             }
@@ -949,7 +959,7 @@ private fun SectionSheet(state: AppState) {
         onDismissRequest = { state.actions.dismissSheet() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        SheetTitle("Section")
+        SheetTitle(stringResource(R.string.section))
         val bbox = state.bbox
         val section = state.section
         Column(Modifier.padding(horizontal = 16.dp)) {
@@ -970,7 +980,7 @@ private fun SectionSheet(state: AppState) {
                 }
                 Spacer(Modifier.weight(1f))
                 if (section != null) {
-                    TextButton({ state.actions.clearSection() }) { Text("Off") }
+                    TextButton({ state.actions.clearSection() }) { Text(stringResource(R.string.off)) }
                 }
             }
             if (section != null && bbox != null) {
@@ -986,7 +996,7 @@ private fun SectionSheet(state: AppState) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Keep the other side",
+                        stringResource(R.string.keep_other_side),
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
@@ -998,9 +1008,9 @@ private fun SectionSheet(state: AppState) {
             } else {
                 Text(
                     if (bbox == null) {
-                        "This drawing has no 3D part to cut."
+                        stringResource(R.string.no_3d_part)
                     } else {
-                        "Pick an axis to cut the drawing at a plane."
+                        stringResource(R.string.pick_axis)
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1008,7 +1018,7 @@ private fun SectionSheet(state: AppState) {
                 )
             }
             Text(
-                "Cuts the shaded 3D drawing beyond the plane.",
+                stringResource(R.string.section_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp),
@@ -1031,7 +1041,7 @@ private fun ExportSheet(state: AppState) {
         onDismissRequest = { state.actions.dismissSheet() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        SheetTitle("Save as")
+        SheetTitle(stringResource(R.string.save_as))
         Column(
             Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1042,7 +1052,7 @@ private fun ExportSheet(state: AppState) {
                 }
             }
             if (format.versioned) {
-                OptionRow("Version") {
+                OptionRow(stringResource(R.string.version)) {
                     for (v in state.versions) {
                         FilterChip(
                             selected = version == v.key,
@@ -1053,14 +1063,14 @@ private fun ExportSheet(state: AppState) {
                 }
             }
             if (format == ExportFormat.Pdf) {
-                OptionRow("Paper") {
+                OptionRow(stringResource(R.string.paper)) {
                     for (p in state.papers) {
                         FilterChip(selected = paper == p, onClick = { paper = p }, label = { Text(p) })
                     }
                 }
             }
             if (format == ExportFormat.Png) {
-                OptionRow("Width") {
+                OptionRow(stringResource(R.string.width)) {
                     for (w in listOf(1024u, 2048u, 4096u)) {
                         FilterChip(selected = width == w, onClick = { width = w }, label = { Text("$w px") })
                     }
@@ -1070,16 +1080,16 @@ private fun ExportSheet(state: AppState) {
                 OutlinedTextField(
                     value = crs,
                     onValueChange = { crs = it.trim() },
-                    label = { Text("Coordinate system of the drawing") },
+                    label = { Text(stringResource(R.string.crs_label)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
             Text(
                 when {
-                    format.versioned -> "Writes the whole drawing at the chosen AutoCAD version."
-                    format.geo -> "Written in WGS 84 (longitude, latitude)."
-                    else -> "Draws the current layout, as seen now, with the layers that are shown."
+                    format.versioned -> stringResource(R.string.export_hint_versioned)
+                    format.geo -> stringResource(R.string.export_hint_geo)
+                    else -> stringResource(R.string.export_hint_view)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1091,7 +1101,7 @@ private fun ExportSheet(state: AppState) {
             ) {
                 Icon(AppIcons.Save, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Save")
+                Text(stringResource(R.string.save))
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -1114,7 +1124,7 @@ private fun LayoutsSheet(state: AppState) {
         onDismissRequest = { state.actions.dismissSheet() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        SheetTitle("Layout")
+        SheetTitle(stringResource(R.string.layout))
         LazyColumn(Modifier.heightIn(max = 460.dp)) {
             itemsIndexed(state.layouts) { i, name ->
                 val selected = i.toUInt() == state.layout
@@ -1161,7 +1171,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit, modifier: Mod
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
                         Text(
-                            "Search layers",
+                            stringResource(R.string.search_layers),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant,
                         )
@@ -1173,7 +1183,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit, modifier: Mod
         if (query.isNotEmpty()) {
             Icon(
                 AppIcons.Close,
-                "Clear search",
+                stringResource(R.string.clear_search),
                 Modifier.size(18.dp).clip(CircleShape).clickable { onChange("") },
                 tint = colors.onSurfaceVariant,
             )
@@ -1201,20 +1211,20 @@ private fun LayersSheet(state: AppState) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Layers", style = MaterialTheme.typography.headlineSmall)
+                Text(stringResource(R.string.layers_title), style = MaterialTheme.typography.headlineSmall)
                 Text(
                     if (filtered) {
-                        "${shown.size} of ${state.layers.size} match · ${shown.count { it.value.visible }} shown"
+                        stringResource(R.string.layers_match, shown.size, state.layers.size, shown.count { it.value.visible })
                     } else {
-                        "${state.layers.count { it.visible }} of ${state.layers.size} shown"
+                        stringResource(R.string.layers_shown, state.layers.count { it.visible }, state.layers.size)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             // With a search, the buttons act on the layers found only.
-            TextButton({ state.actions.setLayers(shown.map { it.index }, true) }) { Text("All") }
-            TextButton({ state.actions.setLayers(shown.map { it.index }, false) }) { Text("None") }
+            TextButton({ state.actions.setLayers(shown.map { it.index }, true) }) { Text(stringResource(R.string.all)) }
+            TextButton({ state.actions.setLayers(shown.map { it.index }, false) }) { Text(stringResource(R.string.none)) }
         }
         SearchField(
             query,
@@ -1223,7 +1233,7 @@ private fun LayersSheet(state: AppState) {
         )
         if (shown.isEmpty()) {
             Text(
-                "No layer matches.",
+                stringResource(R.string.no_layer_matches),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
