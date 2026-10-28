@@ -99,18 +99,54 @@ pub struct Frame {
 /// Surfaces smaller than this share of a big model's size are left out.
 const DETAIL_FLOOR: f64 = 2e-4;
 
+/// The selection's colour (0xRRGGBB), as the desktop viewer's.
+const SELECTION_RGB: u32 = 0xFF_A0_00;
+
 #[derive(uniffi::Object)]
 pub struct Drawing {
     doc: Arc<Document>,
     /// The built view of each layout: building is the slow part, so panning
     /// and zooming only draw again.
     views: Mutex<HashMap<u32, Arc<Geometry>>>,
+    /// The CPU path's view of a layout turned off the plan: the angle
+    /// (degrees, as bits) it was built for, and the last one only, as a
+    /// turn builds a new one at every step.
+    turned: Mutex<HashMap<u32, ((u64, u64), Arc<Geometry>)>>,
     layer_visible: Mutex<Vec<bool>>,
     /// Glyph outlines kept from one overlay to the next.
     overlay_fonts: Mutex<OverlayFonts>,
 }
 
 impl Drawing {
+    /// The layout seen from `angle` (the plan is kept for good, others for
+    /// the next call at the same angle).
+    fn view_at(&self, layout: u32, angle: Angle) -> Result<Arc<Geometry>, DwgError> {
+        if (angle.azimuth, angle.elevation) == (0.0, 90.0) {
+            return self.view(layout);
+        }
+        if layout as usize >= self.doc.layouts.len() {
+            return Err(DwgError::NoLayout(layout));
+        }
+        let key = (angle.azimuth.to_bits(), angle.elevation.to_bits());
+        let mut turned = self.turned.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((k, g)) = turned.get(&layout)
+            && *k == key
+        {
+            return Ok(g.clone());
+        }
+        let g = Arc::new(background_pool().install(|| {
+            self.doc.build_view(
+                layout as usize,
+                &Affine::view(angle.azimuth, angle.elevation),
+                true,
+                false,
+                false,
+            )
+        }));
+        turned.insert(layout, (key, g.clone()));
+        Ok(g)
+    }
+
     fn view(&self, layout: u32) -> Result<Arc<Geometry>, DwgError> {
         if layout as usize >= self.doc.layouts.len() {
             return Err(DwgError::NoLayout(layout));
@@ -148,6 +184,7 @@ impl Drawing {
         Ok(Arc::new(Drawing {
             doc: Arc::new(doc),
             views: Mutex::new(HashMap::new()),
+            turned: Mutex::new(HashMap::new()),
             layer_visible: Mutex::new(visible),
             overlay_fonts: Mutex::new(OverlayFonts::new()),
         }))
@@ -221,6 +258,7 @@ impl Drawing {
     fn set_only(&self, only: Option<std::collections::HashSet<u64>>) {
         self.doc.set_only(only);
         self.views.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.turned.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     /// The top-level entity under a tap at screen pixel (`x`, `y`) (y down)
@@ -236,6 +274,20 @@ impl Drawing {
         width: f64,
         height: f64,
     ) -> Option<u64> {
+        self.pick_at(layout, Angle { azimuth: 0.0, elevation: 90.0 }, view, x, y, width, height)
+    }
+
+    /// [`Drawing::pick`] in the layout seen from `angle`.
+    pub fn pick_at(
+        &self,
+        layout: u32,
+        angle: Angle,
+        view: ScreenView,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) -> Option<u64> {
         let (sn, cs) = view.rotation.sin_cos();
         let dx = (x - width / 2.0) * view.units_per_pixel;
         let dy = (height / 2.0 - y) * view.units_per_pixel;
@@ -245,7 +297,7 @@ impl Drawing {
         ];
         let tol = 12.0 * view.units_per_pixel;
         let visible = |layer: u32| self.layer_shown(layer);
-        self.view(layout)
+        self.view_at(layout, angle)
             .ok()?
             .pick_both(p, tol, visible)
             .map(|(entity, _)| entity)
@@ -254,8 +306,13 @@ impl Drawing {
     /// The rectangle holding an entity, in the view the app navigates (for
     /// the selection's box on screen).
     pub fn entity_window(&self, layout: u32, handle: u64) -> Option<Window> {
+        self.entity_window_at(layout, Angle { azimuth: 0.0, elevation: 90.0 }, handle)
+    }
+
+    /// [`Drawing::entity_window`] in the layout seen from `angle`.
+    pub fn entity_window_at(&self, layout: u32, angle: Angle, handle: u64) -> Option<Window> {
         let b = self
-            .view(layout)
+            .view_at(layout, angle)
             .ok()?
             .bounds_matching(|p| p.entity == handle)?;
         Some(Window::from(b))
@@ -436,6 +493,17 @@ impl Drawing {
         Angle { azimuth, elevation }
     }
 
+    /// Whether the layout has a 3D part worth turning (as the GPU scene says).
+    pub fn is_3d(&self, layout: u32) -> bool {
+        self.view(layout).map(|g| g.is_3d()).unwrap_or(false)
+    }
+
+    /// The rectangle holding everything in the layout seen from `angle`.
+    pub fn bounds_at(&self, layout: u32, angle: Angle) -> Result<Window, DwgError> {
+        let b = self.view_at(layout, angle)?.bounds;
+        b.map(Window::from).ok_or(DwgError::Empty)
+    }
+
     /// What to show first: the saved view of model space, else everything.
     pub fn initial_window(&self, layout: u32) -> Result<Window, DwgError> {
         if layout == 0
@@ -456,26 +524,62 @@ impl Drawing {
         width: u32,
         dark: bool,
     ) -> Result<Frame, DwgError> {
-        let g = self.view(layout)?;
+        self.render_at(layout, Angle { azimuth: 0.0, elevation: 90.0 }, window, width, dark, None)
+    }
+
+    /// [`Drawing::render`] of the layout seen from `angle` (a solid's
+    /// surfaces shaded by the CPU), `window` in that view's space, with the
+    /// entity `selected` drawn in the selection's colour.
+    pub fn render_at(
+        &self,
+        layout: u32,
+        angle: Angle,
+        window: Window,
+        width: u32,
+        dark: bool,
+        selected: Option<u64>,
+    ) -> Result<Frame, DwgError> {
+        let g = self.view_at(layout, angle)?;
         let layer_visible = self
             .layer_visible
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let img = render(
-            &g,
-            [window.min_x, window.min_y, window.max_x, window.max_y],
-            &RasterOptions {
-                width: width as usize,
-                margin: 0,
-                dark,
-                layer_visible,
-                fonts: self.doc.font_specs(),
-                color: screen_rgb,
-                pictures: Vec::new(),
-            },
-            &|_| true,
-        );
+        let bounds = [window.min_x, window.min_y, window.max_x, window.max_y];
+        let options = |color: fn(bool, u32, bool) -> u32| RasterOptions {
+            width: width as usize,
+            margin: 0,
+            dark,
+            layer_visible: layer_visible.clone(),
+            fonts: self.doc.font_specs(),
+            color,
+            pictures: Vec::new(),
+        };
+        let mut img = render(&g, bounds, &options(screen_rgb), &|_| true);
+        if let Some(h) = selected {
+            // The selection again over the frame, in its colour: what it
+            // draws that is not the background replaces the pixel.
+            let top = render(
+                &g,
+                bounds,
+                &options(|_, _, _| SELECTION_RGB),
+                &|p| p.entity == h || p.source == h,
+            );
+            let bg = background(dark).to_be_bytes();
+            if top.rgb.len() == img.rgb.len() {
+                for (dst, src) in img
+                    .rgb
+                    .as_chunks_mut::<3>()
+                    .0
+                    .iter_mut()
+                    .zip(top.rgb.as_chunks::<3>().0)
+                {
+                    if *src != [bg[1], bg[2], bg[3]] {
+                        *dst = *src;
+                    }
+                }
+            }
+        }
         let mut rgba = Vec::with_capacity(img.width * img.height * 4);
         for p in img.rgb.as_chunks::<3>().0 {
             rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);

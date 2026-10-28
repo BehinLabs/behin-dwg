@@ -106,6 +106,10 @@ class MainActivity : ComponentActivity(), AppActions {
             state.canBack = v.history.canBack
             state.canForward = v.history.canForward
         }
+        if (v is DrawingView) {
+            // The drawing was built for a new angle: where the selection sits now.
+            v.onRebuilt = { state.selection?.let { s -> viewer.selectionWindow(s.handle) } }
+        }
         if (v is GlDrawingView) {
             v.onSceneInfo = { d3, b ->
                 state.is3d = d3
@@ -299,6 +303,13 @@ class MainActivity : ComponentActivity(), AppActions {
     override fun setAllLayers(visible: Boolean) {
         val d = drawing ?: return
         for (i in d.layers().indices) d.setLayerVisible(i.toUInt(), visible)
+        state.layers = d.layers()
+        viewer.layersChanged()
+    }
+
+    override fun setLayers(indices: List<Int>, visible: Boolean) {
+        val d = drawing ?: return
+        for (i in indices) d.setLayerVisible(i.toUInt(), visible)
         state.layers = d.layers()
         viewer.layersChanged()
     }

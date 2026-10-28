@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Drawing
+import uniffi.dwg_android.ScreenView
 import uniffi.dwg_android.Window
 
 /**
@@ -49,6 +50,19 @@ class DrawingView(context: Context) : View(context), Viewer {
     private var frame: Bitmap? = null
     private var frameWindow: Window? = null
 
+    // The angle the frame and the navigated view are in, and the one the
+    // fingers ask for (a turn rebuilds the drawing, so it is applied one
+    // at a time).
+    private var shown = Angle(0.0, 90.0)
+    private var target = shown
+    private var turning = false
+
+    /** The angle the drawing opens at, which Fit returns to. */
+    private var home = shown
+
+    /** The drawing was built for another angle (the selection's box is to be placed again). */
+    var onRebuilt: () -> Unit = {}
+
     private val worker = Executors.newSingleThreadExecutor()
     private var busy = false
     private var again = false
@@ -57,8 +71,8 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     override val history: ViewHistory = ViewHistory(
         this,
-        { ViewPoint(nav.view, 0.0, 90.0) },
-        { nav.restore(it.view) },
+        { ViewPoint(nav.view, shown.azimuth, shown.elevation) },
+        { restoreView(it) },
         { onHistoryChanged() },
     )
 
@@ -70,21 +84,120 @@ class DrawingView(context: Context) : View(context), Viewer {
         this.layout = layout
         frame = null
         frameWindow = null
-        fit()
+        shown = Angle(0.0, 90.0)
+        target = shown
+        nav.onOrbit = null
+        val l = layout
+        val first = shown
+        worker.execute {
+            val r = runCatching {
+                val a = d.initialAngle(l)
+                val solid = d.is3d(l)
+                // As the GPU view: a solid opens in an isometric view.
+                val angle = if (solid && a.elevation > 89.0) Angle(ISO_AZIMUTH, ISO_ELEVATION) else a
+                solid to angle
+            }
+            post {
+                if (drawing !== d || layout != l || shown != first) return@post
+                r.onSuccess { (solid, angle) ->
+                    nav.onOrbit = if (solid) orbit else null
+                    nav.rotatable = !solid
+                    shown = angle
+                    target = angle
+                    home = angle
+                }.onFailure { failed(it) }
+                fit()
+            }
+        }
     }
+
+    private val orbit: (Float, Float) -> Unit = { dx, dy ->
+        target = Angle(
+            target.azimuth + dx * ORBIT_DEG_PER_PX,
+            (target.elevation - dy * ORBIT_DEG_PER_PX).coerceIn(-89.0, 89.0),
+        )
+        turn()
+    }
+
+    /** A view from the history: its angle too. */
+    private fun restoreView(p: ViewPoint) {
+        target = Angle(p.azimuth, p.elevation)
+        if (target == shown) {
+            nav.restore(p.view)
+            return
+        }
+        turn(p.view)
+    }
+
+    /**
+     * Moves the navigated view to the angle asked for: the drawing is built
+     * again for it, and what is on screen stays where it is (the picture
+     * is moved by as much as the drawing's rectangle moved) until the next
+     * frame. With `view`, that view is then shown (a step of the history).
+     */
+    private fun turn(view: ScreenView? = null) {
+        val d = drawing ?: return
+        if (turning) {
+            pendingView = view ?: pendingView
+            return
+        }
+        val (from, to, l) = Triple(shown, target, layout)
+        if (from == to) {
+            view?.let(nav::restore)
+            return
+        }
+        turning = true
+        worker.execute {
+            val r = runCatching { d.boundsAt(l, from) to d.boundsAt(l, to) }
+            post {
+                turning = false
+                if (drawing !== d || layout != l) return@post
+                r.onSuccess { (a, b) ->
+                    val (dx, dy) = (b.minX + b.maxX - a.minX - a.maxX) / 2 to (b.minY + b.maxY - a.minY - a.maxY) / 2
+                    val v = nav.view
+                    shown = to
+                    frameWindow = frameWindow?.let { Window(it.minX + dx, it.minY + dy, it.maxX + dx, it.maxY + dy) }
+                    val next = view ?: pendingView
+                    nav.restore(next ?: ScreenView(v.centerX + dx, v.centerY + dy, v.unitsPerPixel, v.rotation))
+                }.onFailure { failed(it) }
+                pendingView = null
+                onRebuilt()
+                if (shown != target) turn()
+            }
+        }
+    }
+
+    private var pendingView: ScreenView? = null
 
     override fun fit() {
         val d = drawing ?: return
         if (width == 0 || height == 0) return
-        val l = layout
+        // Back to the opening angle too, as the GPU view does.
+        val (l, a) = layout to home
         worker.execute {
-            val w = runCatching { d.initialWindow(l) }
-            post { w.onSuccess(nav::fit).onFailure { failed(it) } }
+            val w = runCatching { if (a == Angle(0.0, 90.0)) d.initialWindow(l) else d.boundsAt(l, a) }
+            post {
+                if (drawing !== d || layout != l) return@post
+                w.onSuccess {
+                    if (shown != a) {
+                        shown = a
+                        target = a
+                        frame = null
+                        frameWindow = null
+                    }
+                    nav.fit(it)
+                    onRebuilt()
+                }.onFailure { failed(it) }
+            }
         }
     }
 
-    /** The CPU path shows the selection by its box only. */
-    override fun setSelected(handle: ULong?) {}
+    private var selected: ULong? = null
+
+    override fun setSelected(handle: ULong?) {
+        selected = handle
+        requestRender()
+    }
 
     override fun layersChanged() = requestRender()
 
@@ -92,8 +205,7 @@ class DrawingView(context: Context) : View(context), Viewer {
         nav.fitZoom = f
     }
 
-    /** The CPU path draws the plan view only. */
-    override fun angle() = Angle(0.0, 90.0)
+    override fun angle() = shown
 
     override fun screen(): Screen? =
         if (width == 0 || height == 0) null else Screen(nav.view, width, height)
@@ -101,11 +213,11 @@ class DrawingView(context: Context) : View(context), Viewer {
     override fun pickAt(x: Float, y: Float) {
         val d = drawing ?: return
         val (v, w, h) = Triple(nav.view, width, height)
-        val l = layout
+        val (l, a) = layout to shown
         worker.execute {
             val r = runCatching {
-                val handle = d.pick(l, v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble())
-                handle to handle?.let { d.entityWindow(l, it) }
+                val handle = d.pickAt(l, a, v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble())
+                handle to handle?.let { d.entityWindowAt(l, a, it) }
             }
             post { onPicked(r.getOrNull()?.first, r.getOrNull()?.second) }
         }
@@ -113,9 +225,9 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     override fun selectionWindow(handle: ULong) {
         val d = drawing ?: return
-        val l = layout
+        val (l, a) = layout to shown
         worker.execute {
-            val win = runCatching { d.entityWindow(l, handle) }
+            val win = runCatching { d.entityWindowAt(l, a, handle) }
             post { onSelectionWindow(handle, win.getOrNull()) }
         }
     }
@@ -137,10 +249,16 @@ class DrawingView(context: Context) : View(context), Viewer {
         busy = true
         val win = nav.window()
         val (w, l, dk) = Triple(width, layout, dark)
+        val (a, sel) = shown to selected
         worker.execute {
-            val f = runCatching { d.render(l, win, w.toUInt(), dk) }
+            val f = runCatching { d.renderAt(l, a, win, w.toUInt(), dk, sel) }
             post {
                 busy = false
+                // A frame of an angle left since is in another space.
+                if (a != shown) {
+                    requestRender()
+                    return@post
+                }
                 f.onSuccess {
                     val b = Bitmap.createBitmap(it.width.toInt(), it.height.toInt(), Bitmap.Config.ARGB_8888)
                     b.copyPixelsFromBuffer(ByteBuffer.wrap(it.rgba))
@@ -175,6 +293,12 @@ class DrawingView(context: Context) : View(context), Viewer {
             (height / 2 - (fw.minY - v.centerY) / upp).toFloat(),
         )
         canvas.drawBitmap(b, null, rect, bitmapPaint)
+    }
+
+    private companion object {
+        const val ORBIT_DEG_PER_PX = 0.4
+        const val ISO_AZIMUTH = 45.0
+        const val ISO_ELEVATION = 35.264
     }
 
     override fun onTouchEvent(event: MotionEvent) = nav.onTouch(event)

@@ -55,6 +55,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         elevation = (elevation - dy * ORBIT_DEG_PER_PX).coerceIn(-89.0, 89.0)
         requestRender()
         history.touch()
+        refreshSelectionWindow()
     }
     private val worker = Executors.newSingleThreadExecutor()
     private val density = resources.displayMetrics.density
@@ -138,6 +139,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         elevation = p.elevation
         nav.restore(p.view)
         if (solid && turned) prepare()
+        refreshSelectionWindow()
     }
 
     override fun show(d: Drawing, layout: UInt) {
@@ -234,7 +236,35 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         fitWindow?.let(nav::fit)
     }
 
+    /** The box of the selection is placed again for each step of a turn, at most one at a time. */
+    private var selectedHandle: ULong? = null
+    private var boxBusy = false
+    private var boxDirty = false
+
+    private fun refreshSelectionWindow() {
+        val h = selectedHandle ?: return
+        if (boxBusy) {
+            boxDirty = true
+            return
+        }
+        val s = scene ?: return
+        val (az, el) = azimuth to elevation
+        boxBusy = true
+        worker.execute {
+            val win = runCatching { s.entityWindow(h, az, el) }
+            post {
+                boxBusy = false
+                if (selectedHandle == h) onSelectionWindow(h, win.getOrNull())
+                if (boxDirty) {
+                    boxDirty = false
+                    refreshSelectionWindow()
+                }
+            }
+        }
+    }
+
     override fun setSelected(handle: ULong?) {
+        selectedHandle = handle
         renderer.setSelected(handle)
         requestRender()
     }

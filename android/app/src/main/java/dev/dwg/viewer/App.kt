@@ -19,6 +19,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +41,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -175,6 +179,7 @@ interface AppActions {
     fun chooseLayout(i: UInt)
     fun setLayer(i: UInt, visible: Boolean)
     fun setAllLayers(visible: Boolean)
+    fun setLayers(indices: List<Int>, visible: Boolean)
     fun setSection(axis: Int, at: Double, flip: Boolean)
     fun clearSection()
     fun isolate()
@@ -916,8 +921,60 @@ private fun LayoutsSheet(state: AppState) {
     }
 }
 
+/** A compact rounded search field: a magnifier, the text, and a clear button once there is some. */
+@Composable
+private fun SearchField(query: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .height(36.dp)
+            .clip(CircleShape)
+            .background(colors.surfaceContainerHighest)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.Search, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        BasicTextField(
+            value = query,
+            onValueChange = onChange,
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+            cursorBrush = SolidColor(colors.primary),
+            modifier = Modifier.weight(1f),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(
+                            "Search layers",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                    inner()
+                }
+            },
+        )
+        if (query.isNotEmpty()) {
+            Icon(
+                AppIcons.Close,
+                "Clear search",
+                Modifier.size(18.dp).clip(CircleShape).clickable { onChange("") },
+                tint = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun LayersSheet(state: AppState) {
+    var query by remember { mutableStateOf("") }
+    // The layers whose name has the text (any case), with their index.
+    val shown = remember(state.layers, query) {
+        val q = query.trim()
+        state.layers.withIndex().filter { q.isEmpty() || it.value.name.contains(q, ignoreCase = true) }
+    }
+    val filtered = query.isNotBlank()
     ModalBottomSheet(
         onDismissRequest = { state.actions.dismissSheet() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -931,16 +988,34 @@ private fun LayersSheet(state: AppState) {
             Column(Modifier.weight(1f)) {
                 Text("Layers", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "${state.layers.count { it.visible }} of ${state.layers.size} shown",
+                    if (filtered) {
+                        "${shown.size} of ${state.layers.size} match · ${shown.count { it.value.visible }} shown"
+                    } else {
+                        "${state.layers.count { it.visible }} of ${state.layers.size} shown"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton({ state.actions.setAllLayers(true) }) { Text("All") }
-            TextButton({ state.actions.setAllLayers(false) }) { Text("None") }
+            // With a search, the buttons act on the layers found only.
+            TextButton({ state.actions.setLayers(shown.map { it.index }, true) }) { Text("All") }
+            TextButton({ state.actions.setLayers(shown.map { it.index }, false) }) { Text("None") }
+        }
+        SearchField(
+            query,
+            { query = it },
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+        )
+        if (shown.isEmpty()) {
+            Text(
+                "No layer matches.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+            )
         }
         LazyColumn(Modifier.heightIn(max = 460.dp)) {
-            itemsIndexed(state.layers) { i, layer ->
+            items(shown, key = { it.index }) { (i, layer) ->
                 ListItem(
                     headlineContent = {
                         Text(layer.name, maxLines = 1, overflow = TextOverflow.Ellipsis)

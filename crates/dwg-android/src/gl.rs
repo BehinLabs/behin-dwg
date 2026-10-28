@@ -258,31 +258,47 @@ impl GpuScene {
                 None => *b = Some([q[0], q[1], q[0], q[1]]),
             }
         }
-        let mut b = self.geometry.bounds_matching(|pr| pr.entity == handle);
+        // Both parts in the navigated view's space (less the model's offset
+        // at the angle they are drawn at).
+        let mut b: Option<[f64; 4]> = None;
+        // The flat shapes are built for one angle: turned away from it only
+        // the 3D part, which is projected live, has a box.
+        let same = (azimuth - self.azimuth).abs() < 1e-6
+            && (elevation - self.elevation).abs() < 1e-6;
+        if same && let Some(f) = self.geometry.bounds_matching(|pr| pr.entity == handle) {
+            grow(&mut b, [f[0] - self.built_k[0], f[1] - self.built_k[1]]);
+            grow(&mut b, [f[2] - self.built_k[0], f[3] - self.built_k[1]]);
+        }
         if let Some(w) = self.world.as_ref()
             && w.scene.tops.contains(&handle)
         {
             let wv = WorldView::new(w.scene.clone(), &Affine::view(azimuth, elevation));
+            // The world is drawn with the model's centre at the screen's: the
+            // view's own offset `k` is not part of where it lands.
+            let at = |q: [f64; 3]| {
+                let p = wv.project(q);
+                [p[0] - wv.k[0], p[1] - wv.k[1]]
+            };
             for t in &w.scene.tris {
                 if t.top == handle {
                     for q in t.p {
-                        grow(&mut b, wv.project(q));
+                        grow(&mut b, at(q));
                     }
                 }
             }
             for l in &w.scene.lines {
                 if l.top == handle {
-                    grow(&mut b, wv.project(l.a));
-                    grow(&mut b, wv.project(l.b));
+                    grow(&mut b, at(l.a));
+                    grow(&mut b, at(l.b));
                 }
             }
         }
         let b = b?;
         Some(Window {
-            min_x: b[0] - self.built_k[0],
-            min_y: b[1] - self.built_k[1],
-            max_x: b[2] - self.built_k[0],
-            max_y: b[3] - self.built_k[1],
+            min_x: b[0],
+            min_y: b[1],
+            max_x: b[2],
+            max_y: b[3],
         })
     }
 }

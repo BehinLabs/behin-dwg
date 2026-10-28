@@ -18,6 +18,8 @@ object AppIcons {
     val Section by lazy { icon("Section", CONTENT_CUT) }
     val Back by lazy { icon("Back", ARROW_BACK) }
     val Forward by lazy { icon("Forward", ARROW_FORWARD) }
+    val Search by lazy { icon("Search", SEARCH) }
+    val Close by lazy { icon("Close", CLOSE) }
     val Save by lazy { icon("Save", SAVE) }
     val Isolate by lazy { icon("Isolate", CENTER_FOCUS) }
     val Hide by lazy { icon("Hide", VISIBILITY_OFF) }
@@ -59,6 +61,14 @@ private const val CONTENT_CUT =
         "4-4c0-.59-.13-1.14-.36-1.64L12 14l7 7h3v-1L9.64 7.64zM6 8c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 "        +
         "2-.9 2-2 2zm0 12c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm6-7.5c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5z" +
         "M19 3l-6 6 2 2 7-7V3z"
+
+private const val SEARCH =
+    "M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16" +
+        "c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5" +
+        " 14 7.01 14 9.5 11.99 14 9.5 14z"
+
+private const val CLOSE =
+    "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"
 
 private const val ARROW_BACK =
     "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"
