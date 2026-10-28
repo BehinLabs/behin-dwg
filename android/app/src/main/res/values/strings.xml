@@ -3,11 +3,11 @@
      the same names (see docs/android.md, "Languages"). Do not translate: the
      format names (DWG, DXF, PDF…), "GPU", "WGS 84", "px", "KB". -->
 <resources>
-    <string name="app_name" translatable="false">CAD Viewer</string>
+    <string name="app_name" translatable="false">Behin CAD Viewer</string>
     <string name="company">Behin Rayanesh Azad</string>
-    <string name="about_app">CAD Viewer opens AutoCAD DWG and DXF drawings on your phone, with no AutoCAD and no internet connection. Pan, zoom, turn a plan, switch between layouts and layers, select an entity, and export a drawing or just the selected entity to another format.</string>
+    <string name="about_app">Behin CAD Viewer opens AutoCAD DWG and DXF drawings on your phone, with no AutoCAD and no internet connection. Pan, zoom, turn a plan, switch between layouts and layers, select an entity, and export a drawing or just the selected entity to another format.</string>
     <string name="about_free_title">Free and open source</string>
-    <string name="about_free">CAD Viewer is free, with no ads and no tracking, and it is open source: the code is released under the MIT and Apache 2.0 licences, so you can read it, reuse it and improve it.</string>
+    <string name="about_free">Behin CAD Viewer is free, with no ads and no tracking, and it is open source: the code is released under the MIT and Apache 2.0 licences, so you can read it, reuse it and improve it.</string>
     <string name="about_more">Check out our WebGIS and our other apps at Web-GIS.ir.</string>
     <string name="website" translatable="false">Web-GIS.ir</string>
 
