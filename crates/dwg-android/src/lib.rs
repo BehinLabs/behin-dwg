@@ -10,6 +10,7 @@ pub use gl::ScreenView;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dwg_render::export::{
@@ -120,6 +121,9 @@ pub struct Drawing {
     /// turn builds a new one at every step.
     turned: Mutex<HashMap<u32, ((u64, u64), Arc<Geometry>)>>,
     layer_visible: Mutex<Vec<bool>>,
+    /// An isolate or a hide is on: the drawing's saved view no longer shows
+    /// what is drawn, so a fit goes to the shapes instead.
+    restricted: AtomicBool,
     /// Glyph outlines kept from one overlay to the next.
     overlay_fonts: Mutex<OverlayFonts>,
 }
@@ -152,6 +156,14 @@ impl Drawing {
         }));
         turned.insert(layout, (key, g.clone()));
         Ok(g)
+    }
+
+    /// The view saved with the drawing, unless only part of it is shown.
+    fn saved_window(&self) -> Option<[f64; 4]> {
+        if self.restricted.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.doc.saved_window()
     }
 
     fn view(&self, layout: u32) -> Result<Arc<Geometry>, DwgError> {
@@ -193,6 +205,7 @@ impl Drawing {
             views: Mutex::new(HashMap::new()),
             turned: Mutex::new(HashMap::new()),
             layer_visible: Mutex::new(visible),
+            restricted: AtomicBool::new(false),
             overlay_fonts: Mutex::new(OverlayFonts::new()),
         }))
     }
@@ -283,6 +296,7 @@ impl Drawing {
 
     /// `Document::set_only`, and the built views differ now.
     fn set_only(&self, only: Option<std::collections::HashSet<u64>>) {
+        self.restricted.store(only.is_some(), Ordering::Relaxed);
         self.doc.set_only(only);
         self.views.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.turned.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -559,7 +573,7 @@ impl Drawing {
     /// What to show first: the saved view of model space, else everything.
     pub fn initial_window(&self, layout: u32) -> Result<Window, DwgError> {
         if layout == 0
-            && let Some(w) = self.doc.saved_window()
+            && let Some(w) = self.saved_window()
         {
             return Ok(Window::from(w));
         }
@@ -715,6 +729,37 @@ fn version_key(v: dwg::Version) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After an isolate the first window holds the entity, not the drawing's
+    /// saved view of everything. `DWG_ANDROID_SAMPLE=path` (a drawing with a
+    /// saved view of model space).
+    #[test]
+    fn isolate_fits_the_entity() {
+        let Ok(path) = std::env::var("DWG_ANDROID_SAMPLE") else {
+            return;
+        };
+        let d = Drawing::open(path).unwrap();
+        let all = d.initial_window(0).unwrap();
+        let area = |w: &Window| (w.max_x - w.min_x) * (w.max_y - w.min_y);
+        // The smallest entity drawn, so the isolated extents are well inside.
+        let g = d.view(0).unwrap();
+        let handle = g
+            .prims
+            .iter()
+            .filter_map(|p| g.bounds_matching(|q| q.entity == p.entity).map(|b| (p.entity, b)))
+            .min_by(|a, b| {
+                let ar = |b: &[f64; 4]| (b[2] - b[0]) * (b[3] - b[1]);
+                ar(&a.1).total_cmp(&ar(&b.1))
+            })
+            .map(|(h, _)| h)
+            .unwrap();
+        d.isolate(handle);
+        let one = d.initial_window(0).unwrap();
+        assert!(area(&one) < area(&all) * 0.5, "isolated {} vs all {}", area(&one), area(&all));
+        d.show_all();
+        let back = d.initial_window(0).unwrap();
+        assert!((area(&back) - area(&all)).abs() <= area(&all) * 1e-9);
+    }
 
     /// A tap on a polyline's vertex (or a finger's width from it) snaps to
     /// it; one far from every shape does not. `DWG_ANDROID_SAMPLE=path`.

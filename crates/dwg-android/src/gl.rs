@@ -375,7 +375,7 @@ impl Drawing {
         let built_k = g.world.as_ref().map_or([0.0; 2], |w| [w.k[0], w.k[1]]);
         // A plan opens at the view saved with the drawing, if any.
         let saved = (layout == 0 && (elevation - 90.0).abs() < 1e-6)
-            .then(|| self.doc.saved_window())
+            .then(|| self.saved_window())
             .flatten();
         let fit = saved.or(g.bounds).map(|b| {
             [b[0] - built_k[0], b[1] - built_k[1], b[2] - built_k[0], b[3] - built_k[1]]
