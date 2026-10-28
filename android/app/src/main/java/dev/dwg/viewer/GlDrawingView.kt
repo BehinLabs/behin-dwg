@@ -149,6 +149,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         isoTried = false
         resetAngle()
         fitWhenBuilt = true
+        nav.introNext = true
         prepare()
     }
 
@@ -210,6 +211,8 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
             requestRender()
         }
     }
+
+    override fun zoomTo(window: Window) = nav.zoomTo(window)
 
     override fun fit() {
         if (solid) {

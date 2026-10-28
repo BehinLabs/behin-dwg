@@ -58,6 +58,9 @@ interface Viewer {
     /** Draws this entity in the selection colour (null: none). */
     fun setSelected(handle: ULong?)
 
+    /** Zooms to a rectangle of the navigated space (an entity's box). */
+    fun zoomTo(window: Window)
+
     /** Back to what the drawing opens at. */
     fun fit()
 

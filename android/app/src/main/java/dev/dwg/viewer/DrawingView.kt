@@ -87,6 +87,7 @@ class DrawingView(context: Context) : View(context), Viewer {
         shown = Angle(0.0, 90.0)
         target = shown
         nav.onOrbit = null
+        nav.introNext = true
         val l = layout
         val first = shown
         worker.execute {
@@ -168,6 +169,8 @@ class DrawingView(context: Context) : View(context), Viewer {
     }
 
     private var pendingView: ScreenView? = null
+
+    override fun zoomTo(window: Window) = nav.zoomTo(window)
 
     override fun fit() {
         val d = drawing ?: return

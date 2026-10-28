@@ -134,7 +134,7 @@ import uniffi.dwg_android.Window
 /** A line to show at the bottom: progress ("Opening x…") or an error. */
 data class Notice(val text: String, val busy: Boolean = false, val isError: Boolean = false)
 
-enum class Sheet { Layouts, Layers, Section, Details, Export }
+enum class Sheet { Layouts, Layers, Section, Details, Info, Export }
 
 /** A file format the drawing can be saved as. */
 enum class ExportFormat(
@@ -189,6 +189,7 @@ interface AppActions {
     fun showLayouts()
     fun showLayers()
     fun showSection()
+    fun showInfo()
     fun showExport()
     fun toggleMeasure()
     fun clearMeasure()
@@ -203,6 +204,7 @@ interface AppActions {
     fun clearSection()
     fun isolate()
     fun hideSelection()
+    fun zoomToSelection()
     fun showAll()
     fun clearSelection()
     fun dismissSheet()
@@ -223,6 +225,8 @@ class AppState {
     var bbox by mutableStateOf<Bbox?>(null)
     var section by mutableStateOf<SectionState?>(null)
     var selection by mutableStateOf<SelectionUi?>(null)
+    /** The drawing's own summary (format, objects, extents…) while the sheet loads it: null. */
+    var info by mutableStateOf<List<EntityField>?>(null)
     var isolated by mutableStateOf(false)
     var viewer by mutableStateOf<Viewer?>(null)
     /** The measure tool is on; its points (in the view) and the angle they were set at. */
@@ -318,6 +322,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Sheet.Layers -> LayersSheet(state)
                 Sheet.Section -> SectionSheet(state)
                 Sheet.Details -> DetailsSheet(state)
+                Sheet.Info -> InfoSheet(state)
                 Sheet.Export -> ExportSheet(state)
                 null -> {}
             }
@@ -433,6 +438,12 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
                         leadingIcon = { Icon(AppIcons.Layout, null) },
                         enabled = state.hasDrawing,
                         onClick = { menu = false; state.actions.showLayouts() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Drawing details") },
+                        leadingIcon = { Icon(AppIcons.Info, null) },
+                        enabled = state.hasDrawing,
+                        onClick = { menu = false; state.actions.showInfo() },
                     )
                     DropdownMenuItem(
                         text = { Text("Section…") },
@@ -768,6 +779,61 @@ private fun MeasureOverlay(state: AppState) {
     }
 }
 
+/** Key/value rows, a key on the left and its value on the right. */
+@Composable
+private fun FieldRows(fields: List<EntityField>) {
+    fields.forEachIndexed { i, f ->
+        Row(Modifier.fillMaxWidth()) {
+            Text(
+                f.key,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(0.42f).padding(vertical = 7.dp),
+            )
+            Text(
+                f.value,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(0.58f).padding(vertical = 7.dp),
+            )
+        }
+        if (i < fields.lastIndex) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        }
+    }
+}
+
+/** The drawing itself: format, objects, layers, what is drawn, extents. */
+@Composable
+private fun InfoSheet(state: AppState) {
+    ModalBottomSheet(
+        onDismissRequest = { state.actions.dismissSheet() },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        SheetTitle("Drawing details")
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            val info = state.info
+            if (info == null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+            } else if (info.isEmpty()) {
+                Text(
+                    "The drawing's details could not be read.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                )
+            } else {
+                FieldRows(info)
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
 /** What was picked: its details, and what to do with it. */
 @Composable
 private fun DetailsSheet(state: AppState) {
@@ -794,27 +860,29 @@ private fun DetailsSheet(state: AppState) {
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                 )
             } else {
-                details.forEachIndexed { i, f ->
-                    Row(Modifier.fillMaxWidth()) {
-                        Text(
-                            f.key,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(0.42f).padding(vertical = 7.dp),
-                        )
-                        Text(
-                            f.value,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(0.58f).padding(vertical = 7.dp),
-                        )
-                    }
-                    if (i < details.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                    }
-                }
+                FieldRows(details)
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(
+                    { state.actions.zoomToSelection() },
+                    Modifier.weight(1f),
+                    enabled = sel.window != null,
+                ) {
+                    Icon(AppIcons.Fit, null, Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Zoom to")
+                }
+                FilledTonalButton({ state.actions.clearSelection(); state.actions.dismissSheet() }, Modifier.weight(1f)) {
+                    Icon(AppIcons.Close, null, Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Deselect")
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!state.isolated) {

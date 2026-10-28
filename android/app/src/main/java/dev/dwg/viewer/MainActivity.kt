@@ -239,6 +239,19 @@ class MainActivity : ComponentActivity(), AppActions {
         state.sheet = Sheet.Layers
     }
 
+    override fun showInfo() {
+        val d = drawing ?: return
+        val layout = state.layout
+        state.info = null
+        state.sheet = Sheet.Info
+        thread {
+            val rows = runCatching { d.summary(layout) }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (state.sheet == Sheet.Info) state.info = rows
+            }
+        }
+    }
+
     override fun showSection() {
         if (viewer !is GlDrawingView) return
         state.sheet = Sheet.Section
@@ -437,6 +450,12 @@ class MainActivity : ComponentActivity(), AppActions {
                 }
                 .onFailure { failed("show all", it) }
         }
+    }
+
+    override fun zoomToSelection() {
+        val w = state.selection?.window ?: return
+        state.sheet = null
+        viewer.zoomTo(w)
     }
 
     override fun clearSelection() {

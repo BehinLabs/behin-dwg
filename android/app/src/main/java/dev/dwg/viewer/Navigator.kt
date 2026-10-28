@@ -1,6 +1,7 @@
 package dev.dwg.viewer
 
 import android.content.Context
+import android.view.Choreographer
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -46,9 +47,72 @@ class Navigator(context: Context, private val changed: () -> Unit) {
         if (width == 0 || height == 0) return
         val upp = maxOf((w.maxX - w.minX) / width, (w.maxY - w.minY) / height)
             .takeIf { it > 0 && it.isFinite() } ?: 1.0
-        view = ScreenView((w.minX + w.maxX) / 2, (w.minY + w.maxY) / 2, upp / fitZoom, fitRotation)
+        val fitted = ScreenView((w.minX + w.maxX) / 2, (w.minY + w.maxY) / 2, upp / fitZoom, fitRotation)
         fitZoom = 1.0
         fitRotation = 0.0
+        stopIntro()
+        if (introNext) {
+            introNext = false
+            startIntro(fitted)
+        } else {
+            view = fitted
+            changed()
+        }
+    }
+
+    /** The next [fit] eases in (as the desktop viewer does when a file opens). */
+    var introNext = false
+
+    private var introTarget: ScreenView? = null
+    private val choreographer by lazy { Choreographer.getInstance() }
+
+    /** From a little zoomed out to `target`, over [INTRO_MS], easing out. */
+    private fun startIntro(target: ScreenView) {
+        introTarget = target
+        val t0 = System.nanoTime()
+        val step = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (introTarget !== target) return
+                val t = ((System.nanoTime() - t0) / 1e6 / INTRO_MS).coerceAtMost(1.0)
+                if (t >= 1.0) {
+                    stopIntro()
+                    return
+                }
+                val e = 1.0 - Math.pow(1.0 - t, 3.0)
+                view = ScreenView(target.centerX, target.centerY, target.unitsPerPixel / (INTRO_FROM + (1 - INTRO_FROM) * e), target.rotation)
+                changed()
+                choreographer.postFrameCallback(this)
+            }
+        }
+        view = ScreenView(target.centerX, target.centerY, target.unitsPerPixel / INTRO_FROM, target.rotation)
+        changed()
+        choreographer.postFrameCallback(step)
+    }
+
+    /** Ends an intro early, at its target (a touch, or a new fit). */
+    private fun stopIntro() {
+        val target = introTarget ?: return
+        introTarget = null
+        view = target
+        changed()
+    }
+
+    /** Zooms to `w` with a margin, keeping the view's turn. A point or a line still gets a sane scale. */
+    fun zoomTo(w: Window) {
+        if (width == 0 || height == 0) return
+        introTarget = null
+        val v = view
+        val (sn, cs) = Math.sin(v.rotation) to Math.cos(v.rotation)
+        // The size of `w` on screen: its corners, turned as the view is.
+        val xs = listOf(w.minX, w.maxX)
+        val ys = listOf(w.minY, w.maxY)
+        val turned = xs.flatMap { x -> ys.map { y -> (cs * x - sn * y) to (sn * x + cs * y) } }
+        val sw = turned.maxOf { it.first } - turned.minOf { it.first }
+        val sh = turned.maxOf { it.second } - turned.minOf { it.second }
+        val fitted = maxOf(sw / width, sh / height) * ZOOM_MARGIN
+        // Not closer than a tenth of the view now when the shape is a point.
+        val upp = fitted.takeIf { it > 0 && it.isFinite() } ?: (v.unitsPerPixel / 10)
+        view = ScreenView((w.minX + w.maxX) / 2, (w.minY + w.maxY) / 2, upp, v.rotation)
         changed()
     }
 
@@ -61,6 +125,7 @@ class Navigator(context: Context, private val changed: () -> Unit) {
 
     /** Shows `v` again (from the view history). */
     fun restore(v: ScreenView) {
+        introTarget = null
         view = v
         changed()
     }
@@ -187,6 +252,7 @@ class Navigator(context: Context, private val changed: () -> Unit) {
     })
 
     fun onTouch(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) stopIntro()
         twist(event)
         scaler.onTouchEvent(event)
         if (!scaler.isInProgress) gestures.onTouchEvent(event)
@@ -197,7 +263,15 @@ class Navigator(context: Context, private val changed: () -> Unit) {
     /** Mouse wheel (Waydroid, ChromeOS). */
     fun onGeneric(event: MotionEvent): Boolean {
         if (event.action != MotionEvent.ACTION_SCROLL) return false
+        stopIntro()
         zoom(Math.pow(1.2, event.getAxisValue(MotionEvent.AXIS_VSCROLL).toDouble()), event.x, event.y)
         return true
     }
 }
+
+/** A zoom to a rectangle leaves this much more around it. */
+private const val ZOOM_MARGIN = 1.15
+
+/** The opening animation: how long, and the share of the final scale it starts from (0.92: a little zoomed out). */
+private const val INTRO_MS = 300.0
+private const val INTRO_FROM = 0.92

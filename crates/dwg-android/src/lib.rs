@@ -236,6 +236,26 @@ impl Drawing {
             .collect()
     }
 
+    /// The drawing's own summary for the details sheet, as the desktop's
+    /// Details panel shows with nothing selected: format, objects, layers,
+    /// what is drawn of `layout`, and its extents.
+    pub fn summary(&self, layout: u32) -> Result<Vec<EntityField>, DwgError> {
+        let g = self.view(layout)?;
+        let mut tops: std::collections::HashSet<u64> = g.prims.iter().map(|p| p.entity).collect();
+        if let Some(w) = &g.world {
+            tops.extend(w.scene.tops.iter().copied());
+        }
+        Ok(summary_rows(
+            format!("{} {:?}", self.doc.format, self.doc.drawing.version),
+            self.doc.drawing.objects.len(),
+            self.doc.layers.len(),
+            g.is_3d(),
+            tops.len(),
+            g.primitive_count(),
+            g.bounds,
+        ))
+    }
+
     /// Shows only this top-level entity (isolate). The next view built
     /// (CPU `render`, `gpu_scene`) draws it alone.
     pub fn isolate(&self, handle: u64) {
@@ -736,5 +756,61 @@ mod tests {
             d.snap_at(0, plan, far, 100.0, 100.0, 1000.0, 1000.0)
                 .is_none()
         );
+    }
+}
+
+/// The rows of [`Drawing::summary`].
+fn summary_rows(
+    format: String,
+    objects: usize,
+    layers: usize,
+    is_3d: bool,
+    entities: usize,
+    primitives: usize,
+    bounds: Option<[f64; 4]>,
+) -> Vec<EntityField> {
+    let row = |k: &str, v: String| EntityField {
+        key: k.to_string(),
+        value: v,
+    };
+    let mut rows = vec![
+        row("Format", format),
+        row("Objects", objects.to_string()),
+        row("Dimensions", if is_3d { "3D" } else { "2D" }.to_string()),
+        row("Layers", layers.to_string()),
+        row("Drawn", format!("{entities} entities, {primitives} primitives")),
+    ];
+    if let Some(b) = bounds {
+        rows.push(row(
+            "Extents",
+            format!("({:.3}, {:.3}) – ({:.3}, {:.3})", b[0], b[1], b[2], b[3]),
+        ));
+        rows.push(row("Size", format!("{:.3} × {:.3}", b[2] - b[0], b[3] - b[1])));
+    }
+    rows
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::summary_rows;
+
+    #[test]
+    fn rows_match_the_desktop_panel() {
+        let r = summary_rows("DWG R2018".into(), 10, 3, false, 4, 7, Some([0.0, 1.0, 5.0, 3.0]));
+        let keys: Vec<_> = r.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["Format", "Objects", "Dimensions", "Layers", "Drawn", "Extents", "Size"]
+        );
+        assert_eq!(r[2].value, "2D");
+        assert_eq!(r[4].value, "4 entities, 7 primitives");
+        assert_eq!(r[6].value, "5.000 × 2.000");
+    }
+
+    #[test]
+    fn empty_layout_has_no_extents() {
+        let r = summary_rows("DXF R12".into(), 0, 1, true, 0, 0, None);
+        assert_eq!(r.len(), 5);
+        assert_eq!(r[2].value, "3D");
     }
 }

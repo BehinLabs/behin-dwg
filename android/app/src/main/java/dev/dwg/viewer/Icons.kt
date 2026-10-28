@@ -27,6 +27,7 @@ object AppIcons {
     val ShowAll by lazy { icon("ShowAll", VISIBILITY) }
     val Dark by lazy { icon("Dark", DARK_MODE) }
     val Light by lazy { icon("Light", LIGHT_MODE) }
+    val Info by lazy { icon("Info", INFO) }
     val Gpu by lazy { icon("Gpu", MEMORY) }
 
     /** The icon is black; [androidx.compose.material3.Icon] tints it. */
@@ -113,3 +114,6 @@ private const val LIGHT_MODE =
 private const val MEMORY =
     "M15 9H9v6h6V9zm-2 4h-2v-2h2v2zm8-2V9h-2V7c0-1.1-.9-2-2-2h-2V3h-2v2h-2V3H9v2H7c-1.1 0-2 .9-2 2v2H3v2h2v2H3v2h2v2c0 " +
         "1.1.9 2 2 2h2v2h2v-2h2v2h2v-2h2c1.1 0 2-.9 2-2v-2h2v-2h-2v-2h2zm-4 6H7V7h10v10z"
+
+private const val INFO =
+    "M11 7h2v2h-2zM11 11h2v6h-2zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"
