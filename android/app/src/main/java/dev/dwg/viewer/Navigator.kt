@@ -45,7 +45,7 @@ class Navigator(context: Context, private val changed: () -> Unit) {
     /** Shows all of `w`. */
     fun fit(w: Window) {
         if (width == 0 || height == 0) return
-        val upp = maxOf((w.maxX - w.minX) / width, (w.maxY - w.minY) / height)
+        val upp = (maxOf((w.maxX - w.minX) / width, (w.maxY - w.minY) / height) * FIT_MARGIN)
             .takeIf { it > 0 && it.isFinite() } ?: 1.0
         val fitted = ScreenView((w.minX + w.maxX) / 2, (w.minY + w.maxY) / 2, upp / fitZoom, fitRotation)
         fitZoom = 1.0
@@ -275,3 +275,6 @@ private const val ZOOM_MARGIN = 1.15
 /** The opening animation: how long, and the share of the final scale it starts from (0.92: a little zoomed out). */
 private const val INTRO_MS = 300.0
 private const val INTRO_FROM = 0.92
+
+/** A fit leaves this much more than the drawing's extents, so its edges do not touch the screen's. */
+private const val FIT_MARGIN = 1.04

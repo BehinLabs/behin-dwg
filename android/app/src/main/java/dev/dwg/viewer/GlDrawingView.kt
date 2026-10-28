@@ -182,7 +182,6 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         // A solid model turns by one finger; a plan (even with a few tall
         // lines) pans by one and turns by two.
         solid = s.hasSurfaces()
-        onSceneInfo(s.is3d(), s.bbox())
         nav.onOrbit = if (solid) orbit else null
         nav.rotatable = !solid
         // A 3D drawing that opens as a plan is turned to see its depth.
@@ -200,6 +199,8 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         scene = s
         overlay = null
         renderer.show(s)
+        // After `scene` is the new one: the selection's box is measured in it.
+        onSceneInfo(s.is3d(), s.bbox())
         old?.close()
         oldOverlay?.close()
         scheduleOverlay()
