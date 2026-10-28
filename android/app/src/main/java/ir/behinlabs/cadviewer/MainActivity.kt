@@ -165,6 +165,8 @@ class MainActivity : ComponentActivity(), AppActions {
     /** Messages from the viewers: progress or an error, or null to clear. */
     private fun onViewerMessage(notice: Notice?) {
         state.notice = notice
+        // The new drawing is built (or failed): the old one is gone for good.
+        if (notice?.busy != true) state.unloading = false
     }
 
     override fun onPause() {
@@ -188,6 +190,7 @@ class MainActivity : ComponentActivity(), AppActions {
             if (i >= 0 && c.moveToFirst()) c.getString(i) else null
         } ?: "drawing"
         state.notice = Notice(getString(R.string.opening, name), busy = true)
+        state.unloading = true
         thread {
             val f = File(cacheDir, "open.bin")
             runCatching {
@@ -199,6 +202,7 @@ class MainActivity : ComponentActivity(), AppActions {
 
     private fun open(file: File, name: String) {
         state.notice = Notice(getString(R.string.opening, name), busy = true)
+        state.unloading = true
         thread {
             val d = runCatching { Drawing.open(file.absolutePath) }
             runOnUiThread {
@@ -225,6 +229,8 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.papers = it.papers()
                 (viewer as? GlDrawingView)?.clearSection()
                 viewer.show(it, start)
+                // The CPU view starts blank; the GPU view says when its scene is built.
+                if (viewer !is GlDrawingView) state.unloading = false
             }.onFailure { failed(name, it) }
             }
         }
@@ -232,6 +238,7 @@ class MainActivity : ComponentActivity(), AppActions {
 
     private fun failed(name: String, e: Throwable) {
         Log.w(TAG, "$name: opening failed", e)
+        state.unloading = false
         state.notice = Notice("$name: ${e.message ?: getString(R.string.opening_failed)}", isError = true)
     }
 

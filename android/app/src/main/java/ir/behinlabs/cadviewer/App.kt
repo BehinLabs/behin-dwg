@@ -224,6 +224,9 @@ class AppState {
     var name by mutableStateOf<String?>(null)
     var notice by mutableStateOf<Notice?>(null)
     var hasDrawing by mutableStateOf(false)
+
+    /** A file is being opened: the drawing shown until now is hidden, not left under the progress. */
+    var unloading by mutableStateOf(false)
     var layouts by mutableStateOf<List<String>>(emptyList())
     var layout by mutableStateOf(0u)
     var layers by mutableStateOf<List<Layer>>(emptyList())
@@ -269,6 +272,10 @@ fun ViewerApp(state: AppState, dark: Boolean) {
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { state.host }, modifier = Modifier.fillMaxSize())
+
+            if (state.unloading) {
+                Box(Modifier.fillMaxSize().background(colors.background))
+            }
 
             SelectionMarquee(state)
 
