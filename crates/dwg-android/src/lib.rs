@@ -483,6 +483,12 @@ impl Drawing {
         }
     }
 
+    /// The layout the drawing opens on, as the desktop viewer picks it: Model,
+    /// or (saved with TILEMODE off) its first paper layout that shows something.
+    pub fn default_layout(&self) -> u32 {
+        self.doc.default_layout() as u32
+    }
+
     /// The viewing direction saved in the drawing, else the plan view.
     pub fn initial_angle(&self, layout: u32) -> Angle {
         let (azimuth, elevation) = if layout == 0 {
@@ -546,23 +552,29 @@ impl Drawing {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let bounds = [window.min_x, window.min_y, window.max_x, window.max_y];
-        let options = |color: fn(bool, u32, bool) -> u32| RasterOptions {
+        let options = |color: fn(bool, u32, bool) -> u32, pictures: Vec<_>| RasterOptions {
             width: width as usize,
             margin: 0,
             dark,
             layer_visible: layer_visible.clone(),
             fonts: self.doc.font_specs(),
             color,
-            pictures: Vec::new(),
+            pictures,
         };
-        let mut img = render(&g, bounds, &options(screen_rgb), &|_| true);
+        // The embedded pictures (OLE frames) are drawn over the shapes.
+        let mut img = render(
+            &g,
+            bounds,
+            &options(screen_rgb, g.pictures.clone()),
+            &|_| true,
+        );
         if let Some(h) = selected {
             // The selection again over the frame, in its colour: what it
             // draws that is not the background replaces the pixel.
             let top = render(
                 &g,
                 bounds,
-                &options(|_, _, _| SELECTION_RGB),
+                &options(|_, _, _| SELECTION_RGB, Vec::new()),
                 &|p| p.entity == h || p.source == h,
             );
             let bg = background(dark).to_be_bytes();

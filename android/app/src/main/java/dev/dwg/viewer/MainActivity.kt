@@ -186,7 +186,9 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.name = name
                 state.hasDrawing = true
                 state.layouts = it.layouts()
-                state.layout = 0u
+                // The layout the file opens on, as the desktop does.
+                val start = it.defaultLayout()
+                state.layout = start
                 state.layers = it.layers()
                 state.sheet = null
                 state.notice = null
@@ -199,7 +201,7 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.versions = it.versions()
                 state.papers = it.papers()
                 (viewer as? GlDrawingView)?.clearSection()
-                viewer.show(it)
+                viewer.show(it, start)
             }.onFailure { failed(name, it) }
             }
         }

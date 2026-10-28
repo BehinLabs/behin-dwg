@@ -10,6 +10,9 @@ fn open_and_render() {
     };
     let d = Drawing::open(path).unwrap();
     assert!(!d.layouts().is_empty());
+    // The layout it opens on exists, and draws.
+    let start = d.default_layout();
+    assert!((start as usize) < d.layouts().len());
     let w = d.initial_window(0).unwrap();
     let f = d.render(0, w, 800, false).unwrap();
     assert_eq!(f.width, 800);
@@ -61,4 +64,23 @@ fn export_formats() {
     std::fs::write(&f, &dwg).unwrap();
     assert!(Drawing::open(f.to_string_lossy().into_owned()).is_ok());
     assert!(out("bogus", None, None).is_err());
+}
+
+/// A drawing with embedded pictures (`DWG_ANDROID_PICTURES=path`, e.g. one
+/// with OLE2FRAME photos) draws them on the CPU: the frame is not what the
+/// shapes alone make.
+#[test]
+fn pictures_are_drawn() {
+    let Ok(path) = std::env::var("DWG_ANDROID_PICTURES") else {
+        return;
+    };
+    let d = Drawing::open(path).unwrap();
+    let start = d.default_layout();
+    let w = d.initial_window(start).unwrap();
+    let a = d.initial_angle(start);
+    let f = d.render_at(start, a, w, 600, false, None).unwrap();
+    // Photos are not flat colour: many distinct pixels.
+    let distinct: std::collections::HashSet<[u8; 4]> =
+        f.rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect();
+    assert!(distinct.len() > 500, "{} colours", distinct.len());
 }

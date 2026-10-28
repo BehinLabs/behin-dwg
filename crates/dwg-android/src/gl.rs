@@ -620,13 +620,20 @@ impl GlRenderer {
         if st.lost || view.units_per_pixel <= 0.0 || w <= 0 || h <= 0 {
             return;
         }
-        if let Some(data) = scene.data.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            shared.set_data(data);
-        }
+        let fresh = scene.data.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let fresh = fresh.map(|data| shared.set_data(data)).is_some();
         let (visible, hash) = layer_texels(&scene.drawing);
         shared.set_layers(Arc::new(visible), hash);
 
         let ix = &scene.index;
+        if fresh {
+            // The pictures of the OLE frames, textures made by the next paint.
+            shared.set_pictures(
+                Arc::new(scene.geometry.pictures.clone()),
+                ix.origin,
+                scene.drawing.doc.layers.len(),
+            );
+        }
         // The selection is made again for a new scene or entity.
         let key = (ix.version, st.selected);
         if st.sel_for != Some(key) {
@@ -799,6 +806,9 @@ impl GlRenderer {
         }
         for pass in &passes {
             shared.paint(gl, ix.version, pass, &params, vp, density);
+        }
+        if !scene.geometry.pictures.is_empty() {
+            shared.paint_pictures(gl, &params, vp, density);
         }
         if let Some(img) = st.overlay.as_ref().filter(|o| o.version == ix.version) {
             // Where the overlay's corners lie in this view, in clip space.
