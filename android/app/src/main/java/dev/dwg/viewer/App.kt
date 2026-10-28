@@ -506,9 +506,11 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
 private fun HistoryButtons(state: AppState, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for ((label, icon, shown, act) in listOf(
-            HistoryButton("Previous view", AppIcons.Back, state.canBack) { state.actions.viewBack() },
-            HistoryButton("Next view", AppIcons.Forward, state.canForward) { state.actions.viewForward() },
+        // Back stays in its place while Forward is shown (greyed out when there
+        // is nothing to go back to), so a tap aimed at Back never lands on Forward.
+        for ((label, icon, shown, enabled, act) in listOf(
+            HistoryButton("Previous view", AppIcons.Back, state.canBack || state.canForward, state.canBack) { state.actions.viewBack() },
+            HistoryButton("Next view", AppIcons.Forward, state.canForward, true) { state.actions.viewForward() },
         )) {
             AnimatedVisibility(
                 visible = state.hasDrawing && shown,
@@ -517,6 +519,7 @@ private fun HistoryButtons(state: AppState, modifier: Modifier = Modifier) {
             ) {
                 FilledIconButton(
                     onClick = act,
+                    enabled = enabled,
                     modifier = Modifier.size(32.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = colors.surfaceContainerHigh.copy(alpha = 0.85f),
@@ -557,6 +560,7 @@ private data class HistoryButton(
     val label: String,
     val icon: ImageVector,
     val shown: Boolean,
+    val enabled: Boolean,
     val onClick: () -> Unit,
 )
 
