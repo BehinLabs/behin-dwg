@@ -17,7 +17,7 @@ use dwg_render::export::{
 };
 use dwg_render::geojson::GeoOptions;
 use dwg_render::raster::{OverlayFonts, RasterOptions, render};
-use dwg_render::scene::{Affine, Document, Geometry};
+use dwg_render::scene::{Affine, Document, Geometry, Shape};
 
 uniffi::setup_scaffolding!();
 
@@ -58,6 +58,13 @@ pub struct EntityField {
 pub struct VersionName {
     pub key: String,
     pub label: String,
+}
+
+/// A point in the view the app navigates (drawing units).
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
 }
 
 /// A rectangle in drawing units.
@@ -316,6 +323,25 @@ impl Drawing {
             .ok()?
             .bounds_matching(|p| p.entity == handle)?;
         Some(Window::from(b))
+    }
+
+    /// The vertex or endpoint of a shape nearest a tap, for the measure
+    /// tool (a finger's reach, as a point of the view): the polylines'
+    /// vertices and the points. Of the layout seen from `angle`.
+    pub fn snap_at(
+        &self,
+        layout: u32,
+        angle: Angle,
+        view: ScreenView,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) -> Option<Point> {
+        let p = screen_point(view, x, y, width, height);
+        let reach = SNAP_REACH_PX * view.units_per_pixel;
+        let g = self.view_at(layout, angle).ok()?;
+        nearest_vertex(&g, p, reach, &|l| self.layer_shown(l)).map(|(q, _)| Point { x: q[0], y: q[1] })
     }
 
     fn layer_shown(&self, layer: u32) -> bool {
@@ -604,6 +630,51 @@ impl Drawing {
     }
 }
 
+/// How near a tap a vertex must be to be snapped to, in pixels.
+const SNAP_REACH_PX: f64 = 16.0;
+
+/// The point of the view under screen pixel (`x`, `y`) (y down) of a
+/// `width` x `height` view, turned with a plan.
+pub(crate) fn screen_point(view: ScreenView, x: f64, y: f64, width: f64, height: f64) -> [f64; 2] {
+    let (sn, cs) = view.rotation.sin_cos();
+    let dx = (x - width / 2.0) * view.units_per_pixel;
+    let dy = (height / 2.0 - y) * view.units_per_pixel;
+    [
+        view.center_x + cs * dx + sn * dy,
+        view.center_y - sn * dx + cs * dy,
+    ]
+}
+
+/// The vertex of a shown polyline (or point) of `g` nearest `p` within
+/// `reach`, with its distance.
+pub(crate) fn nearest_vertex(
+    g: &Geometry,
+    p: [f64; 2],
+    reach: f64,
+    visible: &dyn Fn(u32) -> bool,
+) -> Option<([f64; 2], f64)> {
+    let mut best: Option<([f64; 2], f64)> = None;
+    let mut see = |q: [f64; 2]| {
+        let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+        if d <= reach && best.is_none_or(|(_, b)| d < b) {
+            best = Some((q, d));
+        }
+    };
+    for pr in g.prims.iter().filter(|pr| visible(pr.layer)) {
+        // The shape's box is far from the tap: none of its vertices is near.
+        let b = pr.bbox;
+        if p[0] < b[0] - reach || p[0] > b[2] + reach || p[1] < b[1] - reach || p[1] > b[3] + reach {
+            continue;
+        }
+        match &pr.shape {
+            Shape::Poly { pts, .. } => pts.iter().copied().for_each(&mut see),
+            Shape::Point(q) => see(*q),
+            _ => {}
+        }
+    }
+    best
+}
+
 /// The version's name as [`Drawing::export`] takes it (what
 /// `dwg::Version::parse` reads).
 fn version_key(v: dwg::Version) -> String {
@@ -619,4 +690,51 @@ fn version_key(v: dwg::Version) -> String {
         Version::R2018 => "R2018",
     }
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tap on a polyline's vertex (or a finger's width from it) snaps to
+    /// it; one far from every shape does not. `DWG_ANDROID_SAMPLE=path`.
+    #[test]
+    fn snap_to_a_vertex() {
+        let Ok(path) = std::env::var("DWG_ANDROID_SAMPLE") else {
+            return;
+        };
+        let d = Drawing::open(path).unwrap();
+        let plan = Angle {
+            azimuth: 0.0,
+            elevation: 90.0,
+        };
+        let g = d.view_at(0, plan).unwrap();
+        let v = g
+            .prims
+            .iter()
+            .find_map(|p| match &p.shape {
+                Shape::Poly { pts, .. } if d.layer_shown(p.layer) => pts.first().copied(),
+                _ => None,
+            })
+            .expect("a polyline");
+        // A 1000 x 1000 pixel screen centred on the vertex, one unit a pixel.
+        let view = ScreenView {
+            center_x: v[0],
+            center_y: v[1],
+            units_per_pixel: 1.0,
+            rotation: 0.0,
+        };
+        let at = |dx: f64, dy: f64| d.snap_at(0, plan, view, 500.0 + dx, 500.0 + dy, 1000.0, 1000.0);
+        let hit = at(0.0, 0.0).expect("a vertex under the tap");
+        assert!((hit.x - v[0]).hypot(hit.y - v[1]) < SNAP_REACH_PX);
+        // Zoomed far in, 400 pixels away is nowhere near anything.
+        let far = ScreenView {
+            units_per_pixel: 1e-6,
+            ..view
+        };
+        assert!(
+            d.snap_at(0, plan, far, 100.0, 100.0, 1000.0, 1000.0)
+                .is_none()
+        );
+    }
 }

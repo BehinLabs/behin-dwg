@@ -19,14 +19,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -47,6 +46,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -57,11 +57,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
@@ -87,9 +87,11 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,20 +99,32 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
+import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Bbox
 import uniffi.dwg_android.EntityField
 import uniffi.dwg_android.Layer
@@ -173,6 +187,8 @@ interface AppActions {
     fun showLayers()
     fun showSection()
     fun showExport()
+    fun toggleMeasure()
+    fun clearMeasure()
     fun viewBack()
     fun viewForward()
     fun export(spec: ExportSpec)
@@ -206,6 +222,10 @@ class AppState {
     var selection by mutableStateOf<SelectionUi?>(null)
     var isolated by mutableStateOf(false)
     var viewer by mutableStateOf<Viewer?>(null)
+    /** The measure tool is on; its points (in the view) and the angle they were set at. */
+    var measuring by mutableStateOf(false)
+    var measure by mutableStateOf<List<Pair<Double, Double>>>(emptyList())
+    var measureAngle: Angle? = null
     var canBack by mutableStateOf(false)
     var canForward by mutableStateOf(false)
     var versions by mutableStateOf<List<VersionName>>(emptyList())
@@ -227,6 +247,8 @@ fun ViewerApp(state: AppState, dark: Boolean) {
 
             SelectionMarquee(state)
 
+            MeasureOverlay(state)
+
             AnimatedVisibility(
                 visible = !state.hasDrawing,
                 modifier = Modifier.fillMaxSize(),
@@ -244,6 +266,8 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                     .statusBarsPadding()
                     .padding(start = 12.dp, top = 68.dp),
             )
+
+            MeasurePrompt(state, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 68.dp))
 
             ShowAllButton(
                 state,
@@ -412,6 +436,13 @@ private fun TopBar(state: AppState, dark: Boolean, modifier: Modifier = Modifier
                         leadingIcon = { Icon(AppIcons.Section, null) },
                         enabled = state.hasDrawing && state.gpu && state.is3d,
                         onClick = { menu = false; state.actions.showSection() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Measure") },
+                        leadingIcon = { Icon(AppIcons.Measure, null) },
+                        trailingIcon = { Checkbox(checked = state.measuring, onCheckedChange = null) },
+                        enabled = state.hasDrawing,
+                        onClick = { menu = false; state.actions.toggleMeasure() },
                     )
                     DropdownMenuItem(
                         text = { Text("Save as…") },
@@ -622,6 +653,108 @@ private fun SelectionMarquee(state: AppState) {
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash * 0.7f), -phase * dash * 1.7f),
             ),
         )
+    }
+}
+
+/** What the measure tool asks for, and a way out. */
+@Composable
+private fun MeasurePrompt(state: AppState, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    AnimatedVisibility(
+        visible = state.measuring,
+        modifier = modifier,
+        enter = fadeIn() + scaleIn(),
+        exit = fadeOut() + scaleOut(),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = colors.surfaceContainerHigh.copy(alpha = 0.92f),
+            contentColor = colors.onSurface,
+        ) {
+            Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when (state.measure.size) {
+                        0 -> "Tap the first point"
+                        1 -> "Tap the second point"
+                        else -> "Tap for a new measurement"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                TextButton({ state.actions.toggleMeasure() }, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                    Text("Done")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The measure tool's points, the line between them and what it measures:
+ * the distance, the change across and up, and the angle (degrees from
+ * across), on the screen's plane (the Top view gives true distances). Drawn
+ * each frame so it follows a pan or a zoom; a turn of the view ends it.
+ */
+@Composable
+private fun MeasureOverlay(state: AppState) {
+    val points = state.measure
+    if (points.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    val text = rememberTextMeasurer()
+    var tick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            withFrameNanos { tick = it }
+            // A measurement is of the view it was made in.
+            if (state.viewer?.angle() != state.measureAngle) state.actions.clearMeasure()
+        }
+    }
+    val accent = Color(0xFFFFA000)
+    Canvas(Modifier.fillMaxSize()) {
+        tick.let { }
+        val screen = state.viewer?.screen() ?: return@Canvas
+        val v = screen.view
+        fun at(p: Pair<Double, Double>): Offset {
+            val dx = p.first - v.centerX
+            val dy = p.second - v.centerY
+            val (sn, cs) = sin(v.rotation) to cos(v.rotation)
+            return Offset(
+                (screen.width / 2f + (cs * dx + sn * dy) / v.unitsPerPixel).toFloat(),
+                (screen.height / 2f - (-sn * dx + cs * dy) / v.unitsPerPixel).toFloat(),
+            )
+        }
+        val a = at(points[0])
+        val width = 2.dp.toPx()
+        // A ring over a soft disc: seen beside a fingertip.
+        fun mark(p: Offset) {
+            drawCircle(accent.copy(alpha = 0.25f), 9.dp.toPx(), p)
+            drawCircle(accent, 7.dp.toPx(), p, style = Stroke(width))
+            drawCircle(accent, 1.5.dp.toPx(), p)
+        }
+        if (points.size == 2) {
+            val b = at(points[1])
+            drawLine(accent, a, b, width)
+            mark(b)
+        }
+        mark(a)
+        if (points.size == 2) {
+            val (dx, dy) = points[1].first - points[0].first to points[1].second - points[0].second
+            val angle = Math.toDegrees(atan2(dy, dx))
+            val label = buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp)) {
+                    append("%.3f".format(hypot(dx, dy)))
+                }
+                append("\nΔx %.3f   Δy %.3f   %.1f°".format(dx, dy, angle))
+            }
+            val laid = text.measure(label, TextStyle(color = Color.White, fontSize = 11.sp))
+            val pad = 6.dp.toPx()
+            val mid = (a + at(points[1])) / 2f
+            val w = laid.size.width + 2 * pad
+            val h = laid.size.height + 2 * pad
+            val x = (mid.x - w / 2).coerceIn(4.dp.toPx(), (size.width - w - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))
+            val y = (mid.y - h - 8.dp.toPx()).let { if (it < 0) mid.y + 8.dp.toPx() else it }
+            drawRoundRect(Color.Black.copy(alpha = 0.78f), Offset(x, y), Size(w, h), CornerRadius(6.dp.toPx()))
+            drawText(laid, topLeft = Offset(x + pad, y + pad))
+        }
     }
 }
 

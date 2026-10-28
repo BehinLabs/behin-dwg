@@ -44,7 +44,7 @@ class DrawingView(context: Context) : View(context), Viewer {
         history.touch()
     }.apply {
         onDoubleTap = ::fit
-        onTap = { x, y -> pickAt(x, y) }
+        onTap = { x, y -> if (measuring) measureAt(x, y) else pickAt(x, y) }
     }
 
     private var frame: Bitmap? = null
@@ -209,6 +209,25 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     override fun screen(): Screen? =
         if (width == 0 || height == 0) null else Screen(nav.view, width, height)
+
+    override var measuring = false
+
+    override var onMeasurePoint: (Double, Double, Boolean) -> Unit = { _, _, _ -> }
+
+    override fun measureAt(x: Float, y: Float) {
+        val d = drawing ?: return
+        val raw = nav.toWorld(x, y)
+        // The tap is marked at once; the snap, found off the UI thread, moves it.
+        onMeasurePoint(raw.first, raw.second, false)
+        val (v, w, h) = Triple(nav.view, width, height)
+        val (l, a) = layout to shown
+        worker.execute {
+            val snap = runCatching { d.snapAt(l, a, v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble()) }
+            post {
+                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, true) }
+            }
+        }
+    }
 
     override fun pickAt(x: Float, y: Float) {
         val d = drawing ?: return

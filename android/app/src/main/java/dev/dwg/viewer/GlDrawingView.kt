@@ -96,7 +96,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         setEGLConfigChooser(8, 8, 8, 8, 24, 0)
         // The flat shapes are built for one angle: again once it stops changing.
         nav.onGestureEnd = { if (solid) prepare() }
-        nav.onTap = { x, y -> pickAt(x, y) }
+        nav.onTap = { x, y -> if (measuring) measureAt(x, y) else pickAt(x, y) }
         preserveEGLContextOnPause = true
         setRenderer(object : Renderer {
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -325,6 +325,26 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     override fun screen(): Screen? {
         val (w, h) = surfaceSize
         return if (w == 0 || h == 0) null else Screen(nav.view, w, h)
+    }
+
+    override var measuring = false
+
+    override var onMeasurePoint: (Double, Double, Boolean) -> Unit = { _, _, _ -> }
+
+    override fun measureAt(x: Float, y: Float) {
+        val (w, h) = surfaceSize
+        val raw = nav.toWorld(x, y)
+        // The tap is marked at once; the snap, found off the UI thread, moves it.
+        onMeasurePoint(raw.first, raw.second, false)
+        val s = scene
+        if (s == null || w == 0 || h == 0) return
+        val (v, az, el) = Triple(nav.view, azimuth, elevation)
+        worker.execute {
+            val snap = runCatching { s.snap(v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble(), az, el) }
+            post {
+                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, true) }
+            }
+        }
     }
 
     override fun pickAt(x: Float, y: Float) {

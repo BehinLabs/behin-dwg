@@ -52,6 +52,13 @@ class Navigator(context: Context, private val changed: () -> Unit) {
         changed()
     }
 
+    /** The point of the view under screen pixel (`x`, `y`) (y down). */
+    fun toWorld(x: Float, y: Float): Pair<Double, Double> {
+        val v = view
+        val (ox, oy) = unturn((x - width / 2.0) * v.unitsPerPixel, (height / 2.0 - y) * v.unitsPerPixel, v.rotation)
+        return (v.centerX + ox) to (v.centerY + oy)
+    }
+
     /** Shows `v` again (from the view history). */
     fun restore(v: ScreenView) {
         view = v

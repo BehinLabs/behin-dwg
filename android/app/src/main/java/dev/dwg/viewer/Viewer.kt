@@ -43,6 +43,18 @@ interface Viewer {
     /** [history] gained or lost a step to go to. */
     var onHistoryChanged: () -> Unit
 
+    /** While set, a tap gives a point to measure with ([onMeasurePoint]) instead of picking. */
+    var measuring: Boolean
+
+    /**
+     * A point of the view to measure from or to. At once the tap itself; then,
+     * with `refined`, the vertex the tap snapped to, which replaces it.
+     */
+    var onMeasurePoint: (x: Double, y: Double, refined: Boolean) -> Unit
+
+    /** Looks for the point to measure at a tap at a pixel of the view. */
+    fun measureAt(x: Float, y: Float)
+
     /** Draws this entity in the selection colour (null: none). */
     fun setSelected(handle: ULong?)
 

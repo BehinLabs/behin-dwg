@@ -28,7 +28,9 @@ use dwg_render::export::screen_rgb;
 use dwg_render::raster::{RasterOptions, render_overlay};
 use dwg_render::scene::{Affine, Geometry, WorldScene, WorldView};
 
-use crate::{Drawing, DwgError, Window, background, background_pool};
+use crate::{
+    Drawing, DwgError, Point, Window, background, background_pool, nearest_vertex, screen_point,
+};
 
 /// A layout's view in GPU buffers, ready to hand to a [`GlRenderer`].
 #[derive(uniffi::Object)]
@@ -241,6 +243,42 @@ impl GpuScene {
         world
             .or_else(|| self.geometry.pick_both(p, tol, visible))
             .map(|(entity, _)| entity)
+    }
+
+    /// The vertex or end of a shape nearest a tap (for the measure tool), as
+    /// a point of the navigated view: the flat shapes' vertices and the ends
+    /// of the 3D lines at the angle shown. Off the GL thread.
+    pub fn snap(
+        &self,
+        view: ScreenView,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        azimuth: f64,
+        elevation: f64,
+    ) -> Option<Point> {
+        let mut p = screen_point(view, x, y, width, height);
+        p[0] += self.built_k[0];
+        p[1] += self.built_k[1];
+        let reach = 16.0 * view.units_per_pixel;
+        let visible = |layer: u32| self.drawing.layer_shown(layer);
+        let mut best = nearest_vertex(&self.geometry, p, reach, &visible);
+        if let Some(w) = self.world.as_ref() {
+            let wv = WorldView::new(w.scene.clone(), &Affine::view(azimuth, elevation));
+            for l in wv.lines_near(p, reach).filter(|l| visible(l.layer)) {
+                for q in [wv.project(l.a), wv.project(l.b)] {
+                    let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+                    if d <= reach && best.is_none_or(|(_, b)| d < b) {
+                        best = Some((q, d));
+                    }
+                }
+            }
+        }
+        best.map(|(q, _)| Point {
+            x: q[0] - self.built_k[0],
+            y: q[1] - self.built_k[1],
+        })
     }
 
     /// The rectangle holding an entity, in the view the app navigates (the

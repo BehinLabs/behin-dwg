@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity(), AppActions {
         v.onMessage = ::onViewerMessage
         v.onPicked = ::onPicked
         v.onSelectionWindow = ::onSelectionWindow
+        v.measuring = state.measuring
+        v.onMeasurePoint = ::onMeasurePoint
         v.onHistoryChanged = {
             state.canBack = v.history.canBack
             state.canForward = v.history.canForward
@@ -198,6 +200,7 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.selection = null
                 viewer.setSelected(null)
                 state.isolated = false
+                state.measure = emptyList()
                 state.versions = it.versions()
                 state.papers = it.papers()
                 (viewer as? GlDrawingView)?.clearSection()
@@ -239,6 +242,35 @@ class MainActivity : ComponentActivity(), AppActions {
     override fun showSection() {
         if (viewer !is GlDrawingView) return
         state.sheet = Sheet.Section
+    }
+
+    override fun toggleMeasure() {
+        val on = !state.measuring
+        state.measuring = on
+        viewer.measuring = on
+        state.measure = emptyList()
+        if (on) {
+            // Taps give points now, not a selection.
+            state.selection = null
+            viewer.setSelected(null)
+            state.sheet = null
+        }
+    }
+
+    override fun clearMeasure() {
+        state.measure = emptyList()
+    }
+
+    /** A point to measure from or to (two make a measurement; a third starts again). */
+    private fun onMeasurePoint(x: Double, y: Double, refined: Boolean) {
+        if (refined) {
+            // The vertex the last tap snapped to takes its place.
+            if (state.measure.isNotEmpty()) state.measure = state.measure.dropLast(1) + (x to y)
+            return
+        }
+        val kept = if (state.measure.size >= 2) emptyList() else state.measure
+        state.measure = kept + (x to y)
+        state.measureAngle = viewer.angle()
     }
 
     override fun showExport() {
@@ -292,6 +324,7 @@ class MainActivity : ComponentActivity(), AppActions {
         viewer.setSelected(null)
         state.layout = i
         state.sheet = null
+        state.measure = emptyList()
         viewer.show(d, i)
     }
 
