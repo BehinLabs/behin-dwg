@@ -9373,6 +9373,30 @@ mod tests {
 mod hatch_azimuth_tests {
     use super::*;
 
+    /// The gores of `issues/GLOBO AEROSTATICO.dwg` are faces of analytic
+    /// spheres, cones and tori. Kept with the seam walked out and back in
+    /// their boundary, the fill spilled across the neighbouring gore (blue
+    /// showing through the yellow, 355,068 triangles); with only the cycle
+    /// the shaded model has 331,979.
+    #[test]
+    fn the_balloon_gores_of_an_analytic_surface_keep_only_their_cycle() {
+        let path = std::path::Path::new(
+            "~/Downloads/DWG_Files/New3D/issues/GLOBO AEROSTATICO.dwg",
+        );
+        let Ok(doc) = Document::open(path, &[], None) else {
+            return;
+        };
+        let g = doc.build_view(0, &Affine::view(-35.0, 25.0), true, false, true);
+        let Some(world) = g.world else {
+            panic!("a shaded view has no world scene");
+        };
+        let n = world.scene.tris.len();
+        assert!(
+            n < 340_000,
+            "{n} triangles: the gores spill over each other"
+        );
+    }
+
     /// The spoiler of `New3D/FERRARI BLACK.dwg` is on a red layer and its solid
     /// has a black material, but each of its faces has the Global material,
     /// which has no colour. The faces keep the layer's red, as the model's

@@ -713,7 +713,9 @@ fn find_rot_surface(
             _ => {}
         }
     }
-    let [origin, axis] = vecs[..] else { return None };
+    let [origin, axis] = vecs[..] else {
+        return None;
+    };
     let profile = find_nurbs(&Rec {
         toks: toks[at..end?].to_vec(),
         ..r.clone()
@@ -728,14 +730,10 @@ fn find_rot_surface(
         [v[0] - h * a[0], v[1] - h * a[1], v[2] - h * a[2]]
     };
     // The direction the profile lies in from the axis (it is planar there).
-    let far = profile
-        .ctrl
-        .iter()
-        .map(|c| radial(rel(c)))
-        .max_by(|x, y| {
-            (x[0] * x[0] + x[1] * x[1] + x[2] * x[2])
-                .total_cmp(&(y[0] * y[0] + y[1] * y[1] + y[2] * y[2]))
-        })?;
+    let far = profile.ctrl.iter().map(|c| radial(rel(c))).max_by(|x, y| {
+        (x[0] * x[0] + x[1] * x[1] + x[2] * x[2])
+            .total_cmp(&(y[0] * y[0] + y[1] * y[1] + y[2] * y[2]))
+    })?;
     let e1 = unit(far);
     if e1.iter().all(|x| *x == 0.0) {
         return None;
@@ -785,9 +783,17 @@ fn find_rot_surface(
 /// A support surface of a rolling-ball blend: where a point nearest to it
 /// touches it.
 enum Support {
-    Plane { origin: V3, normal: V3 },
+    Plane {
+        origin: V3,
+        normal: V3,
+    },
     /// `slope` is the change of radius per unit along the axis.
-    Cone { center: V3, axis: V3, radius: f64, slope: f64 },
+    Cone {
+        center: V3,
+        axis: V3,
+        radius: f64,
+        slope: f64,
+    },
 }
 
 impl Support {
@@ -797,9 +803,18 @@ impl Support {
         match *self {
             Support::Plane { origin, normal } => {
                 let d = dot(sub(c, origin), normal);
-                [c[0] - d * normal[0], c[1] - d * normal[1], c[2] - d * normal[2]]
+                [
+                    c[0] - d * normal[0],
+                    c[1] - d * normal[1],
+                    c[2] - d * normal[2],
+                ]
             }
-            Support::Cone { center, axis, radius, slope } => {
+            Support::Cone {
+                center,
+                axis,
+                radius,
+                slope,
+            } => {
                 let rel = sub(c, center);
                 let h = dot(rel, axis);
                 let rad = sub(rel, [h * axis[0], h * axis[1], h * axis[2]]);
@@ -883,7 +898,8 @@ fn find_blend_surface(
                 supports.push(Support::Cone {
                     center: place(vecs[0]),
                     axis: unit(dir(vecs[1])),
-                    radius: (major[0] * major[0] + major[1] * major[1] + major[2] * major[2]).sqrt(),
+                    radius: (major[0] * major[0] + major[1] * major[1] + major[2] * major[2])
+                        .sqrt(),
                     slope: sin / cos,
                 });
             }
@@ -898,9 +914,10 @@ fn find_blend_surface(
     }
     // The centre curve: the `nubs` of the `off_int_cur` that follows, up to
     // the end of that curve.
-    let from = at + toks[at..]
-        .iter()
-        .position(|t| matches!(t, Tok::Str(s) if s == "off_int_cur"))?;
+    let from = at
+        + toks[at..]
+            .iter()
+            .position(|t| matches!(t, Tok::Str(s) if s == "off_int_cur"))?;
     let mut depth = 0i32;
     let mut to = toks.len();
     for (i, t) in toks[from..].iter().enumerate() {
@@ -954,7 +971,11 @@ fn find_blend_surface(
             return None;
         }
         let r = 0.5 * (ra + rb);
-        let m = [a[0] / ra + b[0] / rb, a[1] / ra + b[1] / rb, a[2] / ra + b[2] / rb];
+        let m = [
+            a[0] / ra + b[0] / rb,
+            a[1] / ra + b[1] / rb,
+            a[2] / ra + b[2] / rb,
+        ];
         let ml = len(m);
         // Half the angle between the contact points; a ball that touches
         // on opposite sides has no short arc to take.
@@ -988,8 +1009,11 @@ fn find_blend_surface(
 /// and an edge walked out and back is a cycle with no area and drops out.
 /// A walk that is left with one loop is kept whole: that loop is a circle
 /// round the surface (the cap of a flare above its rim), and only the seam
-/// walked out and back tells the fill which side of it the face is on.
-fn split_at_doubled_edges(pts: Vec<V3>) -> Vec<Vec<V3>> {
+/// walked out and back tells the fill which side of it the face is on. That
+/// is for a spline surface (`keep_single`); the gores of an analytic sphere,
+/// cone or torus (GLOBO AEROSTATICO.dwg) fill wrongly with their out-and-back
+/// edges kept, so they keep only the cycle.
+fn split_at_doubled_edges(pts: Vec<V3>, keep_single: bool) -> Vec<Vec<V3>> {
     let key = |p: &V3| p.map(|x| (x * 1e6).round() as i64);
     let mut stack: Vec<V3> = Vec::new();
     let mut at: std::collections::HashMap<[i64; 3], usize> = std::collections::HashMap::new();
@@ -1014,7 +1038,7 @@ fn split_at_doubled_edges(pts: Vec<V3>) -> Vec<Vec<V3>> {
             }
         }
     }
-    if loops.len() < 2 {
+    if keep_single && loops.len() < 2 {
         return vec![pts];
     }
     loops
@@ -2044,7 +2068,11 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                 pts.pop();
             }
             if pts.len() >= 3 {
-                loops.extend(split_at_doubled_edges(pts.into_iter().map(place).collect()));
+                let spline = rec_at(recs, surf).is_some_and(|s| s.name == "spline-surface");
+                loops.extend(split_at_doubled_edges(
+                    pts.into_iter().map(place).collect(),
+                    spline,
+                ));
             }
             if next_loop == l {
                 break;
@@ -2069,8 +2097,16 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                         // the other way than the (u, v) orientation: the
                         // same cone with both negated has its sense turned
                         // (below).
-                        sin: if r[11] < 0.0 && r[10].abs() > r[11].abs() { -r[10] } else { r[10] },
-                        cos: if r[10].abs() > r[11].abs() { r[11].abs() } else { r[11] },
+                        sin: if r[11] < 0.0 && r[10].abs() > r[11].abs() {
+                            -r[10]
+                        } else {
+                            r[10]
+                        },
+                        cos: if r[10].abs() > r[11].abs() {
+                            r[11].abs()
+                        } else {
+                            r[11]
+                        },
                     },
                     "sphere-surface" if r.len() >= 10 => Surface::Sphere {
                         center: place(v3(0)),
@@ -2088,7 +2124,10 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                         // the tube (a twentieth of it) is a sphere either
                         // way: the dome of a tank, whose lemon would bulge
                         // into the body.
-                        major: if r[6] < 0.0 && r[7].abs() > r[6].abs() && r[6].abs() > 0.05 * r[7].abs() {
+                        major: if r[6] < 0.0
+                            && r[7].abs() > r[6].abs()
+                            && r[6].abs() > 0.05 * r[7].abs()
+                        {
                             r[6] * scale
                         } else {
                             r[6].abs() * scale
@@ -2104,13 +2143,15 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                     },
                     "spline-surface" if find_rot_surface(s, &place, &dir).is_some() => {
                         // Built in the world already.
-                        find_rot_surface(s, &place, &dir)
-                            .map_or(Surface::Other, |nb| Surface::Spline(std::sync::Arc::new(nb)))
+                        find_rot_surface(s, &place, &dir).map_or(Surface::Other, |nb| {
+                            Surface::Spline(std::sync::Arc::new(nb))
+                        })
                     }
                     "spline-surface" if find_blend_surface(s, &place, &dir).is_some() => {
                         // Built in the world already.
-                        find_blend_surface(s, &place, &dir)
-                            .map_or(Surface::Other, |nb| Surface::Spline(std::sync::Arc::new(nb)))
+                        find_blend_surface(s, &place, &dir).map_or(Surface::Other, |nb| {
+                            Surface::Spline(std::sync::Arc::new(nb))
+                        })
                     }
                     "spline-surface" => match find_nurbs_surface(s) {
                         Some(mut nb) => {
@@ -2138,10 +2179,15 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
         if loops.is_empty() && !matches!(surface, Surface::Sphere { .. } | Surface::Torus { .. }) {
             continue;
         }
-        let inward = rec_at(recs, surf)
-            .is_some_and(|s| s.name == "sphere-surface" && s.reals().get(3).is_some_and(|r| *r < 0.0));
-        let turned = rec_at(recs, surf)
-            .is_some_and(|s| s.name == "cone-surface" && s.reals().get(11).is_some_and(|c| *c < 0.0 && s.reals()[10].abs() > c.abs()));
+        let inward = rec_at(recs, surf).is_some_and(|s| {
+            s.name == "sphere-surface" && s.reals().get(3).is_some_and(|r| *r < 0.0)
+        });
+        let turned = rec_at(recs, surf).is_some_and(|s| {
+            s.name == "cone-surface"
+                && s.reals()
+                    .get(11)
+                    .is_some_and(|c| *c < 0.0 && s.reals()[10].abs() > c.abs())
+        });
         let name = rec_at(recs, surf).map_or("none".to_string(), surface_name);
         // The colour the model gives this face, if it gives one.
         let color = colors.get(&(fi as i64)).copied();
@@ -2309,8 +2355,13 @@ mod tests {
 
     #[test]
     fn a_band_between_two_rings_splits_into_the_rings() {
-        let loops = split_at_doubled_edges(band(0.0, 1.0));
-        assert_eq!(loops.len(), 2, "{:?}", loops.iter().map(Vec::len).collect::<Vec<_>>());
+        let loops = split_at_doubled_edges(band(0.0, 1.0), true);
+        assert_eq!(
+            loops.len(),
+            2,
+            "{:?}",
+            loops.iter().map(Vec::len).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -2321,9 +2372,14 @@ mod tests {
         walk.extend(ring(1.0, 1.0, 16).into_iter().skip(1));
         walk.extend((0..4).rev().map(|i| [1.0, 0.0, i as f64 / 4.0]));
         let n = walk.len();
-        let loops = split_at_doubled_edges(walk);
+        let loops = split_at_doubled_edges(walk.clone(), true);
         assert_eq!(loops.len(), 1);
         assert_eq!(loops[0].len(), n);
+        // An analytic surface keeps only the cycle, not the seam walked out
+        // and back.
+        let loops = split_at_doubled_edges(walk, false);
+        assert_eq!(loops.len(), 1);
+        assert!(loops[0].len() < n);
     }
 
     #[test]
