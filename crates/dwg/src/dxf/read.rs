@@ -242,6 +242,8 @@ fn standard_class(dxf: &str) -> Option<(&'static str, bool)> {
         "TABLESTYLE" => ("AcDbTableStyle", false),
         "CELLSTYLEMAP" => ("AcDbCellStyleMap", false),
         "SURFACE" => ("AcDbSurface", true),
+        "EXTRUDEDSURFACE" => ("AcDbExtrudedSurface", true),
+        "REVOLVEDSURFACE" => ("AcDbRevolvedSurface", true),
         _ => return None,
     })
 }
@@ -299,8 +301,12 @@ fn dwg_type(r: &Raw, parent: Option<&str>) -> String {
         )
         .into(),
         "DICTIONARYWDFLT" => "ACDBDICTIONARYWDFLT".into(),
-        // A procedural surface's own data (profile, parameters) has no DWG
-        // form we can write: its body and isolines make a plain surface.
+        // Extruded and revolved surfaces with their own data keep their type
+        // (and become plain surfaces if it does not read, see `read_tags`).
+        // The other procedural types' data has no DWG form we can write:
+        // their body and isolines make a plain surface.
+        "EXTRUDEDSURFACE" if r.has_subclass("AcDbExtrudedSurface") => "EXTRUDEDSURFACE".into(),
+        "REVOLVEDSURFACE" if r.has_subclass("AcDbRevolvedSurface") => "REVOLVEDSURFACE".into(),
         "EXTRUDEDSURFACE" | "LOFTEDSURFACE" | "REVOLVEDSURFACE" | "SWEPTSURFACE"
         | "PLANESURFACE" | "NURBSURFACE" => "SURFACE".into(),
         "PLACEHOLDER" => "ACDBPLACEHOLDER".into(),
@@ -743,7 +749,7 @@ fn read_tags_with(
             // The raw data is in the layout of the version that wrote it; into
             // another version it would be garbage (found with the ODA).
             .filter(|p| p.origin.unwrap_or(dxf_version) == version);
-        let type_name = match &proxied {
+        let mut type_name = match &proxied {
             Some(p) => p.type_name.clone(),
             None => dwg_type(r, parent),
         };
@@ -751,7 +757,7 @@ fn read_tags_with(
             Some(c) => Some(c),
             None => class_for(&mut classes, &type_name, &mut report),
         };
-        let Some(type_code) = code else {
+        let Some(mut type_code) = code else {
             *skipped.entry(r.dxf.clone()).or_default() += 1;
             continue;
         };
@@ -909,6 +915,21 @@ fn read_tags_with(
                 *skipped.entry(r.dxf.clone()).or_default() += 1;
                 continue;
             }
+        }
+        // A procedural surface whose own data did not read, or whose
+        // profile is in the layout of another version than the DWG's, is
+        // kept as a plain surface.
+        if let ObjectData::Surface(s) = &mut data
+            && type_name != "SURFACE"
+            && (s.procedural.is_none() || version != dxf_version)
+        {
+            s.procedural = None;
+            let Some(c) = class_for(&mut classes, "SURFACE", &mut report) else {
+                *skipped.entry(r.dxf.clone()).or_default() += 1;
+                continue;
+            };
+            type_name = "SURFACE".into();
+            type_code = c;
         }
         // Solids: binary ACIS (R2004+) needs a SAB form of the SAT text; a
         // solid that has none cannot be written.

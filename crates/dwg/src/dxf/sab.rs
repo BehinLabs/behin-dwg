@@ -763,6 +763,13 @@ fn record<I: Io>(io: &mut I, name: &str) -> Option<()> {
             header(io)?;
             ptrs(io, 5)?;
         }
+        // A wire body (the profile of a procedural surface): next, coedge,
+        // owner, subshell, then the side, as the ODA writes it.
+        "wire" => {
+            header(io)?;
+            ptrs(io, 4)?;
+            io.flag(["out", "in"])?;
+        }
         "face" => {
             header(io)?;
             ptrs(io, 5)?;

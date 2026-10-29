@@ -2704,6 +2704,72 @@ pub fn sat_lines(a: &Acis) -> Option<Vec<Vec<u8>>> {
     Some(lines)
 }
 
+/// SAT text lines (group 1, continued in 3s) as stored: each character is
+/// a byte of the encoded text (§20.4.41).
+pub(super) fn read_sat_lines<S: DxfIo>(s: &mut S) -> Result<Vec<String>> {
+    let mut lines: Vec<String> = Vec::new();
+    s.repeated(1, &mut lines, |s, l| {
+        s.str(1, l)?;
+        let mut more = Vec::new();
+        s.repeated(3, &mut more, |s, m: &mut String| s.str(3, m))?;
+        l.push_str(&more.concat());
+        // A caret is written as "^ " (the DXF control-character escape),
+        // and an encoded 'A' is a caret.
+        if l.contains("^ ") {
+            *l = l.replace("^ ", "^");
+        }
+        Ok(())
+    })?;
+    Ok(lines)
+}
+
+/// The plain SAT text of lines read by [`read_sat_lines`].
+pub(super) fn decode_sat_lines(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|l| {
+            l.chars()
+                .map(|c| {
+                    if c == ' ' {
+                        c
+                    } else {
+                        (159u8.wrapping_sub(c as u32 as u8)) as char
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Encoded SAT lines (see [`super::sab::encode_line`]) as group 1, long
+/// lines continued in 3s.
+pub(super) fn write_sat_lines<S: DxfIo>(s: &mut S, lines: &[Vec<u8>]) -> Result<()> {
+    for l in lines {
+        // Characters are bytes of the encoded text.
+        let chars: Vec<char> = l
+            .iter()
+            .flat_map(|&b| {
+                if b == b'^' {
+                    vec!['^', ' ']
+                } else {
+                    vec![b as char]
+                }
+            })
+            .collect();
+        let mut chunks = chars.chunks(255);
+        let mut first: String = chunks
+            .next()
+            .map(|c| c.iter().collect())
+            .unwrap_or_default();
+        s.str(1, &mut first)?;
+        for c in chunks {
+            let mut t: String = c.iter().collect();
+            s.str(3, &mut t)?;
+        }
+    }
+    Ok(())
+}
+
 /// A stable GUID-shaped id for an object's ACDSDATA record.
 fn acds_guid(handle_text: &str) -> String {
     let h = u64::from_str_radix(handle_text, 16).unwrap_or(0);
@@ -2715,7 +2781,8 @@ impl DxfBody for Surface {
         self.body.dxf(s, cx)?;
         s.subclass("AcDbSurface")?;
         s.num(71, &mut self.u_isolines)?;
-        s.num(72, &mut self.v_isolines)
+        s.num(72, &mut self.v_isolines)?;
+        super::procedural::surface_dxf(self, s, cx)
     }
 }
 
@@ -2726,20 +2793,8 @@ impl DxfBody for Acis {
         if s.is_reading() {
             let mut version = 1i16;
             s.num(70, &mut version)?;
+            let lines = read_sat_lines(s)?;
             let mut text: Vec<u8> = Vec::new();
-            let mut lines: Vec<String> = Vec::new();
-            s.repeated(1, &mut lines, |s, l| {
-                s.str(1, l)?;
-                let mut more = Vec::new();
-                s.repeated(3, &mut more, |s, m: &mut String| s.str(3, m))?;
-                l.push_str(&more.concat());
-                // A caret is written as "^ " (the DXF control-character
-                // escape), and an encoded 'A' is a caret.
-                if l.contains("^ ") {
-                    *l = l.replace("^ ", "^");
-                }
-                Ok(())
-            })?;
             for l in &lines {
                 text.extend(l.chars().map(|c| c as u32 as u8));
                 text.push(b'\n');
@@ -2748,20 +2803,7 @@ impl DxfBody for Acis {
                 // DWG from R2004 holds binary ACIS (and R2000 text); both with
                 // an empty wireframe and a closing empty block, as AutoCAD and
                 // the ODA write them.
-                let plain: Vec<String> = lines
-                    .iter()
-                    .map(|l| {
-                        l.chars()
-                            .map(|c| {
-                                if c == ' ' {
-                                    c
-                                } else {
-                                    (159u8.wrapping_sub(c as u32 as u8)) as char
-                                }
-                            })
-                            .collect()
-                    })
-                    .collect();
+                let plain = decode_sat_lines(&lines);
                 if v >= Version::R2004 {
                     self.data = super::sab::from_sat(&plain).map(|sab| {
                         self.data2 = super::sab::empty_like(&sab).map(|e| AcisData {
@@ -2822,29 +2864,7 @@ impl DxfBody for Acis {
         } else if let Some(lines) = sat_lines_for(self, cx.acis_sab) {
             let mut one = 1i16;
             s.num(70, &mut one)?;
-            for l in lines {
-                // Characters are bytes of the encoded text; long lines continue in 3s.
-                let chars: Vec<char> = l
-                    .iter()
-                    .flat_map(|&b| {
-                        if b == b'^' {
-                            vec!['^', ' ']
-                        } else {
-                            vec![b as char]
-                        }
-                    })
-                    .collect();
-                let mut chunks = chars.chunks(255);
-                let mut first: String = chunks
-                    .next()
-                    .map(|c| c.iter().collect())
-                    .unwrap_or_default();
-                s.str(1, &mut first)?;
-                for c in chunks {
-                    let mut t: String = c.iter().collect();
-                    s.str(3, &mut t)?;
-                }
-            }
+            write_sat_lines(s, &lines)?;
         }
         if !self.is_region() && cx.type_name == "3DSOLID" {
             s.subclass("AcDb3dSolid")?;

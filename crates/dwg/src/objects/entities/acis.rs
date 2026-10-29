@@ -283,6 +283,9 @@ pub struct Acis {
     is_region: bool,
     /// The body of a surface type, which has no history handle.
     is_surface: bool,
+    /// A BODY, which has no history handle from R2013 (none of the 66
+    /// R2013+ BODYs in the samples has one).
+    is_body: bool,
 }
 
 impl Acis {
@@ -292,9 +295,23 @@ impl Acis {
             ..Default::default()
         }
     }
+
+    /// The body of a 3DSOLID or a BODY (by DWG/DXF type name).
+    pub fn for_type(type_name: &str) -> Self {
+        Acis {
+            is_body: type_name == "BODY",
+            ..Default::default()
+        }
+    }
+
+    /// Whether the R2013+ in-stream handles end with a history handle: only
+    /// a 3DSOLID's do.
+    fn has_r2013_history(&self) -> bool {
+        !self.is_region && !self.is_surface && !self.is_body
+    }
 }
 
-fn io_opt_acis<S: BitIo>(s: &mut S, d: &mut Option<AcisData>) -> Result<()> {
+pub(super) fn io_opt_acis<S: BitIo>(s: &mut S, d: &mut Option<AcisData>) -> Result<()> {
     let mut empty = d.is_none();
     s.b(&mut empty)?;
     if empty {
@@ -403,15 +420,35 @@ impl Acis {
         s.bl(&mut self.r2013_end)
     }
 
+    /// After [`Acis::decode_r2013`] on reading: makes the decoded fields the
+    /// body's source when they hold everything the stream had, so edits to
+    /// them are written. That is when the modeller data is not in the stream
+    /// (it is in the DataStorage section) and the handles are the ones the
+    /// layout has: the face materials, then the history of a 3DSOLID.
+    /// The raw stream and handles are then dropped; otherwise they are kept
+    /// and written as they were. Returns whether the fields were adopted.
+    fn adopt_r2013_fields(&mut self) -> bool {
+        let materials = self.materials.len();
+        let has_history = self.has_r2013_history();
+        if self.data.is_some() || self.r2013_handles.len() != materials + usize::from(has_history) {
+            return false;
+        }
+        let mut handles = std::mem::take(&mut self.r2013_handles);
+        self.history = has_history.then(|| handles.pop()).flatten();
+        self.extra_handles = handles;
+        self.r2013_data = crate::bits::BitWriter::new();
+        true
+    }
+
     /// The R2013+ handles written from the fields: the face materials
-    /// (`extra_handles`), then the history of a 3DSOLID or BODY (null when
-    /// there is none).
+    /// (`extra_handles`), then the history of a 3DSOLID (null when there is
+    /// none).
     fn write_r2013_handles<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         let n = i32::try_from(self.extra_handles.len())
             .map_err(|_| Error::invalid("ACIS material handles", "too many"))?;
         crate::objects::common::io_handles(s, n, &mut self.extra_handles)?;
         let mut history = self.history;
-        crate::objects::common::io_opt_handle(s, !self.is_region && !self.is_surface, &mut history)
+        crate::objects::common::io_opt_handle(s, self.has_r2013_history(), &mut history)
     }
 }
 
@@ -423,10 +460,12 @@ impl Body for Acis {
                 return self.write_r2013_handles(s);
             }
             s.opaque_data(&mut self.r2013_data)?;
-            if s.is_reading() {
-                self.decode_r2013(s.version(), true);
+            let decoded = s.is_reading() && self.decode_r2013(s.version(), true).is_some();
+            fields::handles_to_end(s, &mut self.r2013_handles)?;
+            if decoded {
+                self.adopt_r2013_fields();
             }
-            return fields::handles_to_end(s, &mut self.r2013_handles);
+            return Ok(());
         }
         io_opt_acis(s, &mut self.data)?;
         let mut wire = self.wireframe.is_some();
@@ -463,14 +502,20 @@ impl Body for Acis {
 /// profile and the extrusion, revolution, ... parameters) follows and is kept
 /// undecoded in `extra`.
 ///
-/// From R2013 the whole stream is kept in `body.r2013_data` (written as is);
-/// the isolines and `extra` are decoded from it on reading.
+/// From R2013 the whole stream is read into `body.r2013_data`; the isolines
+/// and `extra` are decoded from it.
+///
+/// EXTRUDEDSURFACE and REVOLVEDSURFACE data is decoded into `procedural`
+/// (and `extra` is then empty); other types, and data that does not have
+/// the known layout, stay in `extra`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Surface {
     pub body: Acis,
     pub u_isolines: i16,
     pub v_isolines: i16,
     pub extra: crate::bits::BitWriter,
+    pub procedural: Option<super::Procedural>,
+    kind: super::ProceduralKind,
 }
 
 impl Default for Surface {
@@ -483,11 +528,43 @@ impl Default for Surface {
             u_isolines: 0,
             v_isolines: 0,
             extra: Default::default(),
+            procedural: None,
+            kind: Default::default(),
         }
     }
 }
 
 impl Surface {
+    /// A surface of a DWG/DXF type name (SURFACE, EXTRUDEDSURFACE, ...).
+    pub fn for_type(type_name: &str) -> Self {
+        Surface {
+            kind: super::ProceduralKind::of(type_name),
+            ..Default::default()
+        }
+    }
+
+    /// After reading `extra`: decodes it into `procedural` when this type has
+    /// a decoder and the bits have its layout.
+    fn decode_procedural(&mut self, version: Version) {
+        if let Some(p) = super::Procedural::decode(self.kind, &self.extra, version) {
+            self.procedural = Some(p);
+            self.extra = crate::bits::BitWriter::new();
+        }
+    }
+
+    /// The data after the isolines: the decoded procedural data, or `extra`.
+    fn io_tail<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        if s.is_reading() {
+            s.opaque_data(&mut self.extra)?;
+            self.decode_procedural(s.version());
+            return Ok(());
+        }
+        match &mut self.procedural {
+            Some(p) => p.write(s),
+            None => s.opaque_data(&mut self.extra),
+        }
+    }
+
     /// The isolines and `extra` from the R2013+ stream, after the body.
     fn decode_r2013(&mut self, version: Version) -> Option<()> {
         let left = self.body.decode_r2013(version, false)?;
@@ -507,19 +584,20 @@ impl Body for Surface {
             self.body.write_r2013_fields(s)?;
             s.bs(&mut self.u_isolines)?;
             s.bs(&mut self.v_isolines)?;
-            s.opaque_data(&mut self.extra)?;
+            self.io_tail(s)?;
             return self.body.write_r2013_handles(s);
         }
         self.body.io(s)?;
         if s.version() >= Version::R2013 {
-            if s.is_reading() {
-                self.decode_r2013(s.version());
+            if s.is_reading() && self.decode_r2013(s.version()).is_some() {
+                self.decode_procedural(s.version());
+                self.body.adopt_r2013_fields();
             }
             return Ok(());
         }
         s.bs(&mut self.u_isolines)?;
         s.bs(&mut self.v_isolines)?;
-        s.opaque_data(&mut self.extra)
+        self.io_tail(s)
     }
 }
 
@@ -643,6 +721,74 @@ mod tests {
         back.decode_r2013(Version::R2018).unwrap();
         assert_eq!(back.body.data2, Some(block));
         assert_eq!((back.u_isolines, back.v_isolines), (2, 3));
+    }
+
+    /// Writes `a` at R2018 (data and handle streams) and reads it back as
+    /// a body of `type_name`.
+    fn reread(mut a: Acis, type_name: &str) -> Acis {
+        use crate::bits::{Ctx, Decoder, Encoder};
+        let ctx = Ctx::new(Version::R2018);
+        let mut enc = Encoder::split(ctx);
+        a.io(&mut enc).unwrap();
+        let handles = enc.handles.unwrap();
+        let data = BitReader::with_end(enc.data.as_bytes(), enc.data.bit_len());
+        let h = BitReader::with_end(handles.as_bytes(), handles.bit_len());
+        let mut dec = Decoder::split(data, None, Some(h), ctx);
+        let mut back = match type_name {
+            "REGION" => Acis::region(),
+            t => Acis::for_type(t),
+        };
+        back.io(&mut dec).unwrap();
+        back
+    }
+
+    /// An R2013+ body read from a DWG takes its decoded fields as its source
+    /// (no raw stream kept), with its history handle; written again, it gives
+    /// the same body.
+    #[test]
+    fn a_decoded_r2013_solid_keeps_its_fields_and_history() {
+        let history = HandleRef::new(HandleRef::HARD_POINTER, 0x2A);
+        let a = Acis {
+            wireframe: Some(Wireframe {
+                num_isolines: 4,
+                ..Default::default()
+            }),
+            history: Some(history),
+            revision_flag: true,
+            ..Default::default()
+        };
+        let back = reread(a.clone(), "3DSOLID");
+        assert_eq!(back.r2013_data.bit_len(), 0, "the fields are the source");
+        assert!(back.r2013_handles.is_empty());
+        assert_eq!(back.history, Some(history));
+        assert!(back.revision_flag);
+        assert_eq!(reread(back.clone(), "3DSOLID"), back);
+    }
+
+    /// An R2013+ BODY has no history handle (none of the 66 in the samples).
+    #[test]
+    fn an_r2013_body_has_no_history_handle() {
+        let a = Acis::for_type("BODY");
+        let back = reread(a, "BODY");
+        assert_eq!(back.r2013_data.bit_len(), 0);
+        assert!(back.history.is_none() && back.r2013_handles.is_empty());
+    }
+
+    /// A stream that does not decode to its last bit stays raw and is
+    /// written as it was.
+    #[test]
+    fn an_undecoded_r2013_stream_stays_raw() {
+        let mut raw = bits(REGION);
+        raw.b(true);
+        let a = Acis {
+            r2013_data: raw.clone(),
+            ..Acis::region()
+        };
+        let mut back = Acis::region();
+        back.r2013_data = raw.clone();
+        assert_eq!(back.decode_r2013(Version::R2018, true), None);
+        let back = reread(a, "REGION");
+        assert_eq!(back.r2013_data, raw);
     }
 
     #[test]

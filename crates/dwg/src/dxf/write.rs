@@ -125,10 +125,22 @@ pub fn dxf_type(name: &str) -> &str {
         "DICTIONARYWDFLT" => "ACDBDICTIONARYWDFLT",
         "PLACEHOLDER" => "ACDBPLACEHOLDER",
         "IMAGEDEFREACTOR" => "IMAGEDEF_REACTOR",
-        // Their own data is not decoded: written as plain surfaces.
+        // Without their own data (see `dxf_type_of`): written as plain surfaces.
         "EXTRUDEDSURFACE" | "LOFTEDSURFACE" | "REVOLVEDSURFACE" | "SWEPTSURFACE"
         | "PLANESURFACE" | "NURBSURFACE" => "SURFACE",
         n => n,
+    }
+}
+
+/// The DXF type of an object: [`dxf_type`], except that an EXTRUDEDSURFACE
+/// or REVOLVEDSURFACE whose own data is decoded keeps its type when the DXF
+/// has the drawing's version (`same_version`).
+pub fn dxf_type_of(o: &Object, same_version: bool) -> &str {
+    match &o.data {
+        ObjectData::Surface(s) if super::procedural::writes_procedural(s, same_version) => {
+            &o.type_name
+        }
+        _ => dxf_type(&o.type_name),
     }
 }
 
@@ -695,7 +707,7 @@ fn owner_of(cx: &Ctx, o: &Object) -> u64 {
 /// The start of an object: type, handle, application data, owner.
 fn object_start(cx: &Ctx, w: &mut DxfWriter, o: &Object) {
     w.set_own(Handle(o.handle.value));
-    w.push_str(0, dxf_type(&o.type_name));
+    w.push_str(0, dxf_type_of(o, cx.v == cx.d.version));
     let code = if o.type_name == "DIMSTYLE" { 105 } else { 5 };
     w.push(code, Value::Handle(o.handle.value));
     app_data(cx, w, o);

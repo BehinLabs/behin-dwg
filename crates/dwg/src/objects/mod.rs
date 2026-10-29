@@ -202,9 +202,9 @@ bodies! {
     MLeader(MLeader) = "MULTILEADER";
     MLeaderStyle(MLeaderStyle) = "MLEADERSTYLE";
     Region(Acis) = "REGION" => |_| Acis::region();
-    Acis(Acis) = "3DSOLID" | "BODY";
+    Acis(Acis) = "3DSOLID" | "BODY" => Acis::for_type;
     Surface(Surface) = "SURFACE" | "EXTRUDEDSURFACE" | "LOFTEDSURFACE" | "REVOLVEDSURFACE"
-        | "SWEPTSURFACE" | "PLANESURFACE" | "NURBSURFACE";
+        | "SWEPTSURFACE" | "PLANESURFACE" | "NURBSURFACE" => Surface::for_type;
     Table(Table) = "ACAD_TABLE";
     TableContent(TableContent) = "TABLECONTENT";
     TableStyle(TableStyle) = "TABLESTYLE";
