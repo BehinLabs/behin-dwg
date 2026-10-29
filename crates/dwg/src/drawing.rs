@@ -304,16 +304,73 @@ impl Drawing {
         Ok(out)
     }
 
-    /// Whether a REGION, 3DSOLID, BODY or surface holds ACIS data that a DWG of this
-    /// version cannot carry yet (R2013+ keeps it in a DataStorage section,
-    /// which is not written): an R2013+ drawing read from DXF for viewing.
+    /// Whether a REGION, 3DSOLID, BODY or surface holds ACIS data that a DWG
+    /// of this version cannot carry. [`Drawing::to_bytes`] writes the R2013+
+    /// DataStorage section for such bodies, so this is false unless that is
+    /// turned off ([`datastorage::write_enabled`](crate::sections::datastorage::write_enabled)):
+    /// then it is an R2013+ drawing read from DXF for viewing.
     pub fn has_unwritable_acis(&self) -> bool {
-        self.version >= Version::R2013
-            && self.objects.iter().any(|o| {
+        !crate::sections::datastorage::write_enabled() && !self.stray_acis().is_empty()
+    }
+
+    /// R2013+ bodies whose ACIS data has no place in the file yet (bodies
+    /// read from DXF: SAB data in the object, no in-stream data of their own).
+    fn stray_acis(&self) -> Vec<&Object> {
+        if self.version < Version::R2013 {
+            return Vec::new();
+        }
+        self.objects
+            .iter()
+            .filter(|o| {
                 o.data
                     .acis()
                     .is_some_and(|a| a.data.is_some() && a.r2013_data.bit_len() == 0)
             })
+            .collect()
+    }
+
+    /// The R2013+ DataStorage section to write, when bodies need one: the
+    /// records of the section read with the drawing, then the SAB data of
+    /// each body that has no place in the file yet (replacing a record of the
+    /// same handle). `None` when the section can be kept as it is.
+    fn data_storage_section(&self) -> Result<Option<Vec<u8>>> {
+        use crate::sections::datastorage::{self, DataStorage};
+        if !datastorage::write_enabled() {
+            return Ok(None);
+        }
+        let stray = self.stray_acis();
+        if stray.is_empty() {
+            return Ok(None);
+        }
+        let read = match self.data_storage() {
+            Some(ds) => ds?.records,
+            None => Vec::new(),
+        };
+        let mut records: Vec<(u64, std::borrow::Cow<[u8]>)> = read
+            .into_iter()
+            .map(|(h, d)| (h, std::borrow::Cow::Owned(d)))
+            .collect();
+        records.reserve(stray.len());
+        for o in stray {
+            let Some(data) = o.data.acis().and_then(|a| a.data.as_ref()) else {
+                continue;
+            };
+            if data.version != 2 {
+                return Err(crate::Error::invalid(
+                    "ACIS data",
+                    format!(
+                        "{} {:X} holds SAT text; an R2013+ DWG needs SAB",
+                        o.type_name, o.handle.value
+                    ),
+                ));
+            }
+            let sab = match &data.blocks[..] {
+                [one] => std::borrow::Cow::Borrowed(&one[..]),
+                blocks => std::borrow::Cow::Owned(blocks.concat()),
+            };
+            records.push((o.handle.value, sab));
+        }
+        DataStorage::write(&records).map(Some)
     }
 
     /// Serialise the drawing in its own version.
@@ -332,16 +389,16 @@ impl Drawing {
             ),
             container::Layout::R2004(c) => {
                 let (objects_section, map) = self.objects_section(&objects);
-                container::r2004::write(
-                    c,
-                    self.version,
-                    &[
-                        ("AcDb:Header", header),
-                        ("AcDb:Classes", classes),
-                        ("AcDb:Handles", map.write()),
-                        ("AcDb:AcDbObjects", objects_section),
-                    ],
-                )
+                let mut sections = vec![
+                    ("AcDb:Header", header),
+                    ("AcDb:Classes", classes),
+                    ("AcDb:Handles", map.write()),
+                    ("AcDb:AcDbObjects", objects_section),
+                ];
+                if let Some(ds) = self.data_storage_section()? {
+                    sections.push(("AcDb:AcDsPrototype_1b", ds));
+                }
+                container::r2004::write(c, self.version, &sections)
             }
             container::Layout::R2007(c) => {
                 let (objects_section, map) = self.objects_section(&objects);

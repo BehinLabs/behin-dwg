@@ -107,32 +107,19 @@ fn dwg_to_dxf_structure() {
     }
 }
 
-/// Tags without the R2013+ ACIS solids (REGION, 3DSOLID, BODY) and the
-/// ACDSDATA section: their DWG form (DataStorage) is not written yet, so they
-/// do not survive DXF → DWG.
-fn without_r2013_acis(t: &[tags::Tag], v: dwg::Version) -> Vec<tags::Tag> {
+/// Tags without the R2010+ tables (ACAD_TABLE, TABLESTYLE): their DWG form
+/// (TABLECONTENT / cell styles) is not built from DXF yet, so they do not
+/// survive DXF → DWG.
+fn without_r24_tables(t: &[tags::Tag], v: dwg::Version) -> Vec<tags::Tag> {
     if v < dwg::Version::R2010 {
         return t.to_vec();
     }
-    // R2010+ tables are TABLECONTENT / cell styles in DWG, which DXF → DWG
-    // does not build yet.
-    let drop_names: &[&str] = if v >= dwg::Version::R2013 {
-        &["REGION", "3DSOLID", "BODY", "ACAD_TABLE", "TABLESTYLE"]
-    } else {
-        &["ACAD_TABLE", "TABLESTYLE"]
-    };
+    let drop_names = ["ACAD_TABLE", "TABLESTYLE"];
     let mut out = Vec::new();
-    let (mut in_acds, mut skip) = (false, false);
-    for (i, tag) in t.iter().enumerate() {
+    let mut skip = false;
+    for tag in t {
         if tag.code == 0 {
-            let name = tag.value.as_str().unwrap_or("");
-            if name == "SECTION" && t.get(i + 1).is_some_and(|n| n.is(2, "ACDSDATA")) {
-                in_acds = true;
-            }
-            skip = in_acds || drop_names.contains(&name);
-            if in_acds && name == "ENDSEC" {
-                in_acds = false;
-            }
+            skip = drop_names.contains(&tag.value.as_str().unwrap_or(""));
         }
         if !skip {
             out.push(tag.clone());
@@ -150,8 +137,8 @@ fn dwg_dxf_model_roundtrip() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(report.warnings.is_empty(), "{name}: {:?}", report.warnings);
         let (mut t2, _) = dwg::dxf::write::write_tags(&d2).unwrap();
-        let t1 = without_r2013_acis(&t1, d.version);
-        t2 = without_r2013_acis(&t2, d.version);
+        let t1 = without_r24_tables(&t1, d.version);
+        t2 = without_r24_tables(&t2, d.version);
         // R13–R2000 need a VX control object, which DXF does not hold; the
         // reader adds one, so the handle seed grows by one.
         if d.version <= dwg::Version::R2000 {
@@ -184,8 +171,7 @@ fn dxf_to_dwg() {
             dwg_out: true,
             ..Default::default()
         };
-        let (d, _) =
-            dwg::dxf::read::read(&data, &opts).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (d, _) = dwg::dxf::read::read(&data, &opts).unwrap_or_else(|e| panic!("{name}: {e}"));
         let bytes = d
             .to_bytes()
             .unwrap_or_else(|e| panic!("{name}: write: {e}"));
@@ -208,6 +194,103 @@ fn dxf_to_dwg() {
             );
         }
     }
+}
+
+/// The SAB data of every ACIS object in a drawing, by handle.
+fn modeller_data(d: &dwg::Drawing) -> Vec<(u64, Vec<u8>)> {
+    let ds = d.data_storage().map(|r| r.expect("data storage"));
+    let mut v: Vec<_> = d
+        .objects
+        .iter()
+        .filter(|o| o.data.acis().is_some())
+        .filter_map(|o| Some((o.handle.value, d.modeller_data(o, ds.as_ref())?)))
+        .collect();
+    v.sort();
+    v
+}
+
+/// R2013+ solids and regions from DXF are written to the DWG's DataStorage
+/// section: the DWG holds the same SAB data as the DXF's ACDSDATA, and the
+/// DWG that ACAD wrote holds the same.
+#[test]
+fn r2013_solids_survive_dxf_to_dwg() {
+    let mut checked = 0;
+    for (name, data) in samples() {
+        let opts = dwg::dxf::read::ReadOptions {
+            dwg_out: true,
+            ..Default::default()
+        };
+        let (d, _) = dwg::dxf::read::read(&data, &opts).unwrap();
+        if d.version < dwg::Version::R2013 {
+            continue;
+        }
+        let want = modeller_data(&d);
+        if want.is_empty() {
+            continue;
+        }
+        let d2 = dwg::Drawing::from_bytes(&d.to_bytes().unwrap()).unwrap();
+        assert!(d2.errors.is_empty(), "{name}: {:?}", d2.errors.first());
+        assert!(d2.section("AcDb:AcDsPrototype_1b").is_some(), "{name}");
+        assert_eq!(modeller_data(&d2), want, "{name}");
+        // AutoCAD's own DWG of the same drawing: the same records (the SAB
+        // headers' save times differ, so compare sizes).
+        let dwg_name = name.replace(".dxf", ".dwg");
+        if let Some((_, orig)) = dwg_samples().into_iter().find(|(n, _)| *n == dwg_name) {
+            let sizes =
+                |v: &[(u64, Vec<u8>)]| v.iter().map(|r| (r.0, r.1.len())).collect::<Vec<_>>();
+            assert_eq!(
+                sizes(&modeller_data(&orig)),
+                sizes(&want),
+                "{name} vs {dwg_name}"
+            );
+        }
+        checked += want.len();
+    }
+    assert!(checked > 0, "no R2013+ solids in the samples");
+}
+
+/// A drawing read with a DataStorage section, one of whose bodies has lost
+/// its in-stream data (as one replaced from DXF): the section is rebuilt
+/// with the body's SAB, and keeps the other solids and the layout thumbnail.
+#[test]
+fn rebuilt_data_storage_keeps_the_other_records() {
+    let (_, mut d) = dwg_samples()
+        .into_iter()
+        .find(|(n, _)| n == "example_2013.dwg")
+        .expect("example_2013.dwg");
+    let before = d.data_storage().unwrap().unwrap().records;
+    assert!(before.iter().any(|r| r.0 == 0x22), "a thumbnail record");
+    let sab = d
+        .data_storage()
+        .unwrap()
+        .unwrap()
+        .record(0x176)
+        .unwrap()
+        .to_vec();
+    let o = d
+        .objects
+        .iter_mut()
+        .find(|o| o.handle.value == 0x176)
+        .unwrap();
+    let dwg::objects::ObjectData::Region(a) = &mut o.data else {
+        panic!("0x176 is a REGION");
+    };
+    a.r2013_data = Default::default();
+    a.data = Some(dwg::objects::entities::AcisData {
+        unknown: false,
+        version: 2,
+        blocks: vec![sab],
+    });
+    let d2 = dwg::Drawing::from_bytes(&d.to_bytes().unwrap()).unwrap();
+    assert!(d2.errors.is_empty(), "{:?}", d2.errors.first());
+    let mut after = d2.data_storage().unwrap().unwrap().records;
+    let mut before = before;
+    before.sort();
+    after.sort();
+    assert_eq!(after, before);
+    let o = d2.objects.iter().find(|o| o.handle.value == 0x176).unwrap();
+    let a = o.data.acis().unwrap();
+    assert!(a.data.is_none() && a.wireframe.is_some());
 }
 
 /// Every sample converts to every version (through the DXF model) and the
@@ -473,14 +556,19 @@ fn block_without_endblk_is_closed() {
     use dwg::objects::ObjectData;
     let mut tested = 0;
     for (name, mut d) in dwg_samples() {
-        let Some((i, last)) = d.objects.iter().enumerate().find_map(|(i, o)| match &o.data {
-            ObjectData::BlockHeader(b) if !b.entry.name.starts_with('*') => b
-                .entities
-                .last()
-                .and_then(|h| h.resolve(dwg::bits::Handle(o.handle.value)))
-                .map(|h| (i, h.0)),
-            _ => None,
-        }) else {
+        let Some((i, last)) = d
+            .objects
+            .iter()
+            .enumerate()
+            .find_map(|(i, o)| match &o.data {
+                ObjectData::BlockHeader(b) if !b.entry.name.starts_with('*') => b
+                    .entities
+                    .last()
+                    .and_then(|h| h.resolve(dwg::bits::Handle(o.handle.value)))
+                    .map(|h| (i, h.0)),
+                _ => None,
+            })
+        else {
             continue;
         };
         let ObjectData::BlockHeader(b) = &mut d.objects[i].data else {

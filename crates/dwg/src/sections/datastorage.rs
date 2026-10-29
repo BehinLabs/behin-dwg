@@ -3,10 +3,24 @@
 //!
 //! This is a byte stream of file segments, each found through the segment
 //! index. Reading resolves the data index into (handle, bytes) records,
-//! reassembling records that were split into blob pages. The writers copy the
-//! section unchanged.
+//! reassembling records that were split into blob pages. A drawing that was
+//! read keeps its section unchanged; [`DataStorage::write`] builds a new one
+//! from records (see [`write`]).
+
+mod write;
+
+pub use write::{INLINE_MAX, PAGE_MAX, SCHEMA_ASM, SCHEMA_THUMBNAIL, schema_of};
 
 use crate::bits::BitReader;
+
+/// Whether R2013+ ACIS bodies that have no place in the file yet (bodies
+/// read from DXF) are written, with a DataStorage section built for them.
+/// On unless the environment sets `DWG_NO_DATASTORAGE_WRITE`, which restores
+/// the earlier behaviour: such bodies are left out of a DWG.
+pub fn write_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("DWG_NO_DATASTORAGE_WRITE").is_none())
+}
 use crate::error::{Error, Result};
 
 const BLOB_REFERENCE: u32 = 0xBB10_6BB1;
@@ -228,6 +242,13 @@ impl DataStorage {
             out.extend(b.bytes(n as usize)?);
         }
         Ok(out)
+    }
+
+    /// A new section holding `records` (object handle, bytes), in the layout
+    /// of a freshly saved file. PNG records go under the thumbnail schema, the
+    /// rest under ASM data; a handle given twice keeps its last bytes.
+    pub fn write<B: AsRef<[u8]>>(records: &[(u64, B)]) -> Result<Vec<u8>> {
+        write::write(records)
     }
 
     /// The record attached to an object handle.

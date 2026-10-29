@@ -166,23 +166,25 @@ pub struct Wireframe {
 }
 
 impl Wireframe {
-    /// The R2013+ form, read only: as before R2013, but each silhouette
-    /// starts with a bit (0 in the samples) and has a bit for whether wires
-    /// follow. Some bodies have a silhouette that starts otherwise (3 bits
-    /// before the target, no viewport id); those do not decode.
+    /// The R2013+ form: as before R2013, but each silhouette starts with a
+    /// bit (0 in the samples) and has a bit for whether wires follow. Some
+    /// bodies have a silhouette that starts otherwise (3 bits before the
+    /// target, no viewport id); those do not decode.
     fn io_r2013<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
-        let mut has_point = false;
+        let mut has_point = self.point.is_some();
         s.b(&mut has_point)?;
         if has_point {
             s.bd3(self.point.get_or_insert_with(Default::default))?;
+        } else {
+            self.point = None;
         }
         s.bl(&mut self.num_isolines)?;
         s.b(&mut self.isolines_present)?;
         if self.isolines_present {
-            let n = fields::count_bl(s, 0)?;
+            let n = fields::count_bl(s, self.wires.len())?;
             fields::vec(s, n, &mut self.wires, |s, w| w.io(s))?;
         }
-        let n = fields::count_bl(s, 0)?;
+        let n = fields::count_bl(s, self.silhouettes.len())?;
         fields::vec(s, n, &mut self.silhouettes, |s, sil| {
             let mut lead = false;
             s.b(&mut lead)?;
@@ -194,11 +196,13 @@ impl Wireframe {
             s.bd3(&mut sil.direction)?;
             s.bd3(&mut sil.up)?;
             s.b(&mut sil.perspective)?;
-            let mut has_wires = false;
+            let mut has_wires = !sil.wires.is_empty();
             s.b(&mut has_wires)?;
             if has_wires {
-                let n = fields::count_bl(s, 0)?;
+                let n = fields::count_bl(s, sil.wires.len())?;
                 fields::vec(s, n, &mut sil.wires, |s, w| w.io(s))?;
+            } else {
+                sil.wires.clear();
             }
             Ok(())
         })
@@ -359,9 +363,65 @@ impl Acis {
     }
 }
 
+impl Acis {
+    /// Whether the R2013+ in-stream data is written from the fields: a body
+    /// with no stream of its own (one made from DXF), whose modeller data
+    /// goes to the DataStorage section.
+    fn writes_r2013_fields<S: BitIo>(&self, s: &S) -> bool {
+        !s.is_reading() && self.r2013_data.bit_len() == 0
+    }
+
+    /// The R2013+ in-stream data from the fields (the layout
+    /// [`Acis::decode_r2013`] reads). The modeller data is written empty: the
+    /// SAB is in the DataStorage section. The second block is written as it
+    /// is (some surfaces carry an inline SAB there). A body without a
+    /// wireframe gets AutoCAD's default of 4 isolines.
+    fn write_r2013_fields<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        let mut empty = true;
+        s.b(&mut empty)?;
+        self.wireframe
+            .get_or_insert_with(|| Wireframe {
+                num_isolines: 4,
+                ..Default::default()
+            })
+            .io_r2013(s)?;
+        io_opt_acis(s, &mut self.data2)?;
+        let mut n = i32::try_from(self.materials.len())
+            .map_err(|_| Error::invalid("ACIS materials", "too many"))?;
+        s.bl(&mut n)?;
+        for (a, b) in &mut self.materials {
+            s.bl(a)?;
+            s.bl(b)?;
+        }
+        s.b(&mut self.revision_flag)?;
+        let g = &mut self.revision;
+        s.bl(&mut g.data1)?;
+        s.bs(&mut g.data2)?;
+        s.bs(&mut g.data3)?;
+        let mut b = g.data4.to_vec();
+        s.bytes(&mut b, 8)?;
+        s.bl(&mut self.r2013_end)
+    }
+
+    /// The R2013+ handles written from the fields: the face materials
+    /// (`extra_handles`), then the history of a 3DSOLID or BODY (null when
+    /// there is none).
+    fn write_r2013_handles<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        let n = i32::try_from(self.extra_handles.len())
+            .map_err(|_| Error::invalid("ACIS material handles", "too many"))?;
+        crate::objects::common::io_handles(s, n, &mut self.extra_handles)?;
+        let mut history = self.history;
+        crate::objects::common::io_opt_handle(s, !self.is_region && !self.is_surface, &mut history)
+    }
+}
+
 impl Body for Acis {
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         if s.version() >= Version::R2013 {
+            if self.writes_r2013_fields(s) {
+                self.write_r2013_fields(s)?;
+                return self.write_r2013_handles(s);
+            }
             s.opaque_data(&mut self.r2013_data)?;
             if s.is_reading() {
                 self.decode_r2013(s.version(), true);
@@ -443,6 +503,13 @@ impl Surface {
 
 impl Body for Surface {
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
+        if s.version() >= Version::R2013 && self.body.writes_r2013_fields(s) {
+            self.body.write_r2013_fields(s)?;
+            s.bs(&mut self.u_isolines)?;
+            s.bs(&mut self.v_isolines)?;
+            s.opaque_data(&mut self.extra)?;
+            return self.body.write_r2013_handles(s);
+        }
         self.body.io(s)?;
         if s.version() >= Version::R2013 {
             if s.is_reading() {
@@ -463,8 +530,14 @@ mod tests {
 
     // The in-stream data after the common entity data, from an R2018 drawing
     // of a truck: a REGION and a SURFACE (a tyre, wireframe of 8 wires).
-    const REGION: (&[u8], u64) = (include_bytes!("../../../tests/data/r2018_region_body.bin"), 355);
-    const SURFACE: (&[u8], u64) = (include_bytes!("../../../tests/data/r2018_surface_body.bin"), 5911);
+    const REGION: (&[u8], u64) = (
+        include_bytes!("../../../tests/data/r2018_region_body.bin"),
+        355,
+    );
+    const SURFACE: (&[u8], u64) = (
+        include_bytes!("../../../tests/data/r2018_surface_body.bin"),
+        5911,
+    );
 
     fn bits((bytes, n): (&[u8], u64)) -> BitWriter {
         BitReader::with_end(bytes, n).take_bits(n).unwrap()
@@ -484,6 +557,92 @@ mod tests {
         assert!(a.materials.is_empty());
         assert!(a.revision_flag);
         assert_eq!(a.r2013_end, 0);
+    }
+
+    /// A body with no stream of its own (one made from DXF) is written from
+    /// its fields: the fields decoded from AutoCAD's streams give the same
+    /// bits back, handles apart.
+    #[test]
+    fn r2013_fields_encode_to_the_stream_they_came_from() {
+        use crate::bits::{Ctx, Encoder};
+        let ctx = Ctx::new(Version::R2018);
+
+        let mut a = Acis::region();
+        a.r2013_data = bits(REGION);
+        a.decode_r2013(Version::R2018, true).unwrap();
+        a.r2013_data = BitWriter::new();
+        let mut enc = Encoder::split(ctx);
+        a.io(&mut enc).unwrap();
+        assert_eq!(enc.data, bits(REGION));
+        // A REGION has no history handle.
+        assert_eq!(enc.handles.unwrap().bit_len(), 0);
+
+        let mut s = Surface::default();
+        s.body.r2013_data = bits(SURFACE);
+        s.decode_r2013(Version::R2018).unwrap();
+        s.body.r2013_data = BitWriter::new();
+        let mut enc = Encoder::split(ctx);
+        s.io(&mut enc).unwrap();
+        assert_eq!(enc.data, bits(SURFACE));
+    }
+
+    /// A 3DSOLID from DXF: no wireframe, no materials; it reads back with
+    /// AutoCAD's default of 4 isolines and a null history handle.
+    #[test]
+    fn r2013_solid_from_dxf_reads_back() {
+        use crate::bits::{Ctx, Decoder, Encoder};
+        let ctx = Ctx::new(Version::R2018);
+        let mut a = Acis {
+            data: Some(AcisData {
+                unknown: false,
+                version: 2,
+                blocks: vec![b"ACIS BinaryFile".to_vec()],
+            }),
+            ..Default::default()
+        };
+        let mut enc = Encoder::split(ctx);
+        a.io(&mut enc).unwrap();
+        let mut back = Acis {
+            r2013_data: enc.data,
+            ..Default::default()
+        };
+        assert_eq!(back.decode_r2013(Version::R2018, true), Some(0));
+        assert!(back.data.is_none() && back.data2.is_none());
+        let w = back.wireframe.unwrap();
+        assert_eq!((w.num_isolines, w.point), (4, None));
+        assert!(w.wires.is_empty() && w.silhouettes.is_empty());
+        let handles = enc.handles.unwrap();
+        let r = BitReader::with_end(handles.as_bytes(), handles.bit_len());
+        let mut dec = Decoder::new(r, ctx);
+        let mut h = crate::bits::HandleRef::default();
+        crate::bits::BitIo::handle(&mut dec, &mut h).unwrap();
+        assert_eq!(h.value, 0);
+    }
+
+    /// Some R2013+ surfaces keep an inline SAB in the second block (121
+    /// SURFACEs of `full purgado.dwg`); written from the fields, it stays.
+    #[test]
+    fn r2013_second_block_is_written_from_the_fields() {
+        use crate::bits::{Ctx, Encoder};
+        let ctx = Ctx::new(Version::R2018);
+        let block = AcisData {
+            unknown: false,
+            version: 2,
+            blocks: vec![[&b"ACIS BinaryFile second block"[..], SAB_END_ASM].concat()],
+        };
+        let mut s = Surface {
+            u_isolines: 2,
+            v_isolines: 3,
+            ..Default::default()
+        };
+        s.body.data2 = Some(block.clone());
+        let mut enc = Encoder::split(ctx);
+        s.io(&mut enc).unwrap();
+        let mut back = Surface::default();
+        back.body.r2013_data = enc.data;
+        back.decode_r2013(Version::R2018).unwrap();
+        assert_eq!(back.body.data2, Some(block));
+        assert_eq!((back.u_isolines, back.v_isolines), (2, 3));
     }
 
     #[test]

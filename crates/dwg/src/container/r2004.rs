@@ -730,14 +730,52 @@ pub fn write(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> Re
     Ok(out)
 }
 
+/// (name, id, max page size, compressed) of sections a file may lack and a
+/// write may add: R2013+ DataStorage, as AutoCAD describes it.
+const OPTIONAL_SECTIONS: &[(&str, u32, u32, u32)] = &[("AcDb:AcDsPrototype_1b", 13, 0x7400, 2)];
+
+/// Descriptors for the replaced sections the map does not list yet, placed
+/// first after the unnamed one as AutoCAD orders them (by falling id).
+fn add_new_sections(map: &mut SectionMap, replace: &[(&str, Vec<u8>)]) {
+    for (name, _) in replace {
+        if map.sections.iter().any(|d| d.name == *name) {
+            continue;
+        }
+        let Some(&(_, id, max, compressed)) = OPTIONAL_SECTIONS.iter().find(|o| o.0 == *name)
+        else {
+            continue;
+        };
+        let at = map
+            .sections
+            .iter()
+            .position(|d| !d.name.is_empty())
+            .unwrap_or(map.sections.len());
+        map.sections.insert(
+            at,
+            SectionDesc {
+                size: 0,
+                page_count: 0,
+                max_page_size: max,
+                unknown: 1,
+                compressed,
+                id,
+                encrypted: 0,
+                name: name.to_string(),
+                pages: Vec::new(),
+            },
+        );
+    }
+}
+
 fn write_pass(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
     // Sections in their original stream order (by first page number); new or
     // empty sections keep their section-map position.
-    let first_page = |d: &SectionDesc| d.pages.first().map_or(u32::MAX, |p| p.number);
-    let mut order: Vec<usize> = (0..c.map.sections.len()).collect();
-    order.sort_by_key(|&i| first_page(&c.map.sections[i]));
-
     let mut map = c.map.clone();
+    add_new_sections(&mut map, replace);
+    let first_page = |d: &SectionDesc| d.pages.first().map_or(u32::MAX, |p| p.number);
+    let mut order: Vec<usize> = (0..map.sections.len()).collect();
+    order.sort_by_key(|&i| first_page(&map.sections[i]));
+
     let mut file = vec![0u8; 0x100];
     let mut pages: Vec<(u32, u32)> = Vec::new(); // (number, size) in address order
     let mut first_page_addr: HashMap<String, u64> = HashMap::new();

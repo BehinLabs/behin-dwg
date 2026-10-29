@@ -2801,11 +2801,15 @@ impl DxfBody for Acis {
                     blocks: vec![sab.to_vec()],
                 });
                 self.wireframe = Some(Default::default());
-                self.data2 = super::sab::empty_like(sab).map(|e| AcisData {
-                    unknown: false,
-                    version: 2,
-                    blocks: vec![e],
-                });
+                // R2010 closes the body with an empty SAB block; from R2013
+                // the second block is empty (its bit only).
+                self.data2 = super::sab::empty_like(sab)
+                    .filter(|_| v < Version::R2013)
+                    .map(|e| AcisData {
+                        unknown: false,
+                        version: 2,
+                        blocks: vec![e],
+                    });
             }
         } else if v >= Version::R2013 && cx.acis_sab.is_some() {
             let mut one = true;

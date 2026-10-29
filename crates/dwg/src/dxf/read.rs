@@ -874,9 +874,9 @@ fn read_tags_with(
             continue;
         }
         data_prepare(&mut data, &eed);
-        // ACIS data for a DWG before R2013 (R2013+ keeps it in a DataStorage
-        // section, which is not written yet), or for a drawing not written
-        // as DWG, whose objects hold their SAB data.
+        // R2013+ ACIS bodies keep their SAB data in the object; a DWG writes
+        // it to a DataStorage section (unless that is turned off, see
+        // `datastorage::write_enabled`).
         // Tables and table styles for R2010+ (TABLECONTENT / cell styles are
         // not built from DXF yet).
         let r24_table = matches!(data, ObjectData::Table(_) | ObjectData::TableStyle(_))
@@ -885,6 +885,7 @@ fn read_tags_with(
             || data.acis().is_some()
                 && version >= Version::R2013
                 && opts.dwg_out
+                && !crate::sections::datastorage::write_enabled()
         {
             *skipped.entry(r.dxf.clone()).or_default() += 1;
             continue;
