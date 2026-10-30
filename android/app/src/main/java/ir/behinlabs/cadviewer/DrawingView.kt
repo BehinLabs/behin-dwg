@@ -62,6 +62,7 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     /** The drawing was built for another angle (the selection's box is to be placed again). */
     var onRebuilt: () -> Unit = {}
+    var onSceneInfo: (Boolean) -> Unit = {}
 
     private val worker = Executors.newSingleThreadExecutor()
     private var busy = false
@@ -96,11 +97,12 @@ class DrawingView(context: Context) : View(context), Viewer {
                 val solid = d.is3d(l)
                 // As the GPU view: a solid opens in an isometric view.
                 val angle = if (solid && a.elevation > 89.0) Angle(ISO_AZIMUTH, ISO_ELEVATION) else a
-                solid to angle
+                Triple(solid, angle, d.hasDepth(l))
             }
             post {
                 if (drawing !== d || layout != l || shown != first) return@post
-                r.onSuccess { (solid, angle) ->
+                r.onSuccess { (solid, angle, depth) ->
+                    onSceneInfo(depth)
                     nav.onOrbit = if (solid) orbit else null
                     nav.rotatable = !solid
                     shown = angle
@@ -304,12 +306,13 @@ class DrawingView(context: Context) : View(context), Viewer {
         val win = nav.window()
         val (w, l, dk) = Triple(width, layout, dark)
         val (a, sel) = shown to selected
+        val shaded = d.isShaded()
         worker.execute {
             val f = runCatching { d.renderAt(l, a, win, w.toUInt(), dk, sel) }
             post {
                 busy = false
                 // A frame of an angle left since is in another space.
-                if (a != shown) {
+                if (drawing !== d || l != layout || a != shown || shaded != d.isShaded()) {
                     requestRender()
                     return@post
                 }

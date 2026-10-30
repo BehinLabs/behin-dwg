@@ -115,14 +115,16 @@ pub struct Drawing {
     doc: Arc<Document>,
     /// The built view of each layout: building is the slow part, so panning
     /// and zooming only draw again.
-    views: Mutex<HashMap<u32, Arc<Geometry>>>,
+    views: Mutex<HashMap<u32, (bool, Arc<Geometry>)>>,
     /// The CPU path's view of a layout turned off the plan: the angle
     /// (degrees, as bits) it was built for, and the last one only, as a
     /// turn builds a new one at every step.
-    turned: Mutex<HashMap<u32, ((u64, u64), Arc<Geometry>)>>,
+    turned: Mutex<HashMap<u32, ((u64, u64, bool), Arc<Geometry>)>>,
     /// Per layout, whether its surfaces rise ([`Drawing::is_3d`]).
     solid: Mutex<HashMap<u32, bool>>,
     layer_visible: Mutex<Vec<bool>>,
+    /// Whether surfaces are filled and shaded, or drawn as wireframe edges.
+    shaded: AtomicBool,
     /// An isolate or a hide is on: the drawing's saved view no longer shows
     /// what is drawn, so a fit goes to the shapes instead.
     restricted: AtomicBool,
@@ -140,7 +142,8 @@ impl Drawing {
         if layout as usize >= self.doc.layouts.len() {
             return Err(DwgError::NoLayout(layout));
         }
-        let key = (angle.azimuth.to_bits(), angle.elevation.to_bits());
+        let shaded = self.shaded.load(Ordering::Relaxed);
+        let key = (angle.azimuth.to_bits(), angle.elevation.to_bits(), shaded);
         let mut turned = self.turned.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((k, g)) = turned.get(&layout)
             && *k == key
@@ -151,7 +154,7 @@ impl Drawing {
             self.doc.build_view(
                 layout as usize,
                 &Affine::view(angle.azimuth, angle.elevation),
-                true,
+                shaded,
                 false,
                 false,
             )
@@ -172,20 +175,23 @@ impl Drawing {
         if layout as usize >= self.doc.layouts.len() {
             return Err(DwgError::NoLayout(layout));
         }
+        let shaded = self.shaded.load(Ordering::Relaxed);
         let mut views = self.views.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(g) = views.get(&layout) {
+        if let Some((style, g)) = views.get(&layout)
+            && *style == shaded
+        {
             return Ok(g.clone());
         }
         let g = Arc::new(background_pool().install(|| {
             self.doc.build_view(
                 layout as usize,
                 &Affine::view(0.0, 90.0),
-                true,
+                shaded,
                 false,
                 false,
             )
         }));
-        views.insert(layout, g.clone());
+        views.insert(layout, (shaded, g.clone()));
         Ok(g)
     }
 }
@@ -209,6 +215,7 @@ impl Drawing {
             solid: Mutex::new(HashMap::new()),
             layer_visible: Mutex::new(visible),
             restricted: AtomicBool::new(false),
+            shaded: AtomicBool::new(true),
             overlay_fonts: Mutex::new(OverlayFonts::new()),
         }))
     }
@@ -216,6 +223,21 @@ impl Drawing {
     /// The layout names; 0 is model space.
     pub fn layouts(&self) -> Vec<String> {
         self.doc.layouts.iter().map(|l| l.name.clone()).collect()
+    }
+
+    /// Changes the viewing style. Cached CPU views are keyed by this flag;
+    /// the GPU viewer rebuilds its scene while retaining the current view.
+    pub fn set_shaded(&self, shaded: bool) {
+        self.shaded.store(shaded, Ordering::Relaxed);
+    }
+
+    pub fn is_shaded(&self) -> bool {
+        self.shaded.load(Ordering::Relaxed)
+    }
+
+    /// Whether the layout has depth, including 3D line drawings without solids.
+    pub fn has_depth(&self, layout: u32) -> bool {
+        self.view(layout).is_ok_and(|g| g.is_3d())
     }
 
     pub fn layers(&self) -> Vec<Layer> {
@@ -799,6 +821,96 @@ fn version_key(v: dwg::Version) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(crate) fn wireframe_cube() -> Arc<Drawing> {
+        let points = [
+            [0, 0, 0],
+            [100, 0, 0],
+            [100, 100, 0],
+            [0, 100, 0],
+            [0, 0, 100],
+            [100, 0, 100],
+            [100, 100, 100],
+            [0, 100, 100],
+        ];
+        let mut text = String::from(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+        );
+        for (i, face) in [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ]
+        .iter()
+        .enumerate()
+        {
+            text.push_str(&format!("0\n3DFACE\n5\n{:X}\n8\n0\n62\n3\n", i + 256));
+            for (j, &index) in face.iter().enumerate() {
+                for (axis, value) in points[index].iter().enumerate() {
+                    text.push_str(&format!("{}\n{}\n", 10 + axis * 10 + j, value));
+                }
+            }
+        }
+        text.push_str("0\nENDSEC\n0\nEOF\n");
+        let path = std::env::temp_dir().join(format!(
+            "android-wireframe-{}-{:?}.dxf",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, text).unwrap();
+        let d = Drawing::open(path.to_string_lossy().into_owned()).unwrap();
+        std::fs::remove_file(path).unwrap();
+        d
+    }
+
+    #[test]
+    fn wireframe_switch_rebuilds_cpu_geometry_and_restores_shading() {
+        let d = wireframe_cube();
+        assert!(d.has_depth(0));
+        for angle in [
+            Angle {
+                azimuth: 0.0,
+                elevation: 90.0,
+            },
+            Angle {
+                azimuth: 45.0,
+                elevation: 35.264,
+            },
+        ] {
+            d.set_shaded(true);
+            let shaded = d.view_at(0, angle).unwrap();
+            assert!(
+                shaded
+                    .prims
+                    .iter()
+                    .any(|p| matches!(p.shape, Shape::Fill(_))),
+                "shaded cube has filled surfaces"
+            );
+            d.set_shaded(false);
+            let wire = d.view_at(0, angle).unwrap();
+            assert!(
+                !Arc::ptr_eq(&shaded, &wire),
+                "style must invalidate the cached view"
+            );
+            assert!(
+                !wire.prims.iter().any(|p| matches!(p.shape, Shape::Fill(_))),
+                "wireframe has no filled surfaces"
+            );
+            assert!(!wire.prims.is_empty(), "wireframe retains edges");
+            d.set_shaded(true);
+            let restored = d.view_at(0, angle).unwrap();
+            assert!(
+                restored
+                    .prims
+                    .iter()
+                    .any(|p| matches!(p.shape, Shape::Fill(_)))
+            );
+            assert_eq!(restored.prims.len(), shaded.prims.len());
+        }
+    }
 
     /// After an isolate the first window holds the entity, not the drawing's
     /// saved view of everything. `DWG_ANDROID_SAMPLE=path` (a drawing with a

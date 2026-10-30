@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity(), AppActions {
             state.canForward = v.history.canForward
         }
         if (v is DrawingView) {
+            v.onSceneInfo = { state.is3d = it }
             // The drawing was built for a new angle: where the selection sits now.
             v.onRebuilt = { state.selection?.let { s -> viewer.selectionWindow(s.handle) } }
         }
@@ -220,6 +221,7 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.sheet = null
                 state.notice = null
                 state.is3d = false
+                state.wireframe = false
                 state.bbox = null
                 state.section = null
                 state.selection = null
@@ -253,6 +255,14 @@ class MainActivity : ComponentActivity(), AppActions {
     override fun toggleDark() {
         val dark = !(state.darkOverride ?: systemDark())
         updateSettings(state.settings.copy(themeMode = if (dark) ThemeMode.Dark else ThemeMode.Light))
+    }
+
+    override fun toggleWireframe() {
+        val d = drawing ?: return
+        if (!state.is3d || state.unloading) return
+        state.wireframe = !state.wireframe
+        d.setShaded(!state.wireframe)
+        viewer.refresh()
     }
 
     override fun toggleGpu() = updateSettings(state.settings.copy(gpu = viewer !is GlDrawingView))

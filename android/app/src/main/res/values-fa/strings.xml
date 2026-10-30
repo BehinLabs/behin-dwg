@@ -95,4 +95,5 @@
     <string name="id_point_edge_on">مختصات XY در نمای لبه‌ای در دسترس نیست</string>
     <string name="id_point_snapped">چفت‌شده به رأس</string>
     <string name="id_point_snapped_plane">چفت‌شده · XY روی صفحهٔ Z=0</string>
+    <string name="wireframe">نمای سیمی</string>
 </resources>

@@ -108,4 +108,5 @@
     <string name="id_point_edge_on">XY unavailable in edge-on view</string>
     <string name="id_point_snapped">Snapped to vertex</string>
     <string name="id_point_snapped_plane">Snapped · XY on Z=0</string>
+    <string name="wireframe">Wireframe</string>
 </resources>

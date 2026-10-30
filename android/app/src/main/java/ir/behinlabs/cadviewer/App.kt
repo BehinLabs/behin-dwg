@@ -192,6 +192,7 @@ interface AppActions {
     fun fit()
     fun toggleDark()
     fun toggleGpu()
+    fun toggleWireframe()
     /** Stores and applies new [AppSettings] (theme, colours, drawing path). */
     fun updateSettings(settings: AppSettings)
     /** Sets the app's language (null: the system's); the activity restarts (Android 13+). */
@@ -242,6 +243,7 @@ class AppState {
     var languageTag by mutableStateOf<String?>(null)
     var appVersion by mutableStateOf("")
     var is3d by mutableStateOf(false)
+    var wireframe by mutableStateOf(false)
     var bbox by mutableStateOf<Bbox?>(null)
     var section by mutableStateOf<SectionState?>(null)
     var selection by mutableStateOf<SelectionUi?>(null)
@@ -499,6 +501,14 @@ private fun TopBar(state: AppState, dark: Boolean, onSettings: () -> Unit, onAbo
                         enabled = state.hasDrawing,
                         onClick = { menu = false; state.actions.showInfo() },
                     )
+                    if (state.hasDrawing && state.is3d) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.wireframe)) },
+                            trailingIcon = { Checkbox(checked = state.wireframe, onCheckedChange = null) },
+                            enabled = !state.unloading,
+                            onClick = { menu = false; state.actions.toggleWireframe() },
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.section_menu)) },
                         leadingIcon = { Icon(AppIcons.Section, null) },

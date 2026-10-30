@@ -42,6 +42,8 @@ pub struct GpuScene {
     /// The surfaces are the primitives `surfaces.start..surfaces.end`.
     surfaces: Range<usize>,
     dark: bool,
+    /// This scene was built with surfaces or with wireframe edges.
+    shaded: bool,
     /// The built view: its text and the like are drawn on the CPU.
     geometry: Arc<Geometry>,
     /// The primitives of the overlay, ascending.
@@ -377,11 +379,12 @@ impl Drawing {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&layout);
+        let shaded = self.is_shaded();
         let mut g = background_pool().install(|| {
             self.doc.build_view(
                 layout as usize,
                 &Affine::view(azimuth, elevation),
-                true,
+                shaded,
                 false,
                 true,
             )
@@ -403,10 +406,18 @@ impl Drawing {
         let version = VERSION.fetch_add(1, Ordering::Relaxed);
         // The surfaces go to the GPU buffers; the view keeps no copy.
         let world_view = g.world.take();
-        let mut has_surfaces = false;
+        // Wire scenes contain edges rather than triangles; navigation and
+        // the opening angle must still recognise the underlying solid.
+        let mut has_surfaces = if shaded { false } else { self.is_3d(layout) };
         let mut lean = false;
         let world = world_view.as_ref().map(|w| {
-            has_surfaces = surfaces_rise(&w.scene);
+            if shaded {
+                has_surfaces = surfaces_rise(&w.scene);
+                self.solid
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(layout, has_surfaces);
+            }
             lean = w.scene.tris.len() > LEAN_TRIS;
             let data = dwg_gl::build_world(
                 &w.scene,
@@ -466,6 +477,7 @@ impl Drawing {
             data: Mutex::new(Some(data)),
             surfaces,
             dark,
+            shaded,
             geometry: g,
             overlay_ids,
             world,
@@ -772,7 +784,7 @@ impl GlRenderer {
                 &WorldDraw {
                     version: world.version,
                     clear: true,
-                    surfaces: true,
+                    surfaces: scene.shaded,
                     rot,
                     off: [off[0] as f32, off[1] as f32, off[2] as f32],
                     depth: [lo as f32, (hi - lo).max(1e-9) as f32],
@@ -838,7 +850,7 @@ impl GlRenderer {
         // The surfaces first, under everything else; the depth buffer is
         // already clear.
         let s = &scene.surfaces;
-        if s.start < s.end {
+        if scene.shaded && s.start < s.end {
             passes.push(Pass::Surface(fills(s.start, s.end), false));
         }
         passes.push(Pass::Fill(fills(0, s.start)));
@@ -1052,6 +1064,31 @@ unsafe fn overlay_program(gl: &glow::Context) -> Result<glow::Program, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wireframe_scene_retains_depth_and_edges_without_surfaces() {
+        let d = crate::tests::wireframe_cube();
+        let shaded = d.clone().gpu_scene(0, true, 45.0, 35.264).unwrap();
+        assert!(shaded.shaded);
+        assert!(shaded.has_surfaces());
+        assert!(!shaded.world.as_ref().unwrap().scene.tris.is_empty());
+        d.set_shaded(false);
+        let wire = d.clone().gpu_scene(0, true, 45.0, 35.264).unwrap();
+        assert!(!wire.shaded);
+        assert!(wire.is_3d());
+        assert!(wire.has_surfaces(), "wireframe must keep solid navigation");
+        let world = &wire.world.as_ref().unwrap().scene;
+        assert!(world.tris.is_empty());
+        assert!(world.lines.len() >= 12, "all cube edges remain visible");
+        d.set_shaded(true);
+        let restored = d.gpu_scene(0, true, 45.0, 35.264).unwrap();
+        assert!(restored.shaded);
+        assert_eq!(
+            restored.world.as_ref().unwrap().scene.tris.len(),
+            shaded.world.as_ref().unwrap().scene.tris.len()
+        );
+    }
+
     use dwg_render::scene::Shape;
 
     /// Isolating a text: the scene fits the text (not the origin as well),
