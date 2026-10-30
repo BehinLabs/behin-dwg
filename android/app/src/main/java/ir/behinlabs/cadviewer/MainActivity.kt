@@ -190,6 +190,7 @@ class MainActivity : ComponentActivity(), AppActions {
             if (i >= 0 && c.moveToFirst()) c.getString(i) else null
         } ?: "drawing"
         state.notice = Notice(getString(R.string.opening, name), busy = true)
+        state.identifying = false
         state.unloading = true
         thread {
             val f = File(cacheDir, "open.bin")
@@ -202,6 +203,7 @@ class MainActivity : ComponentActivity(), AppActions {
 
     private fun open(file: File, name: String) {
         state.notice = Notice(getString(R.string.opening, name), busy = true)
+        state.identifying = false
         state.unloading = true
         thread {
             val d = runCatching { Drawing.open(file.absolutePath) }
@@ -300,8 +302,20 @@ class MainActivity : ComponentActivity(), AppActions {
         state.sheet = Sheet.Section
     }
 
+    override fun toggleIdPoint() {
+        state.identifying = !state.identifying
+        if (state.identifying) {
+            state.measuring = false
+            viewer.measuring = false
+            state.measure = emptyList()
+            clearSelection()
+            state.sheet = null
+        }
+    }
+
     override fun toggleMeasure() {
         val on = !state.measuring
+        if (on) state.identifying = false
         state.measuring = on
         viewer.measuring = on
         state.measure = emptyList()

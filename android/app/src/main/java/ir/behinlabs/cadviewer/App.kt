@@ -200,6 +200,7 @@ interface AppActions {
     fun showSection()
     fun showInfo()
     fun showExport()
+    fun toggleIdPoint()
     fun toggleMeasure()
     fun clearMeasure()
     fun viewBack()
@@ -248,6 +249,7 @@ class AppState {
     var isolated by mutableStateOf(false)
     var viewer by mutableStateOf<Viewer?>(null)
     /** The measure tool is on; its points (in the view) and the angle they were set at. */
+    var identifying by mutableStateOf(false)
     var measuring by mutableStateOf(false)
     var measure by mutableStateOf<List<MeasurePoint>>(emptyList())
     var measureAngle: Angle? = null
@@ -281,6 +283,15 @@ fun ViewerApp(state: AppState, dark: Boolean) {
 
             MeasureOverlay(state)
 
+            if (state.identifying && state.hasDrawing && !state.unloading) {
+                androidx.compose.runtime.key(state.viewer, state.layout, state.name) {
+                    AndroidView(
+                        factory = { IdPointView(it) { state.viewer } },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
             AnimatedVisibility(
                 visible = !state.hasDrawing,
                 modifier = Modifier.fillMaxSize(),
@@ -308,6 +319,16 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                     .statusBarsPadding()
                     .padding(end = 12.dp, top = 68.dp),
             )
+
+            if (state.hasDrawing && !state.unloading) {
+                FilterChip(
+                    selected = state.identifying,
+                    onClick = { state.actions.toggleIdPoint() },
+                    label = { Text(stringResource(R.string.id_point)) },
+                    modifier = Modifier.align(Alignment.BottomStart)
+                        .navigationBarsPadding().padding(16.dp),
+                )
+            }
 
             AnimatedVisibility(
                 visible = state.hasDrawing,

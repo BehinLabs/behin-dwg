@@ -102,4 +102,10 @@
     <string name="gpu_hint">Draws with the GPU (OpenGL). Turn off to use the software renderer.</string>
     <string name="about">About</string>
     <string name="back">Back</string>
+    <string name="id_point">ID Point</string>
+    <string name="id_point_drag">Drag the circle to identify a point</string>
+    <string name="id_point_plane">XY on Z=0</string>
+    <string name="id_point_edge_on">XY unavailable in edge-on view</string>
+    <string name="id_point_snapped">Snapped to vertex</string>
+    <string name="id_point_snapped_plane">Snapped · XY on Z=0</string>
 </resources>

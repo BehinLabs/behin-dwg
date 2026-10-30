@@ -224,6 +224,27 @@ class DrawingView(context: Context) : View(context), Viewer {
     override fun screen(): Screen? =
         if (width == 0 || height == 0) null else Screen(nav.view, width, height)
 
+    override fun coordinateAt(x: Float, y: Float): Pair<Double, Double>? {
+        if (drawing == null) return null
+        val p = nav.toWorld(x, y)
+        return drawingXY(p.first, p.second, shown.azimuth, shown.elevation)
+    }
+
+    override fun snapPoint(x: Float, y: Float, result: (IdPointSnap?) -> Unit) {
+        val d = drawing
+        val screen = screen()
+        if (d == null || screen == null) { result(null); return }
+        val (l, a) = layout to shown
+        worker.execute {
+            val snap = runCatching {
+                d.snapAt(l, a, screen.view, x.toDouble(), y.toDouble(),
+                    screen.width.toDouble(), screen.height.toDouble())
+                    ?.let { screen.idPointSnap(it.x, it.y, a.azimuth, a.elevation) }
+            }.getOrNull()
+            post { result(if (drawing === d && layout == l && shown == a) snap else null) }
+        }
+    }
+
     override var measuring = false
 
     override var onMeasurePoint: (Double, Double, Boolean) -> Unit = { _, _, _ -> }

@@ -34,6 +34,12 @@ interface Viewer {
     /** The view on screen now, and the surface's size in pixels. */
     fun screen(): Screen?
 
+    /** Drawing XY under this pixel, on the Z=0 plane; null for an edge-on view. */
+    fun coordinateAt(x: Float, y: Float): Pair<Double, Double>?
+
+    /** Finds a nearby vertex/endpoint off the UI thread, returning on the UI thread. */
+    fun snapPoint(x: Float, y: Float, result: (IdPointSnap?) -> Unit)
+
     /** The angle the drawing is seen from (for a picture export). */
     fun angle(): Angle
 
@@ -80,3 +86,6 @@ interface Viewer {
 
 /** What a [Viewer] shows: the view and the surface's pixel size. */
 data class Screen(val view: ScreenView, val width: Int, val height: Int)
+
+/** A snapped arrow tip in screen pixels and its precise drawing XY on Z=0. */
+data class IdPointSnap(val x: Float, val y: Float, val coordinate: Pair<Double, Double>?)

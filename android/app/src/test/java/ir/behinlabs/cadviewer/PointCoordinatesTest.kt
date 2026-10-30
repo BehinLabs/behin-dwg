@@ -1,0 +1,56 @@
+package ir.behinlabs.cadviewer
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
+import uniffi.dwg_android.ScreenView
+
+class PointCoordinatesTest {
+    @Test fun recoversDrawingCoordinatesAcrossViewAngles() {
+        for (az in listOf(0.0, 45.0, 90.0, -135.0)) {
+            for (el in listOf(90.0, 35.264, -45.0)) {
+                val a = Math.toRadians(az)
+                val e = Math.toRadians(el)
+                val x = 123456.25
+                val y = -98765.5
+                val px = cos(a) * x + sin(a) * y
+                val py = -sin(a) * sin(e) * x + cos(a) * sin(e) * y
+                val actual = drawingXY(px, py, az, el)!!
+                assertEquals(x, actual.first, 1e-8)
+                assertEquals(y, actual.second, 1e-8)
+            }
+        }
+    }
+    @Test fun snappedPixelsInvertNavigationIncludingRotation() {
+        for (rotation in listOf(0.0, 0.7, -1.4)) {
+            val view = ScreenView(300.0, -450.0, 2.5, rotation)
+            val screen = Screen(view, 800, 600)
+            val pixelX = 610.0
+            val pixelY = 190.0
+            val dx = (pixelX - 400.0) * view.unitsPerPixel
+            val dy = (300.0 - pixelY) * view.unitsPerPixel
+            val x = view.centerX + cos(rotation) * dx + sin(rotation) * dy
+            val y = view.centerY - sin(rotation) * dx + cos(rotation) * dy
+            val snap = screen.idPointSnap(x, y, 0.0, 90.0)
+            assertEquals(pixelX, snap.x.toDouble(), 0.0001)
+            assertEquals(pixelY, snap.y.toDouble(), 0.0001)
+            assertEquals(x, snap.coordinate!!.first, 1e-8)
+            assertEquals(y, snap.coordinate.second, 1e-8)
+        }
+    }
+
+    @Test fun gpuOffsetAffectsCoordinatesWithoutMovingTheSnappedTip() {
+        val screen = Screen(ScreenView(10.0, 20.0, 0.5, 0.0), 800, 600)
+        val snap = screen.idPointSnap(10.0, 20.0, 0.0, 90.0, 123456.0, -98765.0)
+        assertEquals(400f, snap.x, 0f)
+        assertEquals(300f, snap.y, 0f)
+        assertEquals(123466.0, snap.coordinate!!.first, 1e-8)
+        assertEquals(-98745.0, snap.coordinate.second, 1e-8)
+    }
+
+    @Test fun edgeOnHasNoUniquePointOnThePlane() {
+        assertNull(drawingXY(10.0, 20.0, 45.0, 0.0))
+    }
+}

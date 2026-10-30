@@ -89,4 +89,10 @@
     <string name="gpu_hint">با GPU ‏(OpenGL) ترسیم می‌کند. برای استفاده از ترسیم نرم‌افزاری خاموش کنید.</string>
     <string name="about">درباره</string>
     <string name="back">بازگشت</string>
+    <string name="id_point">مختصات نقطه</string>
+    <string name="id_point_drag">دایره را برای تعیین مختصات نقطه بکشید</string>
+    <string name="id_point_plane">XY روی صفحهٔ Z=0</string>
+    <string name="id_point_edge_on">مختصات XY در نمای لبه‌ای در دسترس نیست</string>
+    <string name="id_point_snapped">چفت‌شده به رأس</string>
+    <string name="id_point_snapped_plane">چفت‌شده · XY روی صفحهٔ Z=0</string>
 </resources>

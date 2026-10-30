@@ -367,6 +367,29 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         return if (w == 0 || h == 0) null else Screen(nav.view, w, h)
     }
 
+    override fun coordinateAt(x: Float, y: Float): Pair<Double, Double>? {
+        if (drawing == null) return null
+        val p = nav.toWorld(x, y)
+        val offset = scene?.offset() ?: return null
+        return drawingXY(p.first + offset.x, p.second + offset.y, azimuth, elevation)
+    }
+
+    override fun snapPoint(x: Float, y: Float, result: (IdPointSnap?) -> Unit) {
+        val s = scene
+        val screen = screen()
+        if (s == null || screen == null) { result(null); return }
+        val (az, el) = azimuth to elevation
+        worker.execute {
+            val snap = runCatching {
+                val offset = s.offset()
+                s.snap(screen.view, x.toDouble(), y.toDouble(),
+                    screen.width.toDouble(), screen.height.toDouble(), az, el)
+                    ?.let { screen.idPointSnap(it.x, it.y, az, el, offset.x, offset.y) }
+            }.getOrNull()
+            post { result(if (scene === s && azimuth == az && elevation == el) snap else null) }
+        }
+    }
+
     override var measuring = false
 
     override var onMeasurePoint: (Double, Double, Boolean) -> Unit = { _, _, _ -> }
