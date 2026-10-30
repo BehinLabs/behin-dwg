@@ -132,7 +132,7 @@ class IdPointView(context: Context, private val viewer: () -> Viewer?) : View(co
         val left = (tipX - boxWidth / 2).coerceIn(8 * dp, maxOf(8 * dp, width - boxWidth - 8 * dp))
         val top = tipY - 84 * dp
         paint.style = Paint.Style.FILL
-        paint.color = Color.rgb(20, 30, 38)
+        paint.color = Color.argb(217, 20, 30, 38)
         canvas.drawRoundRect(left, top, left + boxWidth, top + 52 * dp, 10 * dp, 10 * dp, paint)
         canvas.save()
         canvas.clipRect(left, top, left + boxWidth, top + 52 * dp)
@@ -159,7 +159,7 @@ class IdPointView(context: Context, private val viewer: () -> Viewer?) : View(co
             canvas.drawRect(tipX - 5 * dp, tipY - 5 * dp, tipX + 5 * dp, tipY + 5 * dp, paint)
         }
         paint.style = Paint.Style.FILL
-        paint.color = Color.rgb(44, 155, 174)
+        paint.color = Color.argb(217, 44, 155, 174)
         canvas.drawCircle(cx, cy, radius, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 1.25f * dp

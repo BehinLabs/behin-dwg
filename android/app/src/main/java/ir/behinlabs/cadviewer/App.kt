@@ -120,6 +120,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -828,13 +829,19 @@ private fun MeasureOverlay(state: AppState) {
             val (dx, dy) = points[1].x - points[0].x to points[1].y - points[0].y
             val angle = Math.toDegrees(atan2(dy, dx))
             val label = buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp)) {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 18.sp)) {
                     append("%.3f".format(hypot(dx, dy)))
                 }
                 append("\nΔx %.3f   Δy %.3f   %.1f°".format(dx, dy, angle))
             }
-            val laid = text.measure(label, TextStyle(color = Color.White, fontSize = 11.sp))
-            val pad = 6.dp.toPx()
+            val pad = 10.dp.toPx()
+            val laid = text.measure(
+                label,
+                TextStyle(color = Color.White, fontSize = 14.sp, lineHeight = 24.sp),
+                constraints = Constraints(
+                    maxWidth = (size.width - 2 * pad - 8.dp.toPx()).toInt().coerceAtLeast(1),
+                ),
+            )
             val mid = (a + at(points[1])) / 2f
             val w = laid.size.width + 2 * pad
             val h = laid.size.height + 2 * pad
