@@ -81,6 +81,9 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     // Their memory is native (an overlay is megabytes, a scene far more) and
     // the garbage collector does not see it: each is closed once replaced.
     private var scene: GpuScene? = null
+
+    override var sceneRevision = 0L
+        private set
     private var overlay: OverlayImage? = null
     private var overlayPending = false
     private var overlayBusy = false
@@ -224,6 +227,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
             }
         }
         scene = s
+        sceneRevision++
         overlay = null
         renderer.show(s)
         // After `scene` is the new one: the selection's box is measured in it.
@@ -309,6 +313,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     }
 
     override fun layersChanged() {
+        sceneRevision++
         requestRender()
         scheduleOverlay()
     }

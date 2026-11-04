@@ -407,6 +407,7 @@ class MainActivity : ComponentActivity(), AppActions {
         state.layout = i
         state.sheet = null
         state.measure = emptyList()
+        if (state.dropWireframe()) d.setShaded(true)
         viewer.show(d, i)
     }
 

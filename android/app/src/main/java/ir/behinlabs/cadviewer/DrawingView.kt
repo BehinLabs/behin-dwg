@@ -65,6 +65,9 @@ class DrawingView(context: Context) : View(context), Viewer {
     var onSceneInfo: (Boolean) -> Unit = {}
 
     private val worker = Executors.newSingleThreadExecutor()
+
+    override var sceneRevision = 0L
+        private set
     private var busy = false
     private var again = false
 
@@ -83,6 +86,7 @@ class DrawingView(context: Context) : View(context), Viewer {
         history.reset()
         drawing = d
         this.layout = layout
+        sceneRevision++
         frame = null
         frameWindow = null
         shown = Angle(0.0, 90.0)
@@ -204,7 +208,10 @@ class DrawingView(context: Context) : View(context), Viewer {
         requestRender()
     }
 
-    override fun layersChanged() = requestRender()
+    override fun layersChanged() {
+        sceneRevision++
+        requestRender()
+    }
 
     override fun refresh(fit: Boolean, restore: ViewPoint?) {
         when {
@@ -214,6 +221,7 @@ class DrawingView(context: Context) : View(context), Viewer {
             }
             fit -> fit()
         }
+        sceneRevision++
         requestRender()
     }
 

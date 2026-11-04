@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.os.SystemClock
+import android.view.Choreographer
 import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Drawing
 import android.view.MotionEvent
@@ -29,31 +30,51 @@ class IdPointView(context: Context, private val viewer: () -> Viewer?) : View(co
 
     private data class Probe(
         val screen: Screen?, val angle: Angle, val drawing: Drawing?, val layout: UInt,
-        val x: Float, val y: Float,
+        val revision: Long, val x: Float, val y: Float,
     )
     private var snap: IdPointSnap? = null
-    private var snappedProbe: Probe? = null
-    private var snapBusy = false
-    private var nextSnapAt = 0L
+    private val gate = SnapGate<Probe>()
+    private var drawn: Probe? = null
 
-    private fun probe(v: Viewer) = Probe(v.screen(), v.angle(), v.drawing, v.layout, cx + reach, cy - reach)
+    private fun probe(v: Viewer) =
+        Probe(v.screen(), v.angle(), v.drawing, v.layout, v.sceneRevision, cx + reach, cy - reach)
 
     private fun updateSnap(v: Viewer, current: Probe) {
-        if (current != snappedProbe) snap = null
-        val now = SystemClock.uptimeMillis()
-        // One query at a time, at most 20/s, including stationary probes after
-        // layer or scene changes. Ignore late results from a drag or navigation.
-        if (snapBusy || now < nextSnapAt) return
-        snapBusy = true
-        nextSnapAt = now + 50
+        if (!gate.isAnswered(current)) snap = null
+        // Only a probe not answered yet (moved, navigated, or its scene or
+        // layers changed), one query at a time, at most 20/s.
+        if (!gate.tryStart(current, SystemClock.uptimeMillis())) return
         v.snapPoint(current.x, current.y) { found ->
-            snapBusy = false
-            if (isAttachedToWindow && viewer() === v && probe(v) == current) {
-                snap = found
-                snappedProbe = current
-                invalidate()
-            }
+            // Late results from a drag or navigation are dropped.
+            val fresh = isAttachedToWindow && viewer() === v && probe(v) == current
+            gate.finish(if (fresh) current else null)
+            if (fresh) snap = found
+            invalidate()
         }
+    }
+
+    // Samples navigation (pinch, fit, view history) and scene changes each
+    // frame, but redraws and queries only when the probe changed or awaits
+    // its snap: a still ID Point costs one comparison a frame.
+    private val frame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!isAttachedToWindow) return
+            viewer()?.let { v ->
+                val current = probe(v)
+                if (current != drawn || !gate.isAnswered(current)) invalidate()
+            }
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        Choreographer.getInstance().postFrameCallback(frame)
+    }
+
+    override fun onDetachedFromWindow() {
+        Choreographer.getInstance().removeFrameCallback(frame)
+        super.onDetachedFromWindow()
     }
 
     init {
@@ -112,7 +133,9 @@ class IdPointView(context: Context, private val viewer: () -> Viewer?) : View(co
 
     override fun onDraw(canvas: Canvas) {
         val v = viewer() ?: return
-        updateSnap(v, probe(v))
+        val current = probe(v)
+        drawn = current
+        updateSnap(v, current)
         val snapped = snap
         val tipX = snapped?.x ?: (cx + reach)
         val tipY = snapped?.y ?: (cy - reach)
@@ -168,7 +191,5 @@ class IdPointView(context: Context, private val viewer: () -> Viewer?) : View(co
         paint.color = Color.rgb(10, 35, 43)
         canvas.drawLine(cx - 7 * dp, cy, cx + 7 * dp, cy, paint)
         canvas.drawLine(cx, cy - 7 * dp, cx, cy + 7 * dp, paint)
-        // Sample navigation every frame, including pinch, fit, and view history.
-        postInvalidateOnAnimation()
     }
 }

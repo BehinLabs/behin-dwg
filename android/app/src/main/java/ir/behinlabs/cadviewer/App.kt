@@ -125,9 +125,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.sin
 import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Bbox
 import uniffi.dwg_android.EntityField
@@ -262,6 +260,18 @@ class AppState {
     var papers by mutableStateOf<List<String>>(emptyList())
     lateinit var actions: AppActions
     lateinit var host: View
+}
+
+/**
+ * Turns wireframe off, as on leaving a layout: its toggle is offered only in
+ * a 3D layout, so it must not carry into one (a sheet of viewports) that
+ * cannot turn it off again. Returns whether it was on, i.e. whether the
+ * drawing must be set shaded again.
+ */
+internal fun AppState.dropWireframe(): Boolean {
+    val was = wireframe
+    wireframe = false
+    return was
 }
 
 /**
@@ -706,18 +716,8 @@ private fun SelectionMarquee(state: AppState) {
     )
     Canvas(Modifier.fillMaxSize()) {
         val screen = state.viewer?.screen() ?: return@Canvas
-        val v = screen.view
-        fun at(x: Double, y: Double): Offset {
-            // Drawing offset from the centre, turned with the plan (see the
-            // Navigator), then to pixels.
-            val dx = x - v.centerX
-            val dy = y - v.centerY
-            val (sn, cs) = sin(v.rotation) to cos(v.rotation)
-            return Offset(
-                (screen.width / 2f + (cs * dx + sn * dy) / v.unitsPerPixel).toFloat(),
-                (screen.height / 2f - (-sn * dx + cs * dy) / v.unitsPerPixel).toFloat(),
-            )
-        }
+        fun at(x: Double, y: Double): Offset =
+            screen.toPixel(x, y).let { (px, py) -> Offset(px.toFloat(), py.toFloat()) }
         val corners = listOf(
             at(window.minX, window.minY),
             at(window.maxX, window.minY),
@@ -804,16 +804,8 @@ private fun MeasureOverlay(state: AppState) {
     Canvas(Modifier.fillMaxSize()) {
         tick.let { }
         val screen = state.viewer?.screen() ?: return@Canvas
-        val v = screen.view
-        fun at(p: MeasurePoint): Offset {
-            val dx = p.x - v.centerX
-            val dy = p.y - v.centerY
-            val (sn, cs) = sin(v.rotation) to cos(v.rotation)
-            return Offset(
-                (screen.width / 2f + (cs * dx + sn * dy) / v.unitsPerPixel).toFloat(),
-                (screen.height / 2f - (-sn * dx + cs * dy) / v.unitsPerPixel).toFloat(),
-            )
-        }
+        fun at(p: MeasurePoint): Offset =
+            screen.toPixel(p.x, p.y).let { (px, py) -> Offset(px.toFloat(), py.toFloat()) }
         val a = at(points[0])
         val width = 2.dp.toPx()
         // A ring over a soft disc: seen beside a fingertip.

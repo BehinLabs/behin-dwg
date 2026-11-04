@@ -18,13 +18,6 @@ internal fun Screen.idPointSnap(
     x: Double, y: Double, azimuth: Double, elevation: Double,
     offsetX: Double = 0.0, offsetY: Double = 0.0,
 ): IdPointSnap {
-    val dx = x - view.centerX
-    val dy = y - view.centerY
-    val sn = sin(view.rotation)
-    val cs = cos(view.rotation)
-    return IdPointSnap(
-        (width / 2.0 + (cs * dx - sn * dy) / view.unitsPerPixel).toFloat(),
-        (height / 2.0 - (sn * dx + cs * dy) / view.unitsPerPixel).toFloat(),
-        drawingXY(x + offsetX, y + offsetY, azimuth, elevation),
-    )
+    val (px, py) = toPixel(x, y)
+    return IdPointSnap(px.toFloat(), py.toFloat(), drawingXY(x + offsetX, y + offsetY, azimuth, elevation))
 }

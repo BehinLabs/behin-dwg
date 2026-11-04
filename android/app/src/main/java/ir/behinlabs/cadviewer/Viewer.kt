@@ -37,6 +37,9 @@ interface Viewer {
     /** Drawing XY under this pixel, on the Z=0 plane; null for an edge-on view. */
     fun coordinateAt(x: Float, y: Float): Pair<Double, Double>?
 
+    /** Changes whenever what [snapPoint] snaps to may have: a new scene, layers, isolate or hide. */
+    val sceneRevision: Long
+
     /** Finds a nearby vertex/endpoint off the UI thread, returning on the UI thread. */
     fun snapPoint(x: Float, y: Float, result: (IdPointSnap?) -> Unit)
 
