@@ -432,10 +432,11 @@ impl Drawing {
         }
         // Built for this angle and not kept (a large drawing's takes as much
         // memory as its buffers): the surfaces are left to the depth buffer.
-        self.views
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&layout);
+        {
+            let mut views = self.views.lock().unwrap_or_else(|e| e.into_inner());
+            views.remove(&(layout, true));
+            views.remove(&(layout, false));
+        }
         let shaded = self.is_shaded();
         let mut g = background_pool().install(|| {
             self.doc.build_view(

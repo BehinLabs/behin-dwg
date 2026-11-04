@@ -113,13 +113,14 @@ const SELECTION_RGB: u32 = 0xFF_A0_00;
 #[derive(uniffi::Object)]
 pub struct Drawing {
     doc: Arc<Document>,
-    /// The built view of each layout: building is the slow part, so panning
-    /// and zooming only draw again.
-    views: Mutex<HashMap<u32, (bool, Arc<Geometry>)>>,
-    /// The CPU path's view of a layout turned off the plan: the angle
-    /// (degrees, as bits) it was built for, and the last one only, as a
-    /// turn builds a new one at every step.
-    turned: Mutex<HashMap<u32, ((u64, u64, bool), Arc<Geometry>)>>,
+    /// The built view of each layout and style (shaded or wireframe):
+    /// building is the slow part, so panning, zooming and toggling the
+    /// style back only draw again.
+    views: Mutex<HashMap<(u32, bool), Arc<Geometry>>>,
+    /// The CPU path's view of a layout turned off the plan, per style: the
+    /// angle (degrees, as bits) it was built for, and the last one only, as
+    /// a turn builds a new one at every step.
+    turned: Mutex<HashMap<(u32, bool), ((u64, u64), Arc<Geometry>)>>,
     /// Per layout, whether its surfaces rise ([`Drawing::is_3d`]).
     solid: Mutex<HashMap<u32, bool>>,
     layer_visible: Mutex<Vec<bool>>,
@@ -143,9 +144,9 @@ impl Drawing {
             return Err(DwgError::NoLayout(layout));
         }
         let shaded = self.shaded.load(Ordering::Relaxed);
-        let key = (angle.azimuth.to_bits(), angle.elevation.to_bits(), shaded);
+        let key = (angle.azimuth.to_bits(), angle.elevation.to_bits());
         let mut turned = self.turned.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((k, g)) = turned.get(&layout)
+        if let Some((k, g)) = turned.get(&(layout, shaded))
             && *k == key
         {
             return Ok(g.clone());
@@ -159,7 +160,7 @@ impl Drawing {
                 false,
             )
         }));
-        turned.insert(layout, (key, g.clone()));
+        turned.insert((layout, shaded), (key, g.clone()));
         Ok(g)
     }
 
@@ -177,9 +178,7 @@ impl Drawing {
         }
         let shaded = self.shaded.load(Ordering::Relaxed);
         let mut views = self.views.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((style, g)) = views.get(&layout)
-            && *style == shaded
-        {
+        if let Some(g) = views.get(&(layout, shaded)) {
             return Ok(g.clone());
         }
         let g = Arc::new(background_pool().install(|| {
@@ -191,7 +190,7 @@ impl Drawing {
                 false,
             )
         }));
-        views.insert(layout, (shaded, g.clone()));
+        views.insert((layout, shaded), g.clone());
         Ok(g)
     }
 }
@@ -237,6 +236,10 @@ impl Drawing {
 
     /// Whether the layout has depth, including 3D line drawings without solids.
     pub fn has_depth(&self, layout: u32) -> bool {
+        // Surfaces that rise have depth: no plan view to build for that.
+        if self.solid_cached(layout) == Some(true) {
+            return true;
+        }
         self.view(layout).is_ok_and(|g| g.is_3d())
     }
 
@@ -319,15 +322,30 @@ impl Drawing {
         self.set_only(None);
     }
 
-    /// `Document::set_only`, and the built views differ now.
+    /// `Document::set_only`, and the built views, and whether what is
+    /// shown is a solid, differ now. Showing all of an unrestricted drawing
+    /// (as every change of layout does) changes nothing, and keeps them.
     fn set_only(&self, only: Option<std::collections::HashSet<u64>>) {
-        self.restricted.store(only.is_some(), Ordering::Relaxed);
+        let was = self.restricted.swap(only.is_some(), Ordering::Relaxed);
+        if !was && only.is_none() {
+            return;
+        }
         self.doc.set_only(only);
         self.views.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.turned
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        self.solid.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// [`Drawing::is_3d`] if it is known, without building anything.
+    fn solid_cached(&self, layout: u32) -> Option<bool> {
+        self.solid
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&layout)
+            .copied()
     }
 
     /// The top-level entity under a tap at screen pixel (`x`, `y`) (y down)
@@ -621,12 +639,7 @@ impl Drawing {
     /// `has_surfaces`, so a plan with elevations (a survey) stays a plan on
     /// the CPU path too.
     pub fn is_3d(&self, layout: u32) -> bool {
-        if let Some(&s) = self
-            .solid
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&layout)
-        {
+        if let Some(s) = self.solid_cached(layout) {
             return s;
         }
         if layout as usize >= self.doc.layouts.len() {
@@ -823,6 +836,21 @@ mod tests {
     use super::*;
 
     pub(crate) fn wireframe_cube() -> Arc<Drawing> {
+        cube_with("")
+    }
+
+    /// The flat LINE that [`cube_and_line`] adds beside the cube.
+    pub(crate) const FLAT_LINE: u64 = 0x300;
+
+    /// The cube and a flat LINE (handle [`FLAT_LINE`]) on Z=0 beside it.
+    pub(crate) fn cube_and_line() -> Arc<Drawing> {
+        cube_with(&format!(
+            "0\nLINE\n5\n{FLAT_LINE:X}\n8\n0\n10\n200\n20\n0\n30\n0\n11\n300\n21\n0\n31\n0\n"
+        ))
+    }
+
+    /// A cube of 3DFACEs (0..100 on each axis), and `extra` entities.
+    fn cube_with(extra: &str) -> Arc<Drawing> {
         let points = [
             [0, 0, 0],
             [100, 0, 0],
@@ -854,6 +882,7 @@ mod tests {
                 }
             }
         }
+        text.push_str(extra);
         text.push_str("0\nENDSEC\n0\nEOF\n");
         let path = std::env::temp_dir().join(format!(
             "android-wireframe-{}-{:?}.dxf",
@@ -910,6 +939,69 @@ mod tests {
             );
             assert_eq!(restored.prims.len(), shaded.prims.len());
         }
+    }
+
+    /// Toggling wireframe on the CPU path built the plan again each time:
+    /// one cache slot per layout held only the last style.
+    #[test]
+    fn both_styles_stay_cached() {
+        let d = wireframe_cube();
+        for angle in [
+            Angle {
+                azimuth: 0.0,
+                elevation: 90.0,
+            },
+            Angle {
+                azimuth: 45.0,
+                elevation: 35.264,
+            },
+        ] {
+            let shaded = d.view_at(0, angle).unwrap();
+            d.set_shaded(false);
+            let wire = d.view_at(0, angle).unwrap();
+            d.set_shaded(true);
+            assert!(Arc::ptr_eq(&shaded, &d.view_at(0, angle).unwrap()));
+            d.set_shaded(false);
+            assert!(Arc::ptr_eq(&wire, &d.view_at(0, angle).unwrap()));
+            d.set_shaded(true);
+        }
+    }
+
+    /// A solid has depth: opening one on the CPU path built a plan view
+    /// only to find that out.
+    #[test]
+    fn a_solids_depth_builds_no_plan_view() {
+        let d = wireframe_cube();
+        assert!(d.is_3d(0));
+        assert!(d.has_depth(0));
+        assert!(d.views.lock().unwrap().is_empty());
+    }
+
+    /// Every change of layout shows all: with nothing isolated or hidden,
+    /// that threw away the built views and the solid check.
+    #[test]
+    fn showing_all_of_an_unrestricted_drawing_keeps_the_caches() {
+        let d = wireframe_cube();
+        let plan = d.view(0).unwrap();
+        assert!(d.is_3d(0));
+        d.show_all();
+        assert!(Arc::ptr_eq(&plan, &d.view(0).unwrap()));
+        assert_eq!(d.solid_cached(0), Some(true));
+    }
+
+    /// Isolating a flat entity of a solid in wireframe kept the solid's
+    /// one-finger orbit: wire scenes read a stale solid check.
+    #[test]
+    fn isolating_a_flat_entity_in_wireframe_is_a_plan() {
+        let d = cube_and_line();
+        assert!(d.is_3d(0));
+        d.set_shaded(false);
+        d.isolate(FLAT_LINE);
+        let scene = d.clone().gpu_scene(0, true, 0.0, 90.0).unwrap();
+        assert!(!scene.has_surfaces());
+        d.show_all();
+        let scene = d.gpu_scene(0, true, 45.0, 35.264).unwrap();
+        assert!(scene.has_surfaces(), "the whole solid is one again");
     }
 
     /// After an isolate the first window holds the entity, not the drawing's
