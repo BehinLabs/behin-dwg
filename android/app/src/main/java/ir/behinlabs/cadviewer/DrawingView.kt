@@ -250,7 +250,7 @@ class DrawingView(context: Context) : View(context), Viewer {
                 d.snapAt(l, a, screen.view, x.toDouble(), y.toDouble(),
                     screen.width.toDouble(), screen.height.toDouble())
                     ?.let { screen.idPointSnap(it.x, it.y, a.azimuth, a.elevation) }
-            }.getOrNull()
+            }.onFailure { Log.w(MainActivity.TAG, "snap failed", it) }.getOrNull()
             post { result(if (drawing === d && layout == l && shown == a) snap else null) }
         }
     }
@@ -268,6 +268,7 @@ class DrawingView(context: Context) : View(context), Viewer {
         val (l, a) = layout to shown
         worker.execute {
             val snap = runCatching { d.snapAt(l, a, v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble()) }
+                .onFailure { Log.w(MainActivity.TAG, "measure snap failed", it) }
             post {
                 snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, true) }
             }

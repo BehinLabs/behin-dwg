@@ -111,6 +111,20 @@ pub(crate) fn surfaces_rise(scene: &WorldScene) -> bool {
     f64::from(hi - lo) > 0.01 * (b[3] - b[0]).max(b[4] - b[1]).max(1e-9)
 }
 
+impl GpuScene {
+    /// Where the model's centre lands in the view at this angle (see
+    /// [`GpuScene::offset_at`]); `built_k` without a 3D part.
+    fn live_k(&self, azimuth: f64, elevation: f64) -> [f64; 2] {
+        match self.world.as_ref() {
+            Some(w) => {
+                let k = Affine::view(azimuth, elevation).apply3(w.scene.centre());
+                [k[0], k[1]]
+            }
+            None => self.built_k,
+        }
+    }
+}
+
 #[uniffi::export]
 impl GpuScene {
     /// Whether the drawing has depth (it can be turned).
@@ -201,6 +215,16 @@ impl GpuScene {
         }
     }
 
+    /// [`offset`](Self::offset) at the angle the model is shown at now: the
+    /// renderer places the 3D part at the live angle's centre (`WorldView::k`),
+    /// so while it is turned away from the built angle a point of the
+    /// navigated view lies at this offset, not the built one. The same as
+    /// `offset` at the built angle, or without a 3D part.
+    pub fn offset_at(&self, azimuth: f64, elevation: f64) -> Point {
+        let [x, y] = self.live_k(azimuth, elevation);
+        Point { x, y }
+    }
+
     pub fn azimuth(&self) -> f64 {
         self.azimuth
     }
@@ -263,8 +287,10 @@ impl GpuScene {
     }
 
     /// The vertex or end of a shape nearest a tap (for the measure tool), as
-    /// a point of the navigated view: the flat shapes' vertices and the ends
-    /// of the 3D lines at the angle shown. Off the GL thread.
+    /// a point of the navigated view. Off the GL thread.
+    ///
+    /// Deprecated: use [`snap_vertex`](Self::snap_vertex), which also gives
+    /// a 3D end's own coordinates.
     pub fn snap(
         &self,
         view: ScreenView,
@@ -275,26 +301,57 @@ impl GpuScene {
         azimuth: f64,
         elevation: f64,
     ) -> Option<Point> {
+        self.snap_vertex(view, x, y, width, height, azimuth, elevation)
+            .map(|s| Point { x: s.x, y: s.y })
+    }
+
+    /// The vertex or end of a shape nearest a tap, as a point of the
+    /// navigated view, with the drawing point it is when known: the ends of
+    /// the 3D lines at the angle shown (their own XYZ), and, at the angle
+    /// the scene was built for, the flat shapes' vertices (no depth: `world`
+    /// is `None`). Off the GL thread.
+    pub fn snap_vertex(
+        &self,
+        view: ScreenView,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        azimuth: f64,
+        elevation: f64,
+    ) -> Option<SnapVertex> {
+        // Everything below is in the view's space at the live angle, the
+        // navigated view moved by that angle's offset (see `offset_at`).
+        let k = self.live_k(azimuth, elevation);
         let mut p = screen_point(view, x, y, width, height);
-        p[0] += self.built_k[0];
-        p[1] += self.built_k[1];
+        p[0] += k[0];
+        p[1] += k[1];
         let reach = 16.0 * view.units_per_pixel;
         let visible = |layer: u32| self.drawing.layer_shown(layer);
-        let mut best = nearest_vertex(&self.geometry, p, reach, &visible);
+        // The flat shapes are built for one angle and drawn only at it.
+        let same =
+            (azimuth - self.azimuth).abs() < 1e-6 && (elevation - self.elevation).abs() < 1e-6;
+        let mut best: Option<([f64; 2], f64, Option<[f64; 3]>)> = if same {
+            nearest_vertex(&self.geometry, p, reach, &visible).map(|(q, d)| (q, d, None))
+        } else {
+            None
+        };
         if let Some(w) = self.world.as_ref() {
             let wv = WorldView::new(w.scene.clone(), &Affine::view(azimuth, elevation));
             for l in wv.lines_near(p, reach).filter(|l| visible(l.layer)) {
-                for q in [wv.project(l.a), wv.project(l.b)] {
+                for end in [l.a, l.b] {
+                    let q = wv.project(end);
                     let d = (q[0] - p[0]).hypot(q[1] - p[1]);
-                    if d <= reach && best.is_none_or(|(_, b)| d < b) {
-                        best = Some((q, d));
+                    if d <= reach && best.is_none_or(|(_, b, _)| d < b) {
+                        best = Some((q, d, Some(end)));
                     }
                 }
             }
         }
-        best.map(|(q, _)| Point {
-            x: q[0] - self.built_k[0],
-            y: q[1] - self.built_k[1],
+        best.map(|(q, _, world)| SnapVertex {
+            x: q[0] - k[0],
+            y: q[1] - k[1],
+            world: world.map(|[x, y, z]| Point3 { x, y, z }),
         })
     }
 
@@ -500,6 +557,24 @@ pub struct ScreenView {
     pub units_per_pixel: f64,
     /// A plan turned on the screen, counter-clockwise (radians).
     pub rotation: f64,
+}
+
+/// A point of the drawing (drawing units).
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct Point3 {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+/// A snapped vertex: where it is in the navigated view, and the drawing
+/// point it is when that is known (a 3D line's end; a flat shape's vertex
+/// has lost its depth in the built view).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct SnapVertex {
+    pub x: f64,
+    pub y: f64,
+    pub world: Option<Point3>,
 }
 
 /// A drawing's extents: the smallest and largest point on each axis.
@@ -1087,6 +1162,82 @@ mod tests {
             restored.world.as_ref().unwrap().scene.tris.len(),
             shaded.world.as_ref().unwrap().scene.tris.len()
         );
+    }
+
+    /// A view of `width` x `height` pixels centred on where the drawing
+    /// point `q` is shown at this angle (in the navigated view's space).
+    fn centred_on(scene: &GpuScene, q: [f64; 3], azimuth: f64, elevation: f64) -> ScreenView {
+        let p = Affine::view(azimuth, elevation).apply3(q);
+        let k = scene.offset_at(azimuth, elevation);
+        ScreenView {
+            center_x: p[0] - k.x,
+            center_y: p[1] - k.y,
+            units_per_pixel: 0.5,
+            rotation: 0.3,
+        }
+    }
+
+    #[test]
+    fn live_offset_is_the_built_one_at_the_built_angle() {
+        let d = crate::tests::wireframe_cube();
+        let scene = d.gpu_scene(0, true, 45.0, 35.264).unwrap();
+        let (built, live) = (scene.offset(), scene.offset_at(45.0, 35.264));
+        assert!((built.x - live.x).abs() < 1e-9 && (built.y - live.y).abs() < 1e-9);
+        let turned = scene.offset_at(10.0, 60.0);
+        assert!((built.x - turned.x).abs() + (built.y - turned.y).abs() > 1.0);
+    }
+
+    /// The ID Point read a snapped 3D corner as the point under it on Z=0.
+    #[test]
+    fn a_snapped_3d_end_gives_its_own_coordinates() {
+        let d = crate::tests::wireframe_cube();
+        d.set_shaded(false);
+        let scene = d.gpu_scene(0, true, 45.0, 35.264).unwrap();
+        let corner = [0.0, 0.0, 100.0];
+        let view = centred_on(&scene, corner, 45.0, 35.264);
+        // A few pixels off the corner: within a finger's reach.
+        let s = scene
+            .snap_vertex(view, 403.0, 298.0, 800.0, 600.0, 45.0, 35.264)
+            .unwrap();
+        assert_eq!(
+            s.world,
+            Some(Point3 {
+                x: 0.0,
+                y: 0.0,
+                z: 100.0
+            })
+        );
+        assert!((s.x - view.center_x).abs() < 1e-9 && (s.y - view.center_y).abs() < 1e-9);
+    }
+
+    /// Turned away from the built angle the 3D part is drawn at the live
+    /// angle's offset: a snap there found the corner shown, not one off by
+    /// the difference between the two angles' offsets.
+    #[test]
+    fn snapping_while_turned_uses_the_live_angle() {
+        let d = crate::tests::wireframe_cube();
+        d.set_shaded(false);
+        let scene = d.gpu_scene(0, true, 45.0, 35.264).unwrap();
+        let (az, el) = (10.0, 60.0);
+        let corner = [100.0, 100.0, 100.0];
+        let view = centred_on(&scene, corner, az, el);
+        let s = scene
+            .snap_vertex(view, 400.0, 300.0, 800.0, 600.0, az, el)
+            .unwrap();
+        assert_eq!(
+            s.world,
+            Some(Point3 {
+                x: 100.0,
+                y: 100.0,
+                z: 100.0
+            })
+        );
+        assert!((s.x - view.center_x).abs() < 1e-9 && (s.y - view.center_y).abs() < 1e-9);
+        // The deprecated form agrees.
+        let old = scene
+            .snap(view, 400.0, 300.0, 800.0, 600.0, az, el)
+            .unwrap();
+        assert!((old.x - s.x).abs() < 1e-12 && (old.y - s.y).abs() < 1e-12);
     }
 
     use dwg_render::scene::Shape;

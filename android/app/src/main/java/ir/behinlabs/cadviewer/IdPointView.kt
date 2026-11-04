@@ -140,10 +140,15 @@ class IdPointView(context: Context, private val viewer: () -> Viewer?) : View(co
         val tipX = snapped?.x ?: (cx + reach)
         val tipY = snapped?.y ?: (cy - reach)
         val point = if (snapped != null) snapped.coordinate else v.coordinateAt(tipX, tipY)
-        val label = point?.let { String.format(Locale.US, "X: %.4f   Y: %.4f", it.first, it.second) }
-            ?: context.getString(R.string.id_point_edge_on)
+        val z = snapped?.z
+        val label = point?.let {
+            if (z != null) String.format(Locale.US, "X: %.4f   Y: %.4f   Z: %.4f", it.first, it.second, z)
+            else String.format(Locale.US, "X: %.4f   Y: %.4f", it.first, it.second)
+        } ?: context.getString(R.string.id_point_edge_on)
         val oblique = kotlin.math.abs(v.angle().elevation - 90.0) > 0.001
         val caption = context.getString(when {
+            // A 3D end's own point, not one on the plane.
+            z != null -> R.string.id_point_snapped
             snapped != null && oblique -> R.string.id_point_snapped_plane
             snapped != null -> R.string.id_point_snapped
             oblique -> R.string.id_point_plane

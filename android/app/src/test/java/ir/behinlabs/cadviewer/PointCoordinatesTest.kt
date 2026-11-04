@@ -50,6 +50,24 @@ class PointCoordinatesTest {
         assertEquals(-98745.0, snap.coordinate.second, 1e-8)
     }
 
+    /** A snapped 3D end read the point on Z=0 under it instead of its own XY. */
+    @Test fun aKnownWorldPointWinsOverThePlane() {
+        val screen = Screen(ScreenView(0.0, 0.0, 1.0, 0.0), 800, 600)
+        val snap = screen.idPointSnap(10.0, 20.0, 45.0, 35.264, world = Triple(0.0, 0.0, 100.0))
+        assertEquals(0.0, snap.coordinate!!.first, 0.0)
+        assertEquals(0.0, snap.coordinate.second, 0.0)
+        assertEquals(100.0, snap.z!!, 0.0)
+        assertEquals(410f, snap.x, 1e-4f)
+        assertEquals(280f, snap.y, 1e-4f)
+    }
+
+    @Test fun withoutAWorldPointTheReadoutIsOnThePlane() {
+        val screen = Screen(ScreenView(0.0, 0.0, 1.0, 0.0), 800, 600)
+        val snap = screen.idPointSnap(10.0, 20.0, 0.0, 90.0)
+        assertNull(snap.z)
+        assertEquals(10.0, snap.coordinate!!.first, 1e-9)
+    }
+
     @Test fun edgeOnHasNoUniquePointOnThePlane() {
         assertNull(drawingXY(10.0, 20.0, 45.0, 0.0))
     }

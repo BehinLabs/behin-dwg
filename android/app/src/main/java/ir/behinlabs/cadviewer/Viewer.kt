@@ -90,5 +90,13 @@ interface Viewer {
 /** What a [Viewer] shows: the view and the surface's pixel size. */
 data class Screen(val view: ScreenView, val width: Int, val height: Int)
 
-/** A snapped arrow tip in screen pixels and its precise drawing XY on Z=0. */
-data class IdPointSnap(val x: Float, val y: Float, val coordinate: Pair<Double, Double>?)
+/**
+ * A snapped arrow tip in screen pixels and its drawing XY: the vertex's own
+ * when [z] is known (a 3D end), else the point on Z=0 under it.
+ */
+data class IdPointSnap(
+    val x: Float,
+    val y: Float,
+    val coordinate: Pair<Double, Double>?,
+    val z: Double? = null,
+)
