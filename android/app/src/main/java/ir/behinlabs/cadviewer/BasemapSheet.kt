@@ -1,9 +1,11 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package ir.behinlabs.cadviewer
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +32,17 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun basemapAttribution(prefs: BasemapPrefs): String = when (prefs.provider) {
     BasemapProvider.Osm -> stringResource(R.string.basemap_attribution_osm)
+    BasemapProvider.GoogleSatellite, BasemapProvider.GoogleHybrid -> stringResource(R.string.basemap_attribution_google)
     BasemapProvider.Custom -> stringResource(R.string.basemap_attribution_custom)
+}
+
+/** A source's name as the sheet shows it (the brands' names are not translated). */
+@Composable
+private fun basemapProviderName(p: BasemapProvider): String = when (p) {
+    BasemapProvider.Osm -> stringResource(R.string.basemap_osm)
+    BasemapProvider.GoogleSatellite -> stringResource(R.string.basemap_google_satellite)
+    BasemapProvider.GoogleHybrid -> stringResource(R.string.basemap_google_hybrid)
+    BasemapProvider.Custom -> stringResource(R.string.basemap_custom)
 }
 
 /** The map under the drawing: on or off, its source and opacity, and keeping the area offline. */
@@ -52,17 +64,14 @@ fun BasemapSheet(state: AppState) {
             ) { if (placed) state.actions.setBasemapOn(it) }
 
             Text(stringResource(R.string.basemap_source), style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = prefs.provider == BasemapProvider.Osm,
-                    onClick = { set(prefs.copy(provider = BasemapProvider.Osm)) },
-                    label = { Text(stringResource(R.string.basemap_osm)) },
-                )
-                FilterChip(
-                    selected = prefs.provider == BasemapProvider.Custom,
-                    onClick = { set(prefs.copy(provider = BasemapProvider.Custom)) },
-                    label = { Text(stringResource(R.string.basemap_custom)) },
-                )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (p in BasemapProvider.entries) {
+                    FilterChip(
+                        selected = prefs.provider == p,
+                        onClick = { set(prefs.copy(provider = p)) },
+                        label = { Text(basemapProviderName(p)) },
+                    )
+                }
             }
             if (prefs.provider == BasemapProvider.Custom) {
                 OutlinedTextField(

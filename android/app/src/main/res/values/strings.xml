@@ -231,4 +231,7 @@
     <string name="basemap_caching">Saving tiles…</string>
     <string name="basemap_cached">Saved %1$d tiles</string>
     <string name="basemap_cache_partial">Saved %1$d of %2$d tiles</string>
+    <string name="basemap_google_satellite" translatable="false">Google Satellite</string>
+    <string name="basemap_google_hybrid" translatable="false">Google Hybrid</string>
+    <string name="basemap_attribution_google" translatable="false">© Google</string>
 </resources>

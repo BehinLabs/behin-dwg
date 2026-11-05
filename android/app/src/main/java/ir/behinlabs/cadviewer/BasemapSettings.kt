@@ -1,7 +1,7 @@
 package ir.behinlabs.cadviewer
 
 /** Where the map under the drawing comes from. */
-enum class BasemapProvider { Osm, Custom }
+enum class BasemapProvider { Osm, GoogleSatellite, GoogleHybrid, Custom }
 
 /** What the user chose for the map (kept in Settings; whether it is on is per session). */
 data class BasemapPrefs(
@@ -20,6 +20,14 @@ data class BasemapPrefs(
 /** OpenStreetMap's standard tiles (its usage policy applies; see [TileStore]). */
 internal const val OSM_TEMPLATE = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
+/**
+ * Google's satellite (`s`) and hybrid (`y`: satellite with roads and labels)
+ * tiles, from the same unofficial endpoint Google's own pages use. Google's
+ * terms do not allow third-party apps to fetch them: a choice the user makes.
+ */
+internal const val GOOGLE_SATELLITE_TEMPLATE = "https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}"
+internal const val GOOGLE_HYBRID_TEMPLATE = "https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}"
+
 /** Whether a tile URL can be used: https, and naming the tile. A map is never fetched over plain http. */
 internal fun validTemplate(t: String): Boolean {
     val s = t.trim()
@@ -30,6 +38,8 @@ internal fun validTemplate(t: String): Boolean {
 /** The template in use, or null when a custom one is chosen but not usable. */
 internal fun BasemapPrefs.template(): String? = when (provider) {
     BasemapProvider.Osm -> OSM_TEMPLATE
+    BasemapProvider.GoogleSatellite -> GOOGLE_SATELLITE_TEMPLATE
+    BasemapProvider.GoogleHybrid -> GOOGLE_HYBRID_TEMPLATE
     BasemapProvider.Custom -> customTemplate.trim().takeIf(::validTemplate)
 }
 

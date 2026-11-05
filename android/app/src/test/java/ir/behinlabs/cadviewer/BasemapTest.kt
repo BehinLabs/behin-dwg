@@ -26,6 +26,15 @@ class BasemapTest {
         assertNull(BasemapPrefs(BasemapProvider.Custom).template())
     }
 
+    @Test fun googleSourcesAreHttpsTemplatesNamingTheTile() {
+        for (p in listOf(BasemapProvider.GoogleSatellite, BasemapProvider.GoogleHybrid)) {
+            val t = BasemapPrefs(provider = p).template()!!
+            assertTrue(p.name, validTemplate(t))
+        }
+        assertTrue("lyrs=s&" in BasemapPrefs(BasemapProvider.GoogleSatellite).template()!!)
+        assertTrue("lyrs=y&" in BasemapPrefs(BasemapProvider.GoogleHybrid).template()!!)
+    }
+
     @Test fun opacityStaysVisible() {
         assertEquals(BasemapPrefs.MIN_OPACITY, BasemapPrefs(opacity = 0f).coercedOpacity(), 0f)
         assertEquals(1f, BasemapPrefs(opacity = 7f).coercedOpacity(), 0f)
