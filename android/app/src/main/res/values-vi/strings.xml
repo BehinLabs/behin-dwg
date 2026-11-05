@@ -180,4 +180,23 @@
     <string name="points_save_csv">Lưu CSV</string>
     <string name="points_saved">Đã lưu điểm: %1$d</string>
     <string name="points_not_saved">Chưa lưu được điểm: %1$s</string>
+    <string name="tool_basemap">Bản đồ</string>
+    <string name="basemap_show">Hiện bản đồ dưới bản vẽ</string>
+    <string name="basemap_hint">Ô bản đồ được tải khi bạn xem và lưu trên thiết bị này.</string>
+    <string name="basemap_needs_crs">Hãy đặt hệ tọa độ trước (Khảo sát, Hệ tọa độ).</string>
+    <string name="basemap_source">Nguồn bản đồ</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">URL tùy chỉnh</string>
+    <string name="basemap_url">URL ô bản đồ</string>
+    <string name="basemap_url_hint">URL https có {z}, {x} và {y}</string>
+    <string name="basemap_url_invalid">Cần https và {z}, {x} và {y}</string>
+    <string name="basemap_opacity">Độ mờ đục</string>
+    <string name="basemap_cache">Lưu khu vực này để dùng ngoại tuyến</string>
+    <string name="basemap_policy">Máy chủ công cộng hạn chế dùng nhiều: hãy ở trong khu vực làm việc.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Bản đồ: nguồn tùy chỉnh</string>
+    <string name="basemap_unavailable">Hãy hiện bản đồ trên mặt bằng mô hình của bản vẽ đã định vị trước.</string>
+    <string name="basemap_caching">Đang lưu ô bản đồ…</string>
+    <string name="basemap_cached">Đã lưu %1$d ô</string>
+    <string name="basemap_cache_partial">Đã lưu %1$d trên %2$d ô</string>
 </resources>

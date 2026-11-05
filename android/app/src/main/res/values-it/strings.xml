@@ -180,4 +180,23 @@
     <string name="points_save_csv">Salva CSV</string>
     <string name="points_saved">Punti salvati: %1$d</string>
     <string name="points_not_saved">Punti non salvati: %1$s</string>
+    <string name="tool_basemap">Mappa</string>
+    <string name="basemap_show">Mostra la mappa sotto il disegno</string>
+    <string name="basemap_hint">Le tessere si scaricano mentre guardi e restano su questo dispositivo.</string>
+    <string name="basemap_needs_crs">Imposta prima un sistema di coordinate (Rilievo, Sistema di coordinate).</string>
+    <string name="basemap_source">Fonte della mappa</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">URL personalizzato</string>
+    <string name="basemap_url">URL delle tessere</string>
+    <string name="basemap_url_hint">URL https con {z}, {x} e {y}</string>
+    <string name="basemap_url_invalid">Servono https e {z}, {x} e {y}</string>
+    <string name="basemap_opacity">Opacità</string>
+    <string name="basemap_cache">Salva quest\'area per l\'uso offline</string>
+    <string name="basemap_policy">I server pubblici limitano l\'uso intenso: resta nella tua area di lavoro.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Mappa: fonte personalizzata</string>
+    <string name="basemap_unavailable">Mostra prima la mappa su una pianta del modello di un disegno georeferenziato.</string>
+    <string name="basemap_caching">Salvataggio tessere…</string>
+    <string name="basemap_cached">%1$d tessere salvate</string>
+    <string name="basemap_cache_partial">%1$d di %2$d tessere salvate</string>
 </resources>

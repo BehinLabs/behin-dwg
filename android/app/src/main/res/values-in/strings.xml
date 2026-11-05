@@ -180,4 +180,23 @@
     <string name="points_save_csv">Simpan CSV</string>
     <string name="points_saved">Titik disimpan: %1$d</string>
     <string name="points_not_saved">Titik tidak disimpan: %1$s</string>
+    <string name="tool_basemap">Peta</string>
+    <string name="basemap_show">Tampilkan peta di bawah gambar</string>
+    <string name="basemap_hint">Ubin diambil saat Anda melihat dan disimpan di perangkat ini.</string>
+    <string name="basemap_needs_crs">Atur sistem koordinat dulu (Survei, Sistem koordinat).</string>
+    <string name="basemap_source">Sumber peta</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">URL khusus</string>
+    <string name="basemap_url">URL ubin</string>
+    <string name="basemap_url_hint">URL https dengan {z}, {x} dan {y}</string>
+    <string name="basemap_url_invalid">Perlu https dan {z}, {x} dan {y}</string>
+    <string name="basemap_opacity">Opasitas</string>
+    <string name="basemap_cache">Simpan area ini untuk offline</string>
+    <string name="basemap_policy">Server ubin publik membatasi penggunaan berat: tetaplah di area kerja Anda.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Peta: sumber khusus</string>
+    <string name="basemap_unavailable">Tampilkan peta di denah model gambar yang sudah ditempatkan.</string>
+    <string name="basemap_caching">Menyimpan ubin…</string>
+    <string name="basemap_cached">%1$d ubin disimpan</string>
+    <string name="basemap_cache_partial">%1$d dari %2$d ubin disimpan</string>
 </resources>

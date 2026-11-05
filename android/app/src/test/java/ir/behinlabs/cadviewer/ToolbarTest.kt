@@ -15,7 +15,7 @@ class ToolbarTest {
     private fun List<ToolState>.of(id: ToolId) = first { it.id == id }
 
     @Test fun everyToolIsInItsCategoryAndEveryCategoryIsShown() {
-        val tools = toolStates(plan.copy(is3d = true, hasPoints = true))
+        val tools = toolStates(plan.copy(is3d = true, hasPoints = true, placed = true))
         assertEquals(ToolId.entries.toSet(), tools.map { it.id }.toSet())
         assertEquals(ToolCategory.entries, categories(tools))
     }
@@ -26,6 +26,16 @@ class ToolbarTest {
         assertTrue(tool.enabled)
         assertNull(tool.active)
         assertEquals(ToolCategory.Survey, tool.id.category)
+    }
+
+    @Test fun theMapNeedsAPlacedDrawingOnTheModelUnlessItIsOn() {
+        assertFalse(toolStates(plan).of(ToolId.Basemap).enabled)
+        assertTrue(toolStates(plan.copy(placed = true)).of(ToolId.Basemap).enabled)
+        assertEquals(true, toolStates(plan.copy(placed = true, basemapOn = true)).of(ToolId.Basemap).active)
+        // On a paper layout there is no map to show or to turn off.
+        assertFalse(toolStates(plan.copy(placed = true, model = false)).of(ToolId.Basemap).enabled)
+        // Still on when the drawing lost its place: it can be turned off.
+        assertTrue(toolStates(plan.copy(basemapOn = true)).of(ToolId.Basemap).enabled)
     }
 
     @Test fun aPlanHasNoThreeDTools() {

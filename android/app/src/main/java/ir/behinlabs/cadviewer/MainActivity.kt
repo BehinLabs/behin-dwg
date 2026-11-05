@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity(), AppActions {
     private lateinit var settingsStore: SettingsStore
     private lateinit var geoStore: DrawingGeoStore
     private val position = PositionController(this, state) { viewer }
+    private val basemap by lazy { BasemapDriver(this, state) { viewer } }
 
     private val picker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::open) }
@@ -180,6 +181,7 @@ class MainActivity : ComponentActivity(), AppActions {
         state.gpu = v is GlDrawingView
         state.viewer = v
         if (old != null) {
+            basemap.reattach()
             v.dark = old.dark
             old.drawing?.let {
                 drawing = it
@@ -433,6 +435,15 @@ class MainActivity : ComponentActivity(), AppActions {
         }
         position.toggleStakeout()
     }
+
+    override fun showBasemap() {
+        if (drawing == null) return
+        state.sheet = Sheet.Basemap
+    }
+
+    override fun setBasemapOn(on: Boolean) = basemap.setOn(on)
+
+    override fun cacheBasemapArea() = basemap.cacheArea()
 
     override fun showPoints() {
         if (drawing == null) return

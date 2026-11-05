@@ -180,4 +180,23 @@
     <string name="points_save_csv">บันทึก CSV</string>
     <string name="points_saved">บันทึกจุดแล้ว: %1$d</string>
     <string name="points_not_saved">บันทึกจุดไม่สำเร็จ: %1$s</string>
+    <string name="tool_basemap">แผนที่</string>
+    <string name="basemap_show">แสดงแผนที่ใต้แบบ</string>
+    <string name="basemap_hint">กระเบื้องแผนที่ดึงมาเมื่อดูและเก็บไว้ในอุปกรณ์นี้</string>
+    <string name="basemap_needs_crs">ตั้งค่าระบบพิกัดก่อน (สำรวจ, ระบบพิกัด)</string>
+    <string name="basemap_source">แหล่งแผนที่</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">URL กำหนดเอง</string>
+    <string name="basemap_url">URL กระเบื้อง</string>
+    <string name="basemap_url_hint">URL https ที่มี {z}, {x} และ {y}</string>
+    <string name="basemap_url_invalid">ต้องมี https และ {z}, {x} และ {y}</string>
+    <string name="basemap_opacity">ความทึบ</string>
+    <string name="basemap_cache">บันทึกพื้นที่นี้ไว้ใช้ออฟไลน์</string>
+    <string name="basemap_policy">เซิร์ฟเวอร์สาธารณะจำกัดการใช้งานหนัก: ใช้เฉพาะพื้นที่ทำงานของคุณ</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">แผนที่: แหล่งกำหนดเอง</string>
+    <string name="basemap_unavailable">แสดงแผนที่บนแปลนของโมเดลที่วางตำแหน่งแล้วก่อน</string>
+    <string name="basemap_caching">กำลังบันทึกกระเบื้อง…</string>
+    <string name="basemap_cached">บันทึกแล้ว %1$d แผ่น</string>
+    <string name="basemap_cache_partial">บันทึกแล้ว %1$d จาก %2$d แผ่น</string>
 </resources>

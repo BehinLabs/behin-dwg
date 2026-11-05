@@ -180,4 +180,23 @@
     <string name="points_save_csv">CSV opslaan</string>
     <string name="points_saved">Punten opgeslagen: %1$d</string>
     <string name="points_not_saved">Punten niet opgeslagen: %1$s</string>
+    <string name="tool_basemap">Kaart</string>
+    <string name="basemap_show">Kaart onder de tekening tonen</string>
+    <string name="basemap_hint">Tegels worden opgehaald tijdens het bekijken en op dit apparaat bewaard.</string>
+    <string name="basemap_needs_crs">Stel eerst een coördinatenstelsel in (Opmeting, Coördinatenstelsel).</string>
+    <string name="basemap_source">Kaartbron</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">Eigen URL</string>
+    <string name="basemap_url">Tegel-URL</string>
+    <string name="basemap_url_hint">https-URL met {z}, {x} en {y}</string>
+    <string name="basemap_url_invalid">Vereist https en {z}, {x} en {y}</string>
+    <string name="basemap_opacity">Dekking</string>
+    <string name="basemap_cache">Dit gebied opslaan voor offline gebruik</string>
+    <string name="basemap_policy">Openbare tegelservers beperken zwaar gebruik: blijf in je werkgebied.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Kaart: eigen bron</string>
+    <string name="basemap_unavailable">Toon de kaart eerst op een plattegrond van het model van een geplaatste tekening.</string>
+    <string name="basemap_caching">Tegels opslaan…</string>
+    <string name="basemap_cached">%1$d tegels opgeslagen</string>
+    <string name="basemap_cache_partial">%1$d van %2$d tegels opgeslagen</string>
 </resources>

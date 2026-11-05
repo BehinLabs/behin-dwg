@@ -90,6 +90,9 @@ interface Viewer {
      */
     fun refresh(fit: Boolean = false, restore: ViewPoint? = null)
 
+    /** Draws this map under the drawing (null: none); call again when its tiles change. */
+    fun setBasemap(map: uniffi.dwg_android.Basemap?)
+
     /** The drawing's layer visibility changed. */
     fun layersChanged()
 

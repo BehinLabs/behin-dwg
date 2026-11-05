@@ -180,4 +180,23 @@
     <string name="points_save_csv">儲存 CSV</string>
     <string name="points_saved">已儲存點:%1$d</string>
     <string name="points_not_saved">未能儲存點:%1$s</string>
+    <string name="tool_basemap">地圖</string>
+    <string name="basemap_show">在圖面下顯示地圖</string>
+    <string name="basemap_hint">圖磚在檢視時取得,並儲存在此裝置上。</string>
+    <string name="basemap_needs_crs">請先設定座標系統(測量,座標系統)。</string>
+    <string name="basemap_source">地圖來源</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">自訂 URL</string>
+    <string name="basemap_url">圖磚 URL</string>
+    <string name="basemap_url_hint">含 {z}、{x} 和 {y} 的 https URL</string>
+    <string name="basemap_url_invalid">需要 https 以及 {z}、{x}、{y}</string>
+    <string name="basemap_opacity">不透明度</string>
+    <string name="basemap_cache">儲存此區域以供離線使用</string>
+    <string name="basemap_policy">公用圖磚伺服器限制大量使用:請只在您的工作區域內使用。</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">地圖:自訂來源</string>
+    <string name="basemap_unavailable">請先在已定位圖面的模型平面圖上顯示地圖。</string>
+    <string name="basemap_caching">正在儲存圖磚…</string>
+    <string name="basemap_cached">已儲存 %1$d 個圖磚</string>
+    <string name="basemap_cache_partial">已儲存 %1$d / %2$d 個圖磚</string>
 </resources>

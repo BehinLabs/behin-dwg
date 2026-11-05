@@ -180,4 +180,23 @@
     <string name="points_save_csv">CSV محفوظ کریں</string>
     <string name="points_saved">نقاط محفوظ ہو گئے: %1$d</string>
     <string name="points_not_saved">نقاط محفوظ نہیں ہوئے: %1$s</string>
+    <string name="tool_basemap">نقشہ</string>
+    <string name="basemap_show">ڈرائنگ کے نیچے نقشہ دکھائیں</string>
+    <string name="basemap_hint">ٹائلیں دیکھتے وقت لائی جاتی ہیں اور اس آلے پر رکھی جاتی ہیں۔</string>
+    <string name="basemap_needs_crs">پہلے کوآرڈینیٹ سسٹم طے کریں (سروے، کوآرڈینیٹ سسٹم)۔</string>
+    <string name="basemap_source">نقشے کا ذریعہ</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">اپنا URL</string>
+    <string name="basemap_url">ٹائل URL</string>
+    <string name="basemap_url_hint">{z}، {x} اور {y} والا https URL</string>
+    <string name="basemap_url_invalid">https اور {z}، {x}، {y} درکار ہیں</string>
+    <string name="basemap_opacity">دھندلاہٹ</string>
+    <string name="basemap_cache">اس علاقے کو آف لائن کے لیے محفوظ کریں</string>
+    <string name="basemap_policy">عوامی ٹائل سرور بھاری استعمال محدود کرتے ہیں: اپنے کام کے علاقے تک رہیں۔</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">نقشہ: اپنا ذریعہ</string>
+    <string name="basemap_unavailable">پہلے نقشہ کسی مقام شدہ ڈرائنگ کے ماڈل کے پلان پر دکھائیں۔</string>
+    <string name="basemap_caching">ٹائلیں محفوظ ہو رہی ہیں…</string>
+    <string name="basemap_cached">%1$d ٹائلیں محفوظ ہوئیں</string>
+    <string name="basemap_cache_partial">%2$d میں سے %1$d ٹائلیں محفوظ ہوئیں</string>
 </resources>

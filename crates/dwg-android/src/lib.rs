@@ -4,6 +4,7 @@
 
 #![deny(unsafe_code)]
 
+mod basemap;
 mod gl;
 mod points;
 mod snaps;
@@ -134,6 +135,8 @@ pub struct Drawing {
     restricted: AtomicBool,
     /// Glyph outlines kept from one overlay to the next.
     overlay_fonts: Mutex<OverlayFonts>,
+    /// The map drawn under the drawing on the CPU path.
+    basemap: Mutex<Option<Arc<basemap::Basemap>>>,
 }
 
 impl Drawing {
@@ -231,6 +234,7 @@ impl Drawing {
             restricted: AtomicBool::new(false),
             shaded: AtomicBool::new(true),
             overlay_fonts: Mutex::new(OverlayFonts::new()),
+            basemap: Mutex::new(None),
         }))
     }
 
@@ -733,20 +737,26 @@ impl Drawing {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let bounds = [window.min_x, window.min_y, window.max_x, window.max_y];
-        let options = |color: fn(bool, u32, bool) -> u32, pictures: Vec<_>| RasterOptions {
-            width: width as usize,
-            margin: 0,
-            dark,
-            layer_visible: layer_visible.clone(),
-            fonts: self.doc.font_specs(),
-            color,
-            pictures,
-        };
+        let (underlay, alpha) = self.underlay();
+        let options =
+            |color: fn(bool, u32, bool) -> u32, pictures: Vec<_>, map: bool| RasterOptions {
+                width: width as usize,
+                margin: 0,
+                dark,
+                layer_visible: layer_visible.clone(),
+                fonts: self.doc.font_specs(),
+                color,
+                pictures,
+                // Not under the selection's second pass: it keeps what differs
+                // from the background.
+                underlay: if map { underlay.clone() } else { Vec::new() },
+                underlay_alpha: alpha,
+            };
         // The embedded pictures (OLE frames) are drawn over the shapes.
         let mut img = render(
             &g,
             bounds,
-            &options(screen_rgb, g.pictures.clone()),
+            &options(screen_rgb, g.pictures.clone(), true),
             &|_| true,
         );
         if let Some(h) = selected {
@@ -755,7 +765,7 @@ impl Drawing {
             let top = render(
                 &g,
                 bounds,
-                &options(|_, _, _| SELECTION_RGB, Vec::new()),
+                &options(|_, _, _| SELECTION_RGB, Vec::new(), false),
                 &|p| p.entity == h || p.source == h,
             );
             let bg = background(dark).to_be_bytes();
@@ -923,7 +933,10 @@ mod tests {
                 false,
                 Some("A4".into()),
                 1000,
-                Angle { azimuth: 0.0, elevation: 90.0 },
+                Angle {
+                    azimuth: 0.0,
+                    elevation: 90.0,
+                },
                 String::new(),
                 "t".into(),
                 None,

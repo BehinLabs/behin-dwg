@@ -83,6 +83,7 @@ private val ToolId.label: Int
         ToolId.Stakeout -> R.string.tool_stakeout
         ToolId.RecordPoint -> R.string.tool_record_point
         ToolId.Points -> R.string.tool_points
+        ToolId.Basemap -> R.string.tool_basemap
         ToolId.Layers -> R.string.layers
         ToolId.Layouts -> R.string.layouts
         ToolId.Section -> R.string.section
@@ -107,6 +108,7 @@ private val ToolId.icon: ImageVector
         ToolId.Stakeout -> AppIcons.Flag
         ToolId.RecordPoint -> AppIcons.AddLocation
         ToolId.Points -> AppIcons.Place
+        ToolId.Basemap -> AppIcons.Map
         ToolId.Layers -> AppIcons.Layers
         ToolId.Layouts -> AppIcons.Layout
         ToolId.Section -> AppIcons.Section
@@ -135,6 +137,8 @@ internal fun AppState.toolContext() = ToolContext(
     stakingOut = stakeout != null,
     model = layout == 0u,
     hasPoints = pointCount > 0u,
+    basemapOn = basemapOn,
+    placed = georef?.hasCrs() == true,
 )
 
 /**

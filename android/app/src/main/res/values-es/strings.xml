@@ -180,4 +180,23 @@
     <string name="points_save_csv">Guardar CSV</string>
     <string name="points_saved">Puntos guardados: %1$d</string>
     <string name="points_not_saved">Puntos no guardados: %1$s</string>
+    <string name="tool_basemap">Mapa</string>
+    <string name="basemap_show">Mostrar mapa bajo el dibujo</string>
+    <string name="basemap_hint">Los mosaicos se descargan al ver y se guardan en este dispositivo.</string>
+    <string name="basemap_needs_crs">Define primero un sistema de coordenadas (Topografía, Sistema de coordenadas).</string>
+    <string name="basemap_source">Fuente del mapa</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">URL propia</string>
+    <string name="basemap_url">URL de mosaicos</string>
+    <string name="basemap_url_hint">URL https con {z}, {x} y {y}</string>
+    <string name="basemap_url_invalid">Requiere https y {z}, {x} y {y}</string>
+    <string name="basemap_opacity">Opacidad</string>
+    <string name="basemap_cache">Guardar esta zona para uso sin conexión</string>
+    <string name="basemap_policy">Los servidores públicos limitan el uso intensivo: limítate a tu zona de trabajo.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Mapa: fuente propia</string>
+    <string name="basemap_unavailable">Muestra el mapa en una planta del modelo de un dibujo ubicado.</string>
+    <string name="basemap_caching">Guardando mosaicos…</string>
+    <string name="basemap_cached">%1$d mosaicos guardados</string>
+    <string name="basemap_cache_partial">%1$d de %2$d mosaicos guardados</string>
 </resources>

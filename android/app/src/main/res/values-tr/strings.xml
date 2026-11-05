@@ -180,4 +180,23 @@
     <string name="points_save_csv">CSV kaydet</string>
     <string name="points_saved">Noktalar kaydedildi: %1$d</string>
     <string name="points_not_saved">Noktalar kaydedilemedi: %1$s</string>
+    <string name="tool_basemap">Harita</string>
+    <string name="basemap_show">Haritayı çizimin altında göster</string>
+    <string name="basemap_hint">Karolar görüntülenirken alınır ve bu cihazda saklanır.</string>
+    <string name="basemap_needs_crs">Önce bir koordinat sistemi ayarlayın (Ölçüm, Koordinat sistemi).</string>
+    <string name="basemap_source">Harita kaynağı</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">Özel URL</string>
+    <string name="basemap_url">Karo URL\'si</string>
+    <string name="basemap_url_hint">{z}, {x} ve {y} içeren https URL\'si</string>
+    <string name="basemap_url_invalid">https ile {z}, {x} ve {y} gerekir</string>
+    <string name="basemap_opacity">Opaklık</string>
+    <string name="basemap_cache">Bu alanı çevrimdışı için kaydet</string>
+    <string name="basemap_policy">Genel karo sunucuları yoğun kullanımı sınırlar: çalışma alanınızda kalın.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Harita: özel kaynak</string>
+    <string name="basemap_unavailable">Haritayı önce konumlanmış bir çizimin model planında gösterin.</string>
+    <string name="basemap_caching">Karolar kaydediliyor…</string>
+    <string name="basemap_cached">%1$d karo kaydedildi</string>
+    <string name="basemap_cache_partial">%2$d karodan %1$d kaydedildi</string>
 </resources>

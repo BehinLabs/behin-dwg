@@ -180,4 +180,23 @@
     <string name="points_save_csv">CSV सहेजें</string>
     <string name="points_saved">बिंदु सहेजे गए: %1$d</string>
     <string name="points_not_saved">बिंदु सहेजे नहीं गए: %1$s</string>
+    <string name="tool_basemap">नक्शा</string>
+    <string name="basemap_show">ड्रॉइंग के नीचे नक्शा दिखाएँ</string>
+    <string name="basemap_hint">टाइलें देखते समय लाई जाती हैं और इस डिवाइस पर रखी जाती हैं।</string>
+    <string name="basemap_needs_crs">पहले निर्देशांक प्रणाली चुनें (सर्वे, निर्देशांक प्रणाली)।</string>
+    <string name="basemap_source">नक्शे का स्रोत</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">कस्टम URL</string>
+    <string name="basemap_url">टाइल URL</string>
+    <string name="basemap_url_hint">{z}, {x} और {y} वाला https URL</string>
+    <string name="basemap_url_invalid">https और {z}, {x}, {y} चाहिए</string>
+    <string name="basemap_opacity">अपारदर्शिता</string>
+    <string name="basemap_cache">इस क्षेत्र को ऑफ़लाइन के लिए सहेजें</string>
+    <string name="basemap_policy">सार्वजनिक टाइल सर्वर भारी उपयोग सीमित करते हैं: अपने कार्य-क्षेत्र तक रहें।</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">नक्शा: कस्टम स्रोत</string>
+    <string name="basemap_unavailable">पहले स्थापित ड्रॉइंग के मॉडल के प्लान पर नक्शा दिखाएँ।</string>
+    <string name="basemap_caching">टाइलें सहेजी जा रही हैं…</string>
+    <string name="basemap_cached">%1$d टाइलें सहेजी गईं</string>
+    <string name="basemap_cache_partial">%2$d में से %1$d टाइलें सहेजी गईं</string>
 </resources>

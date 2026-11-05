@@ -180,4 +180,23 @@
     <string name="points_save_csv">حفظ CSV</string>
     <string name="points_saved">تم حفظ النقاط: %1$d</string>
     <string name="points_not_saved">لم تُحفظ النقاط: %1$s</string>
+    <string name="tool_basemap">الخريطة</string>
+    <string name="basemap_show">إظهار الخريطة تحت الرسم</string>
+    <string name="basemap_hint">تُجلب البلاطات أثناء العرض وتُحفظ على هذا الجهاز.</string>
+    <string name="basemap_needs_crs">حدد نظام الإحداثيات أولاً (المساحة، نظام الإحداثيات).</string>
+    <string name="basemap_source">مصدر الخريطة</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">رابط مخصص</string>
+    <string name="basemap_url">رابط البلاطات</string>
+    <string name="basemap_url_hint">رابط https يحوي {z} و{x} و{y}</string>
+    <string name="basemap_url_invalid">يتطلب https و{z} و{x} و{y}</string>
+    <string name="basemap_opacity">الشفافية</string>
+    <string name="basemap_cache">حفظ هذه المنطقة للاستخدام دون إنترنت</string>
+    <string name="basemap_policy">خوادم البلاطات العامة تحد من الاستخدام الكثيف: التزم بمنطقة عملك.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">الخريطة: مصدر مخصص</string>
+    <string name="basemap_unavailable">أظهر الخريطة أولاً على مخطط نموذج لرسم موضوع على الأرض.</string>
+    <string name="basemap_caching">جارٍ حفظ البلاطات…</string>
+    <string name="basemap_cached">تم حفظ %1$d بلاطة</string>
+    <string name="basemap_cache_partial">تم حفظ %1$d من %2$d بلاطة</string>
 </resources>

@@ -192,4 +192,23 @@
     <string name="points_save_csv">ذخیرهٔ CSV</string>
     <string name="points_saved">نقاط ذخیره شد: %1$d</string>
     <string name="points_not_saved">نقاط ذخیره نشد: %1$s</string>
+    <string name="tool_basemap">نقشه</string>
+    <string name="basemap_show">نمایش نقشه زیر نقشهٔ کارشناسی</string>
+    <string name="basemap_hint">کاشی‌ها هنگام دیدن دریافت و در این دستگاه نگه‌داری می‌شوند.</string>
+    <string name="basemap_needs_crs">ابتدا سامانهٔ مختصات را تعیین کنید (نقشه‌برداری، سامانهٔ مختصات).</string>
+    <string name="basemap_source">منبع نقشه</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">نشانی دلخواه</string>
+    <string name="basemap_url">نشانی کاشی</string>
+    <string name="basemap_url_hint">نشانی https با {z}، {x} و {y}</string>
+    <string name="basemap_url_invalid">به https و {z}، {x} و {y} نیاز دارد</string>
+    <string name="basemap_opacity">شفافیت</string>
+    <string name="basemap_cache">ذخیرهٔ این ناحیه برای استفادهٔ آفلاین</string>
+    <string name="basemap_policy">کارگزارهای عمومی کاشی استفادهٔ سنگین را محدود می‌کنند: در محدودهٔ کار خود بمانید.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">نقشه: منبع دلخواه</string>
+    <string name="basemap_unavailable">نقشه را ابتدا در نمای پلان مدل یک نقشهٔ مکان‌یابی‌شده نشان دهید.</string>
+    <string name="basemap_caching">در حال ذخیرهٔ کاشی‌ها…</string>
+    <string name="basemap_cached">%1$d کاشی ذخیره شد</string>
+    <string name="basemap_cache_partial">%1$d از %2$d کاشی ذخیره شد</string>
 </resources>

@@ -180,4 +180,23 @@
     <string name="points_save_csv">CSV speichern</string>
     <string name="points_saved">Punkte gespeichert: %1$d</string>
     <string name="points_not_saved">Punkte nicht gespeichert: %1$s</string>
+    <string name="tool_basemap">Karte</string>
+    <string name="basemap_show">Karte unter der Zeichnung zeigen</string>
+    <string name="basemap_hint">Kacheln werden beim Ansehen geladen und auf diesem Gerät behalten.</string>
+    <string name="basemap_needs_crs">Zuerst ein Koordinatensystem festlegen (Vermessung, Koordinatensystem).</string>
+    <string name="basemap_source">Kartenquelle</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">Eigene URL</string>
+    <string name="basemap_url">Kachel-URL</string>
+    <string name="basemap_url_hint">https-URL mit {z}, {x} und {y}</string>
+    <string name="basemap_url_invalid">Braucht https sowie {z}, {x} und {y}</string>
+    <string name="basemap_opacity">Deckkraft</string>
+    <string name="basemap_cache">Diesen Bereich offline speichern</string>
+    <string name="basemap_policy">Öffentliche Kachelserver begrenzen starke Nutzung: bleib in deinem Arbeitsgebiet.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Karte: eigene Quelle</string>
+    <string name="basemap_unavailable">Karte zuerst in der Draufsicht des Modells einer verorteten Zeichnung zeigen.</string>
+    <string name="basemap_caching">Kacheln werden gespeichert…</string>
+    <string name="basemap_cached">%1$d Kacheln gespeichert</string>
+    <string name="basemap_cache_partial">%1$d von %2$d Kacheln gespeichert</string>
 </resources>

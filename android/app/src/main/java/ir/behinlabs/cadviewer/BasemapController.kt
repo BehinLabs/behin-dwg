@@ -1,0 +1,113 @@
+package ir.behinlabs.cadviewer
+
+import android.util.Log
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import uniffi.dwg_android.Basemap
+import uniffi.dwg_android.Georef
+import uniffi.dwg_android.Tile
+import uniffi.dwg_android.TileFile
+import uniffi.dwg_android.Window
+import uniffi.dwg_android.basemapTiles
+
+/** The tile above this one, [levels] zooms up (the coarser tile that covers it); null past the world. */
+internal fun parentOf(t: Tile, levels: Int): Tile? =
+    if (levels < 0 || t.z < levels.toUInt()) null else Tile(t.z - levels.toUInt(), t.x shr levels, t.y shr levels)
+
+/**
+ * What the view needs of the map: the tiles for the view, then the cached
+ * coarser tiles beneath them, so a view still loading shows blurred map
+ * where it will show sharp map, not a blank.
+ */
+internal fun withParents(tiles: List<Tile>, levels: Int = PARENT_LEVELS): List<Tile> =
+    (tiles.flatMap { t -> (levels downTo 1).mapNotNull { parentOf(t, it) } } + tiles).distinct()
+
+private const val PARENT_LEVELS = 3
+
+/** The view a map is made for: the drawing window on screen, the screen's scale and the choices. */
+data class MapView(val georef: Georef, val window: Window, val unitsPerPixel: Double, val prefs: BasemapPrefs)
+
+/**
+ * Keeps the map under the drawing: for a view, the tiles it needs are taken
+ * from the cache (what is there is shown at once) and the rest fetched in the
+ * background, the map rebuilt as they arrive. Not for the main thread's work:
+ * [update] returns at once.
+ */
+class BasemapController(
+    private val store: TileStore,
+    /** Runs on the main thread. */
+    private val onMain: (() -> Unit) -> Unit,
+    /** The map changed: draw it. */
+    private val show: (Basemap) -> Unit,
+) {
+    val map: Basemap = Basemap()
+    private val downloads: ExecutorService = Executors.newFixedThreadPool(DOWNLOADS)
+    private val builder: ExecutorService = Executors.newSingleThreadExecutor()
+    private val generation = AtomicInteger()
+
+    @Volatile
+    private var latest: MapView? = null
+
+    /** Shows the map for [view] and fetches what is missing. */
+    fun update(view: MapView) {
+        latest = view
+        val gen = generation.incrementAndGet()
+        builder.execute { rebuild(gen, fetch = true) }
+    }
+
+    /** Takes the map away; what is being fetched stops (a tile in flight still finishes into the cache). */
+    fun stop() {
+        latest = null
+        generation.incrementAndGet()
+        builder.execute { map.clear() }
+    }
+
+    private fun tilesOf(v: MapView) = basemapTiles(v.georef, v.window, v.unitsPerPixel, MAX_TILES.toUInt())
+
+    private fun rebuild(gen: Int, fetch: Boolean) {
+        val v = latest ?: return
+        if (gen != generation.get()) return
+        val template = v.prefs.template() ?: return
+        val tiles = runCatching { tilesOf(v) }
+            .onFailure { Log.w(TAG, "map tiles not chosen", it) }.getOrDefault(emptyList())
+        val files = withParents(tiles).mapNotNull { t -> store.cached(template, t)?.let { TileFile(t, it.path) } }
+        map.setTiles(v.georef, files, v.prefs.coercedOpacity().toDouble())
+        onMain { if (gen == generation.get()) show(map) }
+        if (!fetch) return
+        for (t in tiles.filter { tile -> files.none { it.tile == tile } }) {
+            downloads.execute {
+                if (gen != generation.get()) return@execute
+                if (store.fetch(template, t) != null) builder.execute { rebuild(gen, fetch = false) }
+            }
+        }
+    }
+
+    /**
+     * Fetches and keeps the tiles of [view] and of the next [EXTRA_ZOOMS]
+     * finer zooms (a few dozen tiles: not a bulk download), then calls
+     * [done] on the main thread with how many were kept and how many asked.
+     */
+    fun cacheArea(view: MapView, done: (kept: Int, asked: Int) -> Unit) {
+        val template = view.prefs.template() ?: return onMain { done(0, 0) }
+        downloads.execute {
+            val tiles = (0..EXTRA_ZOOMS).flatMap { k ->
+                runCatching { basemapTiles(view.georef, view.window, view.unitsPerPixel / (1 shl k), CACHE_TILES.toUInt()) }
+                    .getOrDefault(emptyList())
+            }.distinct().take(CACHE_TILES)
+            val kept = tiles.count { store.fetch(template, it) != null }
+            onMain { done(kept, tiles.size) }
+        }
+    }
+
+    private companion object {
+        const val TAG = "DwgViewer"
+        const val DOWNLOADS = 3
+        /** Most tiles a view asks for. */
+        const val MAX_TILES = 24
+        /** [cacheArea] goes this many zooms finer than the screen. */
+        const val EXTRA_ZOOMS = 2
+        /** Most tiles [cacheArea] keeps. */
+        const val CACHE_TILES = 80
+    }
+}

@@ -180,4 +180,23 @@
     <string name="points_save_csv">Zapisz CSV</string>
     <string name="points_saved">Zapisano punkty: %1$d</string>
     <string name="points_not_saved">Nie zapisano punktów: %1$s</string>
+    <string name="tool_basemap">Mapa</string>
+    <string name="basemap_show">Pokaż mapę pod rysunkiem</string>
+    <string name="basemap_hint">Kafelki są pobierane podczas oglądania i zapisywane na tym urządzeniu.</string>
+    <string name="basemap_needs_crs">Najpierw ustaw układ współrzędnych (Pomiary, Układ współrzędnych).</string>
+    <string name="basemap_source">Źródło mapy</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">Własny URL</string>
+    <string name="basemap_url">URL kafelków</string>
+    <string name="basemap_url_hint">URL https z {z}, {x} i {y}</string>
+    <string name="basemap_url_invalid">Wymaga https oraz {z}, {x} i {y}</string>
+    <string name="basemap_opacity">Krycie</string>
+    <string name="basemap_cache">Zapisz ten obszar do użytku offline</string>
+    <string name="basemap_policy">Publiczne serwery kafelków ograniczają duże użycie: pozostań w swoim obszarze pracy.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Mapa: własne źródło</string>
+    <string name="basemap_unavailable">Pokaż mapę najpierw na rzucie modelu zlokalizowanego rysunku.</string>
+    <string name="basemap_caching">Zapisywanie kafelków…</string>
+    <string name="basemap_cached">Zapisano kafelki: %1$d</string>
+    <string name="basemap_cache_partial">Zapisano %1$d z %2$d kafelków</string>
 </resources>

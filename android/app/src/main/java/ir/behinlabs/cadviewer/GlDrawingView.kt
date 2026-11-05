@@ -321,6 +321,11 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         scheduleOverlay()
     }
 
+    override fun setBasemap(map: uniffi.dwg_android.Basemap?) {
+        renderer.setBasemap(map)
+        requestRender()
+    }
+
     override fun layersChanged() {
         sceneRevision++
         requestRender()

@@ -180,4 +180,23 @@
     <string name="points_save_csv">Сохранить CSV</string>
     <string name="points_saved">Точки сохранены: %1$d</string>
     <string name="points_not_saved">Точки не сохранены: %1$s</string>
+    <string name="tool_basemap">Карта</string>
+    <string name="basemap_show">Показывать карту под чертежом</string>
+    <string name="basemap_hint">Плитки загружаются при просмотре и хранятся на этом устройстве.</string>
+    <string name="basemap_needs_crs">Сначала задайте систему координат (Съёмка, Система координат).</string>
+    <string name="basemap_source">Источник карты</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">Свой URL</string>
+    <string name="basemap_url">URL плиток</string>
+    <string name="basemap_url_hint">URL https с {z}, {x} и {y}</string>
+    <string name="basemap_url_invalid">Нужны https и {z}, {x} и {y}</string>
+    <string name="basemap_opacity">Непрозрачность</string>
+    <string name="basemap_cache">Сохранить эту область для офлайна</string>
+    <string name="basemap_policy">Публичные серверы ограничивают интенсивное использование: оставайтесь в своей рабочей области.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Карта: свой источник</string>
+    <string name="basemap_unavailable">Сначала покажите карту на плане модели привязанного чертежа.</string>
+    <string name="basemap_caching">Сохранение плиток…</string>
+    <string name="basemap_cached">Сохранено плиток: %1$d</string>
+    <string name="basemap_cache_partial">Сохранено плиток: %1$d из %2$d</string>
 </resources>

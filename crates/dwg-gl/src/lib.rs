@@ -337,7 +337,16 @@ pub fn build(
     lifted: Option<&Lifted>,
     color: &(dyn Fn(u32, bool) -> [u8; 4] + Sync),
 ) -> (GpuIndex, GpuData) {
-    build_with(prims, n_layers, version, extent_hint, tris, lifted, color, false)
+    build_with(
+        prims,
+        n_layers,
+        version,
+        extent_hint,
+        tris,
+        lifted,
+        color,
+        false,
+    )
 }
 
 /// [`build`] for a device with little memory: the chunks are merged as they
@@ -449,7 +458,11 @@ pub fn build_with(
         let step = (runs / 8).max(1);
         let mut nl = [0usize; LEVELS];
         for ci in (0..runs).step_by(step) {
-            let c = make(ci, &prims[ci * RUN..((ci + 1) * RUN).min(prims.len())], skip);
+            let c = make(
+                ci,
+                &prims[ci * RUN..((ci + 1) * RUN).min(prims.len())],
+                skip,
+            );
             for k in 0..LEVELS {
                 nl[k] += c.lp[k].len();
             }
@@ -466,7 +479,11 @@ pub fn build_with(
             index.built[k] = !skip[k];
         }
     }
-    let batch_len = if lean { RUN * BATCH } else { prims.len().max(1) };
+    let batch_len = if lean {
+        RUN * BATCH
+    } else {
+        prims.len().max(1)
+    };
     for (bi, batch) in prims.chunks(batch_len).enumerate() {
         let chunks: Vec<Chunk> = batch
             .par_chunks(RUN)
@@ -646,21 +663,23 @@ pub fn build_world(
     // Filled in place: collecting from a flat_map holds the pieces and the
     // joined list at once, which for a big model is gigabytes twice.
     let mut tris: Vec<WVtx> = vec![bytemuck::Zeroable::zeroed(); order.len() * 3];
-    tris.par_chunks_mut(3).zip(order.par_iter()).for_each(|(out, &i)| {
-        let t = &scene.tris[i as usize];
-        let mut col = color(t.base, true);
-        col[3] = t.alpha;
-        let layer = layer_index(t.layer, n_layers);
-        for (k, v) in out.iter_mut().enumerate() {
-            *v = WVtx {
-                pos: rel(t.p[k]),
-                aux: t.vn[k],
-                color: col,
-                layer,
-                ent: t.ent,
-            };
-        }
-    });
+    tris.par_chunks_mut(3)
+        .zip(order.par_iter())
+        .for_each(|(out, &i)| {
+            let t = &scene.tris[i as usize];
+            let mut col = color(t.base, true);
+            col[3] = t.alpha;
+            let layer = layer_index(t.layer, n_layers);
+            for (k, v) in out.iter_mut().enumerate() {
+                *v = WVtx {
+                    pos: rel(t.p[k]),
+                    aux: t.vn[k],
+                    color: col,
+                    layer,
+                    ent: t.ent,
+                };
+            }
+        });
     let chunks: Vec<([f32; 3], [f32; 3])> = tris
         .par_chunks(CHUNK * 3)
         .map(|c| {
@@ -1799,6 +1818,11 @@ struct Inner {
     /// cleared by a paint).
     picture_textures: Vec<Option<glow::Texture>>,
     picture_dirty: bool,
+    /// A map under the scene: its pictures, their textures, and its opacity.
+    underlay_set: Option<PictureSet>,
+    underlay_textures: Vec<Option<glow::Texture>>,
+    underlay_dirty: bool,
+    underlay_alpha: f32,
 }
 
 impl GlShared {
@@ -1895,6 +1919,10 @@ impl GlShared {
                 picture_set: None,
                 picture_textures: Vec::new(),
                 picture_dirty: false,
+                underlay_set: None,
+                underlay_textures: Vec::new(),
+                underlay_dirty: false,
+                underlay_alpha: 1.0,
             }),
         }))
     }
@@ -2270,9 +2298,45 @@ impl GlShared {
         }
     }
 
+    /// The pictures drawn under the scene by [`GlShared::paint_underlay`] (a
+    /// map), `alpha` opaque (0..=1); `None` takes it away.
+    pub fn set_underlay(
+        &self,
+        pictures: Option<Arc<Vec<Picture>>>,
+        alpha: f32,
+        origin: [f64; 2],
+        n_layers: usize,
+    ) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.underlay_set = pictures.map(|list| PictureSet {
+                list,
+                origin,
+                n_layers,
+            });
+            g.underlay_alpha = alpha.clamp(0.0, 1.0);
+            g.underlay_dirty = true;
+        }
+    }
+
+    /// Draw the underlay in the 2D view, before anything else of the scene.
+    pub fn paint_underlay(&self, gl: &glow::Context, view: &ViewParams, vp: Viewport, ppp: f32) {
+        self.paint_set(gl, view, vp, ppp, true);
+    }
+
     /// Draw the pictures in the 2D view, in the viewport, over what is drawn
     /// there (their layers' visibility applies). A lifted (3D) view has none.
     pub fn paint_pictures(&self, gl: &glow::Context, view: &ViewParams, vp: Viewport, ppp: f32) {
+        self.paint_set(gl, view, vp, ppp, false);
+    }
+
+    fn paint_set(
+        &self,
+        gl: &glow::Context,
+        view: &ViewParams,
+        vp: Viewport,
+        ppp: f32,
+        under: bool,
+    ) {
         if view.lift.is_some() {
             return;
         }
@@ -2284,12 +2348,22 @@ impl GlShared {
             picture_set,
             picture_textures,
             picture_dirty,
+            underlay_set,
+            underlay_textures,
+            underlay_dirty,
+            underlay_alpha,
             res,
             layers,
             layer_hash,
             ..
         } = &mut *g;
-        let (Some(prog), Some(set)) = (pictures_prog.as_ref(), picture_set.as_ref()) else {
+        let (set, picture_textures, picture_dirty) = if under {
+            (underlay_set, underlay_textures, underlay_dirty)
+        } else {
+            (picture_set, picture_textures, picture_dirty)
+        };
+        let alpha = *underlay_alpha;
+        let (Some(prog), Some(set)) = (pictures_prog.as_ref(), set.as_ref()) else {
             return;
         };
         let Some(res) = res.as_mut() else {
@@ -2319,7 +2393,11 @@ impl GlShared {
                 vp.height as f32 / 2.0,
             );
             let (s, c) = view.spin.sin_cos();
-            gl.uniform_matrix_3_f32_slice(prog.rot.as_ref(), false, &[c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0]);
+            gl.uniform_matrix_3_f32_slice(
+                prog.rot.as_ref(),
+                false,
+                &[c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0],
+            );
             gl.uniform_1_i32(prog.layers.as_ref(), 1);
             gl.uniform_1_i32(prog.tex.as_ref(), 0);
             gl.active_texture(glow::TEXTURE1);
@@ -2327,7 +2405,12 @@ impl GlShared {
             gl.active_texture(glow::TEXTURE0);
             gl.bind_vertex_array(Some(res.vao_snap));
             gl.enable(glow::BLEND);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            if under {
+                gl.blend_color(0.0, 0.0, 0.0, alpha);
+                gl.blend_func(glow::CONSTANT_ALPHA, glow::ONE_MINUS_CONSTANT_ALPHA);
+            } else {
+                gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            }
             for (p, tex) in set.list.iter().zip(picture_textures.iter()) {
                 let Some(tex) = tex else {
                     continue;

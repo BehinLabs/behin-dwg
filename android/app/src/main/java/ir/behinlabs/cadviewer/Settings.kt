@@ -30,6 +30,8 @@ data class AppSettings(
     val coordinates: CoordinateDisplay = CoordinateDisplay(),
     /** [SnapMode] bits that Measure and the ID Point snap to. */
     val snapModes: Int = SnapMode.defaults,
+    /** The map under the drawing: its source and opacity. */
+    val basemap: BasemapPrefs = BasemapPrefs(),
 ) {
     /** The light/dark choice as the activity keeps it: null follows the system. */
     val darkOverride: Boolean?
@@ -53,6 +55,11 @@ class SettingsStore(context: Context) {
             gpu = prefs.getBoolean(GPU, d.gpu),
             coordinates = loadCoordinates(d.coordinates),
             snapModes = prefs.getInt(SNAPS, d.snapModes) and SnapMode.entries.toSet().toMask(),
+            basemap = BasemapPrefs(
+                provider = prefs.enum(MAP_PROVIDER, d.basemap.provider),
+                customTemplate = prefs.getString(MAP_URL, null).orEmpty(),
+                opacity = prefs.getFloat(MAP_OPACITY, d.basemap.opacity),
+            ),
         )
     }
 
@@ -82,6 +89,9 @@ class SettingsStore(context: Context) {
             .putBoolean(SHOW_LAT_LON, s.coordinates.showLatLon)
             .putString(DIRECTION, s.coordinates.direction.name)
             .putInt(SNAPS, s.snapModes)
+            .putString(MAP_PROVIDER, s.basemap.provider.name)
+            .putString(MAP_URL, s.basemap.customTemplate)
+            .putFloat(MAP_OPACITY, s.basemap.opacity)
             .apply()
     }
 
@@ -105,5 +115,8 @@ class SettingsStore(context: Context) {
         const val SHOW_LAT_LON = "coord_show_lat_lon"
         const val DIRECTION = "coord_direction"
         const val SNAPS = "snap_modes"
+        const val MAP_PROVIDER = "map_provider"
+        const val MAP_URL = "map_url"
+        const val MAP_OPACITY = "map_opacity"
     }
 }

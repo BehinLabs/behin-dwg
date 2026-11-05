@@ -24,6 +24,10 @@ pub struct RasterOptions {
     pub color: fn(dark: bool, rgb: u32, fill: bool) -> u32,
     /// The pictures drawn over the primitives (already selected).
     pub pictures: Vec<crate::picture::Picture>,
+    /// Pictures drawn on the background, under everything (a map), and how
+    /// opaque they are (0..=255).
+    pub underlay: Vec<crate::picture::Picture>,
+    pub underlay_alpha: u8,
 }
 
 pub struct Image {
@@ -287,7 +291,12 @@ impl Canvas {
 /// Draws a picture over the canvas: each canvas pixel inside its quad takes
 /// the picture's pixel at the same place in the quad (nearest), blended by
 /// the pixel's alpha. `pt` maps drawing points to canvas pixels.
-fn draw_picture(cv: &mut Canvas, pic: &crate::picture::Picture, pt: &dyn Fn(P) -> [f64; 2]) {
+fn draw_picture(
+    cv: &mut Canvas,
+    pic: &crate::picture::Picture,
+    pt: &dyn Fn(P) -> [f64; 2],
+    opacity: u8,
+) {
     let r = &*pic.raster;
     let c = pic.corners.map(pt);
     // The quad as an affine map of the picture's unit square: the origin at
@@ -338,7 +347,7 @@ fn draw_picture(cv: &mut Canvas, pic: &crate::picture::Picture, pt: &dyn Fn(P) -
                 ((v * r.height as f64) as usize).min(r.height as usize - 1),
             );
             let t = (py * r.width as usize + px) * 4;
-            let a = r.rgba[t + 3] as u32;
+            let a = (r.rgba[t + 3] as u32 * opacity as u32 + 127) / 255;
             if a == 0 {
                 continue;
             }
@@ -382,6 +391,9 @@ pub fn render(
     };
     let bg = if o.dark { 0x14161a } else { 0xffffff };
     let mut cv = Canvas::new(w, h, unpack(bg));
+    for pic in &o.underlay {
+        draw_picture(&mut cv, pic, &pt, o.underlay_alpha);
+    }
     let hair = SS as f64 * 1.0;
     let n = g.tri_start.min(g.prims.len());
     // Surfaces first, depth tested; everything else over them.
@@ -444,7 +456,7 @@ pub fn render(
             .copied()
             .unwrap_or(true);
         if visible {
-            draw_picture(&mut cv, pic, &pt);
+            draw_picture(&mut cv, pic, &pt, 255);
         }
     }
     // Average each SS x SS block.
@@ -672,6 +684,8 @@ mod tests {
             fonts: Vec::new(),
             color: |_, rgb, _| rgb,
             pictures: Vec::new(),
+            underlay: Vec::new(),
+            underlay_alpha: 255,
         };
         let draw = |selected| {
             render_overlay_selected(
@@ -754,6 +768,8 @@ mod tests {
             fonts: Vec::new(),
             color: |_, c, _| c,
             pictures: Vec::new(),
+            underlay: Vec::new(),
+            underlay_alpha: 255,
         };
         let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
         assert_eq!((img.width, img.height), (100, 100));
@@ -789,6 +805,8 @@ mod tests {
             fonts: Vec::new(),
             color: |_, c, _| c,
             pictures: vec![test_picture(2, 2, rgba)],
+            underlay: Vec::new(),
+            underlay_alpha: 255,
         };
         let g = Geometry::default();
         let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
@@ -920,6 +938,8 @@ pub fn render_overlay_selected(
         fonts: o.fonts.clone(),
         color: |_, _, _| SELECTION_RGB,
         pictures: Vec::new(),
+        underlay: Vec::new(),
+        underlay_alpha: 255,
     });
     let (w, h) = (width.max(1) * SS, height.max(1) * SS);
     let s = SS as f64 / units_per_pixel.max(1e-300);

@@ -54,7 +54,7 @@ pub struct Located {
 
 /// A drawing placed on the Earth.
 #[derive(uniffi::Object)]
-pub struct Georef(sv::Georef);
+pub struct Georef(pub(crate) sv::Georef);
 
 #[uniffi::export]
 impl Georef {

@@ -212,4 +212,23 @@
     <string name="points_save_csv">Save CSV</string>
     <string name="points_saved">Points saved: %1$d</string>
     <string name="points_not_saved">Points not saved: %1$s</string>
+    <string name="tool_basemap">Map</string>
+    <string name="basemap_show">Show map under the drawing</string>
+    <string name="basemap_hint">Tiles are fetched as you view and kept on this device.</string>
+    <string name="basemap_needs_crs">Set a coordinate system first (Survey, Coordinate system).</string>
+    <string name="basemap_source">Map source</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">Custom URL</string>
+    <string name="basemap_url">Tile URL</string>
+    <string name="basemap_url_hint">https URL with {z}, {x} and {y}</string>
+    <string name="basemap_url_invalid">Needs https and {z}, {x} and {y}</string>
+    <string name="basemap_opacity">Opacity</string>
+    <string name="basemap_cache">Save this area for offline use</string>
+    <string name="basemap_policy">Public tile servers limit heavy use: keep to the area you work in.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Map: custom source</string>
+    <string name="basemap_unavailable">Show the map on a plan of the model of a placed drawing first.</string>
+    <string name="basemap_caching">Saving tiles…</string>
+    <string name="basemap_cached">Saved %1$d tiles</string>
+    <string name="basemap_cache_partial">Saved %1$d of %2$d tiles</string>
 </resources>

@@ -211,6 +211,8 @@ impl GpuScene {
                 fonts: d.doc.font_specs(),
                 color: screen_rgb,
                 pictures: Vec::new(),
+                underlay: Vec::new(),
+                underlay_alpha: 255,
             },
             density as f64,
             &mut fonts,
@@ -645,6 +647,10 @@ struct State {
     sel_for: Option<(u64, Option<u64>)>,
     sel: Option<GpuSelection>,
     sel_version: u64,
+    /// The map drawn under the scene, and what the GL side has of it:
+    /// (the map's version, whether it is on).
+    basemap: Option<Arc<crate::basemap::Basemap>>,
+    basemap_sent: Option<(u64, u64)>,
 }
 
 /// The colour of the selection (as the desktop viewer's).
@@ -717,6 +723,14 @@ impl GlRenderer {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .selected = handle;
+    }
+
+    /// The map drawn under the drawing, or none (any thread): shown from the
+    /// next frame on, and again whenever the map's tiles change.
+    pub fn set_basemap(&self, basemap: Option<Arc<crate::basemap::Basemap>>) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.basemap = basemap;
+        st.basemap_sent = None;
     }
 
     /// The text and the like, drawn for the view it was made for (any
@@ -970,6 +984,26 @@ impl GlRenderer {
                 }
             }
             passes.push(Pass::Selection(level, st.sel_version));
+        }
+        // The map first: under every pass, on the cleared background.
+        let map_key = st.basemap.as_ref().map(|b| (b.version(), ix.version));
+        if map_key != st.basemap_sent {
+            match &st.basemap {
+                Some(b) => {
+                    let (pictures, alpha) = b.pictures();
+                    shared.set_underlay(
+                        Some(pictures),
+                        alpha,
+                        ix.origin,
+                        scene.drawing.doc.layers.len(),
+                    );
+                }
+                None => shared.set_underlay(None, 1.0, ix.origin, 0),
+            }
+            st.basemap_sent = map_key;
+        }
+        if st.basemap.is_some() {
+            shared.paint_underlay(gl, &params, vp, density);
         }
         for pass in &passes {
             shared.paint(gl, ix.version, pass, &params, vp, density);

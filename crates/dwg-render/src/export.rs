@@ -222,6 +222,8 @@ pub fn png_export(
             fonts,
             color: screen_rgb,
             pictures,
+            underlay: Vec::new(),
+            underlay_alpha: 255,
         },
         &keep,
     );

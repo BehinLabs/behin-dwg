@@ -180,4 +180,23 @@
     <string name="points_save_csv">Spara CSV</string>
     <string name="points_saved">Punkter sparade: %1$d</string>
     <string name="points_not_saved">Punkter sparades inte: %1$s</string>
+    <string name="tool_basemap">Karta</string>
+    <string name="basemap_show">Visa karta under ritningen</string>
+    <string name="basemap_hint">Brickor hämtas när du tittar och sparas på den här enheten.</string>
+    <string name="basemap_needs_crs">Ange först ett koordinatsystem (Mätning, Koordinatsystem).</string>
+    <string name="basemap_source">Kartkälla</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">Egen URL</string>
+    <string name="basemap_url">Bricks-URL</string>
+    <string name="basemap_url_hint">https-URL med {z}, {x} och {y}</string>
+    <string name="basemap_url_invalid">Kräver https samt {z}, {x} och {y}</string>
+    <string name="basemap_opacity">Opacitet</string>
+    <string name="basemap_cache">Spara området för offlineanvändning</string>
+    <string name="basemap_policy">Publika brickservrar begränsar tung användning: håll dig till ditt arbetsområde.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Karta: egen källa</string>
+    <string name="basemap_unavailable">Visa först kartan på en plan av modellen i en utplacerad ritning.</string>
+    <string name="basemap_caching">Sparar brickor…</string>
+    <string name="basemap_cached">%1$d brickor sparade</string>
+    <string name="basemap_cache_partial">%1$d av %2$d brickor sparade</string>
 </resources>

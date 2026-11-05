@@ -45,6 +45,7 @@ object AppIcons {
     val Flag by lazy { icon("Flag", FLAG) }
     val AddLocation by lazy { icon("AddLocation", ADD_LOCATION) }
     val Place by lazy { icon("Place", PLACE) }
+    val Map by lazy { icon("Map", MAP) }
 
     /** The icon is black; [androidx.compose.material3.Icon] tints it. */
     /** [mirror]: an arrow that points the other way in a right-to-left language. */
@@ -226,3 +227,7 @@ private const val ADD_LOCATION =
 /** Material "place": a map pin (the survey points). */
 private const val PLACE =
     "M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"
+
+/** Material "map": a folded map (the basemap). */
+private const val MAP =
+    "M20.5 3l-.16.03L15 5.1 9 3 3.36 4.9c-.21.07-.36.25-.36.48V20.5c0 .28.22.5.5.5l.16-.03L9 18.9l6 2.1 5.64-1.9c.21-.07.36-.25.36-.48V3.5c0-.28-.22-.5-.5-.5zM15 19l-6-2.11V5l6 2.11V19z"

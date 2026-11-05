@@ -141,7 +141,7 @@ import uniffi.dwg_android.Window
 /** A line to show at the bottom: progress ("Opening x…") or an error. */
 data class Notice(val text: String, val busy: Boolean = false, val isError: Boolean = false)
 
-enum class Sheet { Layouts, Layers, Section, Details, Info, Export, Geo, Snaps, RecordPoint, Points }
+enum class Sheet { Layouts, Layers, Section, Details, Info, Export, Geo, Snaps, RecordPoint, Points, Basemap }
 
 /** What Measure measures: a distance between two points, or an area of many. */
 enum class MeasureMode { Distance, Area }
@@ -241,6 +241,12 @@ interface AppActions {
     fun toggleStakeout()
     /** Asks for a number and code to record a point at the position. */
     fun showRecordPoint()
+    /** The map under the drawing: its source, opacity and offline cache. */
+    fun showBasemap()
+    /** Shows or hides the map under the drawing. */
+    fun setBasemapOn(on: Boolean)
+    /** Keeps the tiles of the screen (and a little deeper) for use offline. */
+    fun cacheBasemapArea()
     /** Search the layout's survey points and export them to CSV. */
     fun showPoints()
     /** Finds the points matching a search (off the main thread; the result comes to [onResult]). */
@@ -322,6 +328,8 @@ class AppState {
     var recorded by mutableStateOf<List<RecordedPoint>>(emptyList())
     /** The survey points in the shown layout (0: the Points tool is left out). */
     var pointCount by mutableStateOf(0u)
+    /** The map under the drawing is on. */
+    var basemapOn by mutableStateOf(false)
     lateinit var actions: AppActions
     lateinit var host: View
 }
@@ -463,6 +471,20 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 ToolBar(state)
             }
 
+            // The map's credit, as its source asks, while it is shown.
+            if (state.basemapOn && state.georef?.hasCrs() == true && state.layout == 0u) {
+                Text(
+                    basemapAttribution(state.settings.basemap),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 8.dp, bottom = 88.dp)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+
             when (state.sheet) {
                 Sheet.Layouts -> LayoutsSheet(state)
                 Sheet.Layers -> LayersSheet(state)
@@ -474,6 +496,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Sheet.Snaps -> SnapsSheet(state)
                 Sheet.RecordPoint -> RecordPointSheet(state)
                 Sheet.Points -> PointsSheet(state)
+                Sheet.Basemap -> BasemapSheet(state)
                 null -> {}
             }
 

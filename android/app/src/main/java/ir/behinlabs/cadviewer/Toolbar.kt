@@ -20,6 +20,7 @@ enum class ToolId(val category: ToolCategory) {
     Stakeout(ToolCategory.Survey),
     RecordPoint(ToolCategory.Survey),
     Points(ToolCategory.Survey),
+    Basemap(ToolCategory.Survey),
     Layers(ToolCategory.View),
     Layouts(ToolCategory.View),
     Section(ToolCategory.View),
@@ -54,6 +55,10 @@ data class ToolContext(
     val model: Boolean = true,
     /** The layout holds survey points (POINTs, blocks with attributes). */
     val hasPoints: Boolean = false,
+    /** The map under the drawing is on. */
+    val basemapOn: Boolean = false,
+    /** The drawing is placed on the earth (a map can be shown). */
+    val placed: Boolean = false,
 )
 
 /** A tool as shown: `active` is null for an action, else whether its mode is on. */
@@ -75,6 +80,7 @@ fun toolStates(c: ToolContext): List<ToolState> = buildList {
     add(ToolState(ToolId.Stakeout, plan, c.stakingOut))
     add(ToolState(ToolId.RecordPoint, plan && c.located, null))
     if (c.hasPoints) add(ToolState(ToolId.Points, r, null))
+    add(ToolState(ToolId.Basemap, plan && (c.placed || c.basemapOn), c.basemapOn))
     add(ToolState(ToolId.Layers, r, null))
     add(ToolState(ToolId.Layouts, r, null))
     if (c.is3d) {
@@ -109,6 +115,7 @@ fun AppActions.run(id: ToolId) = when (id) {
     ToolId.Stakeout -> toggleStakeout()
     ToolId.RecordPoint -> showRecordPoint()
     ToolId.Points -> showPoints()
+    ToolId.Basemap -> showBasemap()
     ToolId.Layers -> showLayers()
     ToolId.Layouts -> showLayouts()
     ToolId.Section -> showSection()

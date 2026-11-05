@@ -180,4 +180,23 @@
     <string name="points_save_csv">CSV を保存</string>
     <string name="points_saved">ポイントを保存しました: %1$d</string>
     <string name="points_not_saved">ポイントを保存できませんでした: %1$s</string>
+    <string name="tool_basemap">地図</string>
+    <string name="basemap_show">図面の下に地図を表示</string>
+    <string name="basemap_hint">タイルは表示時に取得され、この端末に保存されます。</string>
+    <string name="basemap_needs_crs">先に座標系を設定してください(測量、座標系)。</string>
+    <string name="basemap_source">地図の提供元</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">カスタム URL</string>
+    <string name="basemap_url">タイル URL</string>
+    <string name="basemap_url_hint">{z}、{x}、{y} を含む https URL</string>
+    <string name="basemap_url_invalid">https と {z}、{x}、{y} が必要です</string>
+    <string name="basemap_opacity">不透明度</string>
+    <string name="basemap_cache">この範囲をオフライン用に保存</string>
+    <string name="basemap_policy">公開タイルサーバーは大量利用を制限しています。作業範囲にとどめてください。</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">地図: カスタム提供元</string>
+    <string name="basemap_unavailable">位置づけた図面のモデルの平面で地図を表示します。</string>
+    <string name="basemap_caching">タイルを保存中…</string>
+    <string name="basemap_cached">%1$d 枚のタイルを保存しました</string>
+    <string name="basemap_cache_partial">%2$d 枚中 %1$d 枚のタイルを保存しました</string>
 </resources>

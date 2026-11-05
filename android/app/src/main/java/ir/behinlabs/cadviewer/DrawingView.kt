@@ -217,6 +217,11 @@ class DrawingView(context: Context) : View(context), Viewer {
         requestRender()
     }
 
+    override fun setBasemap(map: uniffi.dwg_android.Basemap?) {
+        drawing?.setBasemap(map)
+        requestRender()
+    }
+
     override fun layersChanged() {
         sceneRevision++
         requestRender()

@@ -180,4 +180,23 @@
     <string name="points_save_csv">Enregistrer le CSV</string>
     <string name="points_saved">Points enregistrés : %1$d</string>
     <string name="points_not_saved">Points non enregistrés : %1$s</string>
+    <string name="tool_basemap">Carte</string>
+    <string name="basemap_show">Afficher la carte sous le dessin</string>
+    <string name="basemap_hint">Les tuiles sont chargées à l\'affichage et gardées sur cet appareil.</string>
+    <string name="basemap_needs_crs">Définissez d\'abord un système de coordonnées (Topographie, Système de coordonnées).</string>
+    <string name="basemap_source">Source de la carte</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">URL personnalisée</string>
+    <string name="basemap_url">URL des tuiles</string>
+    <string name="basemap_url_hint">URL https avec {z}, {x} et {y}</string>
+    <string name="basemap_url_invalid">Exige https et {z}, {x} et {y}</string>
+    <string name="basemap_opacity">Opacité</string>
+    <string name="basemap_cache">Enregistrer cette zone pour l\'usage hors ligne</string>
+    <string name="basemap_policy">Les serveurs publics limitent l\'usage intensif : restez dans votre zone de travail.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Carte : source personnalisée</string>
+    <string name="basemap_unavailable">Affichez d\'abord la carte sur un plan du modèle d\'un dessin géoréférencé.</string>
+    <string name="basemap_caching">Enregistrement des tuiles…</string>
+    <string name="basemap_cached">%1$d tuiles enregistrées</string>
+    <string name="basemap_cache_partial">%1$d tuiles sur %2$d enregistrées</string>
 </resources>

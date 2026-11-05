@@ -1,0 +1,50 @@
+package ir.behinlabs.cadviewer
+
+/** Where the map under the drawing comes from. */
+enum class BasemapProvider { Osm, Custom }
+
+/** What the user chose for the map (kept in Settings; whether it is on is per session). */
+data class BasemapPrefs(
+    val provider: BasemapProvider = BasemapProvider.Osm,
+    /** The tile URL of [BasemapProvider.Custom]: `{z}`, `{x}`, `{y}` and optionally `{s}`. */
+    val customTemplate: String = "",
+    /** How opaque the map is (0.1..1). */
+    val opacity: Float = DEFAULT_OPACITY,
+) {
+    companion object {
+        const val DEFAULT_OPACITY = 0.7f
+        const val MIN_OPACITY = 0.1f
+    }
+}
+
+/** OpenStreetMap's standard tiles (its usage policy applies; see [TileStore]). */
+internal const val OSM_TEMPLATE = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+
+/** Whether a tile URL can be used: https, and naming the tile. A map is never fetched over plain http. */
+internal fun validTemplate(t: String): Boolean {
+    val s = t.trim()
+    return s.startsWith("https://", ignoreCase = true) && s.length > "https://".length &&
+        listOf("{z}", "{x}", "{y}").all { it in s } && s.none { it.isWhitespace() }
+}
+
+/** The template in use, or null when a custom one is chosen but not usable. */
+internal fun BasemapPrefs.template(): String? = when (provider) {
+    BasemapProvider.Osm -> OSM_TEMPLATE
+    BasemapProvider.Custom -> customTemplate.trim().takeIf(::validTemplate)
+}
+
+internal fun BasemapPrefs.coercedOpacity(): Float =
+    if (opacity.isNaN()) BasemapPrefs.DEFAULT_OPACITY
+    else opacity.coerceIn(BasemapPrefs.MIN_OPACITY, 1f)
+
+/**
+ * The drawing windows a screen shows, as the tiles' window: the drawing's
+ * bounding box of the pixel corners (they may be turned or the view tilted).
+ */
+internal fun windowOf(corners: List<Pair<Double, Double>?>): uniffi.dwg_android.Window? {
+    val c = corners.filterNotNull()
+    if (c.size < corners.size || c.isEmpty()) return null
+    return uniffi.dwg_android.Window(
+        c.minOf { it.first }, c.minOf { it.second }, c.maxOf { it.first }, c.maxOf { it.second },
+    )
+}

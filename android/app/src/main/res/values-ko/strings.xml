@@ -180,4 +180,23 @@
     <string name="points_save_csv">CSV 저장</string>
     <string name="points_saved">점을 저장했습니다: %1$d</string>
     <string name="points_not_saved">점을 저장하지 못했습니다: %1$s</string>
+    <string name="tool_basemap">지도</string>
+    <string name="basemap_show">도면 아래에 지도 표시</string>
+    <string name="basemap_hint">타일은 볼 때 받아 이 기기에 보관됩니다.</string>
+    <string name="basemap_needs_crs">먼저 좌표계를 설정하세요(측량, 좌표계).</string>
+    <string name="basemap_source">지도 출처</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">사용자 URL</string>
+    <string name="basemap_url">타일 URL</string>
+    <string name="basemap_url_hint">{z}, {x}, {y}가 있는 https URL</string>
+    <string name="basemap_url_invalid">https와 {z}, {x}, {y}가 필요합니다</string>
+    <string name="basemap_opacity">불투명도</string>
+    <string name="basemap_cache">이 영역을 오프라인용으로 저장</string>
+    <string name="basemap_policy">공개 타일 서버는 과도한 사용을 제한합니다. 작업 구역 안에서만 쓰세요.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">지도: 사용자 출처</string>
+    <string name="basemap_unavailable">위치가 지정된 도면의 모델 평면에서 지도를 표시합니다.</string>
+    <string name="basemap_caching">타일 저장 중…</string>
+    <string name="basemap_cached">타일 %1$d개 저장함</string>
+    <string name="basemap_cache_partial">타일 %2$d개 중 %1$d개 저장함</string>
 </resources>

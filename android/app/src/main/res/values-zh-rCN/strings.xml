@@ -180,4 +180,23 @@
     <string name="points_save_csv">保存 CSV</string>
     <string name="points_saved">已保存点:%1$d</string>
     <string name="points_not_saved">未能保存点:%1$s</string>
+    <string name="tool_basemap">地图</string>
+    <string name="basemap_show">在图纸下显示地图</string>
+    <string name="basemap_hint">瓦片在查看时获取,并保存在此设备上。</string>
+    <string name="basemap_needs_crs">请先设置坐标系(测量,坐标系)。</string>
+    <string name="basemap_source">地图来源</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">自定义 URL</string>
+    <string name="basemap_url">瓦片 URL</string>
+    <string name="basemap_url_hint">含 {z}、{x} 和 {y} 的 https URL</string>
+    <string name="basemap_url_invalid">需要 https 以及 {z}、{x}、{y}</string>
+    <string name="basemap_opacity">不透明度</string>
+    <string name="basemap_cache">保存此区域以供离线使用</string>
+    <string name="basemap_policy">公共瓦片服务器限制大量使用:请只在您的工作区域内使用。</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">地图:自定义来源</string>
+    <string name="basemap_unavailable">请先在已定位图纸的模型平面图上显示地图。</string>
+    <string name="basemap_caching">正在保存瓦片…</string>
+    <string name="basemap_cached">已保存 %1$d 个瓦片</string>
+    <string name="basemap_cache_partial">已保存 %1$d / %2$d 个瓦片</string>
 </resources>

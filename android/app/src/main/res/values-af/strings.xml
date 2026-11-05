@@ -180,4 +180,23 @@
     <string name="points_save_csv">Stoor CSV</string>
     <string name="points_saved">Punte gestoor: %1$d</string>
     <string name="points_not_saved">Punte nie gestoor nie: %1$s</string>
+    <string name="tool_basemap">Kaart</string>
+    <string name="basemap_show">Wys kaart onder die tekening</string>
+    <string name="basemap_hint">Teëls word gelaai soos jy kyk en op hierdie toestel gehou.</string>
+    <string name="basemap_needs_crs">Stel eers \'n koördinaatstelsel (Opmeting, Koördinaatstelsel).</string>
+    <string name="basemap_source">Kaartbron</string>
+    <string name="basemap_osm">OpenStreetMap</string>
+    <string name="basemap_custom">Eie URL</string>
+    <string name="basemap_url">Teël-URL</string>
+    <string name="basemap_url_hint">https-URL met {z}, {x} en {y}</string>
+    <string name="basemap_url_invalid">Vereis https en {z}, {x} en {y}</string>
+    <string name="basemap_opacity">Deursigtigheid</string>
+    <string name="basemap_cache">Stoor hierdie area vir vraag-af gebruik</string>
+    <string name="basemap_policy">Openbare teelbedieners beperk swaar gebruik: bly by jou werkarea.</string>
+    <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
+    <string name="basemap_attribution_custom">Kaart: eie bron</string>
+    <string name="basemap_unavailable">Wys die kaart eers op \'n plan van die model van \'n geplaasde tekening.</string>
+    <string name="basemap_caching">Stoor teëls…</string>
+    <string name="basemap_cached">%1$d teëls gestoor</string>
+    <string name="basemap_cache_partial">%1$d van %2$d teëls gestoor</string>
 </resources>

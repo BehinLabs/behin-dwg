@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The map under the drawing: tiles fetched as they are viewed, then kept. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- The survey tools' position (asked for when turned on); never in the background. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
