@@ -154,7 +154,7 @@ impl Basemap {
                     r
                 }
             };
-            if let Some(p) = bm::tile_picture(&georef.0, id, raster) {
+            for p in bm::tile_pictures(&georef.0, id, &raster) {
                 list.push((id.z, p));
             }
         }

@@ -5429,6 +5429,7 @@ impl<'a> Builder<'a> {
                 entity: pic.entity,
                 source: pic.source,
                 raster: pic.raster.clone(),
+                uv: crate::picture::FULL_UV,
             });
         }
         for p in model.iter() {
@@ -6449,6 +6450,7 @@ impl<'a> Builder<'a> {
             entity: look.top,
             source: look.source,
             raster: Arc::new(raster),
+            uv: crate::picture::FULL_UV,
         });
     }
 

@@ -1448,13 +1448,14 @@ uniform vec2 u_half;
 uniform mat3 u_rot;
 uniform sampler2D u_layers;
 uniform int u_layer;
+uniform vec4 u_uv;
 out vec2 v_uv;
 const vec2 UV[4] = vec2[4](vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
 void main() {
     // Strip order: upper-left, lower-left, upper-right, lower-right (the
     // corners are upper-left, upper-right, lower-right, lower-left).
     int k = gl_VertexID == 0 ? 0 : gl_VertexID == 1 ? 3 : gl_VertexID == 2 ? 1 : 2;
-    v_uv = UV[k];
+    v_uv = mix(u_uv.xy, u_uv.zw, UV[k]);
     if (texelFetch(u_layers, ivec2(u_layer & 1023, u_layer >> 10), 0).r < 0.5) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
@@ -1704,6 +1705,7 @@ struct PictureProgram {
     layers: Option<glow::UniformLocation>,
     layer: Option<glow::UniformLocation>,
     tex: Option<glow::UniformLocation>,
+    uv: Option<glow::UniformLocation>,
 }
 
 fn compile_pictures(gl: &glow::Context) -> Result<PictureProgram, String> {
@@ -1720,6 +1722,7 @@ fn compile_pictures(gl: &glow::Context) -> Result<PictureProgram, String> {
             layers: u("u_layers"),
             layer: u("u_layer"),
             tex: u("u_tex"),
+            uv: u("u_uv"),
         })
     }
 }
@@ -2371,14 +2374,26 @@ impl GlShared {
         };
         unsafe {
             if *picture_dirty {
+                // Cells of one tile share a texture: delete each once.
+                let mut gone: Vec<glow::Texture> = Vec::new();
                 for t in picture_textures.drain(..).flatten() {
-                    gl.delete_texture(t);
+                    if !gone.contains(&t) {
+                        gone.push(t);
+                        gl.delete_texture(t);
+                    }
                 }
                 *picture_dirty = false;
             }
             while picture_textures.len() < set.list.len() {
-                let raster = &set.list[picture_textures.len()].raster;
-                picture_textures.push(upload_picture(gl, raster));
+                let i = picture_textures.len();
+                let raster = &set.list[i].raster;
+                // The cells of a tile are next to each other and share one raster.
+                if i > 0 && Arc::ptr_eq(raster, &set.list[i - 1].raster) {
+                    let same = picture_textures[i - 1];
+                    picture_textures.push(same);
+                } else {
+                    picture_textures.push(upload_picture(gl, raster));
+                }
             }
             if res.layer_hash != *layer_hash {
                 upload_layers(gl, res, layers);
@@ -2423,6 +2438,7 @@ impl GlShared {
                 let layer = layer_index(p.layer, set.n_layers) as i32;
                 gl.uniform_2_f32_slice(prog.corner.as_ref(), &corners);
                 gl.uniform_1_i32(prog.layer.as_ref(), layer);
+                gl.uniform_4_f32(prog.uv.as_ref(), p.uv[0], p.uv[1], p.uv[2], p.uv[3]);
                 gl.bind_texture(glow::TEXTURE_2D, Some(*tex));
                 gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             }

@@ -32,7 +32,14 @@ pub struct Picture {
     pub entity: u64,
     pub source: u64,
     pub raster: Arc<Raster>,
+    /// The part of the raster the corners show: (u0, v0, u1, v1), each 0..=1,
+    /// v down from the top row. [`FULL_UV`] for the whole picture; a map tile
+    /// is shown in cells, each its own part of one raster.
+    pub uv: [f32; 4],
 }
+
+/// The whole raster.
+pub const FULL_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 impl Raster {
     /// Whether any pixel is see-through.
@@ -109,6 +116,7 @@ pub(crate) mod tests {
                 height,
                 rgba,
             }),
+            uv: FULL_UV,
         }
     }
 

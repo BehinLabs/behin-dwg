@@ -342,6 +342,9 @@ fn draw_picture(
             if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
                 continue;
             }
+            // Within the part of the raster this picture shows.
+            let [u0, v0, u1, v1] = pic.uv.map(f64::from);
+            let (u, v) = (u0 + u * (u1 - u0), v0 + v * (v1 - v0));
             let (px, py) = (
                 ((u * r.width as f64) as usize).min(r.width as usize - 1),
                 ((v * r.height as f64) as usize).min(r.height as usize - 1),
@@ -814,6 +817,37 @@ mod tests {
         assert_eq!(at(25, 25), [255, 0, 0]);
         assert_eq!(at(75, 25), [0, 255, 0]);
         assert_eq!(at(25, 75), [0, 0, 255]);
+        assert_eq!(at(75, 75), [255, 255, 255]);
+    }
+
+    /// A picture that shows part of its raster (a cell of a map tile) fills its
+    /// corners with that part alone.
+    #[test]
+    fn a_picture_shows_only_its_part_of_the_raster() {
+        use crate::picture::tests::test_picture;
+        let rgba = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, // red, green
+            0, 0, 255, 255, 255, 255, 255, 255, // blue, white
+        ];
+        let mut pic = test_picture(2, 2, rgba);
+        // The right column only: green over white.
+        pic.uv = [0.5, 0.0, 1.0, 1.0];
+        let o = RasterOptions {
+            width: 100,
+            margin: 12,
+            dark: false,
+            layer_visible: vec![],
+            fonts: Vec::new(),
+            color: |_, c, _| c,
+            pictures: vec![pic],
+            underlay: Vec::new(),
+            underlay_alpha: 255,
+        };
+        let img = render(&Geometry::default(), [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
+        let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
+        assert_eq!(at(25, 25), [0, 255, 0]);
+        assert_eq!(at(75, 25), [0, 255, 0]);
+        assert_eq!(at(25, 75), [255, 255, 255]);
         assert_eq!(at(75, 75), [255, 255, 255]);
     }
 
