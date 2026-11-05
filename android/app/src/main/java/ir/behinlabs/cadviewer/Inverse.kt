@@ -72,6 +72,25 @@ fun formatBearing(azimuth: Double): String {
 fun formatDirection(azimuth: Double, format: DirectionFormat): String =
     if (format == DirectionFormat.Bearing) formatBearing(azimuth) else formatAzimuth(azimuth)
 
+/**
+ * The angle at [vertex] between the rays to [a] and to [b], in degrees in
+ * [0, 180]; null when an arm has no length. Relative to the vertex, so big
+ * coordinates keep their precision.
+ */
+fun vertexAngle(a: Pair<Double, Double>, vertex: Pair<Double, Double>, b: Pair<Double, Double>): Double? {
+    val (ax, ay) = a.first - vertex.first to a.second - vertex.second
+    val (bx, by) = b.first - vertex.first to b.second - vertex.second
+    if (hypot(ax, ay) == 0.0 || hypot(bx, by) == 0.0) return null
+    // atan2 of the cross and the dot stays exact near 0° and 180°, where acos does not.
+    return Math.toDegrees(atan2(abs(ax * by - ay * bx), ax * bx + ay * by))
+}
+
+/** An angle as `45°30'15"` (whole seconds). */
+fun formatAngle(degrees: Double): String {
+    val (d, m, s) = dms(degrees)
+    return String.format(Locale.US, "%d°%02d'%02d\"", d, m, s)
+}
+
 /** The area (shoelace, unsigned) and perimeter of a ring of points. */
 fun polygonAreaPerimeter(points: List<Pair<Double, Double>>): Pair<Double, Double> {
     val n = points.size

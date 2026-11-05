@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Avec ID Point, quand le système de coordonnées du dessin est connu.</string>
 
     <string name="tool_area">Aire</string>
+    <string name="tool_angle">Angle</string>
+    <string name="measure_angle_first">Touchez l’extrémité du premier côté</string>
+    <string name="measure_angle_vertex">Touchez le sommet</string>
+    <string name="measure_angle_second">Touchez l’extrémité du second côté</string>
     <string name="snaps">Accrochages</string>
     <string name="snaps_defaults">Par défaut</string>
     <string name="snaps_hint">Mesurer et le point ID s\'accrochent à ces points à portée de doigt. La perpendiculaire part du dernier point mesuré.</string>

@@ -11,6 +11,7 @@ enum class ToolCategory { Measure, Survey, View, Select, File }
 enum class ToolId(val category: ToolCategory) {
     Distance(ToolCategory.Measure),
     Area(ToolCategory.Measure),
+    Angle(ToolCategory.Measure),
     IdPoint(ToolCategory.Measure),
     Snaps(ToolCategory.Measure),
     CoordinateSystem(ToolCategory.Survey),
@@ -38,8 +39,10 @@ data class ToolContext(
     val is3d: Boolean,
     val gpu: Boolean,
     val measuring: Boolean,
-    /** Measuring an area (with [measuring]); else a distance. */
+    /** Measuring an area (with [measuring]); else a distance or, with [measuringAngle], an angle. */
     val measuringArea: Boolean,
+    /** Measuring an angle (with [measuring]). */
+    val measuringAngle: Boolean = false,
     val identifying: Boolean,
     val wireframe: Boolean,
     val isolated: Boolean,
@@ -67,8 +70,9 @@ data class ToolState(val id: ToolId, val enabled: Boolean, val active: Boolean?)
 /** The tools shown, in order. Tools that cannot apply (3D only) are left out. */
 fun toolStates(c: ToolContext): List<ToolState> = buildList {
     val r = c.ready
-    add(ToolState(ToolId.Distance, r, c.measuring && !c.measuringArea))
+    add(ToolState(ToolId.Distance, r, c.measuring && !c.measuringArea && !c.measuringAngle))
     add(ToolState(ToolId.Area, r, c.measuring && c.measuringArea))
+    add(ToolState(ToolId.Angle, r, c.measuring && c.measuringAngle))
     add(ToolState(ToolId.IdPoint, r, c.identifying))
     add(ToolState(ToolId.Snaps, r, null))
     add(ToolState(ToolId.CoordinateSystem, r, null))
@@ -106,6 +110,7 @@ fun ToolCategory.hasActive(tools: List<ToolState>): Boolean =
 fun AppActions.run(id: ToolId) = when (id) {
     ToolId.Distance -> toggleMeasure()
     ToolId.Area -> toggleArea()
+    ToolId.Angle -> toggleAngle()
     ToolId.IdPoint -> toggleIdPoint()
     ToolId.Snaps -> showSnaps()
     ToolId.CoordinateSystem -> showGeo()

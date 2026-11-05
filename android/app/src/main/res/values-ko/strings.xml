@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">도면의 좌표계를 알 때 ID Point 아래에 표시합니다.</string>
 
     <string name="tool_area">면적</string>
+    <string name="tool_angle">각도</string>
+    <string name="measure_angle_first">첫 번째 변의 끝을 탭하세요</string>
+    <string name="measure_angle_vertex">꼭짓점을 탭하세요</string>
+    <string name="measure_angle_second">두 번째 변의 끝을 탭하세요</string>
     <string name="snaps">스냅</string>
     <string name="snaps_defaults">기본값</string>
     <string name="snaps_hint">측정과 ID 점은 손가락 범위 안에서 이 점들에 스냅합니다. 수직은 마지막으로 측정한 점에서 내립니다.</string>

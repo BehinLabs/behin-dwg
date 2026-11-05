@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">أسفل ID Point، عندما يكون نظام إحداثيات الرسم معروفًا.</string>
 
     <string name="tool_area">المساحة</string>
+    <string name="tool_angle">زاوية</string>
+    <string name="measure_angle_first">المس نهاية الذراع الأولى</string>
+    <string name="measure_angle_vertex">المس الرأس</string>
+    <string name="measure_angle_second">المس نهاية الذراع الثانية</string>
     <string name="snaps">الالتقاط</string>
     <string name="snaps_defaults">الافتراضي</string>
     <string name="snaps_hint">يلتقط القياس ونقطة التعريف هذه النقاط ضمن مدى الإصبع. العمودي يُسقط من آخر نقطة مقيسة.</string>

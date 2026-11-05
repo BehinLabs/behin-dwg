@@ -131,6 +131,10 @@
     <string name="show_latlon_hint">زیر مختصات نقطه، وقتی سیستم مختصات نقشه معلوم است.</string>
 
     <string name="tool_area">مساحت</string>
+    <string name="tool_angle">زاویه</string>
+    <string name="measure_angle_first">انتهای بازوی اول را لمس کنید</string>
+    <string name="measure_angle_vertex">رأس را لمس کنید</string>
+    <string name="measure_angle_second">انتهای بازوی دوم را لمس کنید</string>
     <string name="snaps">گیره‌ها</string>
     <string name="snaps_defaults">پیش‌فرض</string>
     <string name="snaps_hint">اندازه‌گیری و شناسایی نقطه در فاصلهٔ یک انگشت به این‌ها می‌چسبند. عمود از آخرین نقطهٔ اندازه‌گیری‌شده رسم می‌شود.</string>

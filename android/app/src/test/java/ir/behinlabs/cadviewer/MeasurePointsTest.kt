@@ -30,4 +30,12 @@ class MeasurePointsTest {
         for (k in 1L..4L) pts = withTap(pts, MeasureMode.Area, MeasurePoint(k.toDouble(), 0.0, tap = k))
         assertEquals(4, pts.size)
     }
+
+    @Test fun anAngleTakesThreeTapsAndTheFourthStartsAgain() {
+        var pts = emptyList<MeasurePoint>()
+        for (k in 1L..3L) pts = withTap(pts, MeasureMode.Angle, MeasurePoint(k.toDouble(), 0.0, tap = k))
+        assertEquals(3, pts.size)
+        pts = withTap(pts, MeasureMode.Angle, MeasurePoint(9.0, 9.0, tap = 4))
+        assertEquals(listOf(4L), pts.map { it.tap })
+    }
 }

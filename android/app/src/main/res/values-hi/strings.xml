@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">ID Point के नीचे, जब ड्रॉइंग की निर्देशांक प्रणाली ज्ञात हो।</string>
 
     <string name="tool_area">क्षेत्रफल</string>
+    <string name="tool_angle">कोण</string>
+    <string name="measure_angle_first">पहली भुजा का सिरा छुएँ</string>
+    <string name="measure_angle_vertex">शीर्ष छुएँ</string>
+    <string name="measure_angle_second">दूसरी भुजा का सिरा छुएँ</string>
     <string name="snaps">स्नैप</string>
     <string name="snaps_defaults">डिफ़ॉल्ट</string>
     <string name="snaps_hint">माप और ID पॉइंट उँगली की पहुँच में इन पर स्नैप करते हैं। लंब अंतिम मापे गए बिंदु से गिरता है।</string>

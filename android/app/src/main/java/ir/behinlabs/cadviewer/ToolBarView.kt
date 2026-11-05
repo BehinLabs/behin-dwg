@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +75,7 @@ private val ToolId.label: Int
     get() = when (this) {
         ToolId.Distance -> R.string.tool_distance
         ToolId.Area -> R.string.tool_area
+        ToolId.Angle -> R.string.tool_angle
         ToolId.IdPoint -> R.string.id_point
         ToolId.Snaps -> R.string.snaps
         ToolId.CoordinateSystem -> R.string.coordinate_system
@@ -99,6 +101,7 @@ private val ToolId.icon: ImageVector
     get() = when (this) {
         ToolId.Distance -> AppIcons.Measure
         ToolId.Area -> AppIcons.Polygon
+        ToolId.Angle -> AppIcons.Angle
         ToolId.IdPoint -> AppIcons.MyLocation
         ToolId.Snaps -> AppIcons.Magnet
         ToolId.CoordinateSystem -> AppIcons.Globe
@@ -126,6 +129,7 @@ internal fun AppState.toolContext() = ToolContext(
     gpu = gpu,
     measuring = measuring,
     measuringArea = measureMode == MeasureMode.Area,
+    measuringAngle = measureMode == MeasureMode.Angle,
     identifying = identifying,
     wireframe = wireframe,
     isolated = isolated,
@@ -151,6 +155,9 @@ fun ToolBar(state: AppState, modifier: Modifier = Modifier) {
     val tools = toolStates(state.toolContext())
     val cats = categories(tools)
     var open by rememberSaveable { mutableStateOf<ToolCategory?>(null) }
+    // The panel keeps showing the category it had while it animates out.
+    var shown by remember { mutableStateOf(open) }
+    if (open != null) shown = open
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth()) {
         AnimatedVisibility(
@@ -158,7 +165,7 @@ fun ToolBar(state: AppState, modifier: Modifier = Modifier) {
             enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow), expandFrom = Alignment.Bottom) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
         ) {
-            val cat = open
+            val cat = shown
             if (cat != null) {
                 ToolPanel(tools.filter { it.id.category == cat }) { id ->
                     open = null

@@ -38,6 +38,7 @@ object AppIcons {
     val Globe by lazy { icon("Globe", PUBLIC) }
     val Cube by lazy { icon("Cube", CUBE) }
     val Polygon by lazy { icon("Polygon", POLYGON) }
+    val Angle by lazy { icon("Angle", ANGLE) }
     val Magnet by lazy { icon("Magnet", MAGNET) }
     val Navigation by lazy { icon("Navigation", NAVIGATION) }
     val NearMe by lazy { icon("NearMe", NEAR_ME) }
@@ -202,6 +203,10 @@ private const val CUBE =
 /** A pentagon's outline: an area to measure. */
 private const val POLYGON =
     "M12 2 2 9.3 5.8 21h12.4L22 9.3 12 2zm0 2.5 7.6 5.5-2.9 9H7.3l-2.9-9L12 4.5z"
+
+/** Two arms from a vertex with the arc between them: an angle to measure. */
+private const val ANGLE =
+    "M2.5 21 20.2 5.6l1.3 1.5L7.6 19H21v2H2.5z"
 
 /** A horseshoe magnet: snapping. */
 private const val MAGNET =

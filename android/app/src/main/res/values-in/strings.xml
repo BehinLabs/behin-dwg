@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Di bawah ID Point, jika sistem koordinat gambar diketahui.</string>
 
     <string name="tool_area">Luas</string>
+    <string name="tool_angle">Sudut</string>
+    <string name="measure_angle_first">Ketuk ujung lengan pertama</string>
+    <string name="measure_angle_vertex">Ketuk titik sudut</string>
+    <string name="measure_angle_second">Ketuk ujung lengan kedua</string>
     <string name="snaps">Snap</string>
     <string name="snaps_defaults">Bawaan</string>
     <string name="snaps_hint">Ukur dan ID Point menempel ke titik ini dalam jangkauan jari. Tegak lurus ditarik dari titik terakhir yang diukur.</string>

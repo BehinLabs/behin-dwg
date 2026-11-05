@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Con ID Point, quando il sistema di coordinate del disegno è noto.</string>
 
     <string name="tool_area">Area</string>
+    <string name="tool_angle">Angolo</string>
+    <string name="measure_angle_first">Tocca l’estremità del primo lato</string>
+    <string name="measure_angle_vertex">Tocca il vertice</string>
+    <string name="measure_angle_second">Tocca l’estremità del secondo lato</string>
     <string name="snaps">Snap</string>
     <string name="snaps_defaults">Predefiniti</string>
     <string name="snaps_hint">Misura e il punto ID si agganciano a questi punti entro la portata del dito. La perpendicolare parte dall\'ultimo punto misurato.</string>

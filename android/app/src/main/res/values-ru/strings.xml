@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">В ID Point, если система координат чертежа известна.</string>
 
     <string name="tool_area">Площадь</string>
+    <string name="tool_angle">Угол</string>
+    <string name="measure_angle_first">Коснитесь конца первой стороны</string>
+    <string name="measure_angle_vertex">Коснитесь вершины</string>
+    <string name="measure_angle_second">Коснитесь конца второй стороны</string>
     <string name="snaps">Привязки</string>
     <string name="snaps_defaults">По умолчанию</string>
     <string name="snaps_hint">Измерение и точка ID привязываются к этим точкам в пределах пальца. Перпендикуляр опускается из последней измеренной точки.</string>

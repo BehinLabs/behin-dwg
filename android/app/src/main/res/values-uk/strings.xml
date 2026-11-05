@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">У ID Point, коли система координат креслення відома.</string>
 
     <string name="tool_area">Площа</string>
+    <string name="tool_angle">Кут</string>
+    <string name="measure_angle_first">Торкніться кінця першої сторони</string>
+    <string name="measure_angle_vertex">Торкніться вершини</string>
+    <string name="measure_angle_second">Торкніться кінця другої сторони</string>
     <string name="snaps">Прив’язки</string>
     <string name="snaps_defaults">Типові</string>
     <string name="snaps_hint">Вимірювання й точка ID прив’язуються до цих точок у межах пальця. Перпендикуляр опускається з останньої виміряної точки.</string>

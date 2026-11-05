@@ -51,7 +51,7 @@ import uniffi.dwg_android.SnapKind
 /** The measure tool's colour. */
 private val MeasureAccent = Color(0xFFFFA000)
 
-/** What the measure tool asks for, and a way out (and, for an area, back a step). */
+/** What the measure tool asks for, and a way out (and, for an area or an angle, back a step). */
 @Composable
 fun MeasurePrompt(state: AppState, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -68,21 +68,34 @@ fun MeasurePrompt(state: AppState, modifier: Modifier = Modifier) {
         ) {
             Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val area = state.measureMode == MeasureMode.Area
+                val angle = state.measureMode == MeasureMode.Angle
                 Text(
                     when {
                         area -> stringResource(R.string.measure_area_prompt)
+                        angle -> stringResource(
+                            when (state.measure.size) {
+                                0 -> R.string.measure_angle_first
+                                1 -> R.string.measure_angle_vertex
+                                2 -> R.string.measure_angle_second
+                                else -> R.string.measure_again
+                            },
+                        )
                         state.measure.isEmpty() -> stringResource(R.string.measure_first)
                         state.measure.size == 1 -> stringResource(R.string.measure_second)
                         else -> stringResource(R.string.measure_again)
                     },
                     style = MaterialTheme.typography.labelLarge,
                 )
-                if (area && state.measure.isNotEmpty()) {
+                if ((area || angle) && state.measure.isNotEmpty()) {
                     TextButton({ state.actions.undoMeasure() }, contentPadding = PaddingValues(horizontal = 10.dp)) {
                         Text(stringResource(R.string.undo))
                     }
                 }
-                val done = if (area) state.actions::toggleArea else state.actions::toggleMeasure
+                val done = when {
+                    area -> state.actions::toggleArea
+                    angle -> state.actions::toggleAngle
+                    else -> state.actions::toggleMeasure
+                }
                 TextButton({ done() }, contentPadding = PaddingValues(horizontal = 10.dp)) {
                     Text(stringResource(R.string.done))
                 }
@@ -128,6 +141,28 @@ private fun distanceLinesPlain(state: AppState, a: MeasurePoint, b: MeasurePoint
     return glen(inv.horizontal) to rest
 }
 
+/** The lines of an angle's label: the angle at the second point, then in decimal degrees and its outer angle. */
+internal fun angleLines(points: List<MeasurePoint>): Pair<String, List<String>>? {
+    val deg = vertexAngle(points[0].x to points[0].y, points[1].x to points[1].y, points[2].x to points[2].y)
+        ?: return null
+    return ltr(formatAngle(deg)) to listOf(
+        ltr(String.format(Locale.US, "%.4f°", deg)),
+        ltr("360° − ${formatAngle(deg)}  =  ${formatAngle(360.0 - deg)}"),
+    )
+}
+
+/** The arc of radius `r` at `v` from the ray to `a` to the ray to `b`, the short way round. */
+private fun DrawScope.drawAngleArc(a: Offset, v: Offset, b: Offset, r: Float, width: Float) {
+    val start = Math.toDegrees(atan2((a.y - v.y).toDouble(), (a.x - v.x).toDouble())).toFloat()
+    val end = Math.toDegrees(atan2((b.y - v.y).toDouble(), (b.x - v.x).toDouble())).toFloat()
+    // Sweep in (-180, 180]: the interior angle.
+    var sweep = (end - start) % 360f
+    if (sweep > 180f) sweep -= 360f else if (sweep <= -180f) sweep += 360f
+    drawArc(
+        MeasureAccent, start, sweep, false, Offset(v.x - r, v.y - r), Size(2 * r, 2 * r), style = Stroke(width),
+    )
+}
+
 /**
  * The measure tool's points, what joins them, and what they measure: for a
  * distance, the inverse on a plan (or the on-screen figures off it); for an
@@ -148,6 +183,7 @@ fun MeasureOverlay(state: AppState) {
         }
     }
     val area = state.measureMode == MeasureMode.Area
+    val angle = state.measureMode == MeasureMode.Angle
     val plan = state.measureAngle?.let { abs(it.elevation - 90.0) < 1e-6 } ?: true
     val label = when {
         area && points.size >= 3 -> {
@@ -157,7 +193,8 @@ fun MeasureOverlay(state: AppState) {
             ltr(formatArea(a, units, state.settings.coordinates)) to
                 listOf(stringResource(R.string.perimeter, ltr(formatLength(perimeter, units, state.settings.coordinates))))
         }
-        !area && points.size == 2 -> distanceLines(state, points[0], points[1], plan)
+        angle && points.size == 3 -> angleLines(points)
+        !area && !angle && points.size == 2 -> distanceLines(state, points[0], points[1], plan)
         else -> null
     }
     Canvas(Modifier.fillMaxSize()) {
@@ -175,6 +212,13 @@ fun MeasureOverlay(state: AppState) {
             }
             if (px.size >= 3) drawPath(ring, MeasureAccent.copy(alpha = 0.18f))
             drawPath(ring, MeasureAccent, style = Stroke(width))
+        } else if (angle && px.size >= 2) {
+            // The arms meet at the second point, the vertex.
+            drawLine(MeasureAccent, px[1], px[0], width)
+            if (px.size == 3) {
+                drawLine(MeasureAccent, px[1], px[2], width)
+                drawAngleArc(px[0], px[1], px[2], 26.dp.toPx(), width)
+            }
         } else if (px.size == 2) {
             drawLine(MeasureAccent, px[0], px[1], width)
         }
@@ -202,7 +246,7 @@ fun MeasureOverlay(state: AppState) {
             constraints = Constraints(maxWidth = (size.width - 2 * pad - 8.dp.toPx()).toInt().coerceAtLeast(1)),
         )
         // Over the middle of the line, or the ring's centre.
-        val mid = Offset(px.sumOf { it.x.toDouble() }.toFloat() / px.size, px.sumOf { it.y.toDouble() }.toFloat() / px.size)
+        val mid = if (angle && px.size == 3) px[1] else Offset(px.sumOf { it.x.toDouble() }.toFloat() / px.size, px.sumOf { it.y.toDouble() }.toFloat() / px.size)
         val w = laid.size.width + 2 * pad
         val h = laid.size.height + 2 * pad
         val x = (mid.x - w / 2).coerceIn(4.dp.toPx(), (size.width - w - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))

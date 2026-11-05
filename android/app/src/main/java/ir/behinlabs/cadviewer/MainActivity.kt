@@ -390,6 +390,8 @@ class MainActivity : ComponentActivity(), AppActions {
 
     override fun toggleArea() = measure(MeasureMode.Area)
 
+    override fun toggleAngle() = measure(MeasureMode.Angle)
+
     /** Turns measuring in `mode` on, or off when it is on in that mode (the other mode switches over). */
     private fun measure(mode: MeasureMode) {
         val on = !(state.measuring && state.measureMode == mode)
@@ -534,8 +536,8 @@ class MainActivity : ComponentActivity(), AppActions {
 
     /** The point a perpendicular is dropped from: the last one set. */
     private fun measureFrom(): Pair<Double, Double>? {
-        // A finished distance: the next tap starts again, from nothing.
-        if (state.measureMode == MeasureMode.Distance && state.measure.size >= 2) return null
+        // A finished distance or angle: the next tap starts again, from nothing.
+        if (state.measure.size >= measureCapacity(state.measureMode)) return null
         return state.measure.lastOrNull()?.let { it.x to it.y }
     }
 

@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Çizimin koordinat sistemi biliniyorsa ID Point altında.</string>
 
     <string name="tool_area">Alan</string>
+    <string name="tool_angle">Açı</string>
+    <string name="measure_angle_first">İlk kolun ucuna dokunun</string>
+    <string name="measure_angle_vertex">Köşe noktasına dokunun</string>
+    <string name="measure_angle_second">İkinci kolun ucuna dokunun</string>
     <string name="snaps">Yakalamalar</string>
     <string name="snaps_defaults">Varsayılan</string>
     <string name="snaps_hint">Ölçüm ve ID Noktası parmak erimindeki bu noktalara yakalanır. Dik, son ölçülen noktadan indirilir.</string>

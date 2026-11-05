@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Przy ID Point, gdy układ współrzędnych rysunku jest znany.</string>
 
     <string name="tool_area">Pole</string>
+    <string name="tool_angle">Kąt</string>
+    <string name="measure_angle_first">Dotknij końca pierwszego ramienia</string>
+    <string name="measure_angle_vertex">Dotknij wierzchołka</string>
+    <string name="measure_angle_second">Dotknij końca drugiego ramienia</string>
     <string name="snaps">Przyciąganie</string>
     <string name="snaps_defaults">Domyślne</string>
     <string name="snaps_hint">Pomiar i punkt ID przyciągają się do tych punktów w zasięgu palca. Prostopadła jest prowadzona od ostatniego zmierzonego punktu.</string>

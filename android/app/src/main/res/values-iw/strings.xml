@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">מתחת ל-ID Point, כשמערכת הקואורדינטות של השרטוט ידועה.</string>
 
     <string name="tool_area">שטח</string>
+    <string name="tool_angle">זווית</string>
+    <string name="measure_angle_first">הקש על קצה הזרוע הראשונה</string>
+    <string name="measure_angle_vertex">הקש על הקודקוד</string>
+    <string name="measure_angle_second">הקש על קצה הזרוע השנייה</string>
     <string name="snaps">הצמדות</string>
     <string name="snaps_defaults">ברירת מחדל</string>
     <string name="snaps_hint">מדידה ונקודת הזיהוי נצמדות לאלה בטווח אצבע. האנך יורד מהנקודה האחרונה שנמדדה.</string>

@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">図面の座標系が分かる場合、ID Point の下に表示します。</string>
 
     <string name="tool_area">面積</string>
+    <string name="tool_angle">角度</string>
+    <string name="measure_angle_first">1本目の辺の端をタップ</string>
+    <string name="measure_angle_vertex">頂点をタップ</string>
+    <string name="measure_angle_second">2本目の辺の端をタップ</string>
     <string name="snaps">スナップ</string>
     <string name="snaps_defaults">既定</string>
     <string name="snaps_hint">計測と ID ポイントは指の届く範囲でこれらにスナップします。垂線は最後に計測した点から下ろします。</string>

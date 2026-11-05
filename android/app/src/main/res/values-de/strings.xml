@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Beim ID Point, wenn das Koordinatensystem der Zeichnung bekannt ist.</string>
 
     <string name="tool_area">Fläche</string>
+    <string name="tool_angle">Winkel</string>
+    <string name="measure_angle_first">Ende des ersten Schenkels antippen</string>
+    <string name="measure_angle_vertex">Scheitelpunkt antippen</string>
+    <string name="measure_angle_second">Ende des zweiten Schenkels antippen</string>
     <string name="snaps">Fang</string>
     <string name="snaps_defaults">Standard</string>
     <string name="snaps_hint">Messen und der ID-Punkt fangen diese Punkte in Fingerreichweite. Lotrecht fällt vom zuletzt gemessenen Punkt.</string>

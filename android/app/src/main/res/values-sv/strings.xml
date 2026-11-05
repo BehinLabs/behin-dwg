@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Vid ID Point, när ritningens koordinatsystem är känt.</string>
 
     <string name="tool_area">Area</string>
+    <string name="tool_angle">Vinkel</string>
+    <string name="measure_angle_first">Tryck på första skänkelns ände</string>
+    <string name="measure_angle_vertex">Tryck på vinkelspetsen</string>
+    <string name="measure_angle_second">Tryck på andra skänkelns ände</string>
     <string name="snaps">Snäpp</string>
     <string name="snaps_defaults">Standard</string>
     <string name="snaps_hint">Mät och ID-punkten snäpper till dessa inom fingerräckhåll. Vinkelrät fälls från den senast uppmätta punkten.</string>

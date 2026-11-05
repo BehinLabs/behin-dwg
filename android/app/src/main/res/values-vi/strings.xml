@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Dưới ID Point, khi biết hệ tọa độ của bản vẽ.</string>
 
     <string name="tool_area">Diện tích</string>
+    <string name="tool_angle">Góc</string>
+    <string name="measure_angle_first">Chạm vào đầu cạnh thứ nhất</string>
+    <string name="measure_angle_vertex">Chạm vào đỉnh</string>
+    <string name="measure_angle_second">Chạm vào đầu cạnh thứ hai</string>
     <string name="snaps">Bắt điểm</string>
     <string name="snaps_defaults">Mặc định</string>
     <string name="snaps_hint">Đo và ID Point bắt vào các điểm này trong tầm ngón tay. Đường vuông góc hạ từ điểm đo cuối cùng.</string>

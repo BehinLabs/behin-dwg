@@ -1,8 +1,15 @@
 package ir.behinlabs.cadviewer
 
-/** The measure's points after a tap: a distance takes two (a third starts again), an area any number. */
+/** Most points a measure of [mode] takes before a tap starts again: a distance 2, an angle 3, an area no limit. */
+internal fun measureCapacity(mode: MeasureMode): Int = when (mode) {
+    MeasureMode.Distance -> 2
+    MeasureMode.Angle -> 3
+    MeasureMode.Area -> Int.MAX_VALUE
+}
+
+/** The measure's points after a tap: a distance takes two and an angle three (one more starts again), an area any number. */
 internal fun withTap(points: List<MeasurePoint>, mode: MeasureMode, p: MeasurePoint): List<MeasurePoint> {
-    val restart = mode == MeasureMode.Distance && points.size >= 2
+    val restart = points.size >= measureCapacity(mode)
     return (if (restart) emptyList() else points) + p
 }
 

@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Bij ID Point, als het coördinatenstelsel van de tekening bekend is.</string>
 
     <string name="tool_area">Oppervlakte</string>
+    <string name="tool_angle">Hoek</string>
+    <string name="measure_angle_first">Tik op het einde van de eerste been</string>
+    <string name="measure_angle_vertex">Tik op het hoekpunt</string>
+    <string name="measure_angle_second">Tik op het einde van het tweede been</string>
     <string name="snaps">Snaps</string>
     <string name="snaps_defaults">Standaard</string>
     <string name="snaps_hint">Meten en het ID-punt snappen binnen vingerbereik naar deze punten. Loodrecht valt vanaf het laatst gemeten punt.</string>

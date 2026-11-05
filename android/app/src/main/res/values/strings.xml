@@ -150,6 +150,10 @@
     <string name="show_latlon_hint">Under the ID Point, when the drawing\'s coordinate system is known.</string>
 
     <string name="tool_area">Area</string>
+    <string name="tool_angle">Angle</string>
+    <string name="measure_angle_first">Tap the end of the first arm</string>
+    <string name="measure_angle_vertex">Tap the vertex</string>
+    <string name="measure_angle_second">Tap the end of the second arm</string>
     <string name="snaps">Snaps</string>
     <string name="snaps_defaults">Defaults</string>
     <string name="snaps_hint">Measure and the ID Point snap to these within a finger\'s reach. Perpendicular drops from the last point measured.</string>

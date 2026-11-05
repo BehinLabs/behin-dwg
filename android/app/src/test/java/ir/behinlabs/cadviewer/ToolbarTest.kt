@@ -38,6 +38,15 @@ class ToolbarTest {
         assertTrue(toolStates(plan.copy(basemapOn = true)).of(ToolId.Basemap).enabled)
     }
 
+    @Test fun theAngleToolIsOnlyOnWhileMeasuringAnAngle() {
+        val dist = toolStates(plan.copy(measuring = true))
+        assertEquals(false, dist.of(ToolId.Angle).active)
+        val ang = toolStates(plan.copy(measuring = true, measuringAngle = true))
+        assertEquals(true, ang.of(ToolId.Angle).active)
+        assertEquals(false, ang.of(ToolId.Distance).active)
+        assertEquals(ToolCategory.Measure, ToolId.Angle.category)
+    }
+
     @Test fun aPlanHasNoThreeDTools() {
         val ids = toolStates(plan).map { it.id }
         assertFalse(ToolId.Section in ids)

@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">ใต้ ID Point เมื่อทราบระบบพิกัดของแบบ</string>
 
     <string name="tool_area">พื้นที่</string>
+    <string name="tool_angle">มุม</string>
+    <string name="measure_angle_first">แตะปลายแขนแรก</string>
+    <string name="measure_angle_vertex">แตะจุดยอด</string>
+    <string name="measure_angle_second">แตะปลายแขนที่สอง</string>
     <string name="snaps">สแนป</string>
     <string name="snaps_defaults">ค่าเริ่มต้น</string>
     <string name="snaps_hint">การวัดและ ID Point จะสแนปไปยังจุดเหล่านี้ภายในระยะนิ้ว เส้นตั้งฉากลากจากจุดสุดท้ายที่วัด</string>

@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">ID Point کے نیچے، جب ڈرائنگ کا کوآرڈینیٹ سسٹم معلوم ہو۔</string>
 
     <string name="tool_area">رقبہ</string>
+    <string name="tool_angle">زاویہ</string>
+    <string name="measure_angle_first">پہلے بازو کے سرے کو چھوئیں</string>
+    <string name="measure_angle_vertex">راس کو چھوئیں</string>
+    <string name="measure_angle_second">دوسرے بازو کے سرے کو چھوئیں</string>
     <string name="snaps">اسنیپ</string>
     <string name="snaps_defaults">طے شدہ</string>
     <string name="snaps_hint">پیمائش اور ID پوائنٹ انگلی کی پہنچ میں ان پر اسنیپ ہوتے ہیں۔ عمود آخری ناپے گئے نقطے سے گرتا ہے۔</string>

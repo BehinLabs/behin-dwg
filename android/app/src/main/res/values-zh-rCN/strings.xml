@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">已知图纸坐标系时，显示在ID Point下方。</string>
 
     <string name="tool_area">面积</string>
+    <string name="tool_angle">角度</string>
+    <string name="measure_angle_first">点按第一条边的端点</string>
+    <string name="measure_angle_vertex">点按顶点</string>
+    <string name="measure_angle_second">点按第二条边的端点</string>
     <string name="snaps">捕捉</string>
     <string name="snaps_defaults">默认</string>
     <string name="snaps_hint">测量和 ID 点会在手指范围内捕捉这些点。垂足从最后测量的点引出。</string>

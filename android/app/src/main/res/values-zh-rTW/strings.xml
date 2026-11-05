@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">已知圖面座標系統時，顯示於ID Point下方。</string>
 
     <string name="tool_area">面積</string>
+    <string name="tool_angle">角度</string>
+    <string name="measure_angle_first">點按第一條邊的端點</string>
+    <string name="measure_angle_vertex">點按頂點</string>
+    <string name="measure_angle_second">點按第二條邊的端點</string>
     <string name="snaps">鎖點</string>
     <string name="snaps_defaults">預設</string>
     <string name="snaps_hint">測量與 ID 點會在手指範圍內鎖定這些點。垂足從最後測量的點引出。</string>

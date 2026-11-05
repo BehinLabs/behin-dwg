@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">En ID Point, cuando se conoce el sistema de coordenadas del dibujo.</string>
 
     <string name="tool_area">Área</string>
+    <string name="tool_angle">Ángulo</string>
+    <string name="measure_angle_first">Toque el extremo del primer lado</string>
+    <string name="measure_angle_vertex">Toque el vértice</string>
+    <string name="measure_angle_second">Toque el extremo del segundo lado</string>
     <string name="snaps">Referencias</string>
     <string name="snaps_defaults">Predeterminadas</string>
     <string name="snaps_hint">Medir y el punto ID se ajustan a estas referencias al alcance del dedo. La perpendicular parte del último punto medido.</string>

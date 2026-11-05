@@ -119,6 +119,10 @@
     <string name="show_latlon_hint">Onder die ID Point, as die tekening se koördinaatstelsel bekend is.</string>
 
     <string name="tool_area">Oppervlakte</string>
+    <string name="tool_angle">Hoek</string>
+    <string name="measure_angle_first">Tik die einde van die eerste arm</string>
+    <string name="measure_angle_vertex">Tik die hoekpunt</string>
+    <string name="measure_angle_second">Tik die einde van die tweede arm</string>
     <string name="snaps">Kliks</string>
     <string name="snaps_defaults">Verstek</string>
     <string name="snaps_hint">Meet en die ID-punt klik binne vingerbereik hierop vas. Loodreg val vanaf die laaste gemete punt.</string>

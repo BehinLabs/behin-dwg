@@ -143,8 +143,8 @@ data class Notice(val text: String, val busy: Boolean = false, val isError: Bool
 
 enum class Sheet { Layouts, Layers, Section, Details, Info, Export, Geo, Snaps, RecordPoint, Points, Basemap }
 
-/** What Measure measures: a distance between two points, or an area of many. */
-enum class MeasureMode { Distance, Area }
+/** What Measure measures: a distance between two points, an area of many, or the angle at a vertex between three. */
+enum class MeasureMode { Distance, Area, Angle }
 
 /** A file format the drawing can be saved as. */
 enum class ExportFormat(
@@ -228,6 +228,8 @@ interface AppActions {
     fun toggleMeasure()
     /** Measure an area: taps add corners. */
     fun toggleArea()
+    /** Measure an angle: the first arm's end, the vertex, the second arm's end. */
+    fun toggleAngle()
     /** Takes back the last measure point. */
     fun undoMeasure()
     /** The snap modes (see [SnapMode]). */
@@ -376,7 +378,11 @@ fun ViewerApp(state: AppState, dark: Boolean) {
             androidx.activity.compose.BackHandler(enabled = state.measuring || state.identifying || state.stakeout != null) {
                 when {
                     state.measuring ->
-                        if (state.measureMode == MeasureMode.Area) state.actions.toggleArea() else state.actions.toggleMeasure()
+                        when (state.measureMode) {
+                            MeasureMode.Area -> state.actions.toggleArea()
+                            MeasureMode.Angle -> state.actions.toggleAngle()
+                            MeasureMode.Distance -> state.actions.toggleMeasure()
+                        }
                     state.identifying -> state.actions.toggleIdPoint()
                     else -> state.actions.toggleStakeout()
                 }
