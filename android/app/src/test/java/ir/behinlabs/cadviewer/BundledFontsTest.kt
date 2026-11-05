@@ -75,7 +75,7 @@ class BundledFontsTest {
         assertEquals(listOf("A.SHX", "B (2).SHX"), indexNames("A.SHX\t1\t0\n\nB (2).SHX\t2\t0\n"))
     }
 
-    /** A build without fonts (`-PshxFonts=none`) removes an earlier build's copy. */
+    /** A build without fonts (`-Pfonts=none`) removes an earlier build's copy. */
     @Test fun aBuildWithoutFontsRemovesTheOldCopy() {
         install(assets("ROMANS.SHX" to "romans")::open, target)
         assertEquals(Installed.NONE, install(Assets(emptyMap())::open, target))
@@ -83,7 +83,7 @@ class BundledFontsTest {
         assertEquals(Installed.NONE, install(Assets(emptyMap())::open, target))
     }
 
-    /** A build with fewer fonts (`-PshxFonts=free`) drops the ones left out. */
+    /** A build with fewer fonts (`-Pfonts=free`) drops the ones left out. */
     @Test fun aSmallerSetDropsTheLeftOutFonts() {
         install(assets("TXT.SHX" to "autodesk", "NASKH.SHX" to "naskh")::open, target)
         assertEquals(Installed.COPIED, install(assets("NASKH.SHX" to "naskh")::open, target))

@@ -8,3 +8,4 @@
 
 # SHX fonts the Android app can ship; not ours to license (docs/android.md).
 /android/app/fonts.zip
+/android/app/fonts-src/

@@ -8,54 +8,53 @@ import java.io.IOException
 import java.io.InputStream
 
 /**
- * The SHX fonts the APK ships (assets `shx/`, made by the `bundleShxFonts`
- * Gradle task), copied out to app storage once so the renderer can read them
- * as files. The copy is redone only when the shipped set changes.
+ * The fonts the APK ships (assets `shx/` and `ttf/`, made by the
+ * `bundleFonts` Gradle task), copied out to app storage once so the renderer
+ * can read them as files. The copy is redone only when the shipped set changes.
  */
 object BundledFonts {
     private const val TAG = "BundledFonts"
-    private const val ASSETS = "shx"
 
-    @Volatile private var ready: File? = null
-    @Volatile private var none = false
+    /** The asset folders, one per kind of font. */
+    private val KINDS = listOf("shx", "ttf")
+
+    @Volatile private var ready: List<File>? = null
 
     /**
-     * The folder holding the shipped fonts, copying them there first if needed
-     * (about a second, once): call off the main thread. Concurrent callers
-     * wait for the one copy. Null when this build ships no fonts
-     * (`-PshxFonts=none`) or the copy failed; drawings then open without them.
+     * The folders holding the shipped fonts, copying them there first if
+     * needed (a few seconds, once): call off the main thread. Concurrent
+     * callers wait for the one copy. A kind this build does not ship, or whose
+     * copy failed, is left out (and the failed copy tried again next time).
      */
-    fun dir(context: Context): File? {
+    fun dirs(context: Context): List<File> {
         ready?.let { return it }
-        if (none) return null
         synchronized(this) {
             ready?.let { return it }
-            if (none) return null
             val assets = context.applicationContext.assets
-            return try {
-                val target = File(context.noBackupFilesDir, ASSETS)
-                when (install({ name -> assets.open("$ASSETS/$name") }, target)) {
-                    Installed.NONE -> {
-                        Log.i(TAG, "this build ships no SHX fonts")
-                        none = true
-                        null
+            var failed = false
+            val dirs = KINDS.mapNotNull { kind ->
+                val target = File(context.noBackupFilesDir, kind)
+                try {
+                    when (install({ name -> assets.open("$kind/$name") }, target)) {
+                        Installed.NONE -> null.also { Log.i(TAG, "this build ships no $kind fonts") }
+                        Installed.COPIED -> target.also { Log.i(TAG, "installed the shipped $kind fonts") }
+                        Installed.CURRENT -> target
                     }
-                    Installed.COPIED, Installed.CURRENT -> {
-                        ready = target
-                        target
-                    }
+                } catch (e: IOException) {
+                    Log.e(TAG, "cannot install the shipped $kind fonts", e)
+                    failed = true
+                    null
                 }
-            } catch (e: IOException) {
-                Log.e(TAG, "cannot install the shipped SHX fonts", e)
-                null
             }
+            if (!failed) ready = dirs
+            return dirs
         }
     }
 
     /** Starts the copy in the background, so the first drawing need not wait. */
     fun warmUp(context: Context) {
         val app = context.applicationContext
-        Thread({ dir(app) }, "shx-fonts").apply { isDaemon = true }.start()
+        Thread({ dirs(app) }, "fonts").apply { isDaemon = true }.start()
     }
 }
 

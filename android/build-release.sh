@@ -3,9 +3,11 @@
 # release APK. The keystore and its passwords are asked for here (or taken from
 # CAD_KEYSTORE, CAD_KEY_ALIAS, CAD_KEYSTORE_PASSWORD, CAD_KEY_PASSWORD) and are
 # never written to disk. Needs ANDROID_NDK_HOME and cargo-ndk.
-# Which SHX fonts ship (asked, or CAD_SHX_FONTS): all of fonts.zip, free
-# (without Autodesk's, listed in app/fonts-autodesk.txt) or none. fonts.zip is
-# not in git: app/fonts.zip, or the path in CAD_SHX_FONTS_ZIP.
+# Which fonts ship (asked, or CAD_FONTS): all of fonts.zip, free (without the
+# commercial ones listed in app/fonts-nonfree.txt) or none; the free fonts in
+# app/fonts-free ship with all and free. fonts.zip is not in git: app/fonts.zip,
+# or the path in CAD_FONTS_ZIP. (CAD_SHX_FONTS and CAD_SHX_FONTS_ZIP, the
+# earlier names, still work.)
 # Output: android/app/build/outputs/apk/release/app-release.apk
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,23 +17,24 @@ if [ -z "${ANDROID_NDK_HOME:-}" ]; then
     exit 1
 fi
 
-if [ -z "${CAD_SHX_FONTS:-}" ]; then
-    printf 'SHX fonts to ship: all, free (without Autodesk'"'"'s) or none [all]: ' >&2
-    read -r CAD_SHX_FONTS
-    CAD_SHX_FONTS=${CAD_SHX_FONTS:-all}
+CAD_FONTS=${CAD_FONTS:-${CAD_SHX_FONTS:-}}
+if [ -z "$CAD_FONTS" ]; then
+    printf 'Fonts to ship: all, free (without commercial ones) or none [all]: ' >&2
+    read -r CAD_FONTS
+    CAD_FONTS=${CAD_FONTS:-all}
 fi
-case $CAD_SHX_FONTS in
+case $CAD_FONTS in
     all | free | none) ;;
     *)
-        echo "build-release.sh: SHX fonts must be all, free or none, not '$CAD_SHX_FONTS'" >&2
+        echo "build-release.sh: fonts must be all, free or none, not '$CAD_FONTS'" >&2
         exit 1
         ;;
 esac
-fonts_zip=${CAD_SHX_FONTS_ZIP:-$here/app/fonts.zip}
+fonts_zip=${CAD_FONTS_ZIP:-${CAD_SHX_FONTS_ZIP:-$here/app/fonts.zip}}
 case $fonts_zip in "~/"*) fonts_zip=$HOME/${fonts_zip#"~/"} ;; esac
 # Checked here, not after the long native build.
-if [ "$CAD_SHX_FONTS" != none ] && [ ! -f "$fonts_zip" ]; then
-    echo "build-release.sh: no SHX font archive at $fonts_zip (set CAD_SHX_FONTS_ZIP, or choose none)" >&2
+if [ "$CAD_FONTS" != none ] && [ ! -f "$fonts_zip" ]; then
+    echo "build-release.sh: no font archive at $fonts_zip (set CAD_FONTS_ZIP, or choose none)" >&2
     exit 1
 fi
 fonts_zip=$(cd "$(dirname "$fonts_zip")" 2>/dev/null && pwd)/$(basename "$fonts_zip")
@@ -66,5 +69,5 @@ export CAD_KEYSTORE CAD_KEY_ALIAS CAD_KEYSTORE_PASSWORD
 
 nice "$here/build-native.sh"
 cd "$here"
-nice ./gradlew assembleRelease -PshxFonts="$CAD_SHX_FONTS" -PshxFontsZip="$fonts_zip"
-echo "Built $here/app/build/outputs/apk/release/app-release.apk (SHX fonts: $CAD_SHX_FONTS)"
+nice ./gradlew assembleRelease -Pfonts="$CAD_FONTS" -PfontsZip="$fonts_zip"
+echo "Built $here/app/build/outputs/apk/release/app-release.apk (fonts: $CAD_FONTS)"

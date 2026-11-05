@@ -204,14 +204,17 @@ impl Drawing {
         Drawing::open_with_fonts(path, Vec::new())
     }
 
-    /// [`Drawing::open`], also looking for the drawing's SHX fonts in
+    /// [`Drawing::open`], also looking for the drawing's fonts in
     /// `font_dirs` (and a few levels below them): the fonts the app ships.
-    /// The drawing's own folder is searched first.
+    /// SHX fonts are searched after the drawing's own folder; TrueType and
+    /// OpenType fonts join the installed ones (for every drawing, from then
+    /// on; a folder is loaded once).
     #[uniffi::constructor]
     pub fn open_with_fonts(path: String, font_dirs: Vec<String>) -> Result<Arc<Drawing>, DwgError> {
+        let dirs: Vec<std::path::PathBuf> = font_dirs.into_iter().map(Into::into).collect();
+        dwg_render::fonts::add_dirs(&dirs);
         // Text is drawn as glyph outlines, so the fonts are needed.
         dwg_render::fonts::load_now();
-        let dirs: Vec<std::path::PathBuf> = font_dirs.into_iter().map(Into::into).collect();
         let doc = Document::open(Path::new(&path), &dirs, None).map_err(DwgError::Open)?;
         // A phone cannot hold the millions of tiny surfaces of a big model.
         doc.set_detail_floor(DETAIL_FLOOR);

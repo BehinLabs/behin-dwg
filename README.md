@@ -87,7 +87,11 @@ content, also by drag and drop) and shows:
 Text uses the fonts the drawing asks for (a style's font file, or an MTEXT
 `\f`/`\F` code, with bold, italic, width factor and oblique), looked up among
 the installed fonts: first a font file or family of that name, then a
-look-alike of the same class (sans, serif, monospace, script). Fonts that are
+look-alike of the same class (sans, serif, monospace, script); a common
+Windows font gets its metric-compatible twin first (Arial → Liberation Sans,
+Times New Roman → Liberation Serif, Courier New → Liberation Mono, Calibri →
+Carlito, Cambria → Caladea), so text keeps its length. The Android app also
+searches the TrueType fonts it ships (`fonts::add_dirs`). Fonts that are
 not installed (AutoCAD's own TrueType fonts, SHX stroke fonts) are listed in
 the diagnostics panel with the font that stood in for them.
 

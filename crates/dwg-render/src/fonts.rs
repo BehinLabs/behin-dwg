@@ -7,25 +7,97 @@
 //! normal case for fonts that ship with AutoCAD.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use fontdb::{Database, Family, Query, Source, Stretch, Style, Weight};
 
 use crate::scene::FontSpec;
 
-static DB: OnceLock<Database> = OnceLock::new();
+/// The font database and the extra folders loaded into it.
+struct Fonts {
+    /// Set once the installed fonts are scanned; replaced (not changed) when
+    /// a folder is added, so a reader keeps a consistent one.
+    db: Option<Arc<Database>>,
+    /// Folders added with [`add_dirs`], in order.
+    extra: Vec<PathBuf>,
+    scanning: bool,
+}
+
+static FONTS: Mutex<Fonts> = Mutex::new(Fonts {
+    db: None,
+    extra: Vec::new(),
+    scanning: false,
+});
+
+fn fonts() -> std::sync::MutexGuard<'static, Fonts> {
+    FONTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Loads a folder of TrueType/OpenType fonts (and its subfolders).
+fn load_dir(db: &mut Database, dir: &Path) {
+    if !dir.is_dir() {
+        eprintln!("fonts: no folder {}", dir.display());
+        return;
+    }
+    let before = db.len();
+    db.load_fonts_dir(dir);
+    if db.len() == before {
+        eprintln!("fonts: no fonts in {}", dir.display());
+    }
+}
 
 /// Scan the installed fonts on a background thread (thousands of files can
-/// take seconds).
+/// take seconds). The folders given to [`add_dirs`] are loaded with them.
 pub fn warm_up() {
+    {
+        let mut f = fonts();
+        if f.scanning || f.db.is_some() {
+            return;
+        }
+        f.scanning = true;
+    }
     std::thread::spawn(|| {
         let mut db = Database::new();
         db.load_system_fonts();
         // fontdb knows no font folder on Android.
         #[cfg(target_os = "android")]
         db.load_fonts_dir("/system/fonts");
-        let _ = DB.set(db);
+        let mut f = fonts();
+        // Added while the scan ran.
+        for dir in &f.extra {
+            load_dir(&mut db, dir);
+        }
+        f.db = Some(Arc::new(db));
+        f.scanning = false;
     });
+}
+
+/// Adds folders of TrueType/OpenType fonts (such as the ones an app ships)
+/// to those the drawings' fonts are looked up in, after the installed ones.
+/// A folder already added is not loaded again. Before the scan has finished
+/// the folders are loaded with it; after, the new fonts are usable at once.
+pub fn add_dirs(dirs: &[PathBuf]) {
+    let mut f = fonts();
+    let new: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|d| !f.extra.contains(d))
+        .cloned()
+        .collect();
+    if new.is_empty() {
+        return;
+    }
+    f.extra.extend(new.iter().cloned());
+    if let Some(old) = &f.db {
+        let mut db = Database::clone(old);
+        for dir in &new {
+            load_dir(&mut db, dir);
+        }
+        f.db = Some(Arc::new(db));
+        drop(f);
+        // A script's fallback may now be one of the new fonts.
+        *FALLBACKS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// Scans the installed fonts and waits for it (for a program with no window
@@ -40,12 +112,12 @@ pub fn load_now() {
 }
 
 /// The font database, once the scan has finished.
-fn database() -> Option<&'static Database> {
-    DB.get()
+fn database() -> Option<Arc<Database>> {
+    fonts().db.clone()
 }
 
 pub fn ready() -> bool {
-    database().is_some()
+    fonts().db.is_some()
 }
 
 /// A font ready to be handed to egui.
@@ -121,6 +193,44 @@ fn classify(name: &str) -> (Class, bool, bool, Option<u16>) {
     (class, bold, italic, weight)
 }
 
+/// The free family drawn to the same metrics as a common Windows font, by
+/// file or family name (normalised), with the style its file name implies
+/// (`arialbd` is Arial Bold): `(family, bold, italic)`.
+fn metric_twin(want: &str) -> Option<(&'static str, bool, bool)> {
+    const TWINS: &[(&str, &str, bool, bool)] = &[
+        ("arial", "Liberation Sans", false, false),
+        ("arialmt", "Liberation Sans", false, false),
+        ("arialbd", "Liberation Sans", true, false),
+        ("ariali", "Liberation Sans", false, true),
+        ("arialbi", "Liberation Sans", true, true),
+        ("helvetica", "Liberation Sans", false, false),
+        ("timesnewroman", "Liberation Serif", false, false),
+        ("timesnewromanps", "Liberation Serif", false, false),
+        ("times", "Liberation Serif", false, false),
+        ("timesbd", "Liberation Serif", true, false),
+        ("timesi", "Liberation Serif", false, true),
+        ("timesbi", "Liberation Serif", true, true),
+        ("couriernew", "Liberation Mono", false, false),
+        ("courier", "Liberation Mono", false, false),
+        ("cour", "Liberation Mono", false, false),
+        ("courbd", "Liberation Mono", true, false),
+        ("couri", "Liberation Mono", false, true),
+        ("courbi", "Liberation Mono", true, true),
+        ("calibri", "Carlito", false, false),
+        ("calibrib", "Carlito", true, false),
+        ("calibrii", "Carlito", false, true),
+        ("calibriz", "Carlito", true, true),
+        ("cambria", "Caladea", false, false),
+        ("cambriab", "Caladea", true, false),
+        ("cambriai", "Caladea", false, true),
+        ("cambriaz", "Caladea", true, true),
+    ];
+    TWINS
+        .iter()
+        .find(|t| t.0 == want)
+        .map(|&(_, fam, b, i)| (fam, b, i))
+}
+
 fn candidates(class: Class) -> &'static [&'static str] {
     match class {
         Class::Sans => &[
@@ -162,15 +272,15 @@ fn candidates(class: Class) -> &'static [&'static str] {
 /// The installed font for what the drawing asks, if any.
 pub fn resolve(spec: &FontSpec) -> Option<Found> {
     let db = database()?;
-    let (id, family, exact, synth_italic) = pick(db, spec)?;
-    load(db, id, synth_italic, family, exact)
+    let (id, family, exact, synth_italic) = pick(&db, spec)?;
+    load(&db, id, synth_italic, family, exact)
 }
 
 /// What [`resolve`] would use, without reading the font file: the family and
 /// whether it is the drawing's own font rather than a look-alike.
 pub fn describe(spec: &FontSpec) -> Option<(String, bool)> {
     let db = database()?;
-    let (_, family, exact, _) = pick(db, spec)?;
+    let (_, family, exact, _) = pick(&db, spec)?;
     Some((family, exact))
 }
 
@@ -208,13 +318,23 @@ fn pick(db: &Database, spec: &FontSpec) -> Option<(fontdb::ID, String, bool, boo
             None,
         ),
         None => {
-            // 3. A look-alike of the same class, by the first installed
-            //    candidate.
-            let fam = candidates(class).iter().find(|c| {
+            let installed = |c: &str| {
                 let c = norm(c);
                 db.faces()
                     .any(|f| f.families.iter().any(|(n, _)| norm(n) == c))
-            })?;
+            };
+            // 3. A font made to the same metrics (Liberation Sans for
+            //    Arial), so text keeps its length; then 4. a look-alike of
+            //    the same class, by the first installed candidate.
+            let twin = metric_twin(&want).filter(|t| installed(t.0));
+            let (name_bold, name_italic) = match twin {
+                Some((_, b, i)) => (name_bold || b, name_italic || i),
+                None => (name_bold, name_italic),
+            };
+            let fam = match twin {
+                Some((fam, _, _)) => fam,
+                None => *candidates(class).iter().find(|c| installed(c))?,
+            };
             (
                 (*fam).to_string(),
                 spec.bold || name_bold,
@@ -349,7 +469,7 @@ pub fn fallback(script: Script) -> Lookup {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         };
-        let found = find_covering(db, script);
+        let found = find_covering(&db, script);
         let mut guard = FALLBACKS.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .get_or_insert_with(HashMap::new)
@@ -429,5 +549,132 @@ mod tests {
         let (_, bold, italic, _) = classify("Swis721 BlkCn BT Italic");
         assert!(italic && !bold);
         assert!(classify("Swis721 Blk BT").1);
+    }
+
+    #[test]
+    fn metric_twins_keep_the_style_of_the_file_name() {
+        assert_eq!(
+            metric_twin("arial"),
+            Some(("Liberation Sans", false, false))
+        );
+        assert_eq!(
+            metric_twin(&norm("ARIALBD.TTF")),
+            Some(("Liberation Sans", true, false))
+        );
+        assert_eq!(
+            metric_twin(&norm("Times New Roman")),
+            Some(("Liberation Serif", false, false))
+        );
+        assert_eq!(
+            metric_twin(&norm("calibriz.ttf")),
+            Some(("Carlito", true, true))
+        );
+        assert_eq!(metric_twin("swis721bt"), None);
+    }
+
+    /// The free fonts the Android app ships (in git).
+    fn shipped() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../android/app/fonts-free")
+    }
+
+    fn spec(name: &str) -> FontSpec {
+        FontSpec {
+            name: name.into(),
+            bold: false,
+            italic: false,
+        }
+    }
+
+    /// Without the Windows fonts, their metric twins stand in, in the style
+    /// the file name implies; a font with no twin gets its class look-alike.
+    #[test]
+    fn metric_twins_stand_in_for_windows_fonts() {
+        let mut db = Database::new();
+        db.load_fonts_dir(shipped());
+        let picked = |name: &str| {
+            let (id, family, exact, _) = pick(&db, &spec(name)).unwrap();
+            (
+                family,
+                exact,
+                db.face(id).unwrap().weight,
+                db.face(id).unwrap().style,
+            )
+        };
+        let (n, b, i) = (Weight::NORMAL, Weight::BOLD, Style::Italic);
+        assert_eq!(
+            picked("arial.ttf"),
+            ("Liberation Sans".into(), false, n, Style::Normal)
+        );
+        assert_eq!(
+            picked("ARIALBD.TTF"),
+            ("Liberation Sans".into(), false, b, Style::Normal)
+        );
+        assert_eq!(
+            picked("timesi.ttf"),
+            ("Liberation Serif".into(), false, n, i)
+        );
+        assert_eq!(
+            picked("Courier New"),
+            ("Liberation Mono".into(), false, n, Style::Normal)
+        );
+        assert_eq!(
+            picked("calibrib.ttf"),
+            ("Carlito".into(), false, b, Style::Normal)
+        );
+        assert_eq!(picked("Cambria").0, "Caladea");
+        // No twin: the sans look-alike, Liberation Sans being the first.
+        assert_eq!(picked("Swis721 BT").0, "Liberation Sans");
+    }
+
+    /// A folder added after the scan is searched at once: its fonts are found
+    /// by file and by family name, and the Windows fonts it stands in for get
+    /// their metric twins. Adding it again loads nothing.
+    #[test]
+    fn added_folders_are_searched() {
+        // A copy under a name no installed font has.
+        let dir = std::env::temp_dir().join(format!("dwg-render-ttf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(
+            shipped().join("Caladea-Regular.ttf"),
+            dir.join("ZzShippedFont.ttf"),
+        )
+        .unwrap();
+        load_now();
+        add_dirs(&[dir.clone(), shipped()]);
+        let faces = database().unwrap().len();
+        add_dirs(&[shipped()]);
+        assert_eq!(
+            database().unwrap().len(),
+            faces,
+            "a folder was loaded twice"
+        );
+
+        let (family, exact) = describe(&spec("zzshippedfont.ttf")).unwrap();
+        assert_eq!((family.as_str(), exact), ("Caladea", true));
+        let found = resolve(&spec("Liberation Serif")).unwrap();
+        assert!(found.exact && !found.data.is_empty());
+        // Unless the host has the real fonts, the twins stand in.
+        let has = |n: &str| {
+            database()
+                .unwrap()
+                .faces()
+                .any(|f| f.families.iter().any(|(f, _)| f == n))
+        };
+        if !has("Arial") {
+            assert_eq!(
+                describe(&spec("arial.ttf")).unwrap(),
+                ("Liberation Sans".into(), false)
+            );
+            let bold = pick(&database().unwrap(), &spec("arialbd.ttf")).unwrap();
+            assert_eq!(
+                database().unwrap().face(bold.0).unwrap().weight,
+                Weight::BOLD
+            );
+        }
+        if !has("Calibri") {
+            assert_eq!(describe(&spec("Calibri")).unwrap().0, "Carlito");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

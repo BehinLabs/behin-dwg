@@ -1,4 +1,5 @@
-//! The SHX fonts the app ships are used for a drawing that names them.
+//! The SHX and TrueType fonts the app ships are used for a drawing that
+//! names them.
 
 use std::path::{Path, PathBuf};
 
@@ -67,12 +68,45 @@ fn shipped_shx_fonts_are_used() {
     // fallback's; a folder without the font changes nothing.
     assert_ne!(without, with, "the shipped SHX font changed nothing");
     let empty = scratch("empty");
-    assert_eq!(frame(&path, vec![empty.to_string_lossy().into_owned()]), without);
+    assert_eq!(
+        frame(&path, vec![empty.to_string_lossy().into_owned()]),
+        without
+    );
     std::fs::remove_dir_all(empty).unwrap();
     // `open` is `open_with_fonts` without folders.
     let plain = Drawing::open(path.to_string_lossy().into_owned()).unwrap();
     let w = plain.initial_window(0).unwrap();
     assert_eq!(plain.render(0, w, 400, false).unwrap().rgba, without);
+
+    std::fs::remove_dir_all(drawings).unwrap();
+    std::fs::remove_dir_all(shipped).unwrap();
+}
+
+/// A drawing whose style names `ZzShipped.ttf`, a font only in the folder
+/// passed: its text is drawn in that font, not the look-alike.
+#[test]
+fn shipped_truetype_fonts_are_used() {
+    let drawings = scratch("ttf-drawing");
+    let shipped = scratch("ttf-shipped");
+    let free = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../android/app/fonts-free");
+    // A script-like serif, unlike the sans look-alike the name would get.
+    std::fs::copy(
+        free.join("Caladea-BoldItalic.ttf"),
+        shipped.join("ZzShipped.ttf"),
+    )
+    .unwrap();
+    let path = drawings.join("ttf.dxf");
+    std::fs::write(&path, DXF.replace("BOXFONT.SHX", "ZzShipped.ttf")).unwrap();
+
+    // Without the folder first: the fonts it adds stay for the process.
+    let without = frame(&path, Vec::new());
+    let with = frame(&path, vec![shipped.to_string_lossy().into_owned()]);
+    assert_ne!(without, with, "the shipped TrueType font changed nothing");
+    // Loaded once: a second open draws the same.
+    assert_eq!(
+        frame(&path, vec![shipped.to_string_lossy().into_owned()]),
+        with
+    );
 
     std::fs::remove_dir_all(drawings).unwrap();
     std::fs::remove_dir_all(shipped).unwrap();

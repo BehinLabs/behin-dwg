@@ -208,8 +208,8 @@ class MainActivity : ComponentActivity(), AppActions {
         state.identifying = false
         state.unloading = true
         thread {
-            // The shipped SHX fonts, after the drawing's own folder.
-            val fonts = listOfNotNull(BundledFonts.dir(this)?.absolutePath)
+            // The shipped SHX and TrueType fonts (SHX after the drawing's own folder).
+            val fonts = BundledFonts.dirs(this).map { it.absolutePath }
             val d = runCatching { Drawing.openWithFonts(file.absolutePath, fonts) }
             runOnUiThread {
             d.onSuccess {
