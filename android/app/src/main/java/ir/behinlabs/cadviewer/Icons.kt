@@ -22,6 +22,7 @@ object AppIcons {
     val Forward by lazy { icon("Forward", ARROW_FORWARD, mirror = true) }
     val Language by lazy { icon("Language", TRANSLATE) }
     val Search by lazy { icon("Search", SEARCH) }
+    val Help by lazy { icon("Help", HELP) }
     val Close by lazy { icon("Close", CLOSE) }
     val Measure by lazy { icon("Measure", STRAIGHTEN) }
     val Save by lazy { icon("Save", SAVE) }
@@ -108,6 +109,8 @@ private const val CONTENT_CUT =
 private const val STRAIGHTEN =
     "M21 6H3c-1.1 0-2 .9-2 2v8c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 10H3V8h2v4h2V8h2v4h2V8h2v4h2V8h2v4h2V8h2v8z"
 
+private const val HELP =
+    "M11,18h2v-2h-2v2zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8zM12,6c-2.21,0 -4,1.79 -4,4h2c0,-1.1 0.9,-2 2,-2s2,0.9 2,2c0,2 -3,1.75 -3,5h2c0,-2.25 3,-2.5 3,-5 0,-2.21 -1.79,-4 -4,-4z"
 private const val SEARCH =
     "M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16" +
         "c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5" +

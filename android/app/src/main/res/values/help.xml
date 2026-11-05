@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The help page: one title and one body per topic. Tool topics reuse the tool's own label as the title. -->
+<resources>
+    <string name="help">Help</string>
+    <string name="help_search">Search help</string>
+    <string name="help_no_results">Nothing in the help matches “%1$s”.</string>
+    <string name="help_all">All</string>
+    <string name="help_cat_basics">Getting started</string>
+    <string name="help_cat_settings">Settings</string>
+
+    <string name="help_open_title">Open a drawing</string>
+    <string name="help_open_body">Tap Open in the top bar and pick a DWG or DXF drawing from your device. Once it is open, its layouts, layers and details are in the tool bar.</string>
+    <string name="help_navigate_title">Pan, zoom and turn</string>
+    <string name="help_navigate_body">Drag with one finger to pan and pinch to zoom. Twist two fingers to turn a plan. The Fit button over the drawing shows all of it again.</string>
+    <string name="help_history_title">Previous and next view</string>
+    <string name="help_history_body">The small Back and Forward buttons in the corner step through the views you have visited, so a zoom or a pan is never lost.</string>
+    <string name="help_toolbar_title">The tool bar</string>
+    <string name="help_toolbar_body">Every tool is in the bar along the bottom, in categories. Tap a category to open its tools, then tap a tool to run it. A dot on a category means one of its modes is on. A greyed tool needs something first, such as a selected object.</string>
+    <string name="help_3d_title">3D models</string>
+    <string name="help_3d_body">A 3D model turns with one finger and zooms with a pinch. Wireframe shows hidden edges and Section cuts the model with a plane. Use a top view for true plan distances.</string>
+    <string name="help_select_title">Selecting objects</string>
+    <string name="help_select_body">Tap an object to select it; a dashed box marks it. Tap empty space to clear the selection. A part of a block selects the whole block. Then use Details, Isolate, Hide or Deselect from the Select category.</string>
+
+    <string name="help_tool_distance">Tap two points; each snaps to nearby geometry. On a plan you get the horizontal distance, ΔE and ΔN and the bearing or azimuth, on the grid the ID Point shows. When both ends have heights you also get ΔZ, slope distance and grade.</string>
+    <string name="help_tool_area">Tap the corners of a region, as many as you need; Undo in the prompt removes the last one. The area and the perimeter are shown in m² and hectares, or ft² and acres.</string>
+    <string name="help_tool_angle">Tap the end of the first arm, then the vertex, then the end of the second arm. The angle at the vertex is shown.</string>
+    <string name="help_tool_id_point">Shows a draggable circle joined to an arrow. The arrow tip reads out its coordinates as you move it or the drawing, and snaps to nearby vertices. Only the circle takes touches; the rest of the drawing keeps its gestures.</string>
+    <string name="help_tool_snaps">Chooses what Distance, Area, Angle and the ID Point snap to: endpoint, midpoint, center, node, insertion, intersection, perpendicular and nearest. Perpendicular drops from the last point you measured.</string>
+    <string name="help_tool_coordinate_system">Shows the coordinate system the drawing declares and lets you set another one by EPSG code or name, the drawing\'s units and a combined scale factor. It is kept for each drawing. The map, your position and lat/long need it.</string>
+    <string name="help_tool_position">Shows where you are on the drawing, with a compass heading when the device has one. It asks for the location permission, needs a drawing with a coordinate system, and works on the model\'s plan.</string>
+    <string name="help_tool_follow">Keeps the view centered on your position as you move. Dragging the drawing with one finger stops it. Needs My position.</string>
+    <string name="help_tool_heading_up">Turns the plan so the way you face is always up. Needs My position.</string>
+    <string name="help_tool_stakeout">Tap a point to stake out. A card shows the distance, the ΔN and ΔE to walk and, with a heading, how far ahead or back and right or left. Cut or fill is shown when the point has a height.</string>
+    <string name="help_tool_record_point">Saves your current position as a point in a CSV file in the app\'s folder: number, northing, easting, elevation and code, with the latitude, longitude, accuracy and time. Needs a position on the drawing.</string>
+    <string name="help_tool_points">Lists the survey points of this layout (POINT objects and blocks with attributes). Search by number, code or text, tap one to go to it, and export them to a CSV file.</string>
+    <string name="help_tool_basemap">Shows a map under the drawing. Choose OpenStreetMap or your own tile URL, set the opacity, and save the area you are viewing for offline use. Needs a coordinate system and the plan of the model.</string>
+    <string name="help_tool_layers">Lists the drawing\'s layers with their colors. Switch a layer off to hide it from the view and from the picture exports (PNG, SVG, PDF).</string>
+    <string name="help_tool_layouts">Switches between the model and the paper layouts of the drawing.</string>
+    <string name="help_tool_section">For 3D drawings. Cuts the model with a plane along X, Y or Z; drag the slider to move it, and choose which side to keep. Needs GPU drawing.</string>
+    <string name="help_tool_wireframe">For 3D drawings. Off draws shaded surfaces; on shows every edge, including hidden ones.</string>
+    <string name="help_tool_deselect">Clears the selected object.</string>
+    <string name="help_tool_details">Shows the selected object\'s properties, including its length and area when it has them. From there you can zoom to it, isolate it or hide it.</string>
+    <string name="help_tool_isolate">Shows only the selected object and hides everything else. Show all brings the rest back.</string>
+    <string name="help_tool_hide">Hides the selected object. Show all brings it back.</string>
+    <string name="help_tool_show_all">Brings back everything that Isolate or Hide took away.</string>
+    <string name="help_tool_open_file">Opens another drawing (DWG or DXF). The one open now is replaced; the drawings you opened lately are listed on the start screen.</string>
+    <string name="help_tool_close_file">Closes the drawing and returns to the start screen, where the recent and favorite drawings are listed.</string>
+    <string name="help_tool_drawing_info">A summary of the drawing: format, objects, dimensions, layers, extents and size.</string>
+    <string name="help_tool_save_as">Saves the drawing as DWG or DXF at any AutoCAD version, or as SVG, PDF, PNG, GeoJSON or KML/KMZ. With an object selected you can save only that object. PNG, SVG and PDF are drawn as you see the view now.</string>
+
+    <string name="help_appearance_title">Theme and colors</string>
+    <string name="help_appearance_body">Settings → Appearance follows the system or forces the light or dark theme; the drawing follows it. Settings → Colors takes the system\'s colors on Android 12 and later, or a preset, or a hue and vividness of your own.</string>
+    <string name="help_language_title">Language</string>
+    <string name="help_language_body">On Android 13 and later, Settings → Language sets the app\'s language, or follows the system. The app restarts to apply it. Earlier versions use the system language.</string>
+    <string name="help_coordinates_title">Coordinate display</string>
+    <string name="help_coordinates_body">Settings → Coordinates sets the order (N, E or E, N), the units, the decimals, the direction as bearing or azimuth, and whether latitude and longitude show under the ID Point.</string>
+    <string name="help_rendering_title">GPU drawing</string>
+    <string name="help_rendering_body">Draws with the graphics chip for speed. Turn it off in Settings → Rendering, or from the menu, if a drawing looks wrong; the software renderer takes over. Section needs the GPU.</string>
+</resources>

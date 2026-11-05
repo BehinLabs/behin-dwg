@@ -378,6 +378,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
     // Saved, so the page survives the restart a language change causes.
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
+    var helpOpen by rememberSaveable { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { state.host }, modifier = Modifier.fillMaxSize())
@@ -428,7 +429,10 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 WelcomeScreen(state)
             }
 
-            TopBar(state, dark, { settingsOpen = true }, { aboutOpen = true }, Modifier.align(Alignment.TopStart))
+            TopBar(
+                state, dark, { settingsOpen = true }, { aboutOpen = true }, { helpOpen = true },
+                Modifier.align(Alignment.TopStart),
+            )
 
             HistoryButtons(
                 state,
@@ -539,13 +543,23 @@ fun ViewerApp(state: AppState, dark: Boolean) {
             SettingsPage(aboutOpen, onClose = { aboutOpen = false }) {
                 AboutScreen(state, onBack = { aboutOpen = false })
             }
+            SettingsPage(helpOpen, onClose = { helpOpen = false }) {
+                HelpScreen(onBack = { helpOpen = false })
+            }
         }
     }
 }
 
 /** A translucent bar over the drawing: its name, the layout, and the actions. */
 @Composable
-private fun TopBar(state: AppState, dark: Boolean, onSettings: () -> Unit, onAbout: () -> Unit, modifier: Modifier = Modifier) {
+private fun TopBar(
+    state: AppState,
+    dark: Boolean,
+    onSettings: () -> Unit,
+    onAbout: () -> Unit,
+    onHelp: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     Box(modifier.fillMaxWidth()) {
@@ -584,6 +598,7 @@ private fun TopBar(state: AppState, dark: Boolean, onSettings: () -> Unit, onAbo
             ),
             actions = {
                 BarAction(stringResource(R.string.open), AppIcons.Open, { state.actions.open() })
+                BarAction(stringResource(R.string.help), AppIcons.Help, onHelp)
                 IconButton(onClick = { menu = true }) {
                     Icon(Icons.Filled.MoreVert, stringResource(R.string.more_options))
                 }
@@ -1152,7 +1167,12 @@ private fun LayoutsSheet(state: AppState) {
 
 /** A compact rounded search field: a magnifier, the text, and a clear button once there is some. */
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun SearchField(
+    query: String,
+    onChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = stringResource(R.string.search_layers),
+) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier
@@ -1175,7 +1195,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit, modifier: Mod
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
                         Text(
-                            stringResource(R.string.search_layers),
+                            placeholder,
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.onSurfaceVariant,
                         )

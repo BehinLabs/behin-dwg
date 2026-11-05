@@ -52,7 +52,7 @@ import androidx.compose.ui.unit.dp
 val ToolBarHeight = 64.dp
 
 @get:StringRes
-private val ToolCategory.label: Int
+internal val ToolCategory.label: Int
     get() = when (this) {
         ToolCategory.Measure -> R.string.tools_measure
         ToolCategory.Survey -> R.string.tools_survey
@@ -61,7 +61,7 @@ private val ToolCategory.label: Int
         ToolCategory.File -> R.string.tools_file
     }
 
-private val ToolCategory.icon: ImageVector
+internal val ToolCategory.icon: ImageVector
     get() = when (this) {
         ToolCategory.Measure -> AppIcons.Measure
         ToolCategory.Survey -> AppIcons.Globe
@@ -71,7 +71,7 @@ private val ToolCategory.icon: ImageVector
     }
 
 @get:StringRes
-private val ToolId.label: Int
+internal val ToolId.label: Int
     get() = when (this) {
         ToolId.Distance -> R.string.tool_distance
         ToolId.Area -> R.string.tool_area
@@ -101,7 +101,7 @@ private val ToolId.label: Int
         ToolId.SaveAs -> R.string.save_as
     }
 
-private val ToolId.icon: ImageVector
+internal val ToolId.icon: ImageVector
     get() = when (this) {
         ToolId.Distance -> AppIcons.Measure
         ToolId.Area -> AppIcons.Polygon
