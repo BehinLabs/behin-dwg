@@ -5,6 +5,7 @@
 #![deny(unsafe_code)]
 
 mod gl;
+mod points;
 mod snaps;
 mod survey;
 
@@ -587,7 +588,9 @@ impl Drawing {
                     dark,
                     self.layer_shown_all(),
                     self.doc.font_specs(),
-                    paper.as_deref(),
+                    // A paper size makes `vector_export` write a PDF: only a PDF
+                    // asks for one (the app sends its choice with every format).
+                    paper.as_deref().filter(|_| format == "pdf"),
                     None,
                 );
                 r.map(|(bytes, _)| bytes).ok_or(DwgError::Empty)
@@ -864,7 +867,7 @@ mod tests {
     }
 
     /// A cube of 3DFACEs (0..100 on each axis), and `extra` entities.
-    fn cube_with(extra: &str) -> Arc<Drawing> {
+    pub(crate) fn cube_with(extra: &str) -> Arc<Drawing> {
         let points = [
             [0, 0, 0],
             [100, 0, 0],
@@ -907,6 +910,29 @@ mod tests {
         let d = Drawing::open(path.to_string_lossy().into_owned()).unwrap();
         std::fs::remove_file(path).unwrap();
         d
+    }
+
+    #[test]
+    fn svg_is_svg_even_when_a_paper_is_given_and_pdf_is_pdf() {
+        let d = cube_and_line();
+        let export = |format: &str| {
+            d.export(
+                0,
+                format.into(),
+                None,
+                false,
+                Some("A4".into()),
+                1000,
+                Angle { azimuth: 0.0, elevation: 90.0 },
+                String::new(),
+                "t".into(),
+                None,
+            )
+            .unwrap()
+        };
+        let svg = export("svg");
+        assert!(String::from_utf8_lossy(&svg).contains("<svg"), "not an SVG");
+        assert!(export("pdf").starts_with(b"%PDF"));
     }
 
     #[test]
