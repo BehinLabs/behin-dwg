@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">Z rysunku: %1$s</string>
     <string name="geo_from_drawing_unknown">Rysunek podaje %1$s, którego nie rozpoznano: wpisz jego kod EPSG.</string>
     <string name="geo_crs_label">Kod EPSG lub nazwa</string>
+    <string name="geo_crs_recent">Ostatnie</string>
     <string name="geo_crs_blank">Puste: układ rysunku</string>
     <string name="geo_crs_ok">Rozpoznano: %1$s</string>
     <string name="geo_crs_unknown">To nie jest znany układ współrzędnych</string>

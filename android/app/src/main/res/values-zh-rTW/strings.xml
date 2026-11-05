@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">來自圖面：%1$s</string>
     <string name="geo_from_drawing_unknown">圖面標明 %1$s，但無法辨識：請輸入其 EPSG 代碼。</string>
     <string name="geo_crs_label">EPSG 代碼或名稱</string>
+    <string name="geo_crs_recent">最近使用</string>
     <string name="geo_crs_blank">留空：使用圖面本身的</string>
     <string name="geo_crs_ok">已辨識：%1$s</string>
     <string name="geo_crs_unknown">不是已知的座標系統</string>

@@ -120,6 +120,7 @@
     <string name="geo_from_drawing">From the drawing: %1$s</string>
     <string name="geo_from_drawing_unknown">The drawing names %1$s, which is not recognised: enter its EPSG code.</string>
     <string name="geo_crs_label">EPSG code or name</string>
+    <string name="geo_crs_recent">Recent</string>
     <string name="geo_crs_hint" translatable="false">32639, UTM84-39N…</string>
     <string name="geo_crs_blank">Empty: the drawing\'s own</string>
     <string name="geo_crs_ok">Recognised: %1$s</string>

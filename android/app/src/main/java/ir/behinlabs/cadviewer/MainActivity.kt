@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity(), AppActions {
     private val state = AppState()
     private lateinit var settingsStore: SettingsStore
     private lateinit var geoStore: DrawingGeoStore
+    private lateinit var recentCrsStore: RecentCrsStore
     private val position = PositionController(this, state) { viewer }
     private val basemap by lazy { BasemapDriver(this, state) { viewer } }
 
@@ -75,6 +76,8 @@ class MainActivity : ComponentActivity(), AppActions {
         state.actions = this
         settingsStore = SettingsStore(this)
         geoStore = DrawingGeoStore(this)
+        recentCrsStore = RecentCrsStore(this)
+        state.recentCrs = distinctCrs(recentCrsStore.load(), ::resolveCrsOrNull)
         BundledFonts.warmUp(this)
         state.settings = settingsStore.load()
         state.appVersion = appVersion()
@@ -583,9 +586,18 @@ class MainActivity : ComponentActivity(), AppActions {
                 // Another drawing opened meanwhile: this one's place is not wanted.
                 if (drawing !== d) return@runOnUiThread
                 show(p)
+                if (p.error == null) rememberCrs(geo.crs)
                 if (p.error == null && state.sheet == Sheet.Geo) state.sheet = null
             }
         }
+    }
+
+    /** Adds a coordinate system that placed the drawing to the recent ones the geo sheet lists. */
+    private fun rememberCrs(crs: String?) {
+        val next = withRecentCrs(state.recentCrs, crs.orEmpty(), ::resolveCrsOrNull)
+        if (next == state.recentCrs) return
+        state.recentCrs = next
+        runCatching { recentCrsStore.save(next) }.onFailure { Log.w(TAG, "recent coordinate systems not saved", it) }
     }
 
     override fun showExport() {

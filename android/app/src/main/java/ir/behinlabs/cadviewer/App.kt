@@ -321,6 +321,8 @@ class AppState {
     var georef by mutableStateOf<Georef?>(null)
     var georefError by mutableStateOf<String?>(null)
     /** The device's position on the drawing, and what follows it. */
+    /** Coordinate systems applied lately (any drawing), newest first. */
+    var recentCrs by mutableStateOf<List<String>>(emptyList())
     var position by mutableStateOf(PositionState())
     /** Stakeout is on (its target once one is chosen); null: off. */
     var stakeout by mutableStateOf<StakeState?>(null)

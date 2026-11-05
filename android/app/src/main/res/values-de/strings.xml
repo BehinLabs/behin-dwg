@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">Aus der Zeichnung: %1$s</string>
     <string name="geo_from_drawing_unknown">Die Zeichnung nennt %1$s, das nicht erkannt wird: Geben Sie den EPSG-Code ein.</string>
     <string name="geo_crs_label">EPSG-Code oder Name</string>
+    <string name="geo_crs_recent">Zuletzt verwendet</string>
     <string name="geo_crs_blank">Leer: das der Zeichnung</string>
     <string name="geo_crs_ok">Erkannt: %1$s</string>
     <string name="geo_crs_unknown">Kein bekanntes Koordinatensystem</string>

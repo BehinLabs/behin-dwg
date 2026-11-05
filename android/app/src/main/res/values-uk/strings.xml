@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">З креслення: %1$s</string>
     <string name="geo_from_drawing_unknown">Креслення вказує %1$s, але цю систему не розпізнано: введіть її код EPSG.</string>
     <string name="geo_crs_label">Код EPSG або назва</string>
+    <string name="geo_crs_recent">Нещодавні</string>
     <string name="geo_crs_blank">Порожньо: система креслення</string>
     <string name="geo_crs_ok">Розпізнано: %1$s</string>
     <string name="geo_crs_unknown">Невідома система координат</string>

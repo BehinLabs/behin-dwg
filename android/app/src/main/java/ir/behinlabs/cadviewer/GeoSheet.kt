@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -103,6 +104,7 @@ fun GeoSheet(state: AppState) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            RecentCrsChips(state.recentCrs, selected = resolved, onPick = { crs = it })
             Column {
                 Text(stringResource(R.string.geo_units), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -182,5 +184,39 @@ fun GeoSheet(state: AppState) {
             }
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+/**
+ * The coordinate systems applied lately, as small chips; tapping one fills
+ * the field. The one the field names ([selected], canonical) is checked.
+ */
+@Composable
+private fun RecentCrsChips(recent: List<String>, selected: String?, onPick: (String) -> Unit) {
+    if (recent.isEmpty()) return
+    Column {
+        Text(
+            stringResource(R.string.geo_crs_recent),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (code in recent) {
+                FilterChip(
+                    selected = code == selected,
+                    onClick = { onPick(code) },
+                    label = {
+                        Text(
+                            code,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    // A PROJ string can be long: it is cut, the field shows it whole.
+                    modifier = Modifier.height(28.dp).widthIn(max = 200.dp),
+                )
+            }
+        }
     }
 }

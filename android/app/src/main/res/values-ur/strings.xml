@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">ڈرائنگ سے: %1$s</string>
     <string name="geo_from_drawing_unknown">ڈرائنگ %1$s بتاتی ہے، جو پہچانا نہیں گیا: اس کا EPSG کوڈ درج کریں۔</string>
     <string name="geo_crs_label">EPSG کوڈ یا نام</string>
+    <string name="geo_crs_recent">حالیہ</string>
     <string name="geo_crs_blank">خالی: ڈرائنگ کا اپنا</string>
     <string name="geo_crs_ok">پہچانا گیا: %1$s</string>
     <string name="geo_crs_unknown">کوئی معلوم کوآرڈینیٹ سسٹم نہیں</string>

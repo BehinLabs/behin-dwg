@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">来自图纸：%1$s</string>
     <string name="geo_from_drawing_unknown">图纸标明 %1$s，但无法识别：请输入其 EPSG 代码。</string>
     <string name="geo_crs_label">EPSG 代码或名称</string>
+    <string name="geo_crs_recent">最近使用</string>
     <string name="geo_crs_blank">留空：使用图纸自身的</string>
     <string name="geo_crs_ok">已识别：%1$s</string>
     <string name="geo_crs_unknown">不是已知的坐标系</string>

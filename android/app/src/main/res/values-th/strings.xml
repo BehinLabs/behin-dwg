@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">จากแบบ: %1$s</string>
     <string name="geo_from_drawing_unknown">แบบระบุ %1$s ซึ่งไม่รู้จัก: ป้อนรหัส EPSG</string>
     <string name="geo_crs_label">รหัส EPSG หรือชื่อ</string>
+    <string name="geo_crs_recent">ล่าสุด</string>
     <string name="geo_crs_blank">ว่าง: ใช้ของแบบ</string>
     <string name="geo_crs_ok">รู้จัก: %1$s</string>
     <string name="geo_crs_unknown">ไม่ใช่ระบบพิกัดที่รู้จัก</string>

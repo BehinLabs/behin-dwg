@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">도면에서: %1$s</string>
     <string name="geo_from_drawing_unknown">도면에 %1$s(으)로 되어 있지만 인식할 수 없습니다. EPSG 코드를 입력하세요.</string>
     <string name="geo_crs_label">EPSG 코드 또는 이름</string>
+    <string name="geo_crs_recent">최근 사용</string>
     <string name="geo_crs_blank">비워 두면: 도면의 좌표계</string>
     <string name="geo_crs_ok">인식됨: %1$s</string>
     <string name="geo_crs_unknown">알려진 좌표계가 아닙니다</string>

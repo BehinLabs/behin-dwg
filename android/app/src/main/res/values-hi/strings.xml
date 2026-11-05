@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">ड्रॉइंग से: %1$s</string>
     <string name="geo_from_drawing_unknown">ड्रॉइंग %1$s बताती है, जो पहचाना नहीं गया: इसका EPSG कोड दर्ज करें।</string>
     <string name="geo_crs_label">EPSG कोड या नाम</string>
+    <string name="geo_crs_recent">हाल के</string>
     <string name="geo_crs_blank">खाली: ड्रॉइंग की अपनी</string>
     <string name="geo_crs_ok">पहचाना गया: %1$s</string>
     <string name="geo_crs_unknown">कोई ज्ञात निर्देशांक प्रणाली नहीं</string>

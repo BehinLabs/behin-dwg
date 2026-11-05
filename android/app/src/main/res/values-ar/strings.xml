@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">من الرسم: %1$s</string>
     <string name="geo_from_drawing_unknown">يذكر الرسم %1$s، وهو غير معروف: أدخل رمز EPSG الخاص به.</string>
     <string name="geo_crs_label">رمز EPSG أو الاسم</string>
+    <string name="geo_crs_recent">الأخيرة</string>
     <string name="geo_crs_blank">فارغ: نظام الرسم نفسه</string>
     <string name="geo_crs_ok">تم التعرف: %1$s</string>
     <string name="geo_crs_unknown">ليس نظام إحداثيات معروفًا</string>

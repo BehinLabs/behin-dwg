@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">Từ bản vẽ: %1$s</string>
     <string name="geo_from_drawing_unknown">Bản vẽ ghi %1$s, không nhận ra được: hãy nhập mã EPSG.</string>
     <string name="geo_crs_label">Mã EPSG hoặc tên</string>
+    <string name="geo_crs_recent">Gần đây</string>
     <string name="geo_crs_blank">Để trống: hệ của bản vẽ</string>
     <string name="geo_crs_ok">Đã nhận ra: %1$s</string>
     <string name="geo_crs_unknown">Không phải hệ tọa độ đã biết</string>

@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">図面から: %1$s</string>
     <string name="geo_from_drawing_unknown">図面には %1$s とありますが、認識できません。EPSG コードを入力してください。</string>
     <string name="geo_crs_label">EPSG コードまたは名前</string>
+    <string name="geo_crs_recent">最近使用</string>
     <string name="geo_crs_blank">空欄: 図面の座標系</string>
     <string name="geo_crs_ok">認識: %1$s</string>
     <string name="geo_crs_unknown">既知の座標系ではありません</string>

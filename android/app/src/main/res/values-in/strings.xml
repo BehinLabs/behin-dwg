@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">Dari gambar: %1$s</string>
     <string name="geo_from_drawing_unknown">Gambar menyebut %1$s, yang tidak dikenali: masukkan kode EPSG-nya.</string>
     <string name="geo_crs_label">Kode EPSG atau nama</string>
+    <string name="geo_crs_recent">Terbaru</string>
     <string name="geo_crs_blank">Kosong: milik gambar</string>
     <string name="geo_crs_ok">Dikenali: %1$s</string>
     <string name="geo_crs_unknown">Bukan sistem koordinat yang dikenal</string>

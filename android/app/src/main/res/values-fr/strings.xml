@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">Du dessin : %1$s</string>
     <string name="geo_from_drawing_unknown">Le dessin indique %1$s, qui n\'est pas reconnu : saisissez son code EPSG.</string>
     <string name="geo_crs_label">Code EPSG ou nom</string>
+    <string name="geo_crs_recent">Récents</string>
     <string name="geo_crs_blank">Vide : celui du dessin</string>
     <string name="geo_crs_ok">Reconnu : %1$s</string>
     <string name="geo_crs_unknown">Système de coordonnées inconnu</string>

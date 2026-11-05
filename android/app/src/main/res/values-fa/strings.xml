@@ -106,6 +106,7 @@
     <string name="geo_from_drawing">از نقشه: %1$s</string>
     <string name="geo_from_drawing_unknown">نقشه %1$s را نام می‌برد که شناخته نشد: کد EPSG آن را وارد کنید.</string>
     <string name="geo_crs_label">کد EPSG یا نام</string>
+    <string name="geo_crs_recent">اخیر</string>
     <string name="geo_crs_blank">خالی: سیستم خود نقشه</string>
     <string name="geo_crs_ok">شناخته شد: %1$s</string>
     <string name="geo_crs_unknown">سیستم مختصات شناخته‌شده‌ای نیست</string>

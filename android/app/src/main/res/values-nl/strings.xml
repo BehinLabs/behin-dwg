@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">Uit de tekening: %1$s</string>
     <string name="geo_from_drawing_unknown">De tekening noemt %1$s, dat niet wordt herkend: voer de EPSG-code in.</string>
     <string name="geo_crs_label">EPSG-code of naam</string>
+    <string name="geo_crs_recent">Recent</string>
     <string name="geo_crs_blank">Leeg: dat van de tekening</string>
     <string name="geo_crs_ok">Herkend: %1$s</string>
     <string name="geo_crs_unknown">Geen bekend coördinatenstelsel</string>

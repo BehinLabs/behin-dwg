@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">מהשרטוט: %1$s</string>
     <string name="geo_from_drawing_unknown">השרטוט מציין %1$s, שאינו מזוהה: הזינו את קוד ה-EPSG שלו.</string>
     <string name="geo_crs_label">קוד EPSG או שם</string>
+    <string name="geo_crs_recent">אחרונים</string>
     <string name="geo_crs_blank">ריק: של השרטוט</string>
     <string name="geo_crs_ok">זוהה: %1$s</string>
     <string name="geo_crs_unknown">אינה מערכת קואורדינטות מוכרת</string>

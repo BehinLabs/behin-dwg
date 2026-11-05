@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">Från ritningen: %1$s</string>
     <string name="geo_from_drawing_unknown">Ritningen anger %1$s, som inte känns igen: ange dess EPSG-kod.</string>
     <string name="geo_crs_label">EPSG-kod eller namn</string>
+    <string name="geo_crs_recent">Senaste</string>
     <string name="geo_crs_blank">Tomt: ritningens eget</string>
     <string name="geo_crs_ok">Igenkänt: %1$s</string>
     <string name="geo_crs_unknown">Inte ett känt koordinatsystem</string>

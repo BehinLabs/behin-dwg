@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">Из чертежа: %1$s</string>
     <string name="geo_from_drawing_unknown">В чертеже указано %1$s, но эта система не распознана: введите её код EPSG.</string>
     <string name="geo_crs_label">Код EPSG или название</string>
+    <string name="geo_crs_recent">Недавние</string>
     <string name="geo_crs_blank">Пусто: система чертежа</string>
     <string name="geo_crs_ok">Распознано: %1$s</string>
     <string name="geo_crs_unknown">Неизвестная система координат</string>

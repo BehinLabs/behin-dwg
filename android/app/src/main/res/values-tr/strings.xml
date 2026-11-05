@@ -94,6 +94,7 @@
     <string name="geo_from_drawing">Çizimden: %1$s</string>
     <string name="geo_from_drawing_unknown">Çizim %1$s diyor, ancak tanınmadı: EPSG kodunu girin.</string>
     <string name="geo_crs_label">EPSG kodu veya adı</string>
+    <string name="geo_crs_recent">Son kullanılanlar</string>
     <string name="geo_crs_blank">Boş: çizimin kendisi</string>
     <string name="geo_crs_ok">Tanındı: %1$s</string>
     <string name="geo_crs_unknown">Bilinen bir koordinat sistemi değil</string>
