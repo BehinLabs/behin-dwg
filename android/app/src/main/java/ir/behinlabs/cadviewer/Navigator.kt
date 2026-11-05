@@ -36,6 +36,13 @@ class Navigator(context: Context, private val changed: () -> Unit) {
     /** The last finger went up. */
     var onGestureEnd: () -> Unit = {}
 
+    /** A one-finger drag moved the view. */
+    var onPan: () -> Unit = {}
+
+    /** Set while [lookAt] moves the view: [changed] need not record the view in the history. */
+    var quiet = false
+        private set
+
     /** Zoomed in this much from the next fit (for testing with adb). */
     var fitZoom = 1.0
 
@@ -118,6 +125,21 @@ class Navigator(context: Context, private val changed: () -> Unit) {
 
     /** The point of the view under screen pixel (`x`, `y`) (y down). */
     fun toWorld(x: Float, y: Float): Pair<Double, Double> = view.fromPixel(x.toDouble(), y.toDouble(), width, height)
+
+    /** Centres on (`x`, `y`) at the same scale, turned to `rotation` when given and [rotatable]; [quiet] meanwhile. */
+    fun lookAt(x: Double, y: Double, rotation: Double?) {
+        val v = view
+        val t = if (rotatable && rotation != null && rotation.isFinite()) rotation else v.rotation
+        if (!x.isFinite() || !y.isFinite()) return
+        introTarget = null
+        view = ScreenView(x, y, v.unitsPerPixel, t)
+        quiet = true
+        try {
+            changed()
+        } finally {
+            quiet = false
+        }
+    }
 
     /** Shows `v` again (from the view history). */
     fun restore(v: ScreenView) {
@@ -238,6 +260,7 @@ class Navigator(context: Context, private val changed: () -> Unit) {
             }
             pan(dx, dy)
             changed()
+            onPan()
             return true
         }
 

@@ -1535,6 +1535,16 @@ impl Document {
         self.drawing.object(Handle(handle))
     }
 
+    /// The objects an object owns, in file order (an old-style polyline's
+    /// vertices).
+    pub fn children_of(&self, owner: u64) -> impl Iterator<Item = &Object> {
+        self.by_owner
+            .get(&owner)
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.drawing.objects[i])
+    }
+
     /// Name of the table record (layer, linetype, style, block) behind a handle.
     pub fn table_name(&self, r: HandleRef, from: u64) -> Option<String> {
         let o = r
@@ -6973,7 +6983,7 @@ fn xy(p: Point3) -> P {
     [p.x, p.y]
 }
 
-fn is_z_axis(e: Point3) -> bool {
+pub(crate) fn is_z_axis(e: Point3) -> bool {
     e.x.abs() < 1e-9 && e.y.abs() < 1e-9 && (e.z - 1.0).abs() < 1e-9
 }
 
@@ -7106,7 +7116,7 @@ fn grid_cell(p: [f64; 3], tol: f64) -> [i64; 3] {
     std::array::from_fn(|k| (p[k] / tol).floor() as i64)
 }
 
-fn ocs_axes(e: Point3) -> ([f64; 3], [f64; 3]) {
+pub(crate) fn ocs_axes(e: Point3) -> ([f64; 3], [f64; 3]) {
     let n = (e.x * e.x + e.y * e.y + e.z * e.z).sqrt();
     let (nx, ny, nz) = if n > 0.0 {
         (e.x / n, e.y / n, e.z / n)

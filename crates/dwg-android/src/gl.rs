@@ -32,6 +32,15 @@ use crate::{
     Drawing, DwgError, Point, Window, background, background_pool, nearest_vertex, screen_point,
 };
 
+/// See [`GpuScene::snap_parts`].
+pub(crate) struct SnapParts<'a> {
+    pub drawing: &'a Arc<Drawing>,
+    pub geometry: &'a Arc<Geometry>,
+    pub world: Option<&'a Arc<WorldScene>>,
+    pub built: (f64, f64),
+    pub model: bool,
+}
+
 /// A layout's view in GPU buffers, ready to hand to a [`GlRenderer`].
 #[derive(uniffi::Object)]
 pub struct GpuScene {
@@ -59,6 +68,8 @@ pub struct GpuScene {
     fit: Option<[f64; 4]>,
     is_3d: bool,
     has_surfaces: bool,
+    /// The layout is the model (its entities' own snap points apply).
+    model: bool,
 }
 
 /// A scene with more surfaces than this is not kept in memory beside its GPU
@@ -112,9 +123,21 @@ pub(crate) fn surfaces_rise(scene: &WorldScene) -> bool {
 }
 
 impl GpuScene {
+    /// What [`crate::snaps`] needs of the scene: the drawing, the built view
+    /// and its angle, the 3D part, and whether the layout is the model.
+    pub(crate) fn snap_parts(&self) -> SnapParts<'_> {
+        SnapParts {
+            drawing: &self.drawing,
+            geometry: &self.geometry,
+            world: self.world.as_ref().map(|w| &w.scene),
+            built: (self.azimuth, self.elevation),
+            model: self.model,
+        }
+    }
+
     /// Where the model's centre lands in the view at this angle (see
     /// [`GpuScene::offset_at`]); `built_k` without a 3D part.
-    fn live_k(&self, azimuth: f64, elevation: f64) -> [f64; 2] {
+    pub(crate) fn live_k(&self, azimuth: f64, elevation: f64) -> [f64; 2] {
         match self.world.as_ref() {
             Some(w) => {
                 let k = Affine::view(azimuth, elevation).apply3(w.scene.centre());
@@ -529,6 +552,7 @@ impl Drawing {
             .collect();
         overlay_ids.sort_unstable();
         overlay_ids.dedup();
+        let model = self.doc.layouts[layout as usize].sheet.is_none();
         Ok(Arc::new(GpuScene {
             drawing: self,
             index,
@@ -545,6 +569,7 @@ impl Drawing {
             fit,
             is_3d,
             has_surfaces,
+            model,
         }))
     }
 }

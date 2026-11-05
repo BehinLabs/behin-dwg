@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.ScreenView
+import uniffi.dwg_android.Point
 import uniffi.dwg_android.Window
 
 /**
@@ -41,10 +42,18 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     private val nav: Navigator = Navigator(context) {
         requestRender()
-        history.touch()
+        if (!quietNav) history.touch()
     }.apply {
         onDoubleTap = ::fit
-        onTap = { x, y -> if (measuring) measureAt(x, y) else pickAt(x, y) }
+        onPan = { onUserPan() }
+        onTap = { x, y ->
+            val override = onPointTap
+            when {
+                override != null -> override(x, y)
+                measuring -> measureAt(x, y)
+                else -> pickAt(x, y)
+            }
+        }
     }
 
     private var frame: Bitmap? = null
@@ -234,6 +243,20 @@ class DrawingView(context: Context) : View(context), Viewer {
     override fun screen(): Screen? =
         if (width == 0 || height == 0) null else Screen(nav.view, width, height)
 
+    /** Whether [nav] is following the device ([lookAt]): such moves are not history. */
+    private val quietNav get() = nav.quiet
+
+    override var onPointTap: ((Float, Float) -> Unit)? = null
+
+    override var onUserPan: () -> Unit = {}
+
+    override fun viewPointOf(x: Double, y: Double): Pair<Double, Double>? {
+        if (drawing == null) return null
+        return viewXY(x, y, shown.azimuth, shown.elevation)
+    }
+
+    override fun lookAt(x: Double, y: Double, rotation: Double?) = nav.lookAt(x, y, rotation)
+
     override fun coordinateAt(x: Float, y: Float): Pair<Double, Double>? {
         if (drawing == null) return null
         val p = nav.toWorld(x, y)
@@ -247,9 +270,12 @@ class DrawingView(context: Context) : View(context), Viewer {
         val (l, a) = layout to shown
         worker.execute {
             val snap = runCatching {
-                d.snapAt(l, a, screen.view, x.toDouble(), y.toDouble(),
-                    screen.width.toDouble(), screen.height.toDouble())
-                    ?.let { screen.idPointSnap(it.x, it.y, a.azimuth, a.elevation) }
+                d.snapWith(l, a, screen.view, x.toDouble(), y.toDouble(),
+                    screen.width.toDouble(), screen.height.toDouble(), snapModes.toUInt(), null)
+                    ?.let { v ->
+                        screen.idPointSnap(v.x, v.y, a.azimuth, a.elevation,
+                            world = v.world?.let { Triple(it.x, it.y, it.z) }, kind = v.kind)
+                    }
             }.onFailure { Log.w(MainActivity.TAG, "snap failed", it) }.getOrNull()
             post { result(if (drawing === d && layout == l && shown == a) snap else null) }
         }
@@ -257,20 +283,27 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     override var measuring = false
 
-    override var onMeasurePoint: (Double, Double, Boolean) -> Unit = { _, _, _ -> }
+    override var onMeasurePoint: (Double, Double, SnapInfo?) -> Unit = { _, _, _ -> }
+
+    override var snapModes: Int = SnapMode.defaults
+
+    override var measureFrom: Pair<Double, Double>? = null
 
     override fun measureAt(x: Float, y: Float) {
         val d = drawing ?: return
         val raw = nav.toWorld(x, y)
         // The tap is marked at once; the snap, found off the UI thread, moves it.
-        onMeasurePoint(raw.first, raw.second, false)
+        // Dropped from the point before this tap (reporting the tap moves it on).
+        val from = measureFrom?.let { Point(it.first, it.second) }
+        onMeasurePoint(raw.first, raw.second, null)
         val (v, w, h) = Triple(nav.view, width, height)
         val (l, a) = layout to shown
+        val modes = snapModes.toUInt()
         worker.execute {
-            val snap = runCatching { d.snapAt(l, a, v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble()) }
+            val snap = runCatching { d.snapWith(l, a, v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble(), modes, from) }
                 .onFailure { Log.w(MainActivity.TAG, "measure snap failed", it) }
             post {
-                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, true) }
+                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, SnapInfo(it.kind, it.world?.z)) }
             }
         }
     }

@@ -34,6 +34,16 @@ object AppIcons {
     val Palette by lazy { icon("Palette", PALETTE) }
     val Check by lazy { icon("Check", CHECK) }
     val Chevron by lazy { icon("Chevron", CHEVRON_RIGHT, mirror = true) }
+    val MyLocation by lazy { icon("MyLocation", MY_LOCATION) }
+    val Globe by lazy { icon("Globe", PUBLIC) }
+    val Cube by lazy { icon("Cube", CUBE) }
+    val Polygon by lazy { icon("Polygon", POLYGON) }
+    val Magnet by lazy { icon("Magnet", MAGNET) }
+    val Navigation by lazy { icon("Navigation", NAVIGATION) }
+    val NearMe by lazy { icon("NearMe", NEAR_ME) }
+    val Explore by lazy { icon("Explore", EXPLORE) }
+    val Flag by lazy { icon("Flag", FLAG) }
+    val AddLocation by lazy { icon("AddLocation", ADD_LOCATION) }
 
     /** The icon is black; [androidx.compose.material3.Icon] tints it. */
     /** [mirror]: an arrow that points the other way in a right-to-left language. */
@@ -167,3 +177,47 @@ private const val CHECK = "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"
 
 /** Material "chevron_right". */
 private const val CHEVRON_RIGHT = "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"
+
+/** Material "my_location": a crosshair in a ring. */
+private const val MY_LOCATION =
+    "M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4z" +
+        "m8.94 3c-.46-4.17-3.77-7.48-7.94-7.94V1h-2v2.06C6.83 3.52 3.52 6.83 3.06 11H1v2h2.06" +
+        "c.46 4.17 3.77 7.48 7.94 7.94V23h2v-2.06c4.17-.46 7.48-3.77 7.94-7.94H23v-2h-2.06z" +
+        "M12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"
+
+/** Material "public": the globe with continents. */
+private const val PUBLIC =
+    "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z" +
+        "m-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93z" +
+        "m6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2" +
+        "c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"
+
+/** A wire cube (an isometric box's faces), for the wireframe style. */
+private const val CUBE =
+    "M12 2 3 7v10l9 5 9-5V7l-9-5zm0 2.3 6.5 3.6L12 11.5 5.5 7.9 12 4.3z" +
+        "M5 9.6l6 3.3v6.6l-6-3.3V9.6zm8 9.9v-6.6l6-3.3v6.6l-6 3.3z"
+
+/** A pentagon's outline: an area to measure. */
+private const val POLYGON =
+    "M12 2 2 9.3 5.8 21h12.4L22 9.3 12 2zm0 2.5 7.6 5.5-2.9 9H7.3l-2.9-9L12 4.5z"
+
+/** A horseshoe magnet: snapping. */
+private const val MAGNET =
+    "M3 7v6a9 9 0 0 0 18 0V7h-4v6a5 5 0 0 1-10 0V7H3zM3 2h4v4H3V2zm14 0h4v4h-4V2z"
+
+/** Material "navigation": the device's position. */
+private const val NAVIGATION = "M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"
+
+/** Material "near_me": following the position. */
+private const val NEAR_ME = "M21 3 3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z"
+
+/** Material "explore": a compass, heading up. */
+private const val EXPLORE =
+    "M12 10.9c-.61 0-1.1.49-1.1 1.1s.49 1.1 1.1 1.1c.61 0 1.1-.49 1.1-1.1s-.49-1.1-1.1-1.1zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19z"
+
+/** Material "flag": a stakeout target. */
+private const val FLAG = "M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6z"
+
+/** Material "add_location": record a point. */
+private const val ADD_LOCATION =
+    "M12 2C8.14 2 5 5.14 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.86-3.14-7-7-7zm4 8h-3v3h-2v-3H8V8h3V5h2v3h3v2z"

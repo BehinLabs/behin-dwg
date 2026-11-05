@@ -4,6 +4,7 @@ import android.view.View
 import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.ScreenView
+import uniffi.dwg_android.SnapKind
 import uniffi.dwg_android.Window
 
 /** A view that shows a drawing: on the GPU ([GlDrawingView]) or the CPU ([DrawingView]). */
@@ -40,8 +41,14 @@ interface Viewer {
     /** Changes whenever what [snapPoint] snaps to may have: a new scene, layers, isolate or hide. */
     val sceneRevision: Long
 
-    /** Finds a nearby vertex/endpoint off the UI thread, returning on the UI thread. */
+    /** Finds a nearby snap of [snapModes] off the UI thread, returning on the UI thread. */
     fun snapPoint(x: Float, y: Float, result: (IdPointSnap?) -> Unit)
+
+    /** [SnapMode] bits that [snapPoint] and [measureAt] snap to. */
+    var snapModes: Int
+
+    /** The point measured from (navigated view), for a perpendicular snap. */
+    var measureFrom: Pair<Double, Double>?
 
     /** The angle the drawing is seen from (for a picture export). */
     fun angle(): Angle
@@ -56,10 +63,10 @@ interface Viewer {
     var measuring: Boolean
 
     /**
-     * A point of the view to measure from or to. At once the tap itself; then,
-     * with `refined`, the vertex the tap snapped to, which replaces it.
+     * A point of the view to measure from or to. At once the tap itself
+     * (`snap` null); then the point the tap snapped to, which replaces it.
      */
-    var onMeasurePoint: (x: Double, y: Double, refined: Boolean) -> Unit
+    var onMeasurePoint: (x: Double, y: Double, snap: SnapInfo?) -> Unit
 
     /** Looks for the point to measure at a tap at a pixel of the view. */
     fun measureAt(x: Float, y: Float)
@@ -85,6 +92,26 @@ interface Viewer {
 
     /** The drawing's layer visibility changed. */
     fun layersChanged()
+
+    /**
+     * The navigated-view point that shows drawing point (`x`, `y`) on the
+     * Z=0 plane (the inverse of [coordinateAt]); null for an edge-on view or
+     * before the drawing is built.
+     */
+    fun viewPointOf(x: Double, y: Double): Pair<Double, Double>?
+
+    /**
+     * Centres the view on navigated point (`x`, `y`) at the same scale, turned
+     * to `rotation` (radians, as [ScreenView.rotation]) when given and the
+     * view is a plan. For following the device: not a step of [history].
+     */
+    fun lookAt(x: Double, y: Double, rotation: Double? = null)
+
+    /** While set, a tap gives its pixel here instead of measuring or picking (choosing a stakeout target). */
+    var onPointTap: ((Float, Float) -> Unit)?
+
+    /** A finger dragged the view along (not a zoom or a turn): following the device stops. */
+    var onUserPan: () -> Unit
 }
 
 /** What a [Viewer] shows: the view and the surface's pixel size. */
@@ -99,4 +126,9 @@ data class IdPointSnap(
     val y: Float,
     val coordinate: Pair<Double, Double>?,
     val z: Double? = null,
+    /** What it snapped to (the marker's shape). */
+    val kind: SnapKind? = null,
 )
+
+/** What a measure tap snapped to, and its height when the entity says. */
+data class SnapInfo(val kind: SnapKind, val z: Double?)

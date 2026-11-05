@@ -14,6 +14,7 @@ import uniffi.dwg_android.GlRenderer
 import uniffi.dwg_android.GpuScene
 import uniffi.dwg_android.ScreenView
 import uniffi.dwg_android.OverlayImage
+import uniffi.dwg_android.Point
 import uniffi.dwg_android.Window
 
 /**
@@ -48,7 +49,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     private val nav: Navigator = Navigator(context) {
         requestRender()
         scheduleOverlay()
-        history.touch()
+        if (!quietNav) history.touch()
     }.apply { onDoubleTap = ::fit }
     private val orbit: (Float, Float) -> Unit = { dx, dy ->
         // `dx`, `dy` are how far the finger moved back: the model follows it.
@@ -100,7 +101,15 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         setEGLConfigChooser(8, 8, 8, 8, 24, 0)
         // The flat shapes are built for one angle: again once it stops changing.
         nav.onGestureEnd = { if (solid) prepare() }
-        nav.onTap = { x, y -> if (measuring) measureAt(x, y) else pickAt(x, y) }
+        nav.onPan = { onUserPan() }
+        nav.onTap = { x, y ->
+            val override = onPointTap
+            when {
+                override != null -> override(x, y)
+                measuring -> measureAt(x, y)
+                else -> pickAt(x, y)
+            }
+        }
         preserveEGLContextOnPause = true
         setRenderer(object : Renderer {
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -372,6 +381,21 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         return if (w == 0 || h == 0) null else Screen(nav.view, w, h)
     }
 
+    /** Whether [nav] is following the device ([lookAt]): such moves are not history. */
+    private val quietNav get() = nav.quiet
+
+    override var onPointTap: ((Float, Float) -> Unit)? = null
+
+    override var onUserPan: () -> Unit = {}
+
+    override fun viewPointOf(x: Double, y: Double): Pair<Double, Double>? {
+        if (drawing == null) return null
+        val offset = scene?.offsetAt(azimuth, elevation) ?: return null
+        return viewXY(x, y, azimuth, elevation)?.let { (vx, vy) -> (vx - offset.x) to (vy - offset.y) }
+    }
+
+    override fun lookAt(x: Double, y: Double, rotation: Double?) = nav.lookAt(x, y, rotation)
+
     override fun coordinateAt(x: Float, y: Float): Pair<Double, Double>? {
         if (drawing == null) return null
         val p = nav.toWorld(x, y)
@@ -388,11 +412,11 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         worker.execute {
             val snap = runCatching {
                 val offset = s.offsetAt(az, el)
-                s.snapVertex(screen.view, x.toDouble(), y.toDouble(),
-                    screen.width.toDouble(), screen.height.toDouble(), az, el)
+                s.snapWith(screen.view, x.toDouble(), y.toDouble(),
+                    screen.width.toDouble(), screen.height.toDouble(), az, el, snapModes.toUInt(), null)
                     ?.let { v ->
                         screen.idPointSnap(v.x, v.y, az, el, offset.x, offset.y,
-                            v.world?.let { Triple(it.x, it.y, it.z) })
+                            v.world?.let { Triple(it.x, it.y, it.z) }, v.kind)
                     }
             }.onFailure { Log.w(MainActivity.TAG, "snap failed", it) }.getOrNull()
             post { result(if (scene === s && azimuth == az && elevation == el) snap else null) }
@@ -401,21 +425,28 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
 
     override var measuring = false
 
-    override var onMeasurePoint: (Double, Double, Boolean) -> Unit = { _, _, _ -> }
+    override var onMeasurePoint: (Double, Double, SnapInfo?) -> Unit = { _, _, _ -> }
+
+    override var snapModes: Int = SnapMode.defaults
+
+    override var measureFrom: Pair<Double, Double>? = null
 
     override fun measureAt(x: Float, y: Float) {
         val (w, h) = surfaceSize
         val raw = nav.toWorld(x, y)
         // The tap is marked at once; the snap, found off the UI thread, moves it.
-        onMeasurePoint(raw.first, raw.second, false)
+        // Dropped from the point before this tap (reporting the tap moves it on).
+        val from = measureFrom?.let { Point(it.first, it.second) }
+        onMeasurePoint(raw.first, raw.second, null)
         val s = scene
         if (s == null || w == 0 || h == 0) return
         val (v, az, el) = Triple(nav.view, azimuth, elevation)
+        val modes = snapModes.toUInt()
         worker.execute {
-            val snap = runCatching { s.snapVertex(v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble(), az, el) }
+            val snap = runCatching { s.snapWith(v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble(), az, el, modes, from) }
                 .onFailure { Log.w(MainActivity.TAG, "measure snap failed", it) }
             post {
-                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, true) }
+                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, SnapInfo(it.kind, it.world?.z)) }
             }
         }
     }

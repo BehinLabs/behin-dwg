@@ -20,9 +20,6 @@
     <string name="more_options">More options</string>
     <string name="layouts">Layouts</string>
     <string name="drawing_details">Drawing details</string>
-    <string name="section_menu">Section…</string>
-    <string name="measure">Measure</string>
-    <string name="save_as_menu">Save as…</string>
     <string name="isolate">Isolate</string>
     <string name="hide">Hide</string>
     <string name="show_all">Show all</string>
@@ -109,4 +106,95 @@
     <string name="id_point_snapped">Snapped to vertex</string>
     <string name="id_point_snapped_plane">Snapped · XY on Z=0</string>
     <string name="wireframe">Wireframe</string>
+
+    <string name="tools_measure">Measure</string>
+    <string name="tools_survey">Survey</string>
+    <string name="tools_view">View</string>
+    <string name="tools_select">Select</string>
+    <string name="tools_file">File</string>
+    <string name="tool_distance">Distance</string>
+
+    <string name="coordinate_system">Coordinate system</string>
+    <string name="grid_readout">Grid %1$s</string>
+    <string name="geo_none">The drawing does not say where it is.</string>
+    <string name="geo_from_drawing">From the drawing: %1$s</string>
+    <string name="geo_from_drawing_unknown">The drawing names %1$s, which is not recognised: enter its EPSG code.</string>
+    <string name="geo_crs_label">EPSG code or name</string>
+    <string name="geo_crs_hint" translatable="false">32639, UTM84-39N…</string>
+    <string name="geo_crs_blank">Empty: the drawing\'s own</string>
+    <string name="geo_crs_ok">Recognised: %1$s</string>
+    <string name="geo_crs_unknown">Not a known coordinate system</string>
+    <string name="geo_units">Drawing units</string>
+    <string name="geo_units_drawing">Drawing (%1$s)</string>
+    <string name="geo_units_unitless">Drawing (unitless)</string>
+    <string name="geo_ground">Ground to grid</string>
+    <string name="geo_factor">Combined scale factor</string>
+    <string name="geo_base_x">Base X</string>
+    <string name="geo_base_y">Base Y</string>
+    <string name="geo_ground_hint">Grid = base + (point − base) × factor. Keep 1 when the drawing is already in grid coordinates.</string>
+    <string name="reset">Reset</string>
+    <string name="apply">Apply</string>
+
+    <string name="coordinates">Coordinates</string>
+    <string name="coord_order">Order</string>
+    <string name="order_en" translatable="false">E, N</string>
+    <string name="order_ne" translatable="false">N, E</string>
+    <string name="coord_unit">Units</string>
+    <string name="unit_drawing">Drawing</string>
+    <string name="coord_decimals">Decimals</string>
+    <string name="latlon_format">Latitude / longitude</string>
+    <string name="latlon_dms" translatable="false">DMS</string>
+    <string name="latlon_decimal">Degrees</string>
+    <string name="show_latlon">Show latitude / longitude</string>
+    <string name="show_latlon_hint">Under the ID Point, when the drawing\'s coordinate system is known.</string>
+
+    <string name="tool_area">Area</string>
+    <string name="snaps">Snaps</string>
+    <string name="snaps_defaults">Defaults</string>
+    <string name="snaps_hint">Measure and the ID Point snap to these within a finger\'s reach. Perpendicular drops from the last point measured.</string>
+    <string name="snap_end">Endpoint</string>
+    <string name="snap_mid">Midpoint</string>
+    <string name="snap_center">Center</string>
+    <string name="snap_node">Node</string>
+    <string name="snap_insert">Insertion</string>
+    <string name="snap_intersection">Intersection</string>
+    <string name="snap_perpendicular">Perpendicular</string>
+    <string name="snap_nearest">Nearest</string>
+    <string name="snapped_to">Snapped to %1$s</string>
+    <string name="snapped_to_plane">Snapped to %1$s · XY on Z=0</string>
+    <string name="measure_area_prompt">Tap the corners</string>
+    <string name="undo">Undo</string>
+    <string name="perimeter">Perimeter %1$s</string>
+    <string name="length">Length</string>
+    <string name="area">Area</string>
+    <string name="direction_format">Direction</string>
+    <string name="direction_bearing">Bearing</string>
+    <string name="direction_azimuth">Azimuth</string>
+
+    <!-- Position, stakeout and recorded points (survey tools 03) -->
+    <string name="tool_position">My position</string>
+    <string name="tool_follow">Follow</string>
+    <string name="tool_heading_up">Heading up</string>
+    <string name="tool_stakeout">Stakeout</string>
+    <string name="tool_record_point">Record point</string>
+    <string name="position_waiting">Waiting for a position…</string>
+    <string name="position_not_placed">Set the drawing\'s coordinate system to show your position on it.</string>
+    <string name="position_permission_denied">Location permission is needed to show your position.</string>
+    <string name="position_unavailable">Location unavailable: %1$s</string>
+    <string name="position_off_plan">Your position shows on a top view.</string>
+    <string name="height_ellipsoidal">Height above the ellipsoid</string>
+    <string name="stake_pick">Tap the point to stake out</string>
+    <string name="stake_needs_position">Turn on My position to be guided to it.</string>
+    <string name="stake_ahead">Ahead %1$s</string>
+    <string name="stake_back">Back %1$s</string>
+    <string name="stake_right">Right %1$s</string>
+    <string name="stake_left">Left %1$s</string>
+    <string name="stake_cut">Cut %1$s</string>
+    <string name="stake_fill">Fill %1$s</string>
+    <string name="point_number">Number</string>
+    <string name="point_code">Code</string>
+    <string name="point_file_hint">Saved in the app\'s folder, to %1$s</string>
+    <string name="record">Record</string>
+    <string name="point_recorded">Point %1$s saved to %2$s</string>
+    <string name="point_not_recorded">Point not saved: %1$s</string>
 </resources>

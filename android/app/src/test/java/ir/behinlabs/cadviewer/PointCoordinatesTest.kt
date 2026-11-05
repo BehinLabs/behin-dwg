@@ -71,4 +71,16 @@ class PointCoordinatesTest {
     @Test fun edgeOnHasNoUniquePointOnThePlane() {
         assertNull(drawingXY(10.0, 20.0, 45.0, 0.0))
     }
+
+    @Test fun viewPointsInvertDrawingPoints() {
+        for ((az, el) in listOf(0.0 to 90.0, 30.0 to 90.0, 225.0 to 35.264, -40.0 to 60.0)) {
+            val v = viewXY(123.4, -56.7, az, el)!!
+            val back = drawingXY(v.first, v.second, az, el)!!
+            assertEquals(123.4, back.first, 1e-9)
+            assertEquals(-56.7, back.second, 1e-9)
+        }
+        // A plan from the top is the drawing itself.
+        assertEquals(10.0 to 20.0, viewXY(10.0, 20.0, 0.0, 90.0)!!.let { Math.round(it.first * 1e9) / 1e9 to Math.round(it.second * 1e9) / 1e9 })
+        org.junit.Assert.assertNull(viewXY(1.0, 1.0, 0.0, 0.0))
+    }
 }

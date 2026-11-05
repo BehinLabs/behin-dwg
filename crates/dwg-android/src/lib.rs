@@ -5,6 +5,8 @@
 #![deny(unsafe_code)]
 
 mod gl;
+mod snaps;
+mod survey;
 
 pub use gl::ScreenView;
 
@@ -62,7 +64,7 @@ pub struct VersionName {
 }
 
 /// A point in the view the app navigates (drawing units).
-#[derive(Clone, Copy, uniffi::Record)]
+#[derive(Debug, Clone, Copy, uniffi::Record)]
 pub struct Point {
     pub x: f64,
     pub y: f64,

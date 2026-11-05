@@ -1,0 +1,95 @@
+package ir.behinlabs.cadviewer
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ToolbarTest {
+    private val plan = ToolContext(
+        ready = true, is3d = false, gpu = true, measuring = false, measuringArea = false, identifying = false,
+        wireframe = false, isolated = false, hasSelection = false,
+    )
+
+    private fun List<ToolState>.of(id: ToolId) = first { it.id == id }
+
+    @Test fun everyToolIsInItsCategoryAndEveryCategoryIsShown() {
+        val tools = toolStates(plan.copy(is3d = true))
+        assertEquals(ToolId.entries.toSet(), tools.map { it.id }.toSet())
+        assertEquals(ToolCategory.entries, categories(tools))
+    }
+
+    @Test fun aPlanHasNoThreeDTools() {
+        val ids = toolStates(plan).map { it.id }
+        assertFalse(ToolId.Section in ids)
+        assertFalse(ToolId.Wireframe in ids)
+    }
+
+    @Test fun sectionNeedsTheGpu() {
+        assertFalse(toolStates(plan.copy(is3d = true, gpu = false)).of(ToolId.Section).enabled)
+        assertTrue(toolStates(plan.copy(is3d = true)).of(ToolId.Section).enabled)
+    }
+
+    @Test fun modesReportWhetherTheyAreOn() {
+        val tools = toolStates(plan.copy(measuring = true))
+        assertEquals(true, tools.of(ToolId.Distance).active)
+        assertEquals(false, tools.of(ToolId.IdPoint).active)
+        assertNull(tools.of(ToolId.Layers).active)
+        assertTrue(ToolCategory.Measure.hasActive(tools))
+        assertFalse(ToolCategory.View.hasActive(tools))
+    }
+
+    @Test fun distanceAndAreaAreOneModeEach() {
+        val area = toolStates(plan.copy(measuring = true, measuringArea = true))
+        assertEquals(true, area.of(ToolId.Area).active)
+        assertEquals(false, area.of(ToolId.Distance).active)
+        val distance = toolStates(plan.copy(measuring = true))
+        assertEquals(false, distance.of(ToolId.Area).active)
+        assertEquals(true, distance.of(ToolId.Distance).active)
+        // Snaps is a setting, not a mode.
+        assertNull(distance.of(ToolId.Snaps).active)
+    }
+
+    @Test fun selectionToolsFollowTheSelectionAndIsolation() {
+        val none = toolStates(plan)
+        assertFalse(none.of(ToolId.Isolate).enabled)
+        assertFalse(none.of(ToolId.ShowAll).enabled)
+        val picked = toolStates(plan.copy(hasSelection = true))
+        assertTrue(picked.of(ToolId.Isolate).enabled)
+        assertTrue(picked.of(ToolId.Hide).enabled)
+        val isolated = toolStates(plan.copy(hasSelection = true, isolated = true))
+        assertFalse(isolated.of(ToolId.Isolate).enabled)
+        assertTrue(isolated.of(ToolId.ShowAll).enabled)
+    }
+
+    @Test fun nothingRunsWhileLoading() {
+        assertTrue(toolStates(plan.copy(ready = false)).none { it.enabled })
+    }
+
+    @Test fun positionToolsFollowThePosition() {
+        val off = toolStates(plan)
+        assertTrue(off.of(ToolId.Position).enabled)
+        assertEquals(false, off.of(ToolId.Position).active)
+        assertFalse(off.of(ToolId.Follow).enabled)
+        assertFalse(off.of(ToolId.HeadingUp).enabled)
+        assertFalse(off.of(ToolId.RecordPoint).enabled)
+        assertTrue(off.of(ToolId.Stakeout).enabled)
+        val waiting = toolStates(plan.copy(positionOn = true, following = true))
+        assertTrue(waiting.of(ToolId.Follow).enabled)
+        assertEquals(true, waiting.of(ToolId.Follow).active)
+        // Nothing to record before the position is on the drawing.
+        assertFalse(waiting.of(ToolId.RecordPoint).enabled)
+        assertTrue(toolStates(plan.copy(positionOn = true, located = true)).of(ToolId.RecordPoint).enabled)
+        assertTrue(ToolCategory.Survey.hasActive(waiting))
+    }
+
+    @Test fun positionToolsAreForTheModelOnly() {
+        val sheet = toolStates(plan.copy(model = false, positionOn = true, located = true))
+        for (id in listOf(ToolId.Position, ToolId.Follow, ToolId.HeadingUp, ToolId.Stakeout, ToolId.RecordPoint)) {
+            assertFalse(id.name, sheet.of(id).enabled)
+        }
+        // A drawing with heights (contours) still gets them.
+        assertTrue(toolStates(plan.copy(is3d = true)).of(ToolId.Position).enabled)
+    }
+}

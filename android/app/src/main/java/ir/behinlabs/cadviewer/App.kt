@@ -128,7 +128,11 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Bbox
+import uniffi.dwg_android.EntityExtent
 import uniffi.dwg_android.EntityField
+import uniffi.dwg_android.SnapKind
+import uniffi.dwg_android.GeoInfo
+import uniffi.dwg_android.Georef
 import uniffi.dwg_android.Layer
 import uniffi.dwg_android.VersionName
 import uniffi.dwg_android.Window
@@ -136,7 +140,10 @@ import uniffi.dwg_android.Window
 /** A line to show at the bottom: progress ("Opening x…") or an error. */
 data class Notice(val text: String, val busy: Boolean = false, val isError: Boolean = false)
 
-enum class Sheet { Layouts, Layers, Section, Details, Info, Export }
+enum class Sheet { Layouts, Layers, Section, Details, Info, Export, Geo, Snaps, RecordPoint }
+
+/** What Measure measures: a distance between two points, or an area of many. */
+enum class MeasureMode { Distance, Area }
 
 /** A file format the drawing can be saved as. */
 enum class ExportFormat(
@@ -174,7 +181,15 @@ data class ExportSpec(
 data class SectionState(val axis: Int, val at: Double, val flip: Boolean)
 
 /** A point of the measure tool, in the view; `snapped`: it is a vertex of the drawing, not where the finger was. */
-data class MeasurePoint(val x: Double, val y: Double, val snapped: Boolean = false)
+data class MeasurePoint(
+    val x: Double,
+    val y: Double,
+    val snapped: Boolean = false,
+    /** What it snapped to (the marker's shape). */
+    val kind: SnapKind? = null,
+    /** Its height, when the entity it snapped to says. */
+    val z: Double? = null,
+)
 
 /** A picked entity: its handle, the rectangle holding it, and its details
  *  (while they load: null). */
@@ -182,6 +197,8 @@ data class SelectionUi(
     val handle: ULong,
     val window: Window?,
     val details: List<EntityField>?,
+    /** Its length and area, when it is a curve (while loading or none: null). */
+    val extent: EntityExtent? = null,
 )
 
 /** What the activity does when the UI asks. */
@@ -200,9 +217,31 @@ interface AppActions {
     fun showSection()
     fun showInfo()
     fun showExport()
+    /** The drawing's coordinate system, units and ground factor. */
+    fun showGeo()
+    /** Keeps and applies where the user says the drawing is. */
+    fun setDrawingGeo(geo: DrawingGeo)
     fun toggleIdPoint()
     fun toggleMeasure()
+    /** Measure an area: taps add corners. */
+    fun toggleArea()
+    /** Takes back the last measure point. */
+    fun undoMeasure()
+    /** The snap modes (see [SnapMode]). */
+    fun showSnaps()
     fun clearMeasure()
+    /** Shows the device's position on the drawing (asking for the permission first), or stops. */
+    fun togglePosition()
+    /** Keeps the position in the middle of the view as it moves. */
+    fun toggleFollow()
+    /** Turns the plan so the way the device faces is up. */
+    fun toggleHeadingUp()
+    /** Stakeout: a tap chooses the target, and the way to it from the position shows. */
+    fun toggleStakeout()
+    /** Asks for a number and code to record a point at the position. */
+    fun showRecordPoint()
+    /** Records a point at the position to the drawing's points file. */
+    fun recordPoint(number: String, code: String)
     fun viewBack()
     fun viewForward()
     fun export(spec: ExportSpec)
@@ -253,11 +292,25 @@ class AppState {
     var identifying by mutableStateOf(false)
     var measuring by mutableStateOf(false)
     var measure by mutableStateOf<List<MeasurePoint>>(emptyList())
+    var measureMode by mutableStateOf(MeasureMode.Distance)
     var measureAngle: Angle? = null
     var canBack by mutableStateOf(false)
     var canForward by mutableStateOf(false)
     var versions by mutableStateOf<List<VersionName>>(emptyList())
     var papers by mutableStateOf<List<String>>(emptyList())
+    /** What the drawing says about its place and units (null while opening). */
+    var geoInfo by mutableStateOf<GeoInfo?>(null)
+    /** What the user says about it (per drawing). */
+    var drawingGeo by mutableStateOf(DrawingGeo())
+    /** The drawing placed: null until built, or when it cannot be (see [georefError]). */
+    var georef by mutableStateOf<Georef?>(null)
+    var georefError by mutableStateOf<String?>(null)
+    /** The device's position on the drawing, and what follows it. */
+    var position by mutableStateOf(PositionState())
+    /** Stakeout is on (its target once one is chosen); null: off. */
+    var stakeout by mutableStateOf<StakeState?>(null)
+    /** The points recorded for this drawing (its points file). */
+    var recorded by mutableStateOf<List<RecordedPoint>>(emptyList())
     lateinit var actions: AppActions
     lateinit var host: View
 }
@@ -294,12 +347,25 @@ fun ViewerApp(state: AppState, dark: Boolean) {
 
             SelectionMarquee(state)
 
+            // Back ends a measure or the ID Point before it leaves the app.
+            androidx.activity.compose.BackHandler(enabled = state.measuring || state.identifying || state.stakeout != null) {
+                when {
+                    state.measuring ->
+                        if (state.measureMode == MeasureMode.Area) state.actions.toggleArea() else state.actions.toggleMeasure()
+                    state.identifying -> state.actions.toggleIdPoint()
+                    else -> state.actions.toggleStakeout()
+                }
+            }
+
+            PositionOverlay(state)
+
             MeasureOverlay(state)
 
             if (state.identifying && state.hasDrawing && !state.unloading) {
-                androidx.compose.runtime.key(state.viewer, state.layout, state.name) {
+                // Settings and placement are read as the view draws; a change re-creates it.
+                androidx.compose.runtime.key(state.viewer, state.layout, state.name, state.settings.coordinates, state.georef, state.drawingGeo) {
                     AndroidView(
-                        factory = { IdPointView(it) { state.viewer } },
+                        factory = { IdPointView(it, { state.viewer }, { x, y, z -> state.readout(x, y, z) }) },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -333,22 +399,15 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                     .padding(end = 12.dp, top = 68.dp),
             )
 
-            if (state.hasDrawing && !state.unloading) {
-                FilterChip(
-                    selected = state.identifying,
-                    onClick = { state.actions.toggleIdPoint() },
-                    label = { Text(stringResource(R.string.id_point)) },
-                    modifier = Modifier.align(Alignment.BottomStart)
-                        .navigationBarsPadding().padding(16.dp),
-                )
-            }
+            // Floating controls keep clear of the tool bar.
+            val barClearance = if (state.hasDrawing) ToolBarHeight else 0.dp
 
             AnimatedVisibility(
                 visible = state.hasDrawing,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
-                    .padding(16.dp),
+                    .padding(end = 16.dp, bottom = 16.dp + barClearance),
                 enter = scaleIn(
                     spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
                 ) + fadeIn(),
@@ -363,17 +422,34 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 }
             }
 
+            SurveyCards(
+                state,
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, end = 72.dp, bottom = 12.dp + barClearance),
+            )
+
             AnimatedVisibility(
                 visible = state.notice != null,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = if (state.hasDrawing) 84.dp else 24.dp),
+                    .padding(bottom = if (state.hasDrawing) 84.dp + barClearance else 24.dp),
                 enter = slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
             ) {
                 val n = state.notice
                 if (n != null) NoticePill(n) else Spacer(Modifier.height(40.dp))
+            }
+
+            AnimatedVisibility(
+                visible = state.hasDrawing,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                ToolBar(state)
             }
 
             when (state.sheet) {
@@ -383,6 +459,9 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Sheet.Details -> DetailsSheet(state)
                 Sheet.Info -> InfoSheet(state)
                 Sheet.Export -> ExportSheet(state)
+                Sheet.Geo -> GeoSheet(state)
+                Sheet.Snaps -> SnapsSheet(state)
+                Sheet.RecordPoint -> RecordPointSheet(state)
                 null -> {}
             }
 
@@ -492,71 +571,11 @@ private fun TopBar(state: AppState, dark: Boolean, onSettings: () -> Unit, onAbo
             ),
             actions = {
                 BarAction(stringResource(R.string.open), AppIcons.Open, { state.actions.open() })
-                if (state.hasDrawing) {
-                    BarAction(stringResource(R.string.layers), AppIcons.Layers, { state.actions.showLayers() })
-                }
                 IconButton(onClick = { menu = true }) {
                     Icon(Icons.Filled.MoreVert, stringResource(R.string.more_options))
                 }
+                // App-wide items only: the drawing's tools are in the bottom bar.
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.layouts)) },
-                        leadingIcon = { Icon(AppIcons.Layout, null) },
-                        enabled = state.hasDrawing,
-                        onClick = { menu = false; state.actions.showLayouts() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.drawing_details)) },
-                        leadingIcon = { Icon(AppIcons.Info, null) },
-                        enabled = state.hasDrawing,
-                        onClick = { menu = false; state.actions.showInfo() },
-                    )
-                    if (state.hasDrawing && state.is3d) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.wireframe)) },
-                            trailingIcon = { Checkbox(checked = state.wireframe, onCheckedChange = null) },
-                            enabled = !state.unloading,
-                            onClick = { menu = false; state.actions.toggleWireframe() },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.section_menu)) },
-                        leadingIcon = { Icon(AppIcons.Section, null) },
-                        enabled = state.hasDrawing && state.gpu && state.is3d,
-                        onClick = { menu = false; state.actions.showSection() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.measure)) },
-                        leadingIcon = { Icon(AppIcons.Measure, null) },
-                        trailingIcon = { Checkbox(checked = state.measuring, onCheckedChange = null) },
-                        enabled = state.hasDrawing,
-                        onClick = { menu = false; state.actions.toggleMeasure() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.save_as_menu)) },
-                        leadingIcon = { Icon(AppIcons.Save, null) },
-                        enabled = state.hasDrawing,
-                        onClick = { menu = false; state.actions.showExport() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.isolate)) },
-                        leadingIcon = { Icon(AppIcons.Isolate, null) },
-                        enabled = state.selection != null && !state.isolated,
-                        onClick = { menu = false; state.actions.isolate() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.hide)) },
-                        leadingIcon = { Icon(AppIcons.Hide, null) },
-                        enabled = state.selection != null && !state.isolated,
-                        onClick = { menu = false; state.actions.hideSelection() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.show_all)) },
-                        leadingIcon = { Icon(AppIcons.ShowAll, null) },
-                        enabled = state.isolated,
-                        onClick = { menu = false; state.actions.showAll() },
-                    )
-                    HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.dark_theme)) },
                         leadingIcon = { Icon(if (dark) AppIcons.Dark else AppIcons.Light, null) },
@@ -748,113 +767,6 @@ private fun SelectionMarquee(state: AppState) {
     }
 }
 
-/** What the measure tool asks for, and a way out. */
-@Composable
-private fun MeasurePrompt(state: AppState, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    AnimatedVisibility(
-        visible = state.measuring,
-        modifier = modifier,
-        enter = fadeIn() + scaleIn(),
-        exit = fadeOut() + scaleOut(),
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = colors.surfaceContainerHigh.copy(alpha = 0.92f),
-            contentColor = colors.onSurface,
-        ) {
-            Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    when (state.measure.size) {
-                        0 -> stringResource(R.string.measure_first)
-                        1 -> stringResource(R.string.measure_second)
-                        else -> stringResource(R.string.measure_again)
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                TextButton({ state.actions.toggleMeasure() }, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                    Text(stringResource(R.string.done))
-                }
-            }
-        }
-    }
-}
-
-/**
- * The measure tool's points, the line between them and what it measures:
- * the distance, the change across and up, and the angle (degrees from
- * across), on the screen's plane (the Top view gives true distances). Drawn
- * each frame so it follows a pan or a zoom; a turn of the view ends it.
- */
-@Composable
-private fun MeasureOverlay(state: AppState) {
-    val points = state.measure
-    if (points.isEmpty()) return
-    val colors = MaterialTheme.colorScheme
-    val text = rememberTextMeasurer()
-    var tick by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            withFrameNanos { tick = it }
-            // A measurement is of the view it was made in.
-            if (state.viewer?.angle() != state.measureAngle) state.actions.clearMeasure()
-        }
-    }
-    val accent = Color(0xFFFFA000)
-    Canvas(Modifier.fillMaxSize()) {
-        tick.let { }
-        val screen = state.viewer?.screen() ?: return@Canvas
-        fun at(p: MeasurePoint): Offset =
-            screen.toPixel(p.x, p.y).let { (px, py) -> Offset(px.toFloat(), py.toFloat()) }
-        val a = at(points[0])
-        val width = 2.dp.toPx()
-        // A ring over a soft disc: seen beside a fingertip.
-        // A ring where the finger was, a square where it snapped to a vertex.
-        fun mark(p: Offset, snapped: Boolean) {
-            if (snapped) {
-                val r = 7.dp.toPx()
-                drawRect(accent.copy(alpha = 0.25f), Offset(p.x - 9.dp.toPx(), p.y - 9.dp.toPx()), Size(18.dp.toPx(), 18.dp.toPx()))
-                drawRect(accent, Offset(p.x - r, p.y - r), Size(2 * r, 2 * r), style = Stroke(width))
-            } else {
-                drawCircle(accent.copy(alpha = 0.25f), 9.dp.toPx(), p)
-                drawCircle(accent, 7.dp.toPx(), p, style = Stroke(width))
-            }
-            drawCircle(accent, 1.5.dp.toPx(), p)
-        }
-        if (points.size == 2) {
-            val b = at(points[1])
-            drawLine(accent, a, b, width)
-            mark(b, points[1].snapped)
-        }
-        mark(a, points[0].snapped)
-        if (points.size == 2) {
-            val (dx, dy) = points[1].x - points[0].x to points[1].y - points[0].y
-            val angle = Math.toDegrees(atan2(dy, dx))
-            val label = buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 18.sp)) {
-                    append("%.3f".format(hypot(dx, dy)))
-                }
-                append("\nΔx %.3f   Δy %.3f   %.1f°".format(dx, dy, angle))
-            }
-            val pad = 10.dp.toPx()
-            val laid = text.measure(
-                label,
-                TextStyle(color = Color.White, fontSize = 14.sp, lineHeight = 24.sp),
-                constraints = Constraints(
-                    maxWidth = (size.width - 2 * pad - 8.dp.toPx()).toInt().coerceAtLeast(1),
-                ),
-            )
-            val mid = (a + at(points[1])) / 2f
-            val w = laid.size.width + 2 * pad
-            val h = laid.size.height + 2 * pad
-            val x = (mid.x - w / 2).coerceIn(4.dp.toPx(), (size.width - w - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))
-            val y = (mid.y - h - 8.dp.toPx()).let { if (it < 0) mid.y + 8.dp.toPx() else it }
-            drawRoundRect(Color.Black.copy(alpha = 0.78f), Offset(x, y), Size(w, h), CornerRadius(6.dp.toPx()))
-            drawText(laid, topLeft = Offset(x + pad, y + pad))
-        }
-    }
-}
-
 /** Key/value rows, a key on the left and its value on the right. */
 @Composable
 private fun FieldRows(fields: List<EntityField>) {
@@ -936,7 +848,7 @@ private fun DetailsSheet(state: AppState) {
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                 )
             } else {
-                FieldRows(details)
+                FieldRows(details + extentRows(state, sel.extent))
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -1098,7 +1010,7 @@ private fun ExportSheet(state: AppState) {
     var version by remember { mutableStateOf("R2018") }
     var paper by remember { mutableStateOf(state.papers.firstOrNull() ?: "Fit to drawing") }
     var width by remember { mutableStateOf(2048u) }
-    var crs by remember { mutableStateOf("EPSG:3857") }
+    var crs by remember { mutableStateOf(state.exportCrs() ?: "EPSG:3857") }
     val picked = state.selection?.handle
     var selectedOnly by remember { mutableStateOf(false) }
     // A picture is of the view, not of an entity.
@@ -1345,4 +1257,16 @@ private fun LayersSheet(state: AppState) {
         }
         Spacer(Modifier.height(24.dp))
     }
+}
+
+/** A picked curve's length and area, in the chosen units. */
+@Composable
+private fun extentRows(state: AppState, extent: EntityExtent?): List<EntityField> {
+    extent ?: return emptyList()
+    val units = effectiveUnits(state.geoInfo, state.drawingGeo)
+    val d = state.settings.coordinates
+    return listOfNotNull(
+        EntityField(stringResource(R.string.length), formatLength(extent.length, units, d)),
+        extent.area?.let { EntityField(stringResource(R.string.area), formatArea(it, units, d)) },
+    )
 }

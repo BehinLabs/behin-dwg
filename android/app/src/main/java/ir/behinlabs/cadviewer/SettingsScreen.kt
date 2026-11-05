@@ -86,6 +86,10 @@ fun SettingsScreen(state: AppState, onBack: () -> Unit, onAbout: () -> Unit) {
                 SettingsHeader(stringResource(R.string.language))
                 SettingsCard { LanguageRow(state) }
             }
+            SettingsHeader(stringResource(R.string.coordinates))
+            SettingsCard {
+                CoordinateSettings(settings.coordinates) { actions.updateSettings(settings.copy(coordinates = it)) }
+            }
             SettingsHeader(stringResource(R.string.rendering))
             SettingsCard {
                 SwitchRow(

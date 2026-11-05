@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import java.io.File
 import kotlin.concurrent.thread
 import uniffi.dwg_android.Drawing
+import uniffi.dwg_android.GeoInfo
+import uniffi.dwg_android.Georef
 import uniffi.dwg_android.Window
 
 class MainActivity : ComponentActivity(), AppActions {
@@ -36,6 +38,8 @@ class MainActivity : ComponentActivity(), AppActions {
 
     private val state = AppState()
     private lateinit var settingsStore: SettingsStore
+    private lateinit var geoStore: DrawingGeoStore
+    private val position = PositionController(this, state) { viewer }
 
     private val picker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::open) }
@@ -56,6 +60,7 @@ class MainActivity : ComponentActivity(), AppActions {
         enableEdgeToEdge()
         state.actions = this
         settingsStore = SettingsStore(this)
+        geoStore = DrawingGeoStore(this)
         BundledFonts.warmUp(this)
         state.settings = settingsStore.load()
         state.appVersion = appVersion()
@@ -95,6 +100,14 @@ class MainActivity : ComponentActivity(), AppActions {
         if (intent.hasExtra("cpu")) use(false)
         if (intent.hasExtra("rotate")) (viewer as? GlDrawingView)?.rotateAfterFit(intent.getFloatExtra("rotate", 0f).toDouble())
         if (intent.hasExtra("zoom")) viewer.zoomAfterFit(intent.getFloatExtra("zoom", 1f).toDouble())
+        // `--es fix lat,lon[,height[,accuracy[,course]]]` (debug builds): a fixed position, shown at once.
+        val fix = intent.getStringExtra("fix")
+        if (fix != null && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            val f = parseDebugFix(fix, System.currentTimeMillis())
+            if (f == null) Log.w(TAG, "fix '$fix' not read: lat,lon[,height[,accuracy[,course]]]")
+            position.fixedFix = f
+            if (f != null) position.toggle()
+        }
         when {
             path != null -> open(path, path.name)
             intent.data != null -> open(intent.data!!)
@@ -128,6 +141,9 @@ class MainActivity : ComponentActivity(), AppActions {
         v.onSelectionWindow = ::onSelectionWindow
         v.measuring = state.measuring
         v.onMeasurePoint = ::onMeasurePoint
+        v.snapModes = state.settings.snapModes
+        v.measureFrom = measureFrom()
+        position.attach(v)
         v.onHistoryChanged = {
             state.canBack = v.history.canBack
             state.canForward = v.history.canForward
@@ -171,6 +187,16 @@ class MainActivity : ComponentActivity(), AppActions {
         if (notice?.busy != true) state.unloading = false
     }
 
+    override fun onStart() {
+        super.onStart()
+        position.resume()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        position.pause()
+    }
+
     override fun onPause() {
         super.onPause()
         (viewer.view as? GLSurfaceView)?.onPause()
@@ -211,9 +237,17 @@ class MainActivity : ComponentActivity(), AppActions {
             // The shipped SHX and TrueType fonts (SHX after the drawing's own folder).
             val fonts = BundledFonts.dirs(this).map { it.absolutePath }
             val d = runCatching { Drawing.openWithFonts(file.absolutePath, fonts) }
+            // Where it is: one walk of the objects, off the main thread.
+            val placement = d.getOrNull()?.let { dr ->
+                runCatching { place(dr, dr.geoInfo(), geoStore.load(name)) }
+                    .onFailure { Log.w(TAG, "$name: geolocation not read", it) }
+                    .getOrNull()
+            }
+            val recorded = if (d.isSuccess) position.loadRecorded(name) else emptyList()
             runOnUiThread {
             d.onSuccess {
                 drawing = it
+                show(placement)
                 state.name = name
                 state.hasDrawing = true
                 state.layouts = it.layouts()
@@ -232,6 +266,9 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.isolated = false
                 viewBeforeIsolate = null
                 state.measure = emptyList()
+                state.recorded = recorded
+                // A target of the last drawing means nothing in this one.
+                if (state.stakeout != null) state.stakeout = StakeState()
                 state.versions = it.versions()
                 state.papers = it.papers()
                 (viewer as? GlDrawingView)?.clearSection()
@@ -276,6 +313,7 @@ class MainActivity : ComponentActivity(), AppActions {
         runCatching { settingsStore.save(settings) }
             .onFailure { Log.w(TAG, "settings not saved", it) }
         if (settings.gpu != state.gpu) use(settings.gpu)
+        viewer.snapModes = settings.snapModes
     }
 
     override fun chooseLanguage(tag: String?) {
@@ -318,6 +356,7 @@ class MainActivity : ComponentActivity(), AppActions {
     override fun toggleIdPoint() {
         state.identifying = !state.identifying
         if (state.identifying) {
+            if (state.stakeout != null) position.toggleStakeout()
             state.measuring = false
             viewer.measuring = false
             state.measure = emptyList()
@@ -326,12 +365,22 @@ class MainActivity : ComponentActivity(), AppActions {
         }
     }
 
-    override fun toggleMeasure() {
-        val on = !state.measuring
-        if (on) state.identifying = false
+    override fun toggleMeasure() = measure(MeasureMode.Distance)
+
+    override fun toggleArea() = measure(MeasureMode.Area)
+
+    /** Turns measuring in `mode` on, or off when it is on in that mode (the other mode switches over). */
+    private fun measure(mode: MeasureMode) {
+        val on = !(state.measuring && state.measureMode == mode)
+        if (on) {
+            state.identifying = false
+            if (state.stakeout != null) position.toggleStakeout()
+        }
         state.measuring = on
+        state.measureMode = mode
         viewer.measuring = on
         state.measure = emptyList()
+        viewer.measureFrom = null
         if (on) {
             // Taps give points now, not a selection.
             state.selection = null
@@ -342,18 +391,103 @@ class MainActivity : ComponentActivity(), AppActions {
 
     override fun clearMeasure() {
         state.measure = emptyList()
+        viewer.measureFrom = null
     }
 
-    /** A point to measure from or to (two make a measurement; a third starts again). */
-    private fun onMeasurePoint(x: Double, y: Double, refined: Boolean) {
-        if (refined) {
-            // The vertex the last tap snapped to takes its place.
-            if (state.measure.isNotEmpty()) state.measure = state.measure.dropLast(1) + MeasurePoint(x, y, snapped = true)
-            return
+    override fun undoMeasure() {
+        state.measure = state.measure.dropLast(1)
+        viewer.measureFrom = measureFrom()
+    }
+
+    override fun showSnaps() {
+        state.sheet = Sheet.Snaps
+    }
+
+    override fun togglePosition() = position.toggle()
+
+    override fun toggleFollow() = position.toggleFollow()
+
+    override fun toggleHeadingUp() = position.toggleHeadingUp()
+
+    override fun toggleStakeout() {
+        if (state.stakeout == null) {
+            // Taps choose the target now: not measure points, not the ID Point.
+            if (state.measuring) measure(state.measureMode)
+            state.identifying = false
+            clearSelection()
+            state.sheet = null
         }
-        val kept = if (state.measure.size >= 2) emptyList() else state.measure
-        state.measure = kept + MeasurePoint(x, y)
-        state.measureAngle = viewer.angle()
+        position.toggleStakeout()
+    }
+
+    override fun showRecordPoint() {
+        if (state.position.here == null) return
+        state.sheet = Sheet.RecordPoint
+    }
+
+    override fun recordPoint(number: String, code: String) = position.record(number, code)
+
+    /** The point a perpendicular is dropped from: the last one set. */
+    private fun measureFrom(): Pair<Double, Double>? {
+        // A finished distance: the next tap starts again, from nothing.
+        if (state.measureMode == MeasureMode.Distance && state.measure.size >= 2) return null
+        return state.measure.lastOrNull()?.let { it.x to it.y }
+    }
+
+    /**
+     * A point to measure from or to: a distance takes two (a third starts
+     * again), an area any number. A snap replaces the tap it refines.
+     */
+    private fun onMeasurePoint(x: Double, y: Double, snap: SnapInfo?) {
+        if (snap != null) {
+            if (state.measure.isNotEmpty()) {
+                state.measure = state.measure.dropLast(1) + MeasurePoint(x, y, snapped = true, kind = snap.kind, z = snap.z)
+            }
+        } else {
+            val restart = state.measureMode == MeasureMode.Distance && state.measure.size >= 2
+            val kept = if (restart) emptyList() else state.measure
+            state.measure = kept + MeasurePoint(x, y)
+            state.measureAngle = viewer.angle()
+        }
+        viewer.measureFrom = measureFrom()
+    }
+
+    /** A drawing's place: what it says, what the user says, and the two combined. */
+    private data class Placement(val info: GeoInfo?, val geo: DrawingGeo, val georef: Georef?, val error: String?)
+
+    /** Combines the drawing's geolocation with the user's choices; slow-ish (proj setup): off the main thread. */
+    private fun place(d: Drawing, info: GeoInfo?, geo: DrawingGeo): Placement {
+        val r = runCatching { d.georef(geo.toSettings()) }
+            .onFailure { Log.w(TAG, "georef not built: ${it.message}") }
+        return Placement(info, geo, r.getOrNull(), r.exceptionOrNull()?.let { it.message ?: getString(R.string.unknown_error) })
+    }
+
+    private fun show(p: Placement?) {
+        state.geoInfo = p?.info
+        state.drawingGeo = p?.geo ?: DrawingGeo()
+        state.georef = p?.georef
+        state.georefError = p?.error
+    }
+
+    override fun showGeo() {
+        if (drawing == null) return
+        state.sheet = Sheet.Geo
+    }
+
+    override fun setDrawingGeo(geo: DrawingGeo) {
+        val d = drawing ?: return
+        val name = state.name ?: return
+        val info = state.geoInfo
+        runCatching { geoStore.save(name, geo) }.onFailure { Log.w(TAG, "$name: geo settings not saved", it) }
+        thread {
+            val p = place(d, info, geo)
+            runOnUiThread {
+                // Another drawing opened meanwhile: this one's place is not wanted.
+                if (drawing !== d) return@runOnUiThread
+                show(p)
+                if (p.error == null && state.sheet == Sheet.Geo) state.sheet = null
+            }
+        }
     }
 
     override fun showExport() {
@@ -457,10 +591,13 @@ class MainActivity : ComponentActivity(), AppActions {
         state.sheet = Sheet.Details
         val fetched = handle
         thread {
-            val rows = runCatching { d?.details(fetched) }.getOrNull()
+            val rows = runCatching { d?.details(fetched) }
+                .onFailure { Log.w(TAG, "details of $fetched not read", it) }.getOrNull()
+            val extent = runCatching { d?.entityExtent(fetched) }
+                .onFailure { Log.w(TAG, "extent of $fetched not measured", it) }.getOrNull()
             runOnUiThread {
                 if (state.selection?.handle == fetched) {
-                    state.selection = state.selection?.copy(details = rows)
+                    state.selection = state.selection?.copy(details = rows, extent = extent)
                 }
             }
         }

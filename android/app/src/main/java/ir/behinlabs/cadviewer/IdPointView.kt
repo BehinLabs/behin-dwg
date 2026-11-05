@@ -11,11 +11,15 @@ import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Drawing
 import android.view.MotionEvent
 import android.view.View
-import java.util.Locale
 import kotlin.math.hypot
 
 /** Only the circular handle claims touches; elsewhere gestures reach the drawing. */
-class IdPointView(context: Context, private val viewer: () -> Viewer?) : View(context) {
+class IdPointView(
+    context: Context,
+    private val viewer: () -> Viewer?,
+    /** The lines shown for a drawing point (X, Y, optional Z). */
+    private val readout: (Double, Double, Double?) -> Readout,
+) : View(context) {
     private val dp = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val arrow = Path()
@@ -141,33 +145,48 @@ class IdPointView(context: Context, private val viewer: () -> Viewer?) : View(co
         val tipY = snapped?.y ?: (cy - reach)
         val point = if (snapped != null) snapped.coordinate else v.coordinateAt(tipX, tipY)
         val z = snapped?.z
-        val label = point?.let {
-            if (z != null) String.format(Locale.US, "X: %.4f   Y: %.4f   Z: %.4f", it.first, it.second, z)
-            else String.format(Locale.US, "X: %.4f   Y: %.4f", it.first, it.second)
-        } ?: context.getString(R.string.id_point_edge_on)
+        val lines = point?.let {
+            val r = readout(it.first, it.second, z)
+            listOfNotNull(
+                r.point,
+                r.grid?.let { g -> context.getString(R.string.grid_readout, g) },
+                r.latLon,
+            )
+        } ?: listOf(context.getString(R.string.id_point_edge_on))
         val oblique = kotlin.math.abs(v.angle().elevation - 90.0) > 0.001
-        val caption = context.getString(when {
-            // A 3D end's own point, not one on the plane.
-            z != null -> R.string.id_point_snapped
-            snapped != null && oblique -> R.string.id_point_snapped_plane
-            snapped != null -> R.string.id_point_snapped
-            oblique -> R.string.id_point_plane
-            else -> R.string.id_point_drag
-        })
+        val kind = snapped?.kind
+        val caption = when {
+            // What it snapped to; a 3D point is its own, not one on the plane.
+            kind != null && (z != null || !oblique) ->
+                context.getString(R.string.snapped_to, context.getString(SnapMode.of(kind).label))
+            kind != null -> context.getString(R.string.snapped_to_plane, context.getString(SnapMode.of(kind).label))
+            else -> context.getString(when {
+                z != null -> R.string.id_point_snapped
+                snapped != null && oblique -> R.string.id_point_snapped_plane
+                snapped != null -> R.string.id_point_snapped
+                oblique -> R.string.id_point_plane
+                else -> R.string.id_point_drag
+            })
+        }
         paint.textSize = 13 * resources.displayMetrics.scaledDensity
         val padding = 12 * dp
-        val boxWidth = minOf(width - 16 * dp, maxOf(paint.measureText(label), paint.measureText(caption)) + padding * 2)
+        val lineHeight = 19 * dp
+        val textWidth = (lines + caption).maxOf { paint.measureText(it) }
+        val boxWidth = minOf(width - 16 * dp, textWidth + padding * 2)
+        val boxHeight = 14 * dp + lineHeight * (lines.size + 1)
         val left = (tipX - boxWidth / 2).coerceIn(8 * dp, maxOf(8 * dp, width - boxWidth - 8 * dp))
-        val top = tipY - 84 * dp
+        // Above the tip, or below it when it would leave the screen's top.
+        val above = tipY - 32 * dp - boxHeight
+        val top = if (above >= 8 * dp) above else tipY + 24 * dp
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(217, 20, 30, 38)
-        canvas.drawRoundRect(left, top, left + boxWidth, top + 52 * dp, 10 * dp, 10 * dp, paint)
+        canvas.drawRoundRect(left, top, left + boxWidth, top + boxHeight, 10 * dp, 10 * dp, paint)
         canvas.save()
-        canvas.clipRect(left, top, left + boxWidth, top + 52 * dp)
+        canvas.clipRect(left, top, left + boxWidth, top + boxHeight)
         paint.color = Color.WHITE
-        canvas.drawText(label, left + padding, top + 21 * dp, paint)
+        lines.forEachIndexed { i, line -> canvas.drawText(line, left + padding, top + 21 * dp + i * lineHeight, paint) }
         paint.color = accent
-        canvas.drawText(caption, left + padding, top + 40 * dp, paint)
+        canvas.drawText(caption, left + padding, top + 21 * dp + lines.size * lineHeight, paint)
         canvas.restore()
         for (outline in listOf(true, false)) {
             paint.style = Paint.Style.STROKE
@@ -184,7 +203,11 @@ class IdPointView(context: Context, private val viewer: () -> Viewer?) : View(co
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.25f * dp
             paint.color = accent
-            canvas.drawRect(tipX - 5 * dp, tipY - 5 * dp, tipX + 5 * dp, tipY + 5 * dp, paint)
+            val r = 5 * dp
+            // The snap's own marker (an end's square, a centre's circle…).
+            for (s in snapGlyph(snapped.kind ?: uniffi.dwg_android.SnapKind.END)) {
+                canvas.drawLine(tipX + s[0] * r, tipY + s[1] * r, tipX + s[2] * r, tipY + s[3] * r, paint)
+            }
         }
         paint.style = Paint.Style.FILL
         paint.color = Color.argb(217, 44, 155, 174)
