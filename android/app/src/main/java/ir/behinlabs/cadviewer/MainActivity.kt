@@ -1,6 +1,7 @@
 package ir.behinlabs.cadviewer
 
 import android.app.ActivityManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -43,11 +44,17 @@ class MainActivity : ComponentActivity(), AppActions {
     private lateinit var settingsStore: SettingsStore
     private lateinit var geoStore: DrawingGeoStore
     private lateinit var recentCrsStore: RecentCrsStore
+    private lateinit var recentFilesStore: RecentFilesStore
     private val position = PositionController(this, state) { viewer }
     private val basemap by lazy { BasemapDriver(this, state) { viewer } }
 
     private val picker =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::open) }
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let {
+                keepAccess(it)
+                open(it)
+            }
+        }
 
     /** What the save dialog is for: set when it opens, used when a file is chosen. */
     private var pendingExport: ExportSpec? = null
@@ -78,6 +85,8 @@ class MainActivity : ComponentActivity(), AppActions {
         geoStore = DrawingGeoStore(this)
         recentCrsStore = RecentCrsStore(this)
         state.recentCrs = distinctCrs(recentCrsStore.load(), ::resolveCrsOrNull)
+        recentFilesStore = RecentFilesStore(this)
+        state.recentFiles = recentFilesStore.load()
         BundledFonts.warmUp(this)
         state.settings = settingsStore.load()
         state.appVersion = appVersion()
@@ -229,6 +238,25 @@ class MainActivity : ComponentActivity(), AppActions {
         picker.launch(arrayOf("*/*"))
     }
 
+    override fun openRecent(file: RecentFile) = open(Uri.parse(file.uri))
+
+    override fun toggleFavorite(file: RecentFile) = updateRecent { toggledFavorite(it, file.uri) }
+
+    override fun forgetRecent(file: RecentFile) = updateRecent { withoutRecentFile(it, file.uri) }
+
+    private fun updateRecent(change: (List<RecentFile>) -> List<RecentFile>) {
+        val next = change(state.recentFiles)
+        if (next == state.recentFiles) return
+        state.recentFiles = next
+        runCatching { recentFilesStore.save(next) }.onFailure { Log.w(TAG, "recent files not saved", it) }
+    }
+
+    /** Asks to read [uri] again after a restart; a provider that will not grant it just lists the file until it fails. */
+    private fun keepAccess(uri: Uri) {
+        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            .onFailure { Log.w(TAG, "$uri: read access not kept", it) }
+    }
+
     /** The reader wants a file, so a document is copied into the cache first. */
     private fun open(uri: Uri) {
         val name = contentResolver.query(uri, null, null, null, null)?.use { c ->
@@ -270,6 +298,8 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.name = name
                 state.drawingKey = key
                 state.hasDrawing = true
+                // Only a document can be opened again (a test file pushed by adb cannot).
+                if (key.source.contains("://")) updateRecent { r -> withRecentFile(r, name, key.source) }
                 state.layouts = it.layouts()
                 // The layout the file opens on, as the desktop does.
                 val start = it.defaultLayout()

@@ -71,6 +71,10 @@
     <string name="no_layer_matches">No layer matches.</string>
 
     <string name="preparing">Preparing…</string>
+    <string name="recent_files">Recent</string>
+    <string name="recent_star">Add to favorites</string>
+    <string name="recent_unstar">Remove from favorites</string>
+    <string name="recent_forget">Remove from the list</string>
     <string name="opening">Opening %1$s…</string>
     <string name="opening_failed">opening failed</string>
     <string name="saving">Saving %1$s…</string>

@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.dp
  */
 object AppIcons {
     val Open by lazy { icon("Open", FOLDER_OPEN) }
+    val Star by lazy { icon("Star", STAR) }
+    val StarOutline by lazy { icon("StarOutline", STAR_OUTLINE) }
     val Fit by lazy { icon("Fit", FIT_SCREEN) }
     val Layers by lazy { icon("Layers", LAYERS) }
     val Layout by lazy { icon("Layout", DASHBOARD) }
@@ -246,3 +248,10 @@ private const val PLACE =
 /** Material "map": a folded map (the basemap). */
 private const val MAP =
     "M20.5 3l-.16.03L15 5.1 9 3 3.36 4.9c-.21.07-.36.25-.36.48V20.5c0 .28.22.5.5.5l.16-.03L9 18.9l6 2.1 5.64-1.9c.21-.07.36-.25.36-.48V3.5c0-.28-.22-.5-.5-.5zM15 19l-6-2.11V5l6 2.11V19z"
+
+/** Material "star" and "star_border". */
+private const val STAR =
+    "M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"
+private const val STAR_OUTLINE =
+    "M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24z" +
+        "M12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"

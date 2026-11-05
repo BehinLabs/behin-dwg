@@ -207,6 +207,12 @@ data class SelectionUi(
 /** What the activity does when the UI asks. */
 interface AppActions {
     fun open()
+    /** Opens a drawing listed on the welcome screen again. */
+    fun openRecent(file: RecentFile)
+    /** Stars or unstars a listed drawing. */
+    fun toggleFavorite(file: RecentFile)
+    /** Takes a drawing off the welcome screen's list. */
+    fun forgetRecent(file: RecentFile)
     fun fit()
     fun toggleDark()
     fun toggleGpu()
@@ -325,6 +331,8 @@ class AppState {
     var geoInfo by mutableStateOf<GeoInfo?>(null)
     /** What the user says about it (per drawing). */
     var drawingGeo by mutableStateOf(DrawingGeo())
+    /** Drawings opened lately and starred ones (newest first), as the welcome screen lists them. */
+    var recentFiles by mutableStateOf<List<RecentFile>>(emptyList())
     /** Coordinate systems applied lately (any drawing), newest first. */
     var recentCrs by mutableStateOf<List<String>>(emptyList())
     /** The drawing placed: null until built, or when it cannot be (see [georefError]). */
@@ -409,7 +417,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 modifier = Modifier.fillMaxSize(),
                 exit = fadeOut(tween(200)),
             ) {
-                Welcome(onOpen = { state.actions.open() })
+                Welcome(state)
             }
 
             TopBar(state, dark, { settingsOpen = true }, { aboutOpen = true }, Modifier.align(Alignment.TopStart))
@@ -529,7 +537,8 @@ fun ViewerApp(state: AppState, dark: Boolean) {
 
 /** A short welcome: the app, what to open, and how to move about once open. */
 @Composable
-private fun Welcome(onOpen: () -> Unit) {
+private fun Welcome(state: AppState) {
+    val onOpen = { state.actions.open() }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         var shown by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { shown = true }
@@ -538,7 +547,7 @@ private fun Welcome(onOpen: () -> Unit) {
             enter = fadeIn(tween(500)) + slideInVertically(tween(500)) { it / 6 },
         ) {
             Column(
-                Modifier.fillMaxSize().padding(32.dp),
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -583,6 +592,61 @@ private fun Welcome(onOpen: () -> Unit) {
 
 /** A translucent bar over the drawing: its name, the layout, and the actions. */
 @Composable
+                RecentList(state)
+            }
+        }
+    }
+}
+
+/** The starred drawings, then the recent ones: tap to open, the star to pin, the cross to forget. */
+@Composable
+private fun RecentList(state: AppState) {
+    val files = remember(state.recentFiles) { listedRecent(state.recentFiles) }
+    if (files.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    Spacer(Modifier.height(32.dp))
+    Text(
+        stringResource(R.string.recent_files),
+        style = MaterialTheme.typography.titleSmall,
+        color = colors.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(4.dp))
+    Column(Modifier.fillMaxWidth().widthIn(max = 480.dp)) {
+        for (file in files) {
+            androidx.compose.runtime.key(file.uri) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable { state.actions.openRecent(file) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { state.actions.toggleFavorite(file) }) {
+                        Icon(
+                            if (file.favorite) AppIcons.Star else AppIcons.StarOutline,
+                            contentDescription = stringResource(
+                                if (file.favorite) R.string.recent_unstar else R.string.recent_star,
+                            ),
+                            tint = if (file.favorite) colors.primary else colors.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        file.name,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    IconButton(onClick = { state.actions.forgetRecent(file) }) {
+                        Icon(
+                            AppIcons.Close,
+                            contentDescription = stringResource(R.string.recent_forget),
+                            Modifier.size(18.dp),
+                            tint = colors.onSurfaceVariant,
+                        )
+                    }
+                }
 private fun TopBar(state: AppState, dark: Boolean, onSettings: () -> Unit, onAbout: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
