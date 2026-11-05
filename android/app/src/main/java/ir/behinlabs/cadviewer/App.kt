@@ -471,16 +471,18 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 ToolBar(state)
             }
 
-            // The map's credit, as its source asks, while it is shown.
+            // The map's credit, as its source asks, while it is shown: under the
+            // title bar, where no button is, and dim.
             if (state.basemapOn && state.georef?.hasCrs() == true && state.layout == 0u) {
                 Text(
                     basemapAttribution(state.settings.basemap),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 8.dp, bottom = 88.dp)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 64.dp)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }

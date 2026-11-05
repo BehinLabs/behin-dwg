@@ -106,6 +106,21 @@ pub fn tiles_for_window(
         return Vec::new();
     };
     let mut z = zoom_for(units_per_pixel / here.units_per_metre, ll[1]);
+    // Never coarser than the first zoom whose tiles the drawing can hold
+    // flat: zoomed out past that, the map covers the middle only.
+    let centre_tile = |z: u8| {
+        let (x, y) = tile_coords(ll[0], ll[1], z);
+        TileId {
+            z,
+            x: x.floor() as u32,
+            y: y.floor() as u32,
+        }
+    };
+    let mut floor = 0;
+    while floor < MAX_ZOOM && affine_corners(georef, centre_tile(floor)).is_none() {
+        floor += 1;
+    }
+    z = z.max(floor);
     loop {
         // The tile of each corner of the box (y grows to the south).
         let (x0, y1) = tile_coords(west, south, z);
@@ -115,9 +130,11 @@ pub fn tiles_for_window(
         let clamp = |v: f64| (v.floor().max(0.0) as u32).min(last);
         let (xa, xb, ya, yb) = (clamp(x0), clamp(x1), clamp(y0), clamp(y1));
         let count = (xb - xa + 1) as usize * (yb - ya + 1) as usize;
-        if count <= max_tiles || z == 0 {
+        if count <= max_tiles || z <= floor {
+            // Tiles at the edge of a huge window may still not be flat.
             return (ya..=yb)
                 .flat_map(|y| (xa..=xb).map(move |x| TileId { z, x, y }))
+                .filter(|&t| affine_corners(georef, t).is_some())
                 .take(max_tiles)
                 .collect();
         }
@@ -137,10 +154,38 @@ pub fn tile_corners(georef: &Georef, id: TileId) -> Option<[[f64; 2]; 4]> {
         .and_then(|v| v.try_into().ok())
 }
 
-/// A tile as a picture of the drawing (under its shapes: it has no layer).
+/// How far the warp of a tile may stray from the flat quad that draws it, as
+/// a share of its diagonal (about a pixel of a 256 px tile).
+const AFFINE_TOLERANCE: f64 = 0.004;
+
+/// The tile's corners when a quad draws it faithfully: the corners and the
+/// tile's own centre, projected, agree with a parallelogram. A continent-wide
+/// tile in a projected system is bent far beyond that, and drawn as a quad it
+/// would smear across the drawing.
+pub fn affine_corners(georef: &Georef, id: TileId) -> Option<[[f64; 2]; 4]> {
+    let c = tile_corners(georef, id)?;
+    let centre = georef.drawing_at(tile_lon_lat(
+        f64::from(id.x) + 0.5,
+        f64::from(id.y) + 0.5,
+        id.z,
+    ))?;
+    let diag = (c[2][0] - c[0][0]).hypot(c[2][1] - c[0][1]);
+    let mid = [(c[0][0] + c[2][0]) / 2.0, (c[0][1] + c[2][1]) / 2.0];
+    // The two diagonals of a parallelogram share a midpoint.
+    let other = [(c[1][0] + c[3][0]) / 2.0, (c[1][1] + c[3][1]) / 2.0];
+    let err = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    (diag.is_finite()
+        && diag > 0.0
+        && err(mid, centre) <= AFFINE_TOLERANCE * diag
+        && err(mid, other) <= AFFINE_TOLERANCE * diag)
+        .then_some(c)
+}
+
+/// A tile as a picture of the drawing (under its shapes: it has no layer);
+/// `None` where the drawing cannot place it faithfully ([`affine_corners`]).
 pub fn tile_picture(georef: &Georef, id: TileId, raster: Arc<Raster>) -> Option<Picture> {
     Some(Picture {
-        corners: tile_corners(georef, id)?,
+        corners: affine_corners(georef, id)?,
         layer: u32::MAX,
         entity: 0,
         source: 0,
@@ -262,6 +307,43 @@ mod tests {
         // The cap forces a coarser zoom.
         let few = tiles_for_window(&g, w, 2.0, 2);
         assert!(few.len() <= 2 && few[0].z < z);
+    }
+
+    #[test]
+    fn a_continent_wide_tile_is_not_drawn_as_a_quad() {
+        let g = utm39();
+        // Zoom 2 spans a quarter of the world: UTM bends it far beyond a quad.
+        assert!(affine_corners(&g, TileId { z: 2, x: 2, y: 1 }).is_none());
+        assert!(
+            affine_corners(
+                &g,
+                TileId {
+                    z: 14,
+                    x: 10_000,
+                    y: 6_700
+                }
+            )
+            .is_some()
+        );
+        let r = Arc::new(Raster {
+            width: 1,
+            height: 1,
+            rgba: vec![0; 4],
+        });
+        assert!(tile_picture(&g, TileId { z: 2, x: 2, y: 1 }, r).is_none());
+    }
+
+    #[test]
+    fn zooming_far_out_never_asks_for_world_tiles() {
+        let g = utm39();
+        // A 5000 km window at 5 km per pixel would want zoom 5 or less.
+        let w = [-2_000_000.0, 2_000_000.0, 3_000_000.0, 7_000_000.0];
+        let tiles = tiles_for_window(&g, w, 5_000.0, 24);
+        assert!(
+            tiles.iter().all(|t| affine_corners(&g, *t).is_some()),
+            "{tiles:?}"
+        );
+        assert!(tiles.len() <= 24);
     }
 
     #[test]
