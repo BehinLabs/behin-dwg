@@ -428,6 +428,7 @@ pub fn render(
         }
     }
     let mut fonts = Fonts::new();
+    fonts.shx = g.shx.clone();
     let reach = (bw.hypot(bh)) * 2.0;
     for p in &g.prims[..n] {
         if !o
@@ -551,6 +552,25 @@ fn draw_prim(
             };
             let b = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
             cv.line(pt(a), pt(b), hair, stroke, None, 0.0);
+        }
+        Shape::Text(t)
+            if !fonts.shx.is_empty()
+                && let Some(strokes) = fonts.shx.strokes(t) =>
+        {
+            // An SHX text kept whole: its strokes, drawn as the polylines
+            // an eagerly built view has for it.
+            let dash = p
+                .dashing
+                .as_ref()
+                .and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * s));
+            for pts in &strokes {
+                let mut phase = 0.0;
+                for w in pts.windows(2) {
+                    let (pa, pb) = (pt(w[0]), pt(w[1]));
+                    cv.line(pa, pb, hair, stroke, dash.as_deref(), phase);
+                    phase += (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
+                }
+            }
         }
         Shape::Text(t) => {
             let polys: Vec<Vec<[f64; 2]>> = text_polygons(t, &o.fonts, fonts)
@@ -762,6 +782,7 @@ mod tests {
             turn: None,
             layer_counts: Vec::new(),
             diagnostics: Vec::new(),
+            shx: Default::default(),
         };
         let o = RasterOptions {
             width: 100,
@@ -896,6 +917,12 @@ pub struct OverlayFonts(Fonts);
 impl OverlayFonts {
     pub fn new() -> OverlayFonts {
         OverlayFonts(Fonts::new())
+    }
+
+    /// The SHX fonts of the view the overlay draws ([`Geometry::shx`]):
+    /// its texts in them are drawn as their strokes.
+    pub fn set_shx(&mut self, shx: crate::shx_text::ShxFonts) {
+        self.0.shx = shx;
     }
 }
 

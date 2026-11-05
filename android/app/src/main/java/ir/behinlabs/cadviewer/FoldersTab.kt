@@ -252,7 +252,7 @@ private fun DrawingRow(state: AppState, folder: ProjectFolder, entry: FolderEntr
         FolderReader.documentUri(Uri.parse(folder.uri), entry.documentId).toString()
     }
     Row(
-        Modifier.fillMaxWidth().clickable { state.actions.openFolderDrawing(folder, entry) }
+        Modifier.fillMaxWidth().clickable(enabled = !state.opening) { state.actions.openFolderDrawing(folder, entry) }
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

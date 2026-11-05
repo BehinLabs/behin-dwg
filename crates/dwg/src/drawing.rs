@@ -198,6 +198,28 @@ impl Drawing {
         }
     }
 
+    /// Frees the raw objects buffer the drawing was decoded from (for R13–R15
+    /// the whole file, for R2004+ the decompressed `AcDb:AcDbObjects`
+    /// section), keeping only the bytes before the first object, which
+    /// [`Drawing::to_bytes`] writes back. The objects are already decoded, so
+    /// a viewer has no further use for it; on a large drawing it is tens of
+    /// megabytes. Writing gives the same bytes as before. Re-decoding from
+    /// [`Sections::objects`] (as `dwgdump trace` does) needs a drawing that
+    /// kept it.
+    pub fn release_object_bytes(&mut self) {
+        let first = self
+            .object_map
+            .entries
+            .iter()
+            .map(|e| e.1)
+            .min()
+            .and_then(|l| usize::try_from(l).ok())
+            .unwrap_or(0);
+        let objects = &mut self.sections.objects;
+        objects.truncate(first);
+        objects.shrink_to_fit();
+    }
+
     pub fn object(&self, handle: Handle) -> Option<&Object> {
         self.index.get(&handle.0).map(|&i| &self.objects[i])
     }

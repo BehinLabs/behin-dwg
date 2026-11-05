@@ -13,6 +13,16 @@ class AppStateTest {
         assertFalse(state.wireframe)
     }
 
+    /** Opening lasts from the start of an open until the drawing is on screen or failed. */
+    @Test fun openingFollowsTheLoad() {
+        val state = AppState()
+        assertFalse(state.opening)
+        state.unloading = true
+        assertTrue(state.opening)
+        state.unloading = false
+        assertFalse(state.opening)
+    }
+
     @Test fun shadedStaysShadedWithoutARebuild() {
         val state = AppState()
         assertFalse(state.dropWireframe())

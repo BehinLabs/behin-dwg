@@ -195,6 +195,7 @@ impl GpuScene {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let mut fonts = d.overlay_fonts.lock().unwrap_or_else(|e| e.into_inner());
+        fonts.set_shx(self.geometry.shx.clone());
         let img = render_overlay_selected(
             &self.geometry.prims,
             &self.overlay_ids,

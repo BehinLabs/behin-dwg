@@ -1,9 +1,13 @@
 package ir.behinlabs.cadviewer
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.util.Log
 import android.view.MotionEvent
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -95,6 +99,16 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
     @Volatile
     private var surfaceSize = 0 to 0
 
+    /** A list preview to read back from the screen, of [drawing]: [done] gets it (or null) on the main thread. */
+    private class PreviewRequest(val drawing: Drawing, val size: Int, val done: (Bitmap?) -> Unit)
+
+    // Waiting (main thread) for the drawing to be on screen with its text.
+    private var previewWanted: PreviewRequest? = null
+
+    // Handed to the GL thread: read the next frame.
+    @Volatile
+    private var previewToRead: PreviewRequest? = null
+
     init {
         setEGLContextClientVersion(3)
         // A depth buffer for the surfaces of 3D solids.
@@ -131,6 +145,13 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
                 } catch (e: Exception) {
                     Log.w(MainActivity.TAG, "drawing failed", e)
                 }
+                previewToRead?.let { req ->
+                    previewToRead = null
+                    val pixels = runCatching { readSquare(w, h) }
+                        .onFailure { Log.w(MainActivity.TAG, "preview not read", it) }
+                        .getOrNull()
+                    worker.execute { finishPreview(req, pixels) }
+                }
             }
         })
         renderMode = RENDERMODE_WHEN_DIRTY
@@ -155,7 +176,63 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         refreshSelectionWindow()
     }
 
+    /**
+     * Reads the drawing back from the screen, [size] pixels square, once the
+     * scene and its text are drawn for the view it settles on, and gives it to
+     * [done] on the main thread (null if it could not be read, or another
+     * drawing was shown first). It uses what the GPU already drew: drawing a
+     * big drawing again on the CPU for its preview would need a second copy of
+     * all its shapes, often more memory than the phone has.
+     */
+    fun capturePreview(size: Int, done: (Bitmap?) -> Unit) {
+        val d = drawing ?: return done(null)
+        previewWanted?.done?.invoke(null)
+        previewWanted = PreviewRequest(d, size, done)
+    }
+
+    /** The overlay of the settled view is on screen: read the next frame if a preview is wanted. */
+    private fun previewReady() {
+        val req = previewWanted ?: return
+        previewWanted = null
+        if (req.drawing !== drawing) return req.done(null)
+        previewToRead = req
+        requestRender()
+    }
+
+    /** On the GL thread, after a frame is drawn: the square about its centre, RGBA rows top first. */
+    private fun readSquare(width: Int, height: Int): Pair<Int, ByteArray>? {
+        val (x, y, side) = previewSquare(width, height) ?: return null
+        val buffer = ByteBuffer.allocateDirect(side * side * 4).order(ByteOrder.nativeOrder())
+        val bound = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_READ_FRAMEBUFFER_BINDING, bound, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 0)
+        GLES30.glReadPixels(x, y, side, side, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer)
+        val error = GLES30.glGetError()
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, bound[0])
+        check(error == GLES30.GL_NO_ERROR) { "glReadPixels: error 0x${Integer.toHexString(error)}" }
+        val bytes = ByteArray(buffer.capacity())
+        buffer.get(bytes)
+        return side to flipRows(bytes, side * 4)
+    }
+
+    /** Off the GL and main threads: [pixels] made a bitmap of the request's size, handed over. */
+    private fun finishPreview(req: PreviewRequest, pixels: Pair<Int, ByteArray>?) {
+        val bitmap = pixels?.let { (side, bytes) ->
+            runCatching {
+                val full = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+                full.copyPixelsFromBuffer(ByteBuffer.wrap(bytes))
+                if (side == req.size) {
+                    full
+                } else {
+                    Bitmap.createScaledBitmap(full, req.size, req.size, true).also { full.recycle() }
+                }
+            }.onFailure { Log.w(MainActivity.TAG, "preview not made", it) }.getOrNull()
+        }
+        post { req.done(bitmap) }
+    }
+
     override fun show(d: Drawing, layout: UInt) {
+        previewWanted?.let { if (it.drawing !== d) { previewWanted = null; it.done(null) } }
         history.reset()
         drawing = d
         this.layout = layout
@@ -362,6 +439,8 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
                         renderer.setOverlay(it)
                         old?.close()
                         requestRender()
+                        // Not while the view still moves (the opening animation): its overlay follows.
+                        if (!overlayDirty) previewReady()
                     } else {
                         it.close()
                     }

@@ -10,7 +10,7 @@ import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.Window
 
 /** How wide a list preview is drawn, in pixels. */
-private const val THUMB_WIDTH = 256
+internal const val THUMB_WIDTH = 256
 
 /** Margin kept around the drawing in its preview, as a share of the longer side. */
 private const val THUMB_MARGIN = 0.06
@@ -43,11 +43,18 @@ internal fun saveThumbnail(context: Context, d: Drawing, layout: UInt, uri: Stri
         val frame = d.renderAt(layout, angle, squared(window), THUMB_WIDTH.toUInt(), true, null)
         val bitmap = Bitmap.createBitmap(frame.width.toInt(), frame.height.toInt(), Bitmap.Config.ARGB_8888)
         bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(frame.rgba))
-        val file = thumbnailFile(context, uri)
-        file.parentFile?.mkdirs()
-        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        writeThumbnail(context, bitmap, uri)
         bitmap.recycle()
     }.onFailure { Log.w("DwgViewer", "$uri: preview not drawn", it) }
+}
+
+/** Keeps [bitmap] as the list preview of the drawing opened from [uri]. Throws on a write failure. */
+internal fun writeThumbnail(context: Context, bitmap: Bitmap, uri: String) {
+    val file = thumbnailFile(context, uri)
+    file.parentFile?.mkdirs()
+    file.outputStream().use {
+        check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) { "PNG not written" }
+    }
 }
 
 /** Takes the previews of drawings that left the list away. */

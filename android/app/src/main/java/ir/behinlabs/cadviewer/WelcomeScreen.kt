@@ -229,7 +229,7 @@ private fun RecentRow(state: AppState, file: RecentFile, forgettable: Boolean) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     Row(
-        Modifier.fillMaxWidth().clickable { state.actions.openRecent(file) }.padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().clickable(enabled = !state.opening) { state.actions.openRecent(file) }.padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         DrawingPreview(state, file.uri)

@@ -75,8 +75,10 @@ pub fn vector_export(
     paper: Option<&str>,
     window: Option<[f64; 4]>,
 ) -> Option<(Vec<u8>, usize)> {
+    // The writers draw SHX text from its strokes.
     let g = background_pool()
-        .install(|| doc.build_view(layout, &Affine::view(angle.0, angle.1), false, false, false));
+        .install(|| doc.build_view(layout, &Affine::view(angle.0, angle.1), false, false, false))
+        .expand_shx();
     let prims: Vec<Prim> = g
         .prims
         .iter()
@@ -141,7 +143,8 @@ pub fn geojson_text(
     opts: &crate::geojson::GeoOptions,
 ) -> Result<(String, usize), String> {
     let g = background_pool()
-        .install(|| doc.build_view(0, &Affine::view(0.0, 90.0), false, false, false));
+        .install(|| doc.build_view(0, &Affine::view(0.0, 90.0), false, false, false))
+        .expand_shx();
     let prims: Vec<&Prim> = g
         .prims
         .iter()
@@ -159,7 +162,8 @@ pub fn kml_text(
     name: &str,
 ) -> Result<(String, usize), String> {
     let g = background_pool()
-        .install(|| doc.build_view(0, &Affine::view(0.0, 90.0), false, false, false));
+        .install(|| doc.build_view(0, &Affine::view(0.0, 90.0), false, false, false))
+        .expand_shx();
     let prims: Vec<&Prim> = g
         .prims
         .iter()

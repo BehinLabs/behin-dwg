@@ -224,6 +224,9 @@ impl Drawing {
         let doc = Document::open(Path::new(&path), &dirs, None).map_err(DwgError::Open)?;
         // A phone cannot hold the millions of tiny surfaces of a big model.
         doc.set_detail_floor(DETAIL_FLOOR);
+        // Nor every stroke of every label in an SHX font: they are made for
+        // the text in view as it is drawn.
+        doc.set_lazy_shx(true);
         let visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
         Ok(Arc::new(Drawing {
             doc: Arc::new(doc),

@@ -492,3 +492,37 @@ fn proxy_graphics_roundtrip() {
     }
     eprintln!("{blobs} blobs, {typed} typed chunks, raw by type {raw:?}");
 }
+
+/// Releasing the raw objects buffer frees it (all but the bytes before the
+/// first object) and changes nothing that is written: every container writes
+/// the same bytes before and after.
+#[test]
+fn released_object_bytes_write_the_same() {
+    for name in SAMPLES {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/libredwg")
+            .join(name);
+        let Ok(file) = std::fs::read(path) else {
+            continue;
+        };
+        let mut d = dwg::Drawing::from_bytes(&file).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let before = d.to_bytes().unwrap_or_else(|e| panic!("{name}: {e}"));
+        let raw = d.sections.objects.len();
+        d.release_object_bytes();
+        let first = d.object_map.entries.iter().map(|e| e.1).min().unwrap_or(0) as usize;
+        assert_eq!(
+            d.sections.objects.len(),
+            first.min(raw),
+            "{name}: kept only the prefix"
+        );
+        assert!(d.sections.objects.len() < raw, "{name}: nothing released");
+        let after = d.to_bytes().unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_same(name, "written file after release", &after, &before);
+        // The objects stay readable through the drawing.
+        assert!(
+            d.object(dwg::bits::Handle(d.objects[0].handle.value))
+                .is_some(),
+            "{name}"
+        );
+    }
+}

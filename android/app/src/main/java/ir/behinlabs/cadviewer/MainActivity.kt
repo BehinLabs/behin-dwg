@@ -245,8 +245,13 @@ class MainActivity : ComponentActivity(), AppActions {
     }
 
     override fun open() {
+        if (busyOpening()) return
         picker.launch(arrayOf("*/*"))
     }
+
+    /** Whether a drawing is still being opened, so another is refused (logged). */
+    private fun busyOpening(): Boolean =
+        state.opening.also { if (it) Log.i(TAG, "a drawing is still opening: another open ignored") }
 
     override fun closeDrawing() {
         if (drawing == null) return
@@ -272,7 +277,10 @@ class MainActivity : ComponentActivity(), AppActions {
         state.hasDrawing = false
     }
 
-    override fun openRecent(file: RecentFile) = open(Uri.parse(file.uri))
+    override fun openRecent(file: RecentFile) {
+        if (busyOpening()) return
+        open(Uri.parse(file.uri))
+    }
 
     override fun addProjectFolder() {
         runCatching { folderPicker.launch(null) }
@@ -299,8 +307,10 @@ class MainActivity : ComponentActivity(), AppActions {
         updateFolders { withoutProjectFolder(it, folder.uri) }
     }
 
-    override fun openFolderDrawing(folder: ProjectFolder, entry: FolderEntry) =
+    override fun openFolderDrawing(folder: ProjectFolder, entry: FolderEntry) {
+        if (busyOpening()) return
         open(FolderReader.documentUri(Uri.parse(folder.uri), entry.documentId))
+    }
 
     private fun updateFolders(change: (List<ProjectFolder>) -> List<ProjectFolder>) {
         val next = change(state.projectFolders)
@@ -402,11 +412,40 @@ class MainActivity : ComponentActivity(), AppActions {
                 if (viewer !is GlDrawingView) state.unloading = false
             }.onFailure { failed(name, it) }
             }
-            // The list's picture of it, drawn once the drawing is on screen.
+            // The list's picture of it, once the drawing is on screen.
             val opened = d.getOrNull()
             if (opened != null && key.source.contains("://")) {
-                saveThumbnail(this, opened, opened.defaultLayout(), key.source)
-                runOnUiThread { state.thumbnailRevision++ }
+                runOnUiThread { savePreview(opened, key.source) }
+            }
+        }
+    }
+
+    /**
+     * Keeps [d]'s list preview. On the GPU it is read back from the screen:
+     * drawing it on the CPU would build a second copy of all the drawing's
+     * shapes beside the GPU's, which ran a big drawing out of memory. The CPU
+     * viewer draws it from the view it built for the screen.
+     */
+    private fun savePreview(d: Drawing, source: String) {
+        val saved = { runOnUiThread { state.thumbnailRevision++ } }
+        val gl = viewer as? GlDrawingView
+        if (gl == null) {
+            thread {
+                saveThumbnail(this, d, d.defaultLayout(), source)
+                saved()
+            }
+            return
+        }
+        gl.capturePreview(THUMB_WIDTH) { bitmap ->
+            if (bitmap == null) {
+                Log.w(TAG, "$source: preview not read from the screen")
+                return@capturePreview
+            }
+            thread {
+                runCatching { writeThumbnail(this, bitmap, source) }
+                    .onSuccess { saved() }
+                    .onFailure { Log.w(TAG, "$source: preview not kept", it) }
+                bitmap.recycle()
             }
         }
     }

@@ -310,6 +310,13 @@ class AppState {
 
     /** A file is being opened: the drawing shown until now is hidden, not left under the progress. */
     var unloading by mutableStateOf(false)
+
+    /**
+     * A drawing is being opened (copied, read, its view built) until it is on
+     * screen or has failed: no other one is opened over it (two big drawings
+     * at once can run the phone out of memory).
+     */
+    val opening: Boolean get() = unloading
     var layouts by mutableStateOf<List<String>>(emptyList())
     var layout by mutableStateOf(0u)
     var layers by mutableStateOf<List<Layer>>(emptyList())

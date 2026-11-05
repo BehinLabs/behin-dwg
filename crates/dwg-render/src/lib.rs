@@ -17,6 +17,7 @@ pub mod scene;
 pub mod shade;
 pub mod shaping;
 pub mod shx;
+pub mod shx_text;
 pub mod snap;
 pub mod survey;
 pub mod svg;

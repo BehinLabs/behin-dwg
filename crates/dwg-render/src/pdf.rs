@@ -114,6 +114,9 @@ pub(crate) struct Fonts {
     fallback_sans: Option<Face>,
     /// By face (its address) and character: the glyph and its advance.
     glyphs: HashMap<(usize, char), Option<(Glyph, f32)>>,
+    /// The SHX fonts whose texts are stroked when drawn (see
+    /// [`crate::scene::Document::set_lazy_shx`]); empty: none.
+    pub(crate) shx: crate::shx_text::ShxFonts,
 }
 
 impl Fonts {
@@ -123,6 +126,7 @@ impl Fonts {
             by_script: HashMap::new(),
             fallback_sans: None,
             glyphs: HashMap::new(),
+            shx: Default::default(),
         }
     }
 

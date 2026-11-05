@@ -822,6 +822,8 @@ pub struct Document {
     tess_tris: std::sync::atomic::AtomicUsize,
     /// See [`Document::set_detail_floor`]: the f64 bits, 0 for none.
     detail_floor: std::sync::atomic::AtomicU64,
+    /// See [`Document::set_lazy_shx`].
+    lazy_shx: std::sync::atomic::AtomicBool,
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
     world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
@@ -902,6 +904,9 @@ pub struct Geometry {
     /// Entities drawn per layer (index = layer index).
     pub layer_counts: Vec<usize>,
     pub diagnostics: Vec<Diagnostic>,
+    /// With [`Document::set_lazy_shx`]: the SHX fonts of the texts that are
+    /// drawn as strokes when drawn (empty otherwise).
+    pub shx: crate::shx_text::ShxFonts,
 }
 
 impl Geometry {
@@ -1010,11 +1015,12 @@ impl Document {
                     p.set(step, done, total);
                 }
             };
-            (
-                Drawing::from_bytes_with_progress(data, &mut report)
-                    .map_err(|e| format!("not a readable DWG file: {e}"))?,
-                "DWG",
-            )
+            let mut drawing = Drawing::from_bytes_with_progress(data, &mut report)
+                .map_err(|e| format!("not a readable DWG file: {e}"))?;
+            // Decoded: the raw objects (tens of MB on a big drawing) are not
+            // read again; writing needs only what precedes them.
+            drawing.release_object_bytes();
+            (drawing, "DWG")
         } else {
             if let Some(p) = progress {
                 p.set_fraction(LoadStep::Converting, 0.0);
@@ -1412,6 +1418,7 @@ impl Document {
             tess_cache: Default::default(),
             tess_tris: Default::default(),
             detail_floor: Default::default(),
+            lazy_shx: Default::default(),
             wire_cache: Default::default(),
             world_cache: Default::default(),
             turn_cache: Default::default(),
@@ -2582,6 +2589,24 @@ impl Document {
     /// many are collected, surfaces whose every edge is shorter than `floor`
     /// times the model's size are left out (`0` keeps all). Under a pixel at
     /// a zoom that shows the whole model, so they cost memory and show nothing.
+    /// Builds text in an SHX stroke font as one [`Shape::Text`] whose
+    /// strokes are made when it is drawn ([`Geometry::shx`]), instead of a
+    /// polyline per stroke, wherever the text is only moved, turned and
+    /// scaled (a plan view; mirrored or tilted text is still stroked). Off by
+    /// default; changes only views built after it. A drawing with many
+    /// labels in a stroke font then takes a fraction of the memory (one
+    /// 950k-object drawing: 4 GB of strokes). Writers that cannot draw SHX
+    /// text take [`Geometry::expand_shx`] of such a view.
+    pub fn set_lazy_shx(&self, on: bool) {
+        self.lazy_shx
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// See [`Document::set_lazy_shx`].
+    pub fn lazy_shx(&self) -> bool {
+        self.lazy_shx.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn set_detail_floor(&self, floor: f64) {
         self.detail_floor.store(
             floor.max(0.0).to_bits(),
@@ -2837,6 +2862,88 @@ impl Document {
         gpu: bool,
         keep_z: bool,
     ) -> Geometry {
+        let mut g =
+            self.build_block_shapes(block, viewports, progress, view, shaded, fast, gpu, keep_z);
+        if self.lazy_shx() {
+            g.shx = self.shx_fonts_of(&g.prims);
+        }
+        g
+    }
+
+    /// Gives each SHX text of a projected view the box of its strokes (a
+    /// turned text has the rough box of an average letter), and the view
+    /// the bounds they make: as the walk that draws it whole gives them.
+    fn fit_shx_boxes(&self, g: &mut Geometry) {
+        let shx = self.shx_fonts_of(&g.prims);
+        if shx.is_empty() {
+            return;
+        }
+        let n = g.tri_start.min(g.prims.len());
+        g.prims[..n].par_iter_mut().for_each(|p| {
+            if let Shape::Text(t) = &p.shape
+                && let Some(b) = shx
+                    .strokes(t)
+                    .as_deref()
+                    .and_then(crate::shx_text::strokes_bbox)
+            {
+                p.bbox = b;
+            }
+        });
+        let flat = g.prims[..n]
+            .iter()
+            .map(|p| p.bbox)
+            .filter(|b| b.iter().all(|v| v.is_finite()))
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            });
+        g.bounds = match &g.world {
+            Some(w) => w.merged_bounds(flat),
+            None => flat,
+        };
+    }
+
+    /// The SHX fonts (by font id) of the texts among `prims`, loaded as
+    /// they are first named (see [`Document::set_lazy_shx`]).
+    fn shx_fonts_of(&self, prims: &[Prim]) -> crate::shx_text::ShxFonts {
+        let mut used: Vec<bool> = Vec::new();
+        for p in prims {
+            let Shape::Text(t) = &p.shape else { continue };
+            for f in std::iter::once(t.style.font).chain(t.extra.iter().map(|r| r.style.font)) {
+                let f = f as usize;
+                if used.len() <= f {
+                    used.resize(f + 1, false);
+                }
+                used[f] = true;
+            }
+        }
+        crate::shx_text::ShxFonts::new(
+            used.iter()
+                .enumerate()
+                .map(|(id, &u)| {
+                    u.then(|| self.shx_font(&self.font_name(id as u16)))
+                        .flatten()
+                })
+                .collect(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_block_shapes(
+        &self,
+        block: u64,
+        viewports: bool,
+        progress: Option<&LoadProgress>,
+        view: &Affine,
+        shaded: bool,
+        fast: bool,
+        gpu: bool,
+        keep_z: bool,
+    ) -> Geometry {
         // Turning the view of a drawing the GPU draws: the flat shapes are
         // projected again from a recording of the first walk, which is much
         // faster than walking every entity.
@@ -2848,7 +2955,11 @@ impl Document {
         if gpu && (!viewports || is_model) && !keep_z && progress.is_none() {
             if let Some(t) = self.turn_template(block, shaded) {
                 let scene = self.world_scene(block, viewports, shaded);
-                return t.project(scene, view);
+                let mut g = t.project(scene, view);
+                if self.lazy_shx() {
+                    self.fit_shx_boxes(&mut g);
+                }
+                return g;
             }
         }
         self.build_block_walk(
@@ -5989,63 +6100,55 @@ impl<'a> Builder<'a> {
                 None => return false,
             }
         }
-        // Local coordinates: x along the text from its start, y up from the
-        // baseline, in drawing units.
-        let mut strokes: Vec<Vec<P>> = Vec::new();
-        let mut x = 0.0;
-        for ((text, h, st), font) in runs.iter().zip(&fonts) {
-            let sc = h / font.above;
-            let wf = if st.width > 0.0 { st.width } else { 1.0 };
-            let shear = st.oblique.tan();
-            let shear = if shear.is_finite() { shear } else { 0.0 };
-            for ch in text.chars() {
-                let Some(code) = shx_code(font, ch) else {
-                    continue;
-                };
-                let Some(g) = font.glyph(code) else { continue };
-                for s in &g.strokes {
-                    strokes.push(
-                        s.iter()
-                            .map(|p| {
-                                let y = p[1] * sc;
-                                [x + p[0] * sc * wf + y * shear, y]
-                            })
-                            .collect(),
-                    );
-                }
-                x += g.end[0] * sc * wf;
+        let font_refs: Vec<&ShxFont> = fonts.iter().map(Arc::as_ref).collect();
+        // Moved, turned and scaled only (no mirror, no tilt): one text,
+        // stroked when drawn, at the place the strokes would have.
+        if self.doc.lazy_shx() && entity_is_similarity(look.xf, &self.view) {
+            let xf = look.xf;
+            let ys = xf.y_scale();
+            let shape = TextShape {
+                pos: xf.apply(pos),
+                height: height * ys,
+                rotation: rot + xf.rotation(),
+                text: text.to_string(),
+                h: align.0,
+                v: align.1,
+                style,
+                extra: extra
+                    .iter()
+                    .map(|r| TextRun {
+                        height: r.height * ys,
+                        ..r.clone()
+                    })
+                    .collect(),
+            };
+            let runs: Vec<(&str, f64, TextStyle)> =
+                std::iter::once((shape.text.as_str(), shape.height, style))
+                    .chain(
+                        shape
+                            .extra
+                            .iter()
+                            .map(|r| (r.text.as_str(), r.height, r.style)),
+                    )
+                    .collect();
+            let strokes = crate::shx_text::strokes(
+                &runs,
+                &font_refs,
+                shape.pos,
+                shape.height,
+                shape.rotation,
+                align,
+                style,
+            );
+            // Nothing drawn (no glyphs): nothing pushed, as the eager path.
+            if let Some(bbox) = crate::shx_text::strokes_bbox(&strokes) {
+                self.push_bbox(Shape::Text(shape), bbox, look);
             }
+            return true;
         }
-        let width = x;
-        let cap = height;
-        let below = fonts[0].below / fonts[0].above * cap;
-        let fx = [0.0, 0.5, 1.0][align.0.min(2) as usize];
-        // Backward text runs the other way: its start is at the insertion
-        // point and it extends to the left of it (mirrored glyphs, last
-        // character leftmost), so "right" means the far end, to the left.
-        let backward = style.backward;
-        let dx = if backward { fx * width } else { -fx * width };
-        let dy = match align.1 {
-            0 => 0.0,
-            1 => -cap / 2.0,
-            2 => -cap,
-            _ => below,
-        };
-        let upside = style.upside_down;
-        for s in strokes {
-            let (sn, cs) = rot.sin_cos();
-            let pts: Vec<P> = s
-                .into_iter()
-                .map(|[px, py]| {
-                    let px = if backward { -px } else { px };
-                    let py = if upside { cap - py } else { py };
-                    let (lx, ly) = (px + dx, py + dy);
-                    [pos[0] + lx * cs - ly * sn, pos[1] + lx * sn + ly * cs]
-                })
-                .collect();
-            if pts.len() >= 2 {
-                self.poly(pts, false, look);
-            }
+        let strokes = crate::shx_text::strokes(&runs, &font_refs, pos, height, rot, align, style);
+        for pts in strokes {
+            self.poly(pts, false, look);
         }
         true
     }
@@ -6693,22 +6796,44 @@ fn index_shx(dirs: &[(PathBuf, usize)]) -> ShxIndex {
 /// The shape number for a character. SHX fonts number shapes by 8-bit code
 /// (Windows-1252, then Windows-1256 for the Arabic letters); unifonts by
 /// Unicode.
-fn shx_code(font: &ShxFont, ch: char) -> Option<u16> {
-    let u = ch as u32;
-    if font.is_unicode() {
-        return u16::try_from(u).ok();
+/// Whether `xf` only moves, turns and scales the plane uniformly (no
+/// mirror, no shear, no tilt of the third axis into it): text drawn through
+/// it is the same text at another place, angle and size.
+fn is_similarity(xf: &Affine) -> bool {
+    let scale = xf.a.hypot(xf.b);
+    let tol = 1e-9 * scale.max(1e-300);
+    scale > 0.0
+        && (xf.a - xf.d).abs() <= tol
+        && (xf.b + xf.c).abs() <= tol
+        && xf.g.abs() <= tol
+        && xf.h.abs() <= tol
+}
+
+/// Whether the entity drawn through `xf` (its own transform, then `view`)
+/// is only moved, turned about Z and scaled uniformly: [`is_similarity`] of
+/// `view⁻¹ · xf`. A view that is not a pure rotation is not undone, and
+/// `xf` itself must be a similarity.
+fn entity_is_similarity(xf: &Affine, view: &Affine) -> bool {
+    let (v, x) = (view.rows(), xf.rows());
+    let orthonormal = (0..3).all(|r| {
+        (0..3).all(|c| {
+            let dot: f64 = (0..3).map(|k| v[r][k] * v[c][k]).sum();
+            (dot - f64::from(u8::from(r == c))).abs() < 1e-9
+        })
+    });
+    if !orthonormal {
+        return is_similarity(xf);
     }
-    if u < 0x80 {
-        return Some(u as u16);
-    }
-    let s = ch.to_string();
-    for enc in [encoding_rs::WINDOWS_1252, encoding_rs::WINDOWS_1256] {
-        let (b, _, bad) = enc.encode(&s);
-        if !bad && b.len() == 1 {
-            return Some(u16::from(b[0]));
-        }
-    }
-    None
+    // Vᵀ·X, the linear part (the inverse of a rotation is its transpose).
+    let m = |r: usize, c: usize| (0..3).map(|k| v[k][r] * x[k][c]).sum::<f64>();
+    let scale = m(0, 0).hypot(m(1, 0));
+    let tol = 1e-9 * scale.max(1e-300);
+    scale > 0.0
+        && (m(0, 0) - m(1, 1)).abs() <= tol
+        && (m(1, 0) + m(0, 1)).abs() <= tol
+        && [m(0, 2), m(1, 2), m(2, 0), m(2, 1)]
+            .iter()
+            .all(|v| v.abs() <= tol)
 }
 
 fn inside_rect(p: P, r: [f64; 4]) -> bool {
@@ -9272,6 +9397,35 @@ mod tests {
         // After loading, the last thing reported is the indexing step.
         let (_, f, _) = p.snapshot();
         assert!(f >= 0.80, "{f}");
+    }
+
+    /// A large drawing's raw objects (86 MB for a 950k-object file) are not
+    /// kept once decoded, and the DWG it writes is unchanged by that.
+    #[test]
+    fn opened_dwg_keeps_no_raw_objects_and_writes_the_same() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/libredwg/example_2007.dwg");
+        let Ok(file) = std::fs::read(&path) else {
+            return;
+        };
+        let doc = Document::open(&path, &[], None).expect("opens");
+        let raw = Drawing::from_bytes(&file).expect("decodes");
+        let objects = &doc.drawing.sections.objects;
+        assert!(
+            objects.len() * 100 < raw.sections.objects.len(),
+            "kept {} of {} raw object bytes",
+            objects.len(),
+            raw.sections.objects.len()
+        );
+        assert!(
+            objects.capacity() <= 4096,
+            "capacity {}",
+            objects.capacity()
+        );
+        assert_eq!(
+            doc.drawing.to_bytes().expect("writes"),
+            raw.to_bytes().expect("writes")
+        );
     }
 
     #[test]
