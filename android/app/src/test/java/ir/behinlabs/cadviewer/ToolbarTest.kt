@@ -145,4 +145,35 @@ class ToolbarTest {
         assertFalse(loading.of(ToolId.OpenFile).enabled)
         assertFalse(loading.of(ToolId.CloseFile).enabled)
     }
+
+    @Test fun panelColumnsBalanceTheRows() {
+        // A phone (~360 dp of panel) fits 4: 5 tools make 3 + 2, 8 make 4 + 4.
+        assertEquals(3, panelColumns(5, 360f))
+        assertEquals(4, panelColumns(8, 360f))
+        assertEquals(4, panelColumns(4, 360f))
+        // A narrow screen fits fewer; a wide one is capped.
+        assertEquals(2, panelColumns(4, 160f))
+        assertEquals(ToolPanelMaxColumns, panelColumns(12, 2000f))
+        assertEquals(5, panelColumns(5, 2000f))
+        // Degenerate inputs still give a usable grid.
+        assertEquals(1, panelColumns(0, 360f))
+        assertEquals(1, panelColumns(3, 10f))
+    }
+
+    @Test fun panelColumnsNeverLeaveAnEmptyRowOrColumn() {
+        for (count in 1..30) for (width in listOf(100f, 240f, 360f, 600f, 1200f)) {
+            val cols = panelColumns(count, width)
+            val rows = (count + cols - 1) / cols
+            assertTrue("$count tools in $width dp: $cols columns", cols in 1..ToolPanelMaxColumns)
+            assertTrue("$count tools in $width dp: last row empty", count > (rows - 1) * cols)
+            assertTrue("$count tools in $width dp: more columns than tools", cols <= count)
+        }
+    }
+
+    @Test fun categoryTabsShareTheWidthOrScroll() {
+        assertEquals(72f, categoryTabWidth(5, 360f))
+        assertEquals(CategoryTabMaxDp, categoryTabWidth(5, 1200f))
+        assertNull(categoryTabWidth(5, 280f))
+        assertNull(categoryTabWidth(0, 360f))
+    }
 }

@@ -143,3 +143,49 @@ fun AppActions.run(id: ToolId) = when (id) {
     ToolId.DrawingInfo -> showInfo()
     ToolId.SaveAs -> showExport()
 }
+
+/** The narrowest a tool's cell in the panel may be, in dp. */
+const val ToolCellMinDp = 76f
+
+/** The most columns the panel lays out, however wide the screen. */
+const val ToolPanelMaxColumns = 6
+
+/**
+ * The panel's columns for [count] tools in [widthDp]: as many as fit at
+ * [minCellDp] each (at most [maxColumns]), then evened out over the rows the
+ * tools need, so 5 tools in room for 4 make 3 + 2 rather than 4 + 1.
+ */
+fun panelColumns(
+    count: Int,
+    widthDp: Float,
+    minCellDp: Float = ToolCellMinDp,
+    maxColumns: Int = ToolPanelMaxColumns,
+): Int {
+    if (count <= 0) return 1
+    require(minCellDp > 0f && maxColumns > 0) { "minCellDp and maxColumns must be positive" }
+    val fit = (widthDp / minCellDp).toInt().coerceIn(1, maxColumns)
+    val rows = (count + fit - 1) / fit
+    return (count + rows - 1) / rows
+}
+
+/** The narrowest a category tab may be before the bar scrolls instead, in dp. */
+const val CategoryTabMinDp = 64f
+
+/** The widest a category tab grows on a wide screen, in dp. */
+const val CategoryTabMaxDp = 120f
+
+/**
+ * A category tab's width for [count] tabs in [widthDp]: the width shared out
+ * evenly (at most [maxDp]), or null when they do not fit at [minDp] and the
+ * bar scrolls.
+ */
+fun categoryTabWidth(
+    count: Int,
+    widthDp: Float,
+    minDp: Float = CategoryTabMinDp,
+    maxDp: Float = CategoryTabMaxDp,
+): Float? {
+    if (count <= 0) return null
+    val share = widthDp / count
+    return if (share < minDp) null else share.coerceAtMost(maxDp)
+}
