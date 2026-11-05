@@ -50,7 +50,7 @@ class TileStore(private val root: File, private val userAgent: String) {
             keep(target, bytes)
             target
         } catch (e: IOException) {
-            Log.w(TAG, "tile $url not fetched", e)
+            Log.w(TAG, "tile $url not fetched: $e", e)
             null
         } finally {
             c.disconnect()
