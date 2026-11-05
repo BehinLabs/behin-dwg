@@ -165,4 +165,19 @@
     <string name="record">Opnemen</string>
     <string name="point_recorded">Punt %1$s opgeslagen in %2$s</string>
     <string name="point_not_recorded">Punt niet opgeslagen: %1$s</string>
+    <string name="tool_points">Punten</string>
+    <string name="point_elevation">Hoogte</string>
+    <string name="point_description">Beschrijving</string>
+    <string name="points_count">Punten in deze layout: %1$d</string>
+    <string name="points_search_hint">Nummer, code of tekst</string>
+    <string name="points_none">Geen punt komt overeen</string>
+    <string name="points_export">Exporteren naar CSV</string>
+    <string name="points_scope_all">Alle</string>
+    <string name="points_scope_visible">Zichtbare lagen</string>
+    <string name="points_scope_selected">Geselecteerd</string>
+    <string name="points_header">Koprij</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">CSV opslaan</string>
+    <string name="points_saved">Punten opgeslagen: %1$d</string>
+    <string name="points_not_saved">Punten niet opgeslagen: %1$s</string>
 </resources>

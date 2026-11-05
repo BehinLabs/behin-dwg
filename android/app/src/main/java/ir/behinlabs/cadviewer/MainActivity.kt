@@ -27,6 +27,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import java.io.File
 import kotlin.concurrent.thread
 import uniffi.dwg_android.Drawing
+import uniffi.dwg_android.EntityField
+import uniffi.dwg_android.PointInfo
+import uniffi.dwg_android.PointScope
 import uniffi.dwg_android.GeoInfo
 import uniffi.dwg_android.Georef
 import uniffi.dwg_android.Window
@@ -52,6 +55,16 @@ class MainActivity : ComponentActivity(), AppActions {
             val spec = pendingExport
             pendingExport = null
             if (uri != null && spec != null) export(uri, spec)
+        }
+
+    /** The points export the save dialog is for. */
+    private var pendingPoints: PointsExport? = null
+
+    private val pointsSaver =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+            val spec = pendingPoints
+            pendingPoints = null
+            if (uri != null && spec != null) writePoints(uri, spec)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -254,6 +267,7 @@ class MainActivity : ComponentActivity(), AppActions {
                 // The layout the file opens on, as the desktop does.
                 val start = it.defaultLayout()
                 state.layout = start
+                countPoints()
                 state.layers = it.layers()
                 state.sheet = null
                 state.notice = null
@@ -420,6 +434,79 @@ class MainActivity : ComponentActivity(), AppActions {
         position.toggleStakeout()
     }
 
+    override fun showPoints() {
+        if (drawing == null) return
+        state.sheet = Sheet.Points
+    }
+
+    override fun searchPoints(query: String, onResult: (List<PointInfo>) -> Unit) {
+        val d = drawing ?: return onResult(emptyList())
+        val layout = state.layout
+        thread {
+            val hits = runCatching { d.searchPoints(layout, query, POINT_HITS) }
+                .onFailure { Log.w(TAG, "point search for \"$query\" failed", it) }
+                .getOrDefault(emptyList())
+            runOnUiThread { if (drawing === d && state.layout == layout) onResult(hits) }
+        }
+    }
+
+    /** The point to zoom to once the viewer says where it is (the CPU and GPU paths place it differently). */
+    private var zoomToPoint: ULong? = null
+
+    override fun goToPoint(handle: ULong) {
+        if (drawing == null) return
+        zoomToPoint = handle
+        onPicked(handle, null)
+        viewer.selectionWindow(handle)
+    }
+
+    override fun exportPoints(spec: PointsExport) {
+        pendingPoints = spec
+        state.sheet = null
+        pointsSaver.launch(pointsExportFileName(state.name ?: "drawing"))
+    }
+
+    /** Builds the CSV off the main thread and writes it to [uri]. */
+    private fun writePoints(uri: Uri, spec: PointsExport) {
+        val d = drawing ?: return
+        val layout = state.layout
+        val options = pointCsvOptions(spec, effectiveUnits(state.geoInfo, state.drawingGeo), state.settings.coordinates)
+        val scope = when (spec.scope) {
+            PointsScope.All -> PointScope.All
+            PointsScope.VisibleLayers -> PointScope.VisibleLayers
+            PointsScope.Selected -> PointScope.Selection(listOfNotNull(state.selection?.handle))
+        }
+        thread {
+            val result = runCatching {
+                val count = d.pointsInScope(layout, scope)
+                val text = d.pointsCsv(layout, scope, options)
+                val out = contentResolver.openOutputStream(uri, "wt") ?: error(getString(R.string.cannot_write))
+                out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                count
+            }
+            runOnUiThread {
+                result.onSuccess {
+                    Toast.makeText(this, getString(R.string.points_saved, it.toInt()), Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Log.w(TAG, "points export failed", it)
+                    state.notice = Notice(getString(R.string.points_not_saved, it.message ?: getString(R.string.unknown_error)), isError = true)
+                }
+            }
+        }
+    }
+
+    /** Counts the layout's survey points (the Points tool is shown when there are some). */
+    private fun countPoints() {
+        val d = drawing ?: return
+        val layout = state.layout
+        state.pointCount = 0u
+        thread {
+            val n = runCatching { d.pointCount(layout) }
+                .onFailure { Log.w(TAG, "points not counted", it) }.getOrDefault(0u)
+            runOnUiThread { if (drawing === d && state.layout == layout) state.pointCount = n }
+        }
+    }
+
     override fun showRecordPoint() {
         if (state.position.here == null) return
         state.sheet = Sheet.RecordPoint
@@ -542,6 +629,7 @@ class MainActivity : ComponentActivity(), AppActions {
         state.selection = null
         viewer.setSelected(null)
         state.layout = i
+        countPoints()
         state.sheet = null
         state.measure = emptyList()
         if (state.dropWireframe()) d.setShaded(true)
@@ -591,7 +679,7 @@ class MainActivity : ComponentActivity(), AppActions {
         state.sheet = Sheet.Details
         val fetched = handle
         thread {
-            val rows = runCatching { d?.details(fetched) }
+            val rows = runCatching { d?.let { it.details(fetched) + pointRows(it, fetched) } }
                 .onFailure { Log.w(TAG, "details of $fetched not read", it) }.getOrNull()
             val extent = runCatching { d?.entityExtent(fetched) }
                 .onFailure { Log.w(TAG, "extent of $fetched not measured", it) }.getOrNull()
@@ -607,6 +695,10 @@ class MainActivity : ComponentActivity(), AppActions {
     private fun onSelectionWindow(handle: ULong, window: Window?) {
         if (state.selection?.handle == handle) {
             state.selection = state.selection?.copy(window = window)
+        }
+        if (zoomToPoint == handle) {
+            zoomToPoint = null
+            window?.let { viewer.zoomTo(it) }
         }
     }
 
@@ -687,7 +779,23 @@ class MainActivity : ComponentActivity(), AppActions {
         state.sheet = null
     }
 
+    /** A point's number, height, code, description and attributes, after the entity's own rows. */
+    private fun pointRows(d: Drawing, handle: ULong): List<EntityField> {
+        val info = d.pointInfo(handle) ?: return emptyList()
+        val units = effectiveUnits(state.geoInfo, state.drawingGeo)
+        val display = state.settings.coordinates
+        val rows = buildList {
+            if (info.number.isNotEmpty()) add(EntityField(getString(R.string.point_number), info.number))
+            info.z?.let { add(EntityField(getString(R.string.point_elevation), formatLength(it, units, display))) }
+            if (info.code.isNotEmpty()) add(EntityField(getString(R.string.point_code), info.code))
+            if (info.description.isNotEmpty()) add(EntityField(getString(R.string.point_description), info.description))
+        }
+        return rows + d.pointAttributes(handle)
+    }
+
     companion object {
         const val TAG = "DwgViewer"
+        /** Most search results listed. */
+        const val POINT_HITS = 200u
     }
 }

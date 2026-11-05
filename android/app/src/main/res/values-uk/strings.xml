@@ -165,4 +165,19 @@
     <string name="record">Записати</string>
     <string name="point_recorded">Точку %1$s збережено в %2$s</string>
     <string name="point_not_recorded">Точку не збережено: %1$s</string>
+    <string name="tool_points">Точки</string>
+    <string name="point_elevation">Відмітка</string>
+    <string name="point_description">Опис</string>
+    <string name="points_count">Точок у цьому аркуші: %1$d</string>
+    <string name="points_search_hint">Номер, код або текст</string>
+    <string name="points_none">Жодна точка не збігається</string>
+    <string name="points_export">Експорт у CSV</string>
+    <string name="points_scope_all">Усі</string>
+    <string name="points_scope_visible">Видимі шари</string>
+    <string name="points_scope_selected">Вибрані</string>
+    <string name="points_header">Рядок заголовка</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Зберегти CSV</string>
+    <string name="points_saved">Точки збережено: %1$d</string>
+    <string name="points_not_saved">Точки не збережено: %1$s</string>
 </resources>

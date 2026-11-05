@@ -165,4 +165,19 @@
     <string name="record">Kaydet</string>
     <string name="point_recorded">Nokta %1$s, %2$s dosyasına kaydedildi</string>
     <string name="point_not_recorded">Nokta kaydedilmedi: %1$s</string>
+    <string name="tool_points">Noktalar</string>
+    <string name="point_elevation">Kot</string>
+    <string name="point_description">Açıklama</string>
+    <string name="points_count">Bu yerleşimdeki noktalar: %1$d</string>
+    <string name="points_search_hint">Numara, kod veya metin</string>
+    <string name="points_none">Eşleşen nokta yok</string>
+    <string name="points_export">CSV olarak dışa aktar</string>
+    <string name="points_scope_all">Tümü</string>
+    <string name="points_scope_visible">Görünür katmanlar</string>
+    <string name="points_scope_selected">Seçili</string>
+    <string name="points_header">Başlık satırı</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">CSV kaydet</string>
+    <string name="points_saved">Noktalar kaydedildi: %1$d</string>
+    <string name="points_not_saved">Noktalar kaydedilemedi: %1$s</string>
 </resources>

@@ -165,4 +165,19 @@
     <string name="record">บันทึก</string>
     <string name="point_recorded">บันทึกจุด %1$s ลงใน %2$s แล้ว</string>
     <string name="point_not_recorded">ไม่ได้บันทึกจุด: %1$s</string>
+    <string name="tool_points">จุด</string>
+    <string name="point_elevation">ระดับความสูง</string>
+    <string name="point_description">คำอธิบาย</string>
+    <string name="points_count">จุดในเลย์เอาต์นี้: %1$d</string>
+    <string name="points_search_hint">หมายเลข รหัส หรือข้อความ</string>
+    <string name="points_none">ไม่พบจุดที่ตรงกัน</string>
+    <string name="points_export">ส่งออกเป็น CSV</string>
+    <string name="points_scope_all">ทั้งหมด</string>
+    <string name="points_scope_visible">เลเยอร์ที่มองเห็น</string>
+    <string name="points_scope_selected">ที่เลือก</string>
+    <string name="points_header">แถวหัวเรื่อง</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">บันทึก CSV</string>
+    <string name="points_saved">บันทึกจุดแล้ว: %1$d</string>
+    <string name="points_not_saved">บันทึกจุดไม่สำเร็จ: %1$s</string>
 </resources>

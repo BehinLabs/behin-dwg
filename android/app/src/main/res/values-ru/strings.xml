@@ -165,4 +165,19 @@
     <string name="record">Записать</string>
     <string name="point_recorded">Точка %1$s сохранена в %2$s</string>
     <string name="point_not_recorded">Точка не сохранена: %1$s</string>
+    <string name="tool_points">Точки</string>
+    <string name="point_elevation">Отметка</string>
+    <string name="point_description">Описание</string>
+    <string name="points_count">Точек в этом листе: %1$d</string>
+    <string name="points_search_hint">Номер, код или текст</string>
+    <string name="points_none">Подходящих точек нет</string>
+    <string name="points_export">Экспорт в CSV</string>
+    <string name="points_scope_all">Все</string>
+    <string name="points_scope_visible">Видимые слои</string>
+    <string name="points_scope_selected">Выбранные</string>
+    <string name="points_header">Строка заголовка</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Сохранить CSV</string>
+    <string name="points_saved">Точки сохранены: %1$d</string>
+    <string name="points_not_saved">Точки не сохранены: %1$s</string>
 </resources>

@@ -9,6 +9,7 @@ pub mod kml;
 pub mod label;
 pub mod measure;
 pub mod pdf;
+pub mod points;
 pub mod picture;
 pub mod raster;
 pub mod scene;

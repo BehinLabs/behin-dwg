@@ -165,4 +165,19 @@
     <string name="record">Aufnehmen</string>
     <string name="point_recorded">Punkt %1$s in %2$s gespeichert</string>
     <string name="point_not_recorded">Punkt nicht gespeichert: %1$s</string>
+    <string name="tool_points">Punkte</string>
+    <string name="point_elevation">Höhe</string>
+    <string name="point_description">Beschreibung</string>
+    <string name="points_count">Punkte in diesem Layout: %1$d</string>
+    <string name="points_search_hint">Nummer, Code oder Text</string>
+    <string name="points_none">Kein Punkt passt</string>
+    <string name="points_export">Als CSV exportieren</string>
+    <string name="points_scope_all">Alle</string>
+    <string name="points_scope_visible">Sichtbare Layer</string>
+    <string name="points_scope_selected">Ausgewählt</string>
+    <string name="points_header">Kopfzeile</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">CSV speichern</string>
+    <string name="points_saved">Punkte gespeichert: %1$d</string>
+    <string name="points_not_saved">Punkte nicht gespeichert: %1$s</string>
 </resources>

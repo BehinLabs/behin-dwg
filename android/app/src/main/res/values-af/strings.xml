@@ -165,4 +165,19 @@
     <string name="record">Teken aan</string>
     <string name="point_recorded">Punt %1$s gestoor in %2$s</string>
     <string name="point_not_recorded">Punt nie gestoor nie: %1$s</string>
+    <string name="tool_points">Punte</string>
+    <string name="point_elevation">Hoogte</string>
+    <string name="point_description">Beskrywing</string>
+    <string name="points_count">Punte in hierdie uitleg: %1$d</string>
+    <string name="points_search_hint">Nommer, kode of teks</string>
+    <string name="points_none">Geen punt stem ooreen nie</string>
+    <string name="points_export">Voer uit na CSV</string>
+    <string name="points_scope_all">Almal</string>
+    <string name="points_scope_visible">Sigbare lae</string>
+    <string name="points_scope_selected">Gekies</string>
+    <string name="points_header">Opskrifry</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Stoor CSV</string>
+    <string name="points_saved">Punte gestoor: %1$d</string>
+    <string name="points_not_saved">Punte nie gestoor nie: %1$s</string>
 </resources>

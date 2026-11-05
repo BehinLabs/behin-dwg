@@ -165,4 +165,19 @@
     <string name="record">記録</string>
     <string name="point_recorded">点 %1$s を %2$s に保存しました</string>
     <string name="point_not_recorded">点を保存できませんでした: %1$s</string>
+    <string name="tool_points">ポイント</string>
+    <string name="point_elevation">標高</string>
+    <string name="point_description">説明</string>
+    <string name="points_count">このレイアウトのポイント数: %1$d</string>
+    <string name="points_search_hint">番号、コード、またはテキスト</string>
+    <string name="points_none">一致するポイントがありません</string>
+    <string name="points_export">CSV に書き出す</string>
+    <string name="points_scope_all">すべて</string>
+    <string name="points_scope_visible">表示中の画層</string>
+    <string name="points_scope_selected">選択中</string>
+    <string name="points_header">ヘッダー行</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">CSV を保存</string>
+    <string name="points_saved">ポイントを保存しました: %1$d</string>
+    <string name="points_not_saved">ポイントを保存できませんでした: %1$s</string>
 </resources>

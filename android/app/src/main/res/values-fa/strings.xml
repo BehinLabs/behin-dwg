@@ -177,4 +177,19 @@
     <string name="record">ثبت</string>
     <string name="point_recorded">نقطهٔ %1$s در %2$s ذخیره شد</string>
     <string name="point_not_recorded">نقطه ذخیره نشد: %1$s</string>
+    <string name="tool_points">نقاط</string>
+    <string name="point_elevation">ارتفاع</string>
+    <string name="point_description">توضیح</string>
+    <string name="points_count">نقاط در این چیدمان: %1$d</string>
+    <string name="points_search_hint">شماره، کد یا متن</string>
+    <string name="points_none">هیچ نقطه‌ای مطابقت ندارد</string>
+    <string name="points_export">خروجی CSV</string>
+    <string name="points_scope_all">همه</string>
+    <string name="points_scope_visible">لایه‌های قابل‌مشاهده</string>
+    <string name="points_scope_selected">انتخاب‌شده</string>
+    <string name="points_header">ردیف عنوان</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">ذخیرهٔ CSV</string>
+    <string name="points_saved">نقاط ذخیره شد: %1$d</string>
+    <string name="points_not_saved">نقاط ذخیره نشد: %1$s</string>
 </resources>

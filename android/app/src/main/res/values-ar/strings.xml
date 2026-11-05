@@ -165,4 +165,19 @@
     <string name="record">تسجيل</string>
     <string name="point_recorded">حُفظت النقطة %1$s في %2$s</string>
     <string name="point_not_recorded">لم تُحفظ النقطة: %1$s</string>
+    <string name="tool_points">النقاط</string>
+    <string name="point_elevation">المنسوب</string>
+    <string name="point_description">الوصف</string>
+    <string name="points_count">النقاط في هذا التخطيط: %1$d</string>
+    <string name="points_search_hint">الرقم أو الرمز أو النص</string>
+    <string name="points_none">لا توجد نقطة مطابقة</string>
+    <string name="points_export">تصدير إلى CSV</string>
+    <string name="points_scope_all">الكل</string>
+    <string name="points_scope_visible">الطبقات المرئية</string>
+    <string name="points_scope_selected">المحدد</string>
+    <string name="points_header">صف العناوين</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">حفظ CSV</string>
+    <string name="points_saved">تم حفظ النقاط: %1$d</string>
+    <string name="points_not_saved">لم تُحفظ النقاط: %1$s</string>
 </resources>

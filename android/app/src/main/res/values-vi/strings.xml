@@ -165,4 +165,19 @@
     <string name="record">Ghi</string>
     <string name="point_recorded">Đã lưu điểm %1$s vào %2$s</string>
     <string name="point_not_recorded">Chưa lưu được điểm: %1$s</string>
+    <string name="tool_points">Điểm</string>
+    <string name="point_elevation">Cao độ</string>
+    <string name="point_description">Mô tả</string>
+    <string name="points_count">Số điểm trong bố cục này: %1$d</string>
+    <string name="points_search_hint">Số hiệu, mã hoặc văn bản</string>
+    <string name="points_none">Không có điểm nào khớp</string>
+    <string name="points_export">Xuất ra CSV</string>
+    <string name="points_scope_all">Tất cả</string>
+    <string name="points_scope_visible">Lớp đang hiển thị</string>
+    <string name="points_scope_selected">Đã chọn</string>
+    <string name="points_header">Dòng tiêu đề</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Lưu CSV</string>
+    <string name="points_saved">Đã lưu điểm: %1$d</string>
+    <string name="points_not_saved">Chưa lưu được điểm: %1$s</string>
 </resources>

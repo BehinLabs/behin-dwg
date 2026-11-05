@@ -165,4 +165,19 @@
     <string name="record">Registrar</string>
     <string name="point_recorded">Ponto %1$s salvo em %2$s</string>
     <string name="point_not_recorded">Ponto não salvo: %1$s</string>
+    <string name="tool_points">Pontos</string>
+    <string name="point_elevation">Cota</string>
+    <string name="point_description">Descrição</string>
+    <string name="points_count">Pontos neste layout: %1$d</string>
+    <string name="points_search_hint">Número, código ou texto</string>
+    <string name="points_none">Nenhum ponto corresponde</string>
+    <string name="points_export">Exportar para CSV</string>
+    <string name="points_scope_all">Todos</string>
+    <string name="points_scope_visible">Camadas visíveis</string>
+    <string name="points_scope_selected">Selecionado</string>
+    <string name="points_header">Linha de cabeçalho</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Salvar CSV</string>
+    <string name="points_saved">Pontos salvos: %1$d</string>
+    <string name="points_not_saved">Pontos não salvos: %1$s</string>
 </resources>

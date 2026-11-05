@@ -82,6 +82,7 @@ private val ToolId.label: Int
         ToolId.HeadingUp -> R.string.tool_heading_up
         ToolId.Stakeout -> R.string.tool_stakeout
         ToolId.RecordPoint -> R.string.tool_record_point
+        ToolId.Points -> R.string.tool_points
         ToolId.Layers -> R.string.layers
         ToolId.Layouts -> R.string.layouts
         ToolId.Section -> R.string.section
@@ -105,6 +106,7 @@ private val ToolId.icon: ImageVector
         ToolId.HeadingUp -> AppIcons.Explore
         ToolId.Stakeout -> AppIcons.Flag
         ToolId.RecordPoint -> AppIcons.AddLocation
+        ToolId.Points -> AppIcons.Place
         ToolId.Layers -> AppIcons.Layers
         ToolId.Layouts -> AppIcons.Layout
         ToolId.Section -> AppIcons.Section
@@ -132,6 +134,7 @@ internal fun AppState.toolContext() = ToolContext(
     headingUp = position.headingUp,
     stakingOut = stakeout != null,
     model = layout == 0u,
+    hasPoints = pointCount > 0u,
 )
 
 /**

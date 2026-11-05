@@ -165,4 +165,19 @@
     <string name="record">記錄</string>
     <string name="point_recorded">點 %1$s 已儲存至 %2$s</string>
     <string name="point_not_recorded">點未儲存：%1$s</string>
+    <string name="tool_points">點</string>
+    <string name="point_elevation">高程</string>
+    <string name="point_description">說明</string>
+    <string name="points_count">此配置中的點:%1$d</string>
+    <string name="points_search_hint">編號、代碼或文字</string>
+    <string name="points_none">沒有符合的點</string>
+    <string name="points_export">匯出為 CSV</string>
+    <string name="points_scope_all">全部</string>
+    <string name="points_scope_visible">可見圖層</string>
+    <string name="points_scope_selected">已選取</string>
+    <string name="points_header">標題列</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">儲存 CSV</string>
+    <string name="points_saved">已儲存點:%1$d</string>
+    <string name="points_not_saved">未能儲存點:%1$s</string>
 </resources>

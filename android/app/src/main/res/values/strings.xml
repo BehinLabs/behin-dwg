@@ -197,4 +197,19 @@
     <string name="record">Record</string>
     <string name="point_recorded">Point %1$s saved to %2$s</string>
     <string name="point_not_recorded">Point not saved: %1$s</string>
+    <string name="tool_points">Points</string>
+    <string name="point_elevation">Elevation</string>
+    <string name="point_description">Description</string>
+    <string name="points_count">Points in this layout: %1$d</string>
+    <string name="points_search_hint">Number, code or text</string>
+    <string name="points_none">No point matches</string>
+    <string name="points_export">Export to CSV</string>
+    <string name="points_scope_all">All</string>
+    <string name="points_scope_visible">Visible layers</string>
+    <string name="points_scope_selected">Selected</string>
+    <string name="points_header">Header row</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Save CSV</string>
+    <string name="points_saved">Points saved: %1$d</string>
+    <string name="points_not_saved">Points not saved: %1$s</string>
 </resources>

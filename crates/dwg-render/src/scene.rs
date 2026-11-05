@@ -2291,7 +2291,7 @@ impl Document {
         Some(rows)
     }
 
-    fn layer_index(&self, e: &EntityCommon, own: u64) -> Option<usize> {
+    pub(crate) fn layer_index(&self, e: &EntityCommon, own: u64) -> Option<usize> {
         let h = e.layer.resolve(Handle(own))?;
         self.layer_by_handle.get(&h.0).copied()
     }

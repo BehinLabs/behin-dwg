@@ -165,4 +165,19 @@
     <string name="record">दर्ज करें</string>
     <string name="point_recorded">बिंदु %1$s को %2$s में सहेजा गया</string>
     <string name="point_not_recorded">बिंदु सहेजा नहीं गया: %1$s</string>
+    <string name="tool_points">बिंदु</string>
+    <string name="point_elevation">ऊँचाई</string>
+    <string name="point_description">विवरण</string>
+    <string name="points_count">इस लेआउट में बिंदु: %1$d</string>
+    <string name="points_search_hint">क्रमांक, कोड या पाठ</string>
+    <string name="points_none">कोई बिंदु मेल नहीं खाता</string>
+    <string name="points_export">CSV में निर्यात करें</string>
+    <string name="points_scope_all">सभी</string>
+    <string name="points_scope_visible">दृश्यमान परतें</string>
+    <string name="points_scope_selected">चयनित</string>
+    <string name="points_header">शीर्षक पंक्ति</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">CSV सहेजें</string>
+    <string name="points_saved">बिंदु सहेजे गए: %1$d</string>
+    <string name="points_not_saved">बिंदु सहेजे नहीं गए: %1$s</string>
 </resources>

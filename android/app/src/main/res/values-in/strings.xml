@@ -165,4 +165,19 @@
     <string name="record">Rekam</string>
     <string name="point_recorded">Titik %1$s disimpan ke %2$s</string>
     <string name="point_not_recorded">Titik tidak disimpan: %1$s</string>
+    <string name="tool_points">Titik</string>
+    <string name="point_elevation">Elevasi</string>
+    <string name="point_description">Deskripsi</string>
+    <string name="points_count">Titik di tata letak ini: %1$d</string>
+    <string name="points_search_hint">Nomor, kode, atau teks</string>
+    <string name="points_none">Tidak ada titik yang cocok</string>
+    <string name="points_export">Ekspor ke CSV</string>
+    <string name="points_scope_all">Semua</string>
+    <string name="points_scope_visible">Layer terlihat</string>
+    <string name="points_scope_selected">Dipilih</string>
+    <string name="points_header">Baris judul</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Simpan CSV</string>
+    <string name="points_saved">Titik disimpan: %1$d</string>
+    <string name="points_not_saved">Titik tidak disimpan: %1$s</string>
 </resources>

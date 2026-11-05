@@ -165,4 +165,19 @@
     <string name="record">Zapisz</string>
     <string name="point_recorded">Punkt %1$s zapisany w %2$s</string>
     <string name="point_not_recorded">Punkt nie został zapisany: %1$s</string>
+    <string name="tool_points">Punkty</string>
+    <string name="point_elevation">Rzędna</string>
+    <string name="point_description">Opis</string>
+    <string name="points_count">Punkty w tym układzie: %1$d</string>
+    <string name="points_search_hint">Numer, kod lub tekst</string>
+    <string name="points_none">Brak pasującego punktu</string>
+    <string name="points_export">Eksportuj do CSV</string>
+    <string name="points_scope_all">Wszystkie</string>
+    <string name="points_scope_visible">Widoczne warstwy</string>
+    <string name="points_scope_selected">Zaznaczone</string>
+    <string name="points_header">Wiersz nagłówka</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Zapisz CSV</string>
+    <string name="points_saved">Zapisano punkty: %1$d</string>
+    <string name="points_not_saved">Nie zapisano punktów: %1$s</string>
 </resources>

@@ -165,4 +165,19 @@
     <string name="record">Lever</string>
     <string name="point_recorded">Point %1$s enregistré dans %2$s</string>
     <string name="point_not_recorded">Point non enregistré : %1$s</string>
+    <string name="tool_points">Points</string>
+    <string name="point_elevation">Altitude</string>
+    <string name="point_description">Description</string>
+    <string name="points_count">Points dans cette présentation : %1$d</string>
+    <string name="points_search_hint">Numéro, code ou texte</string>
+    <string name="points_none">Aucun point ne correspond</string>
+    <string name="points_export">Exporter en CSV</string>
+    <string name="points_scope_all">Tous</string>
+    <string name="points_scope_visible">Calques visibles</string>
+    <string name="points_scope_selected">Sélection</string>
+    <string name="points_header">Ligne d\'en-tête</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Enregistrer le CSV</string>
+    <string name="points_saved">Points enregistrés : %1$d</string>
+    <string name="points_not_saved">Points non enregistrés : %1$s</string>
 </resources>

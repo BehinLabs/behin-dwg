@@ -165,4 +165,19 @@
     <string name="record">רישום</string>
     <string name="point_recorded">נקודה %1$s נשמרה ב-%2$s</string>
     <string name="point_not_recorded">הנקודה לא נשמרה: %1$s</string>
+    <string name="tool_points">נקודות</string>
+    <string name="point_elevation">גובה</string>
+    <string name="point_description">תיאור</string>
+    <string name="points_count">נקודות בפריסה זו: %1$d</string>
+    <string name="points_search_hint">מספר, קוד או טקסט</string>
+    <string name="points_none">אין נקודה תואמת</string>
+    <string name="points_export">ייצוא ל-CSV</string>
+    <string name="points_scope_all">הכול</string>
+    <string name="points_scope_visible">שכבות גלויות</string>
+    <string name="points_scope_selected">נבחר</string>
+    <string name="points_header">שורת כותרת</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">שמירת CSV</string>
+    <string name="points_saved">נקודות נשמרו: %1$d</string>
+    <string name="points_not_saved">הנקודות לא נשמרו: %1$s</string>
 </resources>

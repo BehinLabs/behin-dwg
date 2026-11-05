@@ -165,4 +165,19 @@
     <string name="record">درج کریں</string>
     <string name="point_recorded">نقطہ %1$s، %2$s میں محفوظ ہو گیا</string>
     <string name="point_not_recorded">نقطہ محفوظ نہیں ہوا: %1$s</string>
+    <string name="tool_points">نقاط</string>
+    <string name="point_elevation">بلندی</string>
+    <string name="point_description">تفصیل</string>
+    <string name="points_count">اس لے آؤٹ میں نقاط: %1$d</string>
+    <string name="points_search_hint">نمبر، کوڈ یا متن</string>
+    <string name="points_none">کوئی نقطہ مطابقت نہیں رکھتا</string>
+    <string name="points_export">CSV میں برآمد کریں</string>
+    <string name="points_scope_all">سب</string>
+    <string name="points_scope_visible">نظر آنے والی تہیں</string>
+    <string name="points_scope_selected">منتخب</string>
+    <string name="points_header">عنوان کی قطار</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">CSV محفوظ کریں</string>
+    <string name="points_saved">نقاط محفوظ ہو گئے: %1$d</string>
+    <string name="points_not_saved">نقاط محفوظ نہیں ہوئے: %1$s</string>
 </resources>

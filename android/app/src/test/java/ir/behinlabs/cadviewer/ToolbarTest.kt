@@ -15,9 +15,17 @@ class ToolbarTest {
     private fun List<ToolState>.of(id: ToolId) = first { it.id == id }
 
     @Test fun everyToolIsInItsCategoryAndEveryCategoryIsShown() {
-        val tools = toolStates(plan.copy(is3d = true))
+        val tools = toolStates(plan.copy(is3d = true, hasPoints = true))
         assertEquals(ToolId.entries.toSet(), tools.map { it.id }.toSet())
         assertEquals(ToolCategory.entries, categories(tools))
+    }
+
+    @Test fun pointsAreOfferedOnlyWhereTheLayoutHasSome() {
+        assertFalse(ToolId.Points in toolStates(plan).map { it.id })
+        val tool = toolStates(plan.copy(hasPoints = true)).of(ToolId.Points)
+        assertTrue(tool.enabled)
+        assertNull(tool.active)
+        assertEquals(ToolCategory.Survey, tool.id.category)
     }
 
     @Test fun aPlanHasNoThreeDTools() {

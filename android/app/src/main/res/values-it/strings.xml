@@ -165,4 +165,19 @@
     <string name="record">Rileva</string>
     <string name="point_recorded">Punto %1$s salvato in %2$s</string>
     <string name="point_not_recorded">Punto non salvato: %1$s</string>
+    <string name="tool_points">Punti</string>
+    <string name="point_elevation">Quota</string>
+    <string name="point_description">Descrizione</string>
+    <string name="points_count">Punti in questo layout: %1$d</string>
+    <string name="points_search_hint">Numero, codice o testo</string>
+    <string name="points_none">Nessun punto corrisponde</string>
+    <string name="points_export">Esporta in CSV</string>
+    <string name="points_scope_all">Tutti</string>
+    <string name="points_scope_visible">Layer visibili</string>
+    <string name="points_scope_selected">Selezionato</string>
+    <string name="points_header">Riga di intestazione</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Salva CSV</string>
+    <string name="points_saved">Punti salvati: %1$d</string>
+    <string name="points_not_saved">Punti non salvati: %1$s</string>
 </resources>

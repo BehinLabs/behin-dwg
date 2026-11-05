@@ -165,4 +165,19 @@
     <string name="record">기록</string>
     <string name="point_recorded">점 %1$s을(를) %2$s에 저장했습니다</string>
     <string name="point_not_recorded">점을 저장하지 못했습니다: %1$s</string>
+    <string name="tool_points">점</string>
+    <string name="point_elevation">표고</string>
+    <string name="point_description">설명</string>
+    <string name="points_count">이 레이아웃의 점: %1$d</string>
+    <string name="points_search_hint">번호, 코드 또는 텍스트</string>
+    <string name="points_none">일치하는 점이 없습니다</string>
+    <string name="points_export">CSV로 내보내기</string>
+    <string name="points_scope_all">모두</string>
+    <string name="points_scope_visible">표시된 레이어</string>
+    <string name="points_scope_selected">선택됨</string>
+    <string name="points_header">머리글 행</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">CSV 저장</string>
+    <string name="points_saved">점을 저장했습니다: %1$d</string>
+    <string name="points_not_saved">점을 저장하지 못했습니다: %1$s</string>
 </resources>

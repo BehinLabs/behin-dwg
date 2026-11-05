@@ -19,6 +19,7 @@ enum class ToolId(val category: ToolCategory) {
     HeadingUp(ToolCategory.Survey),
     Stakeout(ToolCategory.Survey),
     RecordPoint(ToolCategory.Survey),
+    Points(ToolCategory.Survey),
     Layers(ToolCategory.View),
     Layouts(ToolCategory.View),
     Section(ToolCategory.View),
@@ -51,6 +52,8 @@ data class ToolContext(
     val stakingOut: Boolean = false,
     /** The model is shown (positions mean nothing on a paper layout). */
     val model: Boolean = true,
+    /** The layout holds survey points (POINTs, blocks with attributes). */
+    val hasPoints: Boolean = false,
 )
 
 /** A tool as shown: `active` is null for an action, else whether its mode is on. */
@@ -71,6 +74,7 @@ fun toolStates(c: ToolContext): List<ToolState> = buildList {
     add(ToolState(ToolId.HeadingUp, plan && c.positionOn, c.headingUp))
     add(ToolState(ToolId.Stakeout, plan, c.stakingOut))
     add(ToolState(ToolId.RecordPoint, plan && c.located, null))
+    if (c.hasPoints) add(ToolState(ToolId.Points, r, null))
     add(ToolState(ToolId.Layers, r, null))
     add(ToolState(ToolId.Layouts, r, null))
     if (c.is3d) {
@@ -104,6 +108,7 @@ fun AppActions.run(id: ToolId) = when (id) {
     ToolId.HeadingUp -> toggleHeadingUp()
     ToolId.Stakeout -> toggleStakeout()
     ToolId.RecordPoint -> showRecordPoint()
+    ToolId.Points -> showPoints()
     ToolId.Layers -> showLayers()
     ToolId.Layouts -> showLayouts()
     ToolId.Section -> showSection()

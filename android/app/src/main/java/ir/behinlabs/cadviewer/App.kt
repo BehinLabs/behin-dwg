@@ -129,6 +129,7 @@ import kotlin.math.hypot
 import uniffi.dwg_android.Angle
 import uniffi.dwg_android.Bbox
 import uniffi.dwg_android.EntityExtent
+import uniffi.dwg_android.PointInfo
 import uniffi.dwg_android.EntityField
 import uniffi.dwg_android.SnapKind
 import uniffi.dwg_android.GeoInfo
@@ -140,7 +141,7 @@ import uniffi.dwg_android.Window
 /** A line to show at the bottom: progress ("Opening x…") or an error. */
 data class Notice(val text: String, val busy: Boolean = false, val isError: Boolean = false)
 
-enum class Sheet { Layouts, Layers, Section, Details, Info, Export, Geo, Snaps, RecordPoint }
+enum class Sheet { Layouts, Layers, Section, Details, Info, Export, Geo, Snaps, RecordPoint, Points }
 
 /** What Measure measures: a distance between two points, or an area of many. */
 enum class MeasureMode { Distance, Area }
@@ -240,6 +241,14 @@ interface AppActions {
     fun toggleStakeout()
     /** Asks for a number and code to record a point at the position. */
     fun showRecordPoint()
+    /** Search the layout's survey points and export them to CSV. */
+    fun showPoints()
+    /** Finds the points matching a search (off the main thread; the result comes to [onResult]). */
+    fun searchPoints(query: String, onResult: (List<PointInfo>) -> Unit)
+    /** Zooms to a point and shows its attributes. */
+    fun goToPoint(handle: ULong)
+    /** Asks where to save, then writes the points as CSV. */
+    fun exportPoints(spec: PointsExport)
     /** Records a point at the position to the drawing's points file. */
     fun recordPoint(number: String, code: String)
     fun viewBack()
@@ -311,6 +320,8 @@ class AppState {
     var stakeout by mutableStateOf<StakeState?>(null)
     /** The points recorded for this drawing (its points file). */
     var recorded by mutableStateOf<List<RecordedPoint>>(emptyList())
+    /** The survey points in the shown layout (0: the Points tool is left out). */
+    var pointCount by mutableStateOf(0u)
     lateinit var actions: AppActions
     lateinit var host: View
 }
@@ -462,6 +473,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Sheet.Geo -> GeoSheet(state)
                 Sheet.Snaps -> SnapsSheet(state)
                 Sheet.RecordPoint -> RecordPointSheet(state)
+                Sheet.Points -> PointsSheet(state)
                 null -> {}
             }
 

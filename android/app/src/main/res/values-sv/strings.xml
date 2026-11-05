@@ -165,4 +165,19 @@
     <string name="record">Registrera</string>
     <string name="point_recorded">Punkt %1$s sparad i %2$s</string>
     <string name="point_not_recorded">Punkten sparades inte: %1$s</string>
+    <string name="tool_points">Punkter</string>
+    <string name="point_elevation">Höjd</string>
+    <string name="point_description">Beskrivning</string>
+    <string name="points_count">Punkter i denna layout: %1$d</string>
+    <string name="points_search_hint">Nummer, kod eller text</string>
+    <string name="points_none">Ingen punkt matchar</string>
+    <string name="points_export">Exportera till CSV</string>
+    <string name="points_scope_all">Alla</string>
+    <string name="points_scope_visible">Synliga lager</string>
+    <string name="points_scope_selected">Markerad</string>
+    <string name="points_header">Rubrikrad</string>
+    <string name="delimiter_tab">Tab</string>
+    <string name="points_save_csv">Spara CSV</string>
+    <string name="points_saved">Punkter sparade: %1$d</string>
+    <string name="points_not_saved">Punkter sparades inte: %1$s</string>
 </resources>
