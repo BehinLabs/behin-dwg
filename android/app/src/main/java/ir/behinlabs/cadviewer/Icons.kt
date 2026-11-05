@@ -80,9 +80,14 @@ private const val FOLDER_OPEN =
     "M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2z" +
         "m0 12H4V8h16v10z"
 
+/** A magnifying glass with square corners inside its lens: fit the drawing to the view. */
 private const val FIT_SCREEN =
-    "M17 4h3c1.1 0 2 .9 2 2v2h-2V6h-3V4zM4 8V6h3V4H4c-1.1 0-2 .9-2 2v2h2zm16 8v2h-3v2h3c1.1 0 2-.9 " +
-        "2-2v-2h-2zM7 18H4v-2H2v2c0 1.1.9 2 2 2h3v-2zM18 8H6v8h12V8z"
+    // The lens's ring (outer clockwise, inner counter-clockwise) and the handle.
+    "M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z" +
+        "M15.3 16.7l1.4-1.4 5.6 5.6-1.4 1.4z" +
+        // The four corners of a square, one L each.
+        "M6.5 6.5H9v1.4H7.9V9H6.5zM13.5 6.5H11v1.4h1.1V9h1.4z" +
+        "M6.5 13.5H9v-1.4H7.9V11H6.5zM13.5 13.5H11v-1.4h1.1V11h1.4z"
 
 private const val LAYERS =
     "M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 " +
