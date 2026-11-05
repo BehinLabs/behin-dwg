@@ -16,14 +16,21 @@ internal fun parentOf(t: Tile, levels: Int): Tile? =
     if (levels < 0 || t.z < levels.toUInt()) null else Tile(t.z - levels.toUInt(), t.x shr levels, t.y shr levels)
 
 /**
- * What the view needs of the map: the tiles for the view, then the cached
- * coarser tiles beneath them, so a view still loading shows blurred map
- * where it will show sharp map, not a blank.
+ * What to draw for the tiles a view needs: each tile when it is cached, else
+ * the nearest cached tile above it (a coarser, blurred stand-in, until the
+ * sharp one arrives). A stand-in is drawn only where a tile is missing:
+ * drawn under tiles that are there too, it would show through them as
+ * opacity. Coarsest first, so finer tiles cover; no tile twice.
  */
-internal fun withParents(tiles: List<Tile>, levels: Int = PARENT_LEVELS): List<Tile> =
-    (tiles.flatMap { t -> (levels downTo 1).mapNotNull { parentOf(t, it) } } + tiles).distinct()
+internal fun coverage(tiles: List<Tile>, isCached: (Tile) -> Boolean, levels: Int = PARENT_LEVELS): List<Tile> =
+    tiles.mapNotNull { t ->
+        if (isCached(t)) t else (1..levels).firstNotNullOfOrNull { k -> parentOf(t, k)?.takeIf(isCached) }
+    }.distinct().sortedBy { it.z }
 
 private const val PARENT_LEVELS = 3
+
+/** Stands for "no file" in a lookup (a `File` is needed for the map's type). */
+private val NOT_CACHED = java.io.File("")
 
 /** The view a map is made for: the drawing window on screen, the screen's scale and the choices. */
 data class MapView(val georef: Georef, val window: Window, val unitsPerPixel: Double, val prefs: BasemapPrefs)
@@ -71,11 +78,13 @@ class BasemapController(
         val template = v.prefs.template() ?: return
         val tiles = runCatching { tilesOf(v) }
             .onFailure { Log.w(TAG, "map tiles not chosen", it) }.getOrDefault(emptyList())
-        val files = withParents(tiles).mapNotNull { t -> store.cached(template, t)?.let { TileFile(t, it.path) } }
+        val have = HashMap<Tile, java.io.File>()
+        val isCached = { t: Tile -> have.getOrPut(t) { store.cached(template, t) ?: NOT_CACHED }.let { it !== NOT_CACHED } }
+        val files = coverage(tiles, isCached).map { TileFile(it, have.getValue(it).path) }
         map.setTiles(v.georef, files, v.prefs.coercedOpacity().toDouble())
         onMain { if (gen == generation.get()) show(map) }
         if (!fetch) return
-        for (t in tiles.filter { tile -> files.none { it.tile == tile } }) {
+        for (t in tiles.filter { tile -> !isCached(tile) }) {
             downloads.execute {
                 if (gen != generation.get()) return@execute
                 if (store.fetch(template, t) != null) builder.execute { rebuild(gen, fetch = false) }

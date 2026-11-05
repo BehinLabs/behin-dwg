@@ -40,14 +40,20 @@ class BasemapTest {
         assertNull(parentOf(t, -1))
     }
 
-    @Test fun aViewAsksForItsTilesAndTheCachedOnesAbove() {
-        val t = Tile(14u, 10001u, 6701u)
-        val all = withParents(listOf(t, Tile(14u, 10002u, 6701u)))
-        // Coarsest first, so finer tiles are drawn over them; no tile twice.
-        assertEquals(all.distinct(), all)
-        assertEquals(11u, all.first().z)
-        assertTrue(t in all && all.last().z == 14u)
-        assertEquals(listOf(t), withParents(listOf(t), 0))
+    @Test fun aStandInIsDrawnOnlyWhereATileIsMissing() {
+        val a = Tile(14u, 10001u, 6701u)
+        val b = Tile(14u, 10002u, 6701u)
+        val parentOfA = parentOf(a, 2)!!
+        // Both cached: just them, however many coarser tiles are cached too.
+        val all = coverage(listOf(a, b), { true })
+        assertEquals(listOf(a, b), all)
+        // `a` is missing: its nearest cached ancestor stands in, under `b`.
+        val cached = setOf(b, parentOfA, parentOf(a, 3)!!)
+        assertEquals(listOf(parentOfA, b), coverage(listOf(a, b), { it in cached }))
+        // Nothing cached anywhere: nothing to draw.
+        assertEquals(emptyList<Tile>(), coverage(listOf(a, b), { false }))
+        // Neighbours with one ancestor share it.
+        assertEquals(1, coverage(listOf(a, a.copy(y = 6700u)), { it == parentOf(a, 1) }).size)
     }
 
     @Test fun aWindowNeedsAllFourCorners() {

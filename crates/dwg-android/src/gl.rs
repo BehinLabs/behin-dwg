@@ -861,6 +861,50 @@ impl GlRenderer {
             width: w,
             height: h,
         };
+        // The map first: under everything (the 3D part's lines too), on the
+        // cleared background, in the plan's own view.
+        let map_key = st.basemap.as_ref().map(|b| (b.version(), ix.version));
+        if map_key != st.basemap_sent {
+            match &st.basemap {
+                Some(b) => {
+                    let (pictures, alpha) = b.pictures();
+                    shared.set_underlay(
+                        Some(pictures),
+                        alpha,
+                        ix.origin,
+                        scene.drawing.doc.layers.len(),
+                    );
+                }
+                None => shared.set_underlay(None, 1.0, ix.origin, 0),
+            }
+            st.basemap_sent = map_key;
+        }
+        let plan =
+            (azimuth - scene.azimuth).abs() < 1e-6 && (elevation - scene.elevation).abs() < 1e-6;
+        if st.basemap.is_some() && azimuth == 0.0 && elevation == 90.0 && plan {
+            let map_view = ViewParams {
+                center: [
+                    (view.center_x + scene.built_k[0] - ix.origin[0]) as f32,
+                    (view.center_y + scene.built_k[1] - ix.origin[1]) as f32,
+                ],
+                scale: scale as f32,
+                lift: None,
+                spin: view.rotation as f32,
+            };
+            shared.paint_underlay(gl, &map_view, vp, density);
+            // Its pass changed the blending the others draw with (premultiplied,
+            // as set at the start of the frame).
+            unsafe {
+                gl.enable(glow::BLEND);
+                gl.blend_equation_separate(glow::FUNC_ADD, glow::FUNC_ADD);
+                gl.blend_func_separate(
+                    glow::ONE,
+                    glow::ONE_MINUS_SRC_ALPHA,
+                    glow::ONE_MINUS_DST_ALPHA,
+                    glow::ONE,
+                );
+            }
+        }
         if let Some(world) = &scene.world {
             if let Some(data) = world.data.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 shared.set_world(data);
@@ -984,26 +1028,6 @@ impl GlRenderer {
                 }
             }
             passes.push(Pass::Selection(level, st.sel_version));
-        }
-        // The map first: under every pass, on the cleared background.
-        let map_key = st.basemap.as_ref().map(|b| (b.version(), ix.version));
-        if map_key != st.basemap_sent {
-            match &st.basemap {
-                Some(b) => {
-                    let (pictures, alpha) = b.pictures();
-                    shared.set_underlay(
-                        Some(pictures),
-                        alpha,
-                        ix.origin,
-                        scene.drawing.doc.layers.len(),
-                    );
-                }
-                None => shared.set_underlay(None, 1.0, ix.origin, 0),
-            }
-            st.basemap_sent = map_key;
-        }
-        if st.basemap.is_some() {
-            shared.paint_underlay(gl, &params, vp, density);
         }
         for pass in &passes {
             shared.paint(gl, ix.version, pass, &params, vp, density);
