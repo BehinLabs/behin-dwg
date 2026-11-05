@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="welcome_body">برای مشاهده، یک نقشهٔ DWG یا DXF را باز کنید.\nبرای جابه‌جایی بکشید، برای بزرگ‌نمایی دو انگشت را از هم دور کنید، برای چرخاندن نقشهٔ دوبعدی دو انگشت را بچرخانید؛ مدل سه‌بعدی با یک انگشت می‌چرخد.</string>
-    <string name="choose_drawing">انتخاب نقشه</string>
+    <string name="welcome_body">برای مشاهده، یک فایل DWG یا DXF را باز کنید.\nبرای جابه‌جایی بکشید، برای بزرگ‌نمایی دو انگشت را از هم دور کنید، برای چرخاندن نقشهٔ دوبعدی دو انگشت را بچرخانید؛ مدل سه‌بعدی با یک انگشت می‌چرخد.</string>
+    <string name="choose_drawing">انتخاب فایل</string>
     <string name="fit_drawing">جا دادن نقشه در صفحه</string>
     <string name="open">باز کردن</string>
     <string name="layers">لایه‌ها</string>
@@ -18,7 +18,7 @@
     <string name="next_view">نمای بعدی</string>
     <string name="measure_first">روی نقطهٔ اول بزنید</string>
     <string name="measure_second">روی نقطهٔ دوم بزنید</string>
-    <string name="measure_again">برای اندازه‌گیری جدید بزنید</string>
+    <string name="measure_again">برای اندازه‌گیری جدید روی نقطه ای بزنید</string>
     <string name="done">تمام</string>
     <string name="details_unreadable">مشخصات نقشه خوانده نشد.</string>
     <string name="details">مشخصات</string>
@@ -35,19 +35,19 @@
     <string name="save_as">ذخیره به‌عنوان</string>
     <string name="version">نسخه</string>
     <string name="company">بهین رایانش آزاد</string>
-    <string name="about_app">Behin CAD Viewer نقشه‌های DWG و DXF اتوکد را بدون نیاز به اتوکد و بدون اینترنت روی گوشی شما باز می‌کند. جابه‌جا کنید، بزرگ‌نمایی کنید، نقشه را بچرخانید، میان چیدمان‌ها و لایه‌ها جابه‌جا شوید، یک شیء را انتخاب کنید و کل نقشه یا فقط شیء انتخاب‌شده را با قالبی دیگر ذخیره کنید.</string>
+    <string name="about_app">Behin CAD Viewer فایل های DWG و DXF اتوکد را بدون نیاز به اتوکد و بدون اینترنت روی گوشی شما باز می‌کند. جابه‌جا کنید، بزرگ‌نمایی کنید، نقشه را بچرخانید، میان چیدمان‌ها و لایه‌ها جابه‌جا شوید، یک ترسیم را انتخاب کنید و کل نقشه یا فقط ترسیم انتخاب‌شده را با قالبی دیگر ذخیره کنید.</string>
     <string name="about_free_title">رایگان و متن‌باز</string>
     <string name="about_free">Behin CAD Viewer رایگان است، بدون تبلیغ و بدون ردیابی، و متن‌باز است: کد آن با مجوزهای MIT و Apache 2.0 منتشر شده است تا بتوانید آن را بخوانید، دوباره به کار ببرید و بهبود دهید.</string>
     <string name="about_more">وب‌جی‌آی‌اس ما و دیگر برنامه‌هایمان را در Web-GIS.ir ببینید.</string>
     <string name="paper">کاغذ</string>
     <string name="width">عرض</string>
-    <string name="crs_label">سامانهٔ مختصات نقشه</string>
+    <string name="crs_label">سیستم مختصات نقشه</string>
     <string name="export_hint_versioned">کل نقشه را با نسخهٔ انتخاب‌شدهٔ AutoCAD می‌نویسد.</string>
     <string name="export_hint_geo">در WGS 84 (طول و عرض جغرافیایی) نوشته می‌شود.</string>
     <string name="export_hint_view">چیدمان فعلی را همان‌طور که اکنون دیده می‌شود و با لایه‌های نمایان ترسیم می‌کند.</string>
-    <string name="export_hint_versioned_selected">فقط شیء انتخاب‌شده را با نسخهٔ AutoCAD انتخابی می‌نویسد.</string>
-    <string name="export_hint_view_selected">فقط شیء انتخاب‌شده را، همان‌گونه که اکنون دیده می‌شود، می‌کشد.</string>
-    <string name="selected_only">فقط شیء انتخاب‌شده</string>
+    <string name="export_hint_versioned_selected">فقط ترسیم انتخاب‌شده را با نسخهٔ AutoCAD انتخابی ذخیره می‌کند.</string>
+    <string name="export_hint_view_selected">فقط ترسیم انتخاب‌شده را، همان‌گونه که اکنون دیده می‌شود، می‌کشد.</string>
+    <string name="selected_only">فقط ترسیم انتخاب‌شده</string>
     <string name="save">ذخیره</string>
     <string name="layout">چیدمان</string>
     <string name="search_layers">جستجوی لایه‌ها</string>
@@ -72,7 +72,7 @@
 
     <string name="settings">تنظیمات</string>
     <string name="appearance">ظاهر</string>
-    <string name="theme_system">سامانه</string>
+    <string name="theme_system">سیستم</string>
     <string name="theme_light">روشن</string>
     <string name="theme_dark">تیره</string>
     <string name="colors">رنگ‌ها</string>
@@ -82,17 +82,17 @@
     <string name="color_custom">سفارشی</string>
     <string name="hue">فام</string>
     <string name="vividness">شدت رنگ</string>
-    <string name="language_system">پیش‌فرض سامانه</string>
+    <string name="language_system">پیش‌فرض سیستم</string>
     <string name="rendering">ترسیم</string>
-    <string name="gpu_hint">با GPU ‏(OpenGL) ترسیم می‌کند. برای استفاده از ترسیم نرم‌افزاری خاموش کنید.</string>
+    <string name="gpu_hint">با GPU ‏(OpenGL) ترسیم می‌کند. برای استفاده از ترسیم نرم‌افزاری آن را خاموش کنید.</string>
     <string name="about">درباره</string>
     <string name="back">بازگشت</string>
     <string name="id_point">مختصات نقطه</string>
     <string name="id_point_drag">دایره را برای تعیین مختصات نقطه بکشید</string>
     <string name="id_point_plane">XY روی صفحهٔ Z=0</string>
     <string name="id_point_edge_on">مختصات XY در نمای لبه‌ای در دسترس نیست</string>
-    <string name="id_point_snapped">چفت‌شده به رأس</string>
-    <string name="id_point_snapped_plane">چفت‌شده · XY روی صفحهٔ Z=0</string>
+    <string name="id_point_snapped">چسبیده به رأس</string>
+    <string name="id_point_snapped_plane">چسبیده · XY روی صفحهٔ Z=0</string>
     <string name="wireframe">نمای سیمی</string>
 
     <string name="tools_measure">اندازه‌گیری</string>
@@ -205,7 +205,7 @@
     <string name="basemap_source">منبع نقشه</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">نشانی دلخواه</string>
-    <string name="basemap_url">نشانی کاشی</string>
+    <string name="basemap_url">آدرس سرویس نقشه</string>
     <string name="basemap_url_hint">نشانی https با {z}، {x} و {y}</string>
     <string name="basemap_url_invalid">به https و {z}، {x} و {y} نیاز دارد</string>
     <string name="basemap_opacity">شفافیت</string>
@@ -226,7 +226,7 @@
     <string name="search_folder">جستجوی نقشه‌ها</string>
     <string name="folder_empty">اینجا نقشه یا پوشه‌ای نیست.</string>
     <string name="folder_no_matches">هیچ نقشه‌ای در اینجا مطابقت ندارد</string>
-    <string name="folder_unreadable">این پوشه خوانده نمی‌شود. شاید دسترسی به آن پس گرفته یا حافظهٔ آن جدا شده باشد.</string>
+    <string name="folder_unreadable">این پوشه خوانده نمی‌شود. شاید دسترسی به آن پس گرفته شده یا حافظهٔ آن جدا شده باشد.</string>
     <string name="folder_picker_missing">این دستگاه انتخابگر پوشه ندارد.</string>
     <string name="retry">تلاش دوباره</string>
     <string name="cancel">لغو</string>
