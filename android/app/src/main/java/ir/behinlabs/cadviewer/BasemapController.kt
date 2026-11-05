@@ -3,6 +3,9 @@ package ir.behinlabs.cadviewer
 import android.util.Log
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import uniffi.dwg_android.Basemap
 import uniffi.dwg_android.Georef
@@ -32,6 +35,24 @@ private const val PARENT_LEVELS = 3
 /** Stands for "no file" in a lookup (a `File` is needed for the map's type). */
 private val NOT_CACHED = java.io.File("")
 
+/**
+ * Runs a job at most once for any number of requests made before it starts:
+ * the tiles of a view arrive one by one, and one rebuild after a burst of
+ * them does what a rebuild for each would.
+ */
+internal class Coalescer(private val schedule: (Runnable) -> Unit) {
+    private val queued = AtomicBoolean()
+
+    fun request(job: () -> Unit) {
+        if (!queued.compareAndSet(false, true)) return
+        schedule {
+            // Cleared before the job: a request made while it runs queues another.
+            queued.set(false)
+            job()
+        }
+    }
+}
+
 /** The view a map is made for: the drawing window on screen, the screen's scale and the choices. */
 data class MapView(val georef: Georef, val window: Window, val unitsPerPixel: Double, val prefs: BasemapPrefs)
 
@@ -50,8 +71,9 @@ class BasemapController(
 ) {
     val map: Basemap = Basemap()
     private val downloads: ExecutorService = Executors.newFixedThreadPool(DOWNLOADS)
-    private val builder: ExecutorService = Executors.newSingleThreadExecutor()
+    private val builder: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val generation = AtomicInteger()
+    private val arrivals = Coalescer { builder.schedule(it, ARRIVAL_DELAY_MS, TimeUnit.MILLISECONDS) }
 
     @Volatile
     private var latest: MapView? = null
@@ -87,7 +109,7 @@ class BasemapController(
         for (t in tiles.filter { tile -> !isCached(tile) }) {
             downloads.execute {
                 if (gen != generation.get()) return@execute
-                if (store.fetch(template, t) != null) builder.execute { rebuild(gen, fetch = false) }
+                if (store.fetch(template, t) != null) arrivals.request { rebuild(gen, fetch = false) }
             }
         }
     }
@@ -112,6 +134,8 @@ class BasemapController(
     private companion object {
         const val TAG = "DwgViewer"
         const val DOWNLOADS = 3
+        /** Tiles that arrive within this of each other are shown by one rebuild. */
+        const val ARRIVAL_DELAY_MS = 150L
         /** Most tiles a view asks for. */
         const val MAX_TILES = 24
         /** [cacheArea] goes this many zooms finer than the screen. */

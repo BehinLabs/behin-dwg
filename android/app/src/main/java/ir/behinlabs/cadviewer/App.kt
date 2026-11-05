@@ -190,6 +190,8 @@ data class MeasurePoint(
     val kind: SnapKind? = null,
     /** Its height, when the entity it snapped to says. */
     val z: Double? = null,
+    /** The tap it came from (see [nextTap]): its snap, found later, replaces this point and no other. */
+    val tap: Long = 0,
 )
 
 /** A picked entity: its handle, the rectangle holding it, and its details
@@ -277,6 +279,8 @@ interface AppActions {
 /** The UI's state, written from any thread (snapshot state), read by the composition. */
 class AppState {
     var name by mutableStateOf<String?>(null)
+    /** Which drawing is open, for what is kept per drawing (its place, its recorded points). */
+    var drawingKey by mutableStateOf<DrawingKey?>(null)
     var notice by mutableStateOf<Notice?>(null)
     var hasDrawing by mutableStateOf(false)
 
@@ -317,12 +321,12 @@ class AppState {
     var geoInfo by mutableStateOf<GeoInfo?>(null)
     /** What the user says about it (per drawing). */
     var drawingGeo by mutableStateOf(DrawingGeo())
+    /** Coordinate systems applied lately (any drawing), newest first. */
+    var recentCrs by mutableStateOf<List<String>>(emptyList())
     /** The drawing placed: null until built, or when it cannot be (see [georefError]). */
     var georef by mutableStateOf<Georef?>(null)
     var georefError by mutableStateOf<String?>(null)
     /** The device's position on the drawing, and what follows it. */
-    /** Coordinate systems applied lately (any drawing), newest first. */
-    var recentCrs by mutableStateOf<List<String>>(emptyList())
     var position by mutableStateOf(PositionState())
     /** Stakeout is on (its target once one is chosen); null: off. */
     var stakeout by mutableStateOf<StakeState?>(null)
@@ -384,7 +388,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
 
             if (state.identifying && state.hasDrawing && !state.unloading) {
                 // Settings and placement are read as the view draws; a change re-creates it.
-                androidx.compose.runtime.key(state.viewer, state.layout, state.name, state.settings.coordinates, state.georef, state.drawingGeo) {
+                androidx.compose.runtime.key(state.viewer, state.layout, state.drawingKey, state.settings.coordinates, state.georef, state.drawingGeo) {
                     AndroidView(
                         factory = { IdPointView(it, { state.viewer }, { x, y, z -> state.readout(x, y, z) }) },
                         modifier = Modifier.fillMaxSize(),

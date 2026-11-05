@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity(), AppActions {
             if (f != null) position.toggle()
         }
         when {
-            path != null -> open(path, path.name)
+            path != null -> open(path, DrawingKey(path.name, path.absolutePath))
             intent.data != null -> open(intent.data!!)
         }
     }
@@ -243,11 +243,12 @@ class MainActivity : ComponentActivity(), AppActions {
             runCatching {
                 contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
             }.onFailure { runOnUiThread { failed(name, it) } }
-                .onSuccess { open(f, name) }
+                .onSuccess { open(f, DrawingKey(name, uri.toString())) }
         }
     }
 
-    private fun open(file: File, name: String) {
+    private fun open(file: File, key: DrawingKey) {
+        val name = key.name
         state.notice = Notice(getString(R.string.opening, name), busy = true)
         state.identifying = false
         state.unloading = true
@@ -257,16 +258,17 @@ class MainActivity : ComponentActivity(), AppActions {
             val d = runCatching { Drawing.openWithFonts(file.absolutePath, fonts) }
             // Where it is: one walk of the objects, off the main thread.
             val placement = d.getOrNull()?.let { dr ->
-                runCatching { place(dr, dr.geoInfo(), geoStore.load(name)) }
+                runCatching { place(dr, dr.geoInfo(), geoStore.load(key)) }
                     .onFailure { Log.w(TAG, "$name: geolocation not read", it) }
                     .getOrNull()
             }
-            val recorded = if (d.isSuccess) position.loadRecorded(name) else emptyList()
+            val recorded = if (d.isSuccess) position.loadRecorded(key) else emptyList()
             runOnUiThread {
             d.onSuccess {
                 drawing = it
                 show(placement)
                 state.name = name
+                state.drawingKey = key
                 state.hasDrawing = true
                 state.layouts = it.layouts()
                 // The layout the file opens on, as the desktop does.
@@ -484,7 +486,9 @@ class MainActivity : ComponentActivity(), AppActions {
     private fun writePoints(uri: Uri, spec: PointsExport) {
         val d = drawing ?: return
         val layout = state.layout
-        val options = pointCsvOptions(spec, effectiveUnits(state.geoInfo, state.drawingGeo), state.settings.coordinates)
+        // On the grid the ID Point shows, in its units.
+        val georef = state.georef?.takeIf { !it.isIdentity() }
+        val options = pointCsvOptions(spec, state.gridMap().units, state.settings.coordinates)
         val scope = when (spec.scope) {
             PointsScope.All -> PointScope.All
             PointsScope.VisibleLayers -> PointScope.VisibleLayers
@@ -493,7 +497,7 @@ class MainActivity : ComponentActivity(), AppActions {
         thread {
             val result = runCatching {
                 val count = d.pointsInScope(layout, scope)
-                val text = d.pointsCsv(layout, scope, options)
+                val text = d.pointsCsv(layout, scope, options, georef)
                 val out = contentResolver.openOutputStream(uri, "wt") ?: error(getString(R.string.cannot_write))
                 out.use { it.write(text.toByteArray(Charsets.UTF_8)) }
                 count
@@ -539,15 +543,11 @@ class MainActivity : ComponentActivity(), AppActions {
      * A point to measure from or to: a distance takes two (a third starts
      * again), an area any number. A snap replaces the tap it refines.
      */
-    private fun onMeasurePoint(x: Double, y: Double, snap: SnapInfo?) {
+    private fun onMeasurePoint(x: Double, y: Double, snap: SnapInfo?, tap: Long) {
         if (snap != null) {
-            if (state.measure.isNotEmpty()) {
-                state.measure = state.measure.dropLast(1) + MeasurePoint(x, y, snapped = true, kind = snap.kind, z = snap.z)
-            }
+            state.measure = withSnap(state.measure, tap, x, y, snap)
         } else {
-            val restart = state.measureMode == MeasureMode.Distance && state.measure.size >= 2
-            val kept = if (restart) emptyList() else state.measure
-            state.measure = kept + MeasurePoint(x, y)
+            state.measure = withTap(state.measure, state.measureMode, MeasurePoint(x, y, tap = tap))
             state.measureAngle = viewer.angle()
         }
         viewer.measureFrom = measureFrom()
@@ -577,9 +577,9 @@ class MainActivity : ComponentActivity(), AppActions {
 
     override fun setDrawingGeo(geo: DrawingGeo) {
         val d = drawing ?: return
-        val name = state.name ?: return
+        val key = state.drawingKey ?: return
         val info = state.geoInfo
-        runCatching { geoStore.save(name, geo) }.onFailure { Log.w(TAG, "$name: geo settings not saved", it) }
+        runCatching { geoStore.save(key, geo) }.onFailure { Log.w(TAG, "${key.name}: geo settings not saved", it) }
         thread {
             val p = place(d, info, geo)
             runOnUiThread {
@@ -652,9 +652,11 @@ class MainActivity : ComponentActivity(), AppActions {
         state.selection = null
         viewer.setSelected(null)
         state.layout = i
+        if (i != 0u) position.leaveModel()
         countPoints()
         state.sheet = null
         state.measure = emptyList()
+        viewer.measureFrom = null
         if (state.dropWireframe()) d.setShaded(true)
         viewer.show(d, i)
     }

@@ -33,4 +33,4 @@ internal fun pointCsvOptions(e: PointsExport, units: DrawingUnits, display: Coor
 
 /** The default file name of a drawing's points export (`site-points-export.csv`). */
 internal fun pointsExportFileName(drawing: String): String =
-    pointFileName(drawing).removeSuffix("-points.csv") + "-points-export.csv"
+    safeBaseName(drawing) + "-points-export.csv"

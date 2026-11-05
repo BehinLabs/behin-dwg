@@ -79,6 +79,17 @@ impl Georef {
         Point { x, y }
     }
 
+    /// Grid units per drawing unit, for a height.
+    pub fn grid_scale(&self) -> f64 {
+        self.0.grid_scale()
+    }
+
+    /// Metres per grid unit when grid coordinates are in the system's units;
+    /// `None` when they are in the drawing's.
+    pub fn grid_unit_metres(&self) -> Option<f64> {
+        self.0.grid_unit_metres()
+    }
+
     /// Longitude (x) and latitude (y), WGS 84 degrees, of a drawing point.
     pub fn lon_lat(&self, x: f64, y: f64) -> Option<Point> {
         self.0.lon_lat([x, y]).map(|[x, y]| Point { x, y })

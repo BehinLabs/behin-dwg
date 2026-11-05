@@ -94,8 +94,10 @@ pub fn basemap_tile_valid(bytes: Vec<u8>) -> bool {
 }
 
 struct Inner {
-    /// Decoded tiles, kept while the view moves about.
-    decoded: HashMap<bm::TileId, Arc<Raster>>,
+    /// Decoded tiles by their file, kept while the view moves about. The
+    /// file names the provider (see `bm::tile_path`), so a tile of another
+    /// map source is never taken for this one's.
+    decoded: HashMap<String, Arc<Raster>>,
     pictures: Arc<Vec<Picture>>,
     alpha: f32,
 }
@@ -131,31 +133,55 @@ impl Basemap {
     /// finer zoom is drawn over a coarser one, so a view that is still loading
     /// shows what it has: give the coarse tiles too.
     pub fn set_tiles(&self, georef: &Georef, tiles: Vec<TileFile>, opacity: f64) {
-        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut list = Vec::with_capacity(tiles.len());
-        for t in &tiles {
-            let Some(id) = t.tile.id() else {
-                continue;
-            };
-            let raster = match g.decoded.get(&id) {
-                Some(r) => r.clone(),
-                None => {
-                    let Some(r) = std::fs::read(&t.path)
-                        .ok()
-                        .and_then(|b| bm::decode_tile(&b))
-                    else {
-                        continue;
-                    };
-                    let r = Arc::new(r);
-                    if g.decoded.len() >= KEEP_TILES {
-                        g.decoded.clear();
+        let tiles: Vec<(bm::TileId, TileFile)> = tiles
+            .into_iter()
+            .filter_map(|t| Some((t.tile.id()?, t)))
+            .collect();
+        // What is decoded already, taken under the lock; the rest read and
+        // decoded outside it, so a frame that wants the pictures meanwhile
+        // does not wait on the disk.
+        let known: Vec<Option<Arc<Raster>>> = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            tiles
+                .iter()
+                .map(|(_, t)| g.decoded.get(&t.path).cloned())
+                .collect()
+        };
+        let rasters: Vec<Option<(Arc<Raster>, bool)>> = tiles
+            .iter()
+            .zip(known)
+            .map(|((id, t), known)| match known {
+                Some(r) => Some((r, false)),
+                None => match std::fs::read(&t.path) {
+                    Ok(b) => match bm::decode_tile(&b) {
+                        Some(r) => Some((Arc::new(r), true)),
+                        None => {
+                            eprintln!("map tile {id:?} at {} does not decode", t.path);
+                            None
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("map tile {id:?} at {} not read: {e}", t.path);
+                        None
                     }
-                    g.decoded.insert(id, r.clone());
-                    r
+                },
+            })
+            .collect();
+        let mut list = Vec::with_capacity(tiles.len());
+        for ((id, _), r) in tiles.iter().zip(&rasters) {
+            if let Some((raster, _)) = r {
+                for p in bm::tile_pictures(&georef.0, *id, raster) {
+                    list.push((id.z, p));
                 }
-            };
-            for p in bm::tile_pictures(&georef.0, id, &raster) {
-                list.push((id.z, p));
+            }
+        }
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for ((_, t), r) in tiles.iter().zip(rasters) {
+            if let Some((raster, true)) = r {
+                if g.decoded.len() >= KEEP_TILES {
+                    g.decoded.clear();
+                }
+                g.decoded.insert(t.path.clone(), raster);
             }
         }
         // Coarse first, so finer tiles cover them.
@@ -249,10 +275,14 @@ mod tests {
     }
 
     fn red_tile_files(g: &Georef, dir: &std::path::Path) -> Vec<TileFile> {
+        tile_files(g, dir, [255, 0, 0, 255])
+    }
+
+    fn tile_files(g: &Georef, dir: &std::path::Path, rgba: [u8; 4]) -> Vec<TileFile> {
         let png = dwg_render::picture::png(&Raster {
             width: 2,
             height: 2,
-            rgba: [255, 0, 0, 255].repeat(4),
+            rgba: rgba.repeat(4),
         });
         basemap_tiles(g, WINDOW, 1.0, 16)
             .into_iter()
@@ -316,6 +346,40 @@ mod tests {
         map.clear();
         assert_eq!(map.tile_count(), 0);
         assert_eq!(middle_pixel(&d), before);
+        d.set_basemap(None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn another_map_source_does_not_reuse_the_first_ones_tiles() {
+        // Same z/x/y, two providers (two cache folders): switching shows the
+        // second provider's tiles, not the decoded ones of the first.
+        let (d, g) = placed();
+        let root = std::env::temp_dir().join(format!("basemap-switch-{}", std::process::id()));
+        let (osm, sat) = (root.join("osm"), root.join("sat"));
+        std::fs::create_dir_all(&osm).unwrap();
+        std::fs::create_dir_all(&sat).unwrap();
+        let map = Basemap::new();
+        d.set_basemap(Some(map.clone()));
+        map.set_tiles(&g, tile_files(&g, &osm, [255, 0, 0, 255]), 1.0);
+        let red = middle_pixel(&d);
+        assert!(red[0] > 200 && red[2] < 40, "{red:?}");
+        map.set_tiles(&g, tile_files(&g, &sat, [0, 0, 255, 255]), 1.0);
+        let blue = middle_pixel(&d);
+        assert!(blue[2] > 200 && blue[0] < 40, "{blue:?}");
+        d.set_basemap(None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn transparent_map_pixels_show_the_background() {
+        let (d, g) = placed();
+        let dir = std::env::temp_dir().join(format!("basemap-clear-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let map = Basemap::new();
+        d.set_basemap(Some(map.clone()));
+        map.set_tiles(&g, tile_files(&g, &dir, [0, 0, 0, 0]), 0.8);
+        assert_eq!(middle_pixel(&d), [255, 255, 255]);
         d.set_basemap(None);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -47,10 +47,7 @@ class TileStore(private val root: File, private val userAgent: String) {
                 return null
             }
             target.parentFile?.mkdirs()
-            // Written whole or not at all: a half file would be taken for a tile.
-            val part = File(target.path + ".part")
-            part.writeBytes(bytes)
-            if (!part.renameTo(target)) throw IOException("cannot move ${part.path} to ${target.path}")
+            keep(target, bytes)
             target
         } catch (e: IOException) {
             Log.w(TAG, "tile $url not fetched", e)
@@ -74,5 +71,21 @@ class TileStore(private val root: File, private val userAgent: String) {
     private companion object {
         const val TAG = "DwgViewer"
         const val TIMEOUT_MS = 10_000
+    }
+}
+
+/**
+ * Writes [bytes] to [target] whole or not at all: a half file would be taken
+ * for a tile. Each write has its own temporary file, so two threads fetching
+ * the same tile never write into one file; the last rename wins with a whole
+ * tile either way.
+ */
+internal fun keep(target: File, bytes: ByteArray) {
+    val part = File.createTempFile(target.name, ".part", target.parentFile)
+    try {
+        part.writeBytes(bytes)
+        if (!part.renameTo(target)) throw IOException("cannot move ${part.path} to ${target.path}")
+    } finally {
+        if (part.exists() && !part.delete()) Log.w("DwgViewer", "cannot delete ${part.path}")
     }
 }

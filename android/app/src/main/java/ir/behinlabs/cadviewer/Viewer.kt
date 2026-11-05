@@ -65,8 +65,10 @@ interface Viewer {
     /**
      * A point of the view to measure from or to. At once the tap itself
      * (`snap` null); then the point the tap snapped to, which replaces it.
+     * Both carry the tap's number (see [nextTap]): taps come faster than
+     * snaps, so a snap names the tap it refines.
      */
-    var onMeasurePoint: (x: Double, y: Double, snap: SnapInfo?) -> Unit
+    var onMeasurePoint: (x: Double, y: Double, snap: SnapInfo?, tap: Long) -> Unit
 
     /** Looks for the point to measure at a tap at a pixel of the view. */
     fun measureAt(x: Float, y: Float)
@@ -135,3 +137,8 @@ data class IdPointSnap(
 
 /** What a measure tap snapped to, and its height when the entity says. */
 data class SnapInfo(val kind: SnapKind, val z: Double?)
+
+private val taps = java.util.concurrent.atomic.AtomicLong()
+
+/** A new tap's number, unique for the app's run (a viewer that is swapped keeps no count of its own). */
+fun nextTap(): Long = taps.incrementAndGet()

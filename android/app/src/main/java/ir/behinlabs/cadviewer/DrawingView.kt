@@ -288,7 +288,7 @@ class DrawingView(context: Context) : View(context), Viewer {
 
     override var measuring = false
 
-    override var onMeasurePoint: (Double, Double, SnapInfo?) -> Unit = { _, _, _ -> }
+    override var onMeasurePoint: (Double, Double, SnapInfo?, Long) -> Unit = { _, _, _, _ -> }
 
     override var snapModes: Int = SnapMode.defaults
 
@@ -300,7 +300,8 @@ class DrawingView(context: Context) : View(context), Viewer {
         // The tap is marked at once; the snap, found off the UI thread, moves it.
         // Dropped from the point before this tap (reporting the tap moves it on).
         val from = measureFrom?.let { Point(it.first, it.second) }
-        onMeasurePoint(raw.first, raw.second, null)
+        val tap = nextTap()
+        onMeasurePoint(raw.first, raw.second, null, tap)
         val (v, w, h) = Triple(nav.view, width, height)
         val (l, a) = layout to shown
         val modes = snapModes.toUInt()
@@ -308,7 +309,7 @@ class DrawingView(context: Context) : View(context), Viewer {
             val snap = runCatching { d.snapWith(l, a, v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble(), modes, from) }
                 .onFailure { Log.w(MainActivity.TAG, "measure snap failed", it) }
             post {
-                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, SnapInfo(it.kind, it.world?.z)) }
+                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, SnapInfo(it.kind, it.world?.z), tap) }
             }
         }
     }

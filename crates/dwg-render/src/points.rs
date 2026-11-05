@@ -278,7 +278,20 @@ fn coordinate(v: f64, o: &CsvOptions) -> String {
 /// point without a number is numbered by its position (1-based) so a file
 /// always imports; one without a height has an empty Z. The description is
 /// the point's description, else its code, else (for a bare POINT) its layer.
+/// Northing and Easting are the drawing's Y and X (see [`points_csv_on`]).
 pub fn points_csv(points: &[SurveyPoint], o: &CsvOptions) -> String {
+    points_csv_on(points, o, None)
+}
+
+/// [`points_csv`] with Northing, Easting and Elevation on `georef`'s grid
+/// when it moves, turns or scales the drawing onto one (as the ID Point
+/// shows them); `o.scale` is then display units per grid unit.
+pub fn points_csv_on(
+    points: &[SurveyPoint],
+    o: &CsvOptions,
+    georef: Option<&crate::survey::Georef>,
+) -> String {
+    let georef = georef.filter(|g| !g.is_identity());
     let d = o.delimiter;
     let mut out = String::new();
     let mut line = |cols: Vec<String>| {
@@ -308,8 +321,12 @@ pub fn points_csv(points: &[SurveyPoint], o: &CsvOptions) -> String {
         } else {
             field(&p.number, d)
         };
-        let (n, e) = (coordinate(p.y, o), coordinate(p.x, o));
-        let z = p.z.map(|z| coordinate(z, o)).unwrap_or_default();
+        let ([x, y], z) = match georef {
+            Some(g) => (g.grid([p.x, p.y]), p.z.map(|z| z * g.grid_scale())),
+            None => ([p.x, p.y], p.z),
+        };
+        let (n, e) = (coordinate(y, o), coordinate(x, o));
+        let z = z.map(|z| coordinate(z, o)).unwrap_or_default();
         // A bare POINT has only its layer to say what it is (surveyors layer by feature).
         let desc = [&p.description, &p.code]
             .into_iter()
@@ -510,6 +527,44 @@ mod tests {
             points_csv(&pts, &o),
             "Point;Easting;Northing;Elevation;Description\n\"A;1\";20.0;40.0;10.0;\n"
         );
+    }
+
+    #[test]
+    fn csv_on_a_placed_drawing_writes_grid_coordinates() {
+        use crate::survey::{Georef, GeorefOptions, GroundScale};
+        let d = doc(&survey_block(
+            0x200,
+            100.0,
+            200.0,
+            &[("NO", "1"), ("ELEV", "5")],
+        ));
+        let pts = survey_points(&d, 0);
+        let o = CsvOptions {
+            decimals: 3,
+            ..Default::default()
+        };
+        // A UTM drawing in millimetres with a ground factor about the origin:
+        // the file has grid metres, as the ID Point shows them.
+        let g = Georef::new(&GeorefOptions {
+            crs: Some("32639".into()),
+            unit_metres: Some(0.001),
+            ground: Some(GroundScale {
+                base: [0.0, 0.0],
+                factor: 0.9996,
+            }),
+            location: None,
+        })
+        .unwrap();
+        let [e, n] = g.grid([100.0, 200.0]);
+        assert_eq!(
+            points_csv_on(&pts, &o, Some(&g)),
+            format!("1,{n:.3},{e:.3},0.005,\n")
+        );
+        assert_eq!(points_csv_on(&pts, &o, Some(&g)), "1,0.200,0.100,0.005,\n");
+        // Nothing moves the drawing: its own coordinates, as before.
+        let none = Georef::new(&GeorefOptions::default()).unwrap();
+        assert_eq!(points_csv_on(&pts, &o, Some(&none)), points_csv(&pts, &o));
+        assert_eq!(points_csv(&pts, &o), "1,200.000,100.000,5.000,\n");
     }
 
     #[test]

@@ -430,7 +430,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
 
     override var measuring = false
 
-    override var onMeasurePoint: (Double, Double, SnapInfo?) -> Unit = { _, _, _ -> }
+    override var onMeasurePoint: (Double, Double, SnapInfo?, Long) -> Unit = { _, _, _, _ -> }
 
     override var snapModes: Int = SnapMode.defaults
 
@@ -442,7 +442,8 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         // The tap is marked at once; the snap, found off the UI thread, moves it.
         // Dropped from the point before this tap (reporting the tap moves it on).
         val from = measureFrom?.let { Point(it.first, it.second) }
-        onMeasurePoint(raw.first, raw.second, null)
+        val tap = nextTap()
+        onMeasurePoint(raw.first, raw.second, null, tap)
         val s = scene
         if (s == null || w == 0 || h == 0) return
         val (v, az, el) = Triple(nav.view, azimuth, elevation)
@@ -451,7 +452,7 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
             val snap = runCatching { s.snapWith(v, x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble(), az, el, modes, from) }
                 .onFailure { Log.w(MainActivity.TAG, "measure snap failed", it) }
             post {
-                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, SnapInfo(it.kind, it.world?.z)) }
+                snap.getOrNull()?.let { onMeasurePoint(it.x, it.y, SnapInfo(it.kind, it.world?.z), tap) }
             }
         }
     }

@@ -10,21 +10,27 @@ import java.util.Locale
 
 /**
  * A point recorded at the device's position: its number and code, where it
- * is on the drawing (drawing units; Z when the fix had a height), and the
- * fix it came from.
+ * is on the drawing (drawing units; Z when the fix had a height), where it
+ * is on the grid (as the ID Point shows it: the drawing point when nothing
+ * places the drawing), and the fix it came from.
  */
 data class RecordedPoint(
     val number: String,
     val code: String,
     val point: DrawingPoint,
+    val grid: DrawingPoint,
     val lat: Double,
     val lon: Double,
     val accuracy: Double?,
     val timeMillis: Long,
 )
 
-/** The columns: PNEZD first (what survey software imports), then the fix. */
-internal const val POINT_CSV_HEADER = "Point,Northing,Easting,Elevation,Code,Latitude,Longitude,Accuracy,Time"
+/**
+ * The columns: PNEZD on the grid first (what survey software imports), then
+ * the fix, then the drawing point (what the app reads back to show it).
+ */
+internal const val POINT_CSV_HEADER =
+    "Point,Northing,Easting,Elevation,Code,Latitude,Longitude,Accuracy,Time,DrawingX,DrawingY,DrawingZ"
 
 /** ISO 8601 in UTC, to the second ("2026-11-05T10:15:30Z"); `java.time` needs API 26. */
 private fun isoFormat() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
@@ -46,14 +52,17 @@ internal fun csvRow(p: RecordedPoint): String {
     fun n(v: Double, d: Int) = String.format(Locale.US, "%.${d}f", v)
     return listOf(
         csvField(p.number),
-        n(p.point.y, 4),
-        n(p.point.x, 4),
-        p.point.z?.let { n(it, 4) }.orEmpty(),
+        n(p.grid.y, 4),
+        n(p.grid.x, 4),
+        p.grid.z?.let { n(it, 4) }.orEmpty(),
         csvField(p.code),
         n(p.lat, 9),
         n(p.lon, 9),
         p.accuracy?.let { n(it, 2) }.orEmpty(),
         isoUtc(p.timeMillis),
+        n(p.point.x, 6),
+        n(p.point.y, 6),
+        p.point.z?.let { n(it, 6) }.orEmpty(),
     ).joinToString(",")
 }
 
@@ -80,13 +89,14 @@ internal fun csvFields(line: String): List<String> {
 /** A line written by [csvRow] back as a point; null for the header or a line that does not read. */
 internal fun parseRow(line: String): RecordedPoint? {
     val f = csvFields(line)
-    if (f.size < 9) return null
+    if (f.size < 12) return null
     val n = f[1].toDoubleOrNull() ?: return null
     val e = f[2].toDoubleOrNull() ?: return null
     return RecordedPoint(
         number = f[0],
         code = f[4],
-        point = DrawingPoint(e, n, f[3].toDoubleOrNull()),
+        point = DrawingPoint(f[9].toDoubleOrNull() ?: return null, f[10].toDoubleOrNull() ?: return null, f[11].toDoubleOrNull()),
+        grid = DrawingPoint(e, n, f[3].toDoubleOrNull()),
         lat = f[5].toDoubleOrNull() ?: return null,
         lon = f[6].toDoubleOrNull() ?: return null,
         accuracy = f[7].toDoubleOrNull(),
@@ -106,18 +116,27 @@ internal fun nextPointNumber(points: List<RecordedPoint>): String {
     return prefix + next.padStart(digits.length, '0')
 }
 
-/** A file name for a drawing's points: its name without the extension, kept to safe characters. */
-internal fun pointFileName(drawing: String): String {
-    val base = drawing.substringBeforeLast('.').ifBlank { "drawing" }
-    return base.replace(Regex("[^\\p{L}\\p{N}._-]+"), "_") + "-points.csv"
+/** A drawing's name without the extension, kept to safe characters (`site_plan`). */
+internal fun safeBaseName(drawing: String): String =
+    drawing.substringBeforeLast('.').ifBlank { "drawing" }.replace(Regex("[^\\p{L}\\p{N}._-]+"), "_")
+
+/**
+ * A file name for a drawing's points: its safe name and extension, and its
+ * source's tag (`plan_dwg-1a2b3c4d-points.csv`), so two drawings of one name
+ * never share a file.
+ */
+internal fun pointFileName(drawing: DrawingKey): String {
+    val ext = drawing.name.substringAfterLast('.', "").replace(Regex("[^\\p{L}\\p{N}]+"), "")
+    val base = safeBaseName(drawing.name) + if (ext.isEmpty()) "" else "_$ext"
+    return "$base-${drawing.tag}-points.csv"
 }
 
 /** A drawing's recorded points, one CSV per drawing in `dir` (the app's own `points` folder). */
 class PointLog(private val dir: File) {
-    fun fileFor(drawing: String) = File(dir, pointFileName(drawing))
+    fun fileFor(drawing: DrawingKey) = File(dir, pointFileName(drawing))
 
     /** The points recorded for `drawing` so far (empty when none or unreadable). */
-    fun load(drawing: String): List<RecordedPoint> {
+    fun load(drawing: DrawingKey): List<RecordedPoint> {
         val f = fileFor(drawing)
         if (!f.isFile) return emptyList()
         return try {
@@ -131,7 +150,7 @@ class PointLog(private val dir: File) {
     }
 
     /** Adds a point (the header first, for a new file); throws when it cannot write. */
-    fun append(drawing: String, p: RecordedPoint): File {
+    fun append(drawing: DrawingKey, p: RecordedPoint): File {
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("cannot make $dir")
         val f = fileFor(drawing)
         val header = if (f.length() == 0L) POINT_CSV_HEADER + "\n" else ""

@@ -1467,10 +1467,13 @@ void main() {
 
 const PICTURE_FS: &str = r#"#version 330 core
 uniform sampler2D u_tex;
+uniform float u_alpha;
 in vec2 v_uv;
 out vec4 f_color;
 void main() {
-    f_color = texture(u_tex, v_uv);
+    // The picture's own alpha times the set's opacity (as the CPU path does).
+    vec4 c = texture(u_tex, v_uv);
+    f_color = vec4(c.rgb, c.a * u_alpha);
 }
 "#;
 
@@ -1706,6 +1709,7 @@ struct PictureProgram {
     layer: Option<glow::UniformLocation>,
     tex: Option<glow::UniformLocation>,
     uv: Option<glow::UniformLocation>,
+    alpha: Option<glow::UniformLocation>,
 }
 
 fn compile_pictures(gl: &glow::Context) -> Result<PictureProgram, String> {
@@ -1723,6 +1727,7 @@ fn compile_pictures(gl: &glow::Context) -> Result<PictureProgram, String> {
             layer: u("u_layer"),
             tex: u("u_tex"),
             uv: u("u_uv"),
+            alpha: u("u_alpha"),
         })
     }
 }
@@ -1819,11 +1824,11 @@ struct Inner {
     picture_set: Option<PictureSet>,
     /// One texture per picture of `picture_set` (once `picture_dirty` is
     /// cleared by a paint).
-    picture_textures: Vec<Option<glow::Texture>>,
+    picture_textures: Vec<PictureTexture<glow::Texture>>,
     picture_dirty: bool,
     /// A map under the scene: its pictures, their textures, and its opacity.
     underlay_set: Option<PictureSet>,
-    underlay_textures: Vec<Option<glow::Texture>>,
+    underlay_textures: Vec<PictureTexture<glow::Texture>>,
     underlay_dirty: bool,
     underlay_alpha: f32,
 }
@@ -2373,27 +2378,17 @@ impl GlShared {
             return;
         };
         unsafe {
-            if *picture_dirty {
-                // Cells of one tile share a texture: delete each once.
-                let mut gone: Vec<glow::Texture> = Vec::new();
-                for t in picture_textures.drain(..).flatten() {
-                    if !gone.contains(&t) {
-                        gone.push(t);
-                        gl.delete_texture(t);
-                    }
-                }
+            if *picture_dirty || picture_textures.len() != set.list.len() {
+                // A raster still in the set keeps its texture (a map that
+                // gains a tile uploads only that tile).
+                let old = std::mem::take(picture_textures);
+                *picture_textures = match_textures(
+                    old,
+                    &set.list,
+                    |r| upload_picture(gl, r),
+                    |t| gl.delete_texture(t),
+                );
                 *picture_dirty = false;
-            }
-            while picture_textures.len() < set.list.len() {
-                let i = picture_textures.len();
-                let raster = &set.list[i].raster;
-                // The cells of a tile are next to each other and share one raster.
-                if i > 0 && Arc::ptr_eq(raster, &set.list[i - 1].raster) {
-                    let same = picture_textures[i - 1];
-                    picture_textures.push(same);
-                } else {
-                    picture_textures.push(upload_picture(gl, raster));
-                }
             }
             if res.layer_hash != *layer_hash {
                 upload_layers(gl, res, layers);
@@ -2420,14 +2415,10 @@ impl GlShared {
             gl.active_texture(glow::TEXTURE0);
             gl.bind_vertex_array(Some(res.vao_snap));
             gl.enable(glow::BLEND);
-            if under {
-                gl.blend_color(0.0, 0.0, 0.0, alpha);
-                gl.blend_func(glow::CONSTANT_ALPHA, glow::ONE_MINUS_CONSTANT_ALPHA);
-            } else {
-                gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
-            }
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.uniform_1_f32(prog.alpha.as_ref(), if under { alpha } else { 1.0 });
             for (p, tex) in set.list.iter().zip(picture_textures.iter()) {
-                let Some(tex) = tex else {
+                let Some(tex) = tex.texture else {
                     continue;
                 };
                 let mut corners = [0f32; 8];
@@ -2439,7 +2430,7 @@ impl GlShared {
                 gl.uniform_2_f32_slice(prog.corner.as_ref(), &corners);
                 gl.uniform_1_i32(prog.layer.as_ref(), layer);
                 gl.uniform_4_f32(prog.uv.as_ref(), p.uv[0], p.uv[1], p.uv[2], p.uv[3]);
-                gl.bind_texture(glow::TEXTURE_2D, Some(*tex));
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
                 gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             }
             gl.bind_texture(glow::TEXTURE_2D, None);
@@ -2447,6 +2438,56 @@ impl GlShared {
             gl.disable(glow::BLEND);
         }
     }
+}
+
+/// A picture's texture, and the raster it was made from (held, so a raster
+/// in a later set is known for the same one by its address).
+struct PictureTexture<T> {
+    raster: Arc<picture::Raster>,
+    /// `None` where the upload failed.
+    texture: Option<T>,
+}
+
+/// The textures of `list`, one per picture: a raster that already had one in
+/// `old` keeps it, the others are uploaded once each (the cells of a tile
+/// share its raster), and the textures no longer used are deleted.
+fn match_textures<T: Copy + PartialEq>(
+    old: Vec<PictureTexture<T>>,
+    list: &[Picture],
+    mut upload: impl FnMut(&picture::Raster) -> Option<T>,
+    mut delete: impl FnMut(T),
+) -> Vec<PictureTexture<T>> {
+    let mut by_raster: std::collections::HashMap<*const picture::Raster, PictureTexture<T>> = old
+        .into_iter()
+        .map(|t| (Arc::as_ptr(&t.raster), t))
+        .collect();
+    let mut made: std::collections::HashMap<*const picture::Raster, Option<T>> =
+        std::collections::HashMap::new();
+    let out = list
+        .iter()
+        .map(|p| {
+            let key = Arc::as_ptr(&p.raster);
+            let texture = *made
+                .entry(key)
+                .or_insert_with(|| match by_raster.remove(&key) {
+                    Some(kept) => kept.texture,
+                    None => upload(&p.raster),
+                });
+            PictureTexture {
+                raster: p.raster.clone(),
+                texture,
+            }
+        })
+        .collect();
+    // Cells of one tile shared a texture: delete each once.
+    let mut gone: Vec<T> = Vec::new();
+    for t in by_raster.into_values().filter_map(|t| t.texture) {
+        if !gone.contains(&t) {
+            gone.push(t);
+            delete(t);
+        }
+    }
+    out
 }
 
 /// A picture's pixels as a texture (RGBA, linear, clamped). `None` if the
@@ -2814,7 +2855,75 @@ unsafe fn bind_lines(gl: &glow::Context, buf: glow::Buffer, start: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dwg_render::picture::{FULL_UV, Picture, Raster};
     use std::sync::Arc;
+
+    fn pic(raster: &Arc<Raster>) -> Picture {
+        Picture {
+            corners: [[0.0; 2]; 4],
+            layer: 0,
+            entity: 0,
+            source: 0,
+            raster: raster.clone(),
+            uv: FULL_UV,
+        }
+    }
+
+    fn raster(v: u8) -> Arc<Raster> {
+        Arc::new(Raster {
+            width: 1,
+            height: 1,
+            rgba: vec![v; 4],
+        })
+    }
+
+    #[test]
+    fn a_map_that_gains_a_tile_uploads_only_that_tile() {
+        let (a, b, c) = (raster(1), raster(2), raster(3));
+        let mut next = 0u32;
+        let mut uploads = Vec::new();
+        let mut deleted = Vec::new();
+        // Two cells of tile a, one of b: two uploads.
+        let first = match_textures(
+            Vec::<PictureTexture<u32>>::new(),
+            &[pic(&a), pic(&a), pic(&b)],
+            |r| {
+                next += 1;
+                uploads.push(r.rgba[0]);
+                Some(next)
+            },
+            |t| deleted.push(t),
+        );
+        assert_eq!(uploads, [1, 2]);
+        assert_eq!(
+            first.iter().map(|t| t.texture).collect::<Vec<_>>(),
+            [Some(1), Some(1), Some(2)]
+        );
+        // b leaves, c arrives: a is kept, c uploaded, b's texture deleted.
+        uploads.clear();
+        let second = match_textures(
+            first,
+            &[pic(&c), pic(&a), pic(&a)],
+            |r| {
+                next += 1;
+                uploads.push(r.rgba[0]);
+                Some(next)
+            },
+            |t| deleted.push(t),
+        );
+        assert_eq!(uploads, [3]);
+        assert_eq!(deleted, [2]);
+        assert_eq!(
+            second.iter().map(|t| t.texture).collect::<Vec<_>>(),
+            [Some(3), Some(1), Some(1)]
+        );
+    }
+
+    #[test]
+    fn picture_shader_multiplies_pixel_alpha_by_the_opacity() {
+        // A transparent map pixel must stay transparent at any opacity.
+        assert!(super::PICTURE_FS.contains("c.a * u_alpha"));
+    }
 
     fn line(phase: f64, dashes: Vec<f64>) -> WorldLine {
         WorldLine {

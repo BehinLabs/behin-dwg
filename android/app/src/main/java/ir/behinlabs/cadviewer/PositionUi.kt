@@ -242,7 +242,6 @@ private fun StakeCard(state: AppState) {
     val d = state.settings.coordinates
     val units = effectiveUnits(state.geoInfo, state.drawingGeo)
     fun len(v: Double) = ltr(formatLength(v, units, d))
-    fun signed(v: Double) = ltr(formatSignedLength(v, units, d))
     SurveyCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -267,12 +266,17 @@ private fun StakeCard(state: AppState) {
                             }
                             Text(len(g.distance), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                         }
-                        val offsets = listOf(ltr("ΔN") + " " + signed(g.dN), ltr("ΔE") + " " + signed(g.dE))
+                        // ΔN, ΔE and the azimuth on the grid the ID Point shows (the
+                        // walking directions stay on the drawing, as the heading is).
+                        val grid = state.gridMap()
+                        val inv = gridInverse(grid, here.point, target)
+                        fun gridSigned(v: Double) = ltr(formatSignedLength(v, grid.units, d))
+                        val offsets = listOf(ltr("ΔN") + " " + gridSigned(inv.dN), ltr("ΔE") + " " + gridSigned(inv.dE))
                         Text(
                             (if (d.order == AxisOrder.EastNorth) offsets.reversed() else offsets).joinToString("   "),
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        g.azimuth?.let { Hint(ltr(formatDirection(it, d.direction))) }
+                        inv.azimuth?.let { Hint(ltr(formatDirection(it, d.direction))) }
                         val ahead = g.ahead
                         val right = g.right
                         if (ahead != null && right != null) {
@@ -340,7 +344,7 @@ fun RecordPointSheet(state: AppState) {
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Hint(stringResource(R.string.point_file_hint, ltr(pointFileName(state.name ?: "drawing"))))
+            Hint(stringResource(R.string.point_file_hint, ltr(state.drawingKey?.let(::pointFileName).orEmpty())))
             Button(
                 onClick = { state.actions.recordPoint(number, code) },
                 enabled = here != null && number.isNotBlank(),

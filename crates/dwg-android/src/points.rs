@@ -3,6 +3,9 @@
 
 use dwg_render::points::{self as pt, ColumnOrder, CsvOptions, SurveyPoint};
 
+use std::sync::Arc;
+
+use crate::survey::Georef;
 use crate::{Drawing, DwgError, EntityField};
 
 /// A survey point as the app lists it.
@@ -148,18 +151,25 @@ impl Drawing {
         hits.iter().map(PointInfo::from).collect()
     }
 
-    /// The CSV text of the points in `scope` (see `dwg_render::points`).
+    /// The CSV text of the points in `scope` (see `dwg_render::points`):
+    /// on `georef`'s grid when it places the drawing (then `options_.scale`
+    /// is display units per grid unit), else in drawing coordinates.
     pub fn points_csv(
         &self,
         layout: u32,
         scope: PointScope,
         options_: PointCsvOptions,
+        georef: Option<Arc<Georef>>,
     ) -> Result<String, DwgError> {
         let pts = self.scoped_points(layout, &scope);
         if pts.is_empty() {
             return Err(DwgError::Empty);
         }
-        Ok(pt::points_csv(&pts, &options(&options_)))
+        Ok(pt::points_csv_on(
+            &pts,
+            &options(&options_),
+            georef.as_deref().map(|g| &g.0),
+        ))
     }
 
     /// How many points `points_csv` would write.
@@ -213,7 +223,7 @@ mod tests {
         };
         assert_eq!(d.points_in_scope(0, only.clone()), 1);
         assert_eq!(
-            d.points_csv(0, only, csv_options(1.0)).unwrap(),
+            d.points_csv(0, only, csv_options(1.0), None).unwrap(),
             "1;40.0;30.0;;\n"
         );
         // A selection that is no point exports nothing, which is an error to show.
@@ -223,7 +233,8 @@ mod tests {
                 PointScope::Selection {
                     handles: vec![0x100]
                 },
-                csv_options(1.0)
+                csv_options(1.0),
+                None
             )
             .is_err()
         );
@@ -232,9 +243,27 @@ mod tests {
     #[test]
     fn export_scales_to_the_display_unit() {
         let csv = two_points()
-            .points_csv(0, PointScope::All, csv_options(2.0))
+            .points_csv(0, PointScope::All, csv_options(2.0), None)
             .unwrap();
         assert_eq!(csv, "1;40.0;20.0;10.0;\n2;80.0;60.0;;\n");
+    }
+
+    #[test]
+    fn export_on_a_placed_drawing_writes_the_grid() {
+        // Drawing units are millimetres on UTM: the file has grid metres.
+        let d = two_points();
+        let g = d
+            .georef(crate::survey::GeorefSettings {
+                crs: Some("32639".into()),
+                unit_metres: Some(0.001),
+                ground_base: crate::Point { x: 0.0, y: 0.0 },
+                ground_factor: 1.0,
+            })
+            .unwrap();
+        let mut fine = csv_options(1.0);
+        fine.decimals = 3;
+        let csv = d.points_csv(0, PointScope::All, fine, Some(g)).unwrap();
+        assert_eq!(csv, "1;0.020;0.010;0.005;\n2;0.040;0.030;;\n");
     }
 
     #[test]

@@ -210,6 +210,16 @@ class PositionController(
         return Math.PI / 2 - atan2(b.second - a.second, b.first - a.first)
     }
 
+    /**
+     * A paper layout is shown: the position and the stakeout mean nothing on
+     * a sheet (their tools are off there), so both stop, rather than keep
+     * the GPS running and the taps captured with no way to turn them off.
+     */
+    fun leaveModel() {
+        if (state.stakeout != null) toggleStakeout()
+        if (state.position.on) toggle()
+    }
+
     fun toggleStakeout() {
         val on = state.stakeout == null
         state.stakeout = if (on) StakeState() else null
@@ -229,19 +239,20 @@ class PositionController(
     }
 
     /** The drawing's recorded points (call off the main thread: a file read). */
-    fun loadRecorded(drawing: String): List<RecordedPoint> = log.load(drawing)
+    fun loadRecorded(drawing: DrawingKey): List<RecordedPoint> = log.load(drawing)
 
     fun record(number: String, code: String) {
-        val name = state.name ?: return
+        val key = state.drawingKey ?: return
         val f = state.position.fix ?: return
         val here = state.position.here ?: return
-        val p = RecordedPoint(number.trim(), code.trim(), here.point, f.lat, f.lon, f.accuracy, f.timeMillis)
+        val grid = state.gridMap().point(here.point)
+        val p = RecordedPoint(number.trim(), code.trim(), here.point, grid, f.lat, f.lon, f.accuracy, f.timeMillis)
         state.sheet = null
         thread {
-            val r = runCatching { log.append(name, p) }
+            val r = runCatching { log.append(key, p) }
             activity.runOnUiThread {
                 r.onSuccess {
-                    if (state.name == name) state.recorded = state.recorded + p
+                    if (state.drawingKey == key) state.recorded = state.recorded + p
                     Toast.makeText(activity, activity.getString(R.string.point_recorded, p.number, it.name), Toast.LENGTH_SHORT).show()
                 }.onFailure {
                     Log.w(MainActivity.TAG, "point ${p.number} not recorded", it)

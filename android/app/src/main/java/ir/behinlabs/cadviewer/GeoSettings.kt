@@ -54,8 +54,8 @@ internal fun effectiveUnits(info: GeoInfo?, geo: DrawingGeo): DrawingUnits =
 class DrawingGeoStore(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
-    fun load(name: String): DrawingGeo {
-        val k = key(name)
+    fun load(drawing: DrawingKey): DrawingGeo {
+        val k = drawing.id
         val d = DrawingGeo()
         return runCatching {
             DrawingGeo(
@@ -66,13 +66,13 @@ class DrawingGeoStore(context: Context) {
                 baseY = prefs.getDouble("$k|base_y", d.baseY),
             )
         }.getOrElse {
-            Log.w("DwgViewer", "geo settings of '$name' unreadable; using defaults", it)
+            Log.w("DwgViewer", "geo settings of '${drawing.name}' unreadable; using defaults", it)
             d
         }
     }
 
-    fun save(name: String, g: DrawingGeo) {
-        val k = key(name)
+    fun save(drawing: DrawingKey, g: DrawingGeo) {
+        val k = drawing.id
         prefs.edit().apply {
             if (g.crs.isNullOrBlank()) remove("$k|crs") else putString("$k|crs", g.crs.trim())
             if (g.unit == null) remove("$k|unit") else putLong("$k|unit", g.unit.code)
@@ -87,9 +87,7 @@ class DrawingGeoStore(context: Context) {
         if (contains(key)) Double.fromBits(getLong(key, default.toRawBits())) else default
 
     private companion object {
+        /** A drawing's keys are `<DrawingKey.id>|crs`, `<DrawingKey.id>|unit`… */
         const val FILE = "drawing_geo"
-
-        /** The prefix of a drawing's keys: `<name>|crs`, `<name>|unit`… */
-        fun key(name: String) = name
     }
 }

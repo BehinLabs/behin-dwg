@@ -115,14 +115,17 @@ private fun distanceLinesPlain(state: AppState, a: MeasurePoint, b: MeasurePoint
             "Δx ${len(dx)}   Δy ${len(dy)}   " + String.format(Locale.US, "%.1f°", Math.toDegrees(atan2(dy, dx))),
         )
     }
-    val inv = inverse(a.x, a.y, a.z, b.x, b.y, b.z)
-    val rest = mutableListOf("ΔE ${len(inv.dE)}   ΔN ${len(inv.dN)}")
+    // On the grid the ID Point shows: its north, its scale, its units.
+    val grid = state.gridMap()
+    fun glen(v: Double) = formatLength(v, grid.units, d)
+    val inv = gridInverse(grid, DrawingPoint(a.x, a.y, a.z), DrawingPoint(b.x, b.y, b.z))
+    val rest = mutableListOf("ΔE ${glen(inv.dE)}   ΔN ${glen(inv.dN)}")
     inv.azimuth?.let { rest += formatDirection(it, d.direction) }
     if (inv.dZ != null) {
         val grade = inv.gradePercent?.let { String.format(Locale.US, "   %+.2f%%", it) }.orEmpty()
-        rest += "ΔZ ${len(inv.dZ)}   ⟋ ${len(inv.slope!!)}$grade"
+        rest += "ΔZ ${glen(inv.dZ)}   ⟋ ${glen(inv.slope!!)}$grade"
     }
-    return len(inv.horizontal) to rest
+    return glen(inv.horizontal) to rest
 }
 
 /**

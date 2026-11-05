@@ -219,22 +219,12 @@ fn epsg_code(t: &str) -> Option<u32> {
         .flatten()
 }
 
-/// The EPSG code of the outermost system in WKT (its authority comes last)
-/// or in Autodesk's XML (an `Alias` of type `CoordinateSystem` in the EPSG
-/// namespace).
+/// The EPSG code of the outermost system in WKT (its own `AUTHORITY` or
+/// `ID`, not one of a system nested in it) or in Autodesk's XML (an `Alias`
+/// of type `CoordinateSystem` in the EPSG namespace).
 fn embedded_epsg(t: &str) -> Option<u32> {
-    let upper = t.to_ascii_uppercase();
-    for key in ["AUTHORITY[\"EPSG\",\"", "ID[\"EPSG\","] {
-        if let Some(i) = upper.rfind(key) {
-            let n: String = upper[i + key.len()..]
-                .chars()
-                .skip_while(|c| *c == '"' || c.is_whitespace())
-                .take_while(char::is_ascii_digit)
-                .collect();
-            if let Ok(code) = n.parse() {
-                return Some(code);
-            }
-        }
+    if let Some(code) = wkt_outer_epsg(t) {
+        return Some(code);
     }
     let mut rest = t;
     while let Some(i) = rest.find("<Alias") {
@@ -250,6 +240,62 @@ fn embedded_epsg(t: &str) -> Option<u32> {
         }
     }
     None
+}
+
+/// The EPSG code given by the outermost WKT node itself: an `AUTHORITY` or
+/// `ID` one bracket deep. A projected system without one gives `None`, not
+/// the code of the geographic system inside it (that would place grid
+/// metres as degrees).
+fn wkt_outer_epsg(t: &str) -> Option<u32> {
+    let bytes = t.as_bytes();
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut word_start = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        if quoted {
+            // `""` is a quote inside a WKT string: it toggles twice.
+            quoted = b != b'"';
+            continue;
+        }
+        match b {
+            b'"' => quoted = true,
+            b'[' | b'(' => {
+                if depth == 1
+                    && let Some(w) = word_start
+                    && let Some(code) = epsg_node(&t[w..i], &t[i + 1..])
+                {
+                    return Some(code);
+                }
+                depth += 1;
+            }
+            b']' | b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        word_start = match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'_' => word_start.or(Some(i)),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// `AUTHORITY["EPSG","32639"` or `ID["EPSG",32639`: the code, given the
+/// node's keyword and what follows its opening bracket.
+fn epsg_node(keyword: &str, args: &str) -> Option<u32> {
+    if !(keyword.eq_ignore_ascii_case("AUTHORITY") || keyword.eq_ignore_ascii_case("ID")) {
+        return None;
+    }
+    let (name, rest) = args.split_once(',')?;
+    if !name.trim().trim_matches('"').eq_ignore_ascii_case("EPSG") {
+        return None;
+    }
+    let digits: String = rest
+        .trim_start()
+        .trim_start_matches('"')
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
 }
 
 /// The system's name in Autodesk's XML (`<ProjectedCoordinateSystem
@@ -462,7 +508,12 @@ impl Georef {
                     sin: a.sin(),
                     scale: l.unit_scale / to_meter,
                 };
-                if l.kind == GeoKind::Geographic {
+                // A grid frame on a longitude / latitude system: its grid
+                // point is a longitude and latitude, and its offsets are
+                // metres, not degrees. Placed as a geographic reference is.
+                let geographic = l.kind == GeoKind::Geographic
+                    || out.grid.as_ref().is_some_and(Proj::is_latlong);
+                if geographic {
                     let [lon, lat] = l.reference;
                     if !(lon.is_finite() && lat.is_finite() && lat.abs() <= 90.0) {
                         return Err(format!(
@@ -528,6 +579,25 @@ impl Georef {
     /// scales them).
     pub fn is_identity(&self) -> bool {
         self.ground.is_none_or(|g| g.factor == 1.0) && self.frame.is_none() && self.linear == 1.0
+    }
+
+    /// Grid units per drawing unit, for a height (the ground factor is a
+    /// horizontal scale: it does not apply).
+    pub fn grid_scale(&self) -> f64 {
+        self.frame.map_or(self.linear, |f| f.scale)
+    }
+
+    /// Metres per grid unit, when grid coordinates are in the system's own
+    /// units (a frame or a unit scale puts them there); `None` when they are
+    /// the drawing's units (only a ground factor, or nothing, applies).
+    pub fn grid_unit_metres(&self) -> Option<f64> {
+        if self.frame.is_none() && self.linear == 1.0 {
+            return None;
+        }
+        self.grid
+            .as_ref()
+            .filter(|p| !p.is_latlong())
+            .map(Proj::to_meter)
     }
 
     /// Grid coordinates (the system's units) of a drawing point.
@@ -666,11 +736,28 @@ mod tests {
         assert_eq!(r(wkt).as_deref(), Some("EPSG:32639"));
         let wkt_no_id = r#"PROJCS["WGS 84 / UTM zone 40N",GEOGCS["WGS 84"]]"#;
         assert_eq!(r(wkt_no_id).as_deref(), Some("EPSG:32640"));
+        let wkt2 = r#"PROJCRS["WGS 84 / UTM zone 38N",BASEGEOGCRS["WGS 84",ID["EPSG",4326]],CONVERSION["UTM zone 38N",ID["EPSG",16038]],ID["EPSG",32638]]"#;
+        assert_eq!(r(wkt2).as_deref(), Some("EPSG:32638"));
+        let geog = r#"GEOGCS["WGS 84",DATUM["WGS_1984",AUTHORITY["EPSG","6326"]],AUTHORITY["EPSG","4326"]]"#;
+        assert_eq!(r(geog).as_deref(), Some("EPSG:4326"));
         let xml = r#"<?xml version="1.0"?><Dictionary><ProjectedCoordinateSystem id="UTM84-38N"><Name>UTM84-38N</Name></ProjectedCoordinateSystem><Alias id="32638" type="CoordinateSystem"><ObjectId>UTM84-38N</ObjectId><Namespace>EPSG Code</Namespace></Alias></Dictionary>"#;
         assert_eq!(r(xml).as_deref(), Some("EPSG:32638"));
         let xml_no_alias =
             r#"<Dictionary><ProjectedCoordinateSystem id="UTM84-41N"/></Dictionary>"#;
         assert_eq!(r(xml_no_alias).as_deref(), Some("EPSG:32641"));
+    }
+
+    #[test]
+    fn a_projected_wkt_without_its_own_authority_is_not_its_geographic_system() {
+        // Only the inner GEOGCS names a code: that is not the grid's system.
+        let wkt = r#"PROJCS["WGS 84 / UTM zone 39N",GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],AUTHORITY["EPSG","4326"]],PROJECTION["Transverse_Mercator"],PARAMETER["central_meridian",51]]"#;
+        assert_eq!(resolve_crs(wkt).as_deref(), Some("EPSG:32639"));
+        // A custom one with no known name: nothing, not 4326.
+        let custom = r#"PROJCS["Site grid",GEOGCS["WGS 84",AUTHORITY["EPSG","4326"]],PROJECTION["Transverse_Mercator"]]"#;
+        assert_eq!(resolve_crs(custom), None);
+        // A quoted bracket in a name does not change the depth.
+        let quoted = r#"PROJCS["Grid [v2]",GEOGCS["WGS 84",AUTHORITY["EPSG","4326"]],AUTHORITY["EPSG","32639"]]"#;
+        assert_eq!(resolve_crs(quoted).as_deref(), Some("EPSG:32639"));
     }
 
     #[test]
@@ -801,6 +888,36 @@ mod tests {
     }
 
     #[test]
+    fn grid_units_and_height_scale() {
+        let none = Georef::new(&GeorefOptions::default()).unwrap();
+        assert_eq!(none.grid_unit_metres(), None);
+        assert_eq!(none.grid_scale(), 1.0);
+        // A UTM drawing in millimetres: the grid is metres, 1/1000 of a unit.
+        let mm = Georef::new(&GeorefOptions {
+            crs: Some("32639".into()),
+            unit_metres: Some(0.001),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(mm.grid_unit_metres(), Some(1.0));
+        assert!((mm.grid_scale() - 0.001).abs() < 1e-15);
+        let mut l = located(
+            GeoKind::ProjectedGrid,
+            Some("UTM84-39N"),
+            [500_000.0, 0.0],
+            [0.0, 1.0],
+        );
+        l.unit_scale = 0.3048;
+        let ft = Georef::new(&GeorefOptions {
+            location: Some(l),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(ft.grid_unit_metres(), Some(1.0));
+        assert!((ft.grid_scale() - 0.3048).abs() < 1e-15);
+    }
+
+    #[test]
     fn projected_frame_needs_a_system() {
         let l = located(
             GeoKind::ProjectedGrid,
@@ -839,6 +956,25 @@ mod tests {
         assert!((north[0] - 51.0).abs() < 1e-9);
         assert!((north[1] - 35.009_02).abs() < 2e-5, "{north:?}");
         close(g.drawing_at(north).unwrap(), [100.0, 1200.0], 1e-6);
+    }
+
+    #[test]
+    fn a_grid_frame_on_a_lat_long_system_moves_by_metres_not_degrees() {
+        // coordinate_type 2 with LL84: the grid point is lon / lat.
+        for cs in ["LL84", "4326"] {
+            let l = located(GeoKind::ProjectedGrid, Some(cs), [51.0, 35.0], [0.0, 1.0]);
+            let g = Georef::new(&GeorefOptions {
+                location: Some(l),
+                ..Default::default()
+            })
+            .unwrap();
+            close(g.lon_lat([100.0, 200.0]).unwrap(), [51.0, 35.0], 1e-9);
+            // 100 m east is about 0.0011° of longitude there, not 100°.
+            let east = g.lon_lat([200.0, 200.0]).unwrap();
+            assert!((east[0] - 51.0011).abs() < 5e-5, "{cs}: {east:?}");
+            assert!((east[1] - 35.0).abs() < 1e-5, "{cs}: {east:?}");
+            close(g.drawing_at(east).unwrap(), [200.0, 200.0], 1e-6);
+        }
     }
 
     #[test]
