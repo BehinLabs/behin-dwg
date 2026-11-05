@@ -31,6 +31,7 @@
     <string name="no_3d_part">इस ड्रॉइंग में काटने के लिए कोई 3D भाग नहीं है।</string>
     <string name="pick_axis">ड्रॉइंग को किसी तल पर काटने के लिए एक अक्ष चुनें।</string>
     <string name="section_hint">तल के पार की शेडेड 3D ड्रॉइंग को काटता है।</string>
+    <string name="close_drawing">बंद करें</string>
     <string name="save_as">इस रूप में सहेजें</string>
     <string name="version">संस्करण</string>
     <string name="paper">कागज़</string>

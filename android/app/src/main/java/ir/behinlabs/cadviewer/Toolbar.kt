@@ -31,6 +31,8 @@ enum class ToolId(val category: ToolCategory) {
     Isolate(ToolCategory.Select),
     Hide(ToolCategory.Select),
     ShowAll(ToolCategory.Select),
+    OpenFile(ToolCategory.File),
+    CloseFile(ToolCategory.File),
     DrawingInfo(ToolCategory.File),
     SaveAs(ToolCategory.File),
 }
@@ -98,6 +100,8 @@ fun toolStates(c: ToolContext): List<ToolState> = buildList {
     add(ToolState(ToolId.Isolate, r && c.hasSelection && !c.isolated, null))
     add(ToolState(ToolId.Hide, r && c.hasSelection && !c.isolated, null))
     add(ToolState(ToolId.ShowAll, r && c.isolated, null))
+    add(ToolState(ToolId.OpenFile, r, null))
+    add(ToolState(ToolId.CloseFile, r, null))
     add(ToolState(ToolId.DrawingInfo, r, null))
     add(ToolState(ToolId.SaveAs, r, null))
 }
@@ -134,6 +138,8 @@ fun AppActions.run(id: ToolId) = when (id) {
     ToolId.Isolate -> isolate()
     ToolId.Hide -> hideSelection()
     ToolId.ShowAll -> showAll()
+    ToolId.OpenFile -> open()
+    ToolId.CloseFile -> closeDrawing()
     ToolId.DrawingInfo -> showInfo()
     ToolId.SaveAs -> showExport()
 }

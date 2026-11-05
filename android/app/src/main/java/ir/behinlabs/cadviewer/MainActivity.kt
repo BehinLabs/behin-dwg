@@ -238,6 +238,29 @@ class MainActivity : ComponentActivity(), AppActions {
         picker.launch(arrayOf("*/*"))
     }
 
+    override fun closeDrawing() {
+        if (drawing == null) return
+        // Modes that mean something only on a drawing.
+        if (state.measuring) measure(state.measureMode)
+        state.identifying = false
+        if (state.stakeout != null) position.toggleStakeout()
+        clearSelection()
+        state.sheet = null
+        state.notice = null
+        state.isolated = false
+        viewBeforeIsolate = null
+        state.measure = emptyList()
+        state.section = null
+        state.bbox = null
+        state.layouts = emptyList()
+        state.layers = emptyList()
+        state.recorded = emptyList()
+        state.name = null
+        state.drawingKey = null
+        drawing = null
+        state.hasDrawing = false
+    }
+
     override fun openRecent(file: RecentFile) = open(Uri.parse(file.uri))
 
     override fun toggleFavorite(file: RecentFile) = updateRecent { toggledFavorite(it, file.uri) }
@@ -247,6 +270,9 @@ class MainActivity : ComponentActivity(), AppActions {
     private fun updateRecent(change: (List<RecentFile>) -> List<RecentFile>) {
         val next = change(state.recentFiles)
         if (next == state.recentFiles) return
+        // A drawing that left the list takes its preview along.
+        val left = state.recentFiles.map { it.uri }.toSet() - next.map { it.uri }.toSet()
+        if (left.isNotEmpty()) thread { deleteThumbnails(this, left) }
         state.recentFiles = next
         runCatching { recentFilesStore.save(next) }.onFailure { Log.w(TAG, "recent files not saved", it) }
     }
@@ -299,7 +325,7 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.drawingKey = key
                 state.hasDrawing = true
                 // Only a document can be opened again (a test file pushed by adb cannot).
-                if (key.source.contains("://")) updateRecent { r -> withRecentFile(r, name, key.source) }
+                if (key.source.contains("://")) updateRecent { r -> withRecentFile(r, name, key.source, System.currentTimeMillis(), file.length()) }
                 state.layouts = it.layouts()
                 // The layout the file opens on, as the desktop does.
                 val start = it.defaultLayout()
@@ -327,6 +353,12 @@ class MainActivity : ComponentActivity(), AppActions {
                 // The CPU view starts blank; the GPU view says when its scene is built.
                 if (viewer !is GlDrawingView) state.unloading = false
             }.onFailure { failed(name, it) }
+            }
+            // The list's picture of it, drawn once the drawing is on screen.
+            val opened = d.getOrNull()
+            if (opened != null && key.source.contains("://")) {
+                saveThumbnail(this, opened, opened.defaultLayout(), key.source)
+                runOnUiThread { state.thumbnailRevision++ }
             }
         }
     }

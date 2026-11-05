@@ -31,6 +31,7 @@
     <string name="no_3d_part">แบบนี้ไม่มีส่วน 3 มิติให้ตัด</string>
     <string name="pick_axis">เลือกแกนเพื่อตัดแบบที่ระนาบ</string>
     <string name="section_hint">ตัดแบบ 3 มิติที่มีการแรเงาเลยระนาบออกไป</string>
+    <string name="close_drawing">ปิด</string>
     <string name="save_as">บันทึกเป็น</string>
     <string name="version">เวอร์ชัน</string>
     <string name="paper">กระดาษ</string>

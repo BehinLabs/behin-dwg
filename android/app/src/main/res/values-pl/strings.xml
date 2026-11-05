@@ -31,6 +31,7 @@
     <string name="no_3d_part">Ten rysunek nie ma części 3D do przecięcia.</string>
     <string name="pick_axis">Wybierz oś, aby przeciąć rysunek płaszczyzną.</string>
     <string name="section_hint">Przecina cieniowany rysunek 3D za płaszczyzną.</string>
+    <string name="close_drawing">Zamknij</string>
     <string name="save_as">Zapisz jako</string>
     <string name="version">Wersja</string>
     <string name="paper">Papier</string>

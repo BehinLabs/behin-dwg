@@ -31,6 +31,7 @@
     <string name="no_3d_part">Den här ritningen har ingen 3D-del att skära.</string>
     <string name="pick_axis">Välj en axel för att skära ritningen i ett plan.</string>
     <string name="section_hint">Skär den skuggade 3D-ritningen bortom planet.</string>
+    <string name="close_drawing">Stäng</string>
     <string name="save_as">Spara som</string>
     <string name="version">Version</string>
     <string name="paper">Papper</string>

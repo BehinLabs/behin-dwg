@@ -31,6 +31,7 @@
     <string name="no_3d_part">Gambar ini tidak memiliki bagian 3D untuk dipotong.</string>
     <string name="pick_axis">Pilih sumbu untuk memotong gambar pada suatu bidang.</string>
     <string name="section_hint">Memotong gambar 3D berbayang di balik bidang.</string>
+    <string name="close_drawing">Tutup</string>
     <string name="save_as">Simpan sebagai</string>
     <string name="version">Versi</string>
     <string name="paper">Kertas</string>

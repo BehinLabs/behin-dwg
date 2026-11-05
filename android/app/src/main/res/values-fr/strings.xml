@@ -31,6 +31,7 @@
     <string name="no_3d_part">Ce dessin n\'a aucune partie 3D à couper.</string>
     <string name="pick_axis">Choisissez un axe pour couper le dessin selon un plan.</string>
     <string name="section_hint">Coupe le dessin 3D ombré au-delà du plan.</string>
+    <string name="close_drawing">Fermer</string>
     <string name="save_as">Enregistrer sous</string>
     <string name="version">Version</string>
     <string name="paper">Papier</string>

@@ -31,6 +31,7 @@
     <string name="no_3d_part">У цьому кресленні немає 3D-частини для перерізу.</string>
     <string name="pick_axis">Виберіть вісь, щоб розрізати креслення площиною.</string>
     <string name="section_hint">Відсікає зафарбоване 3D-креслення за площиною.</string>
+    <string name="close_drawing">Закрити</string>
     <string name="save_as">Зберегти як</string>
     <string name="version">Версія</string>
     <string name="paper">Папір</string>

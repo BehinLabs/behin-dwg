@@ -11,20 +11,30 @@ internal const val RECENT_FILES_MAX = 8
  * A drawing opened from a document ([uri] is re-openable through the
  * persisted read grant), as the welcome screen lists it.
  */
-data class RecentFile(val name: String, val uri: String, val favorite: Boolean = false)
+data class RecentFile(
+    val name: String,
+    val uri: String,
+    val favorite: Boolean = false,
+    /** When it was last opened (epoch milliseconds); 0 if not known. */
+    val openedAt: Long = 0,
+    /** Its size in bytes; 0 if not known. */
+    val size: Long = 0,
+)
 
 /**
- * [recent] with the drawing [name] at [uri] moved to the front (its star kept).
+ * [recent] with the drawing [name] at [uri], [size] bytes and opened at [openedAt], moved to the front (its star kept).
  * Only the non-favorites are capped at [max]: a favorite never falls off.
  */
 internal fun withRecentFile(
     recent: List<RecentFile>,
     name: String,
     uri: String,
+    openedAt: Long = 0,
+    size: Long = 0,
     max: Int = RECENT_FILES_MAX,
 ): List<RecentFile> {
     val kept = recent.firstOrNull { it.uri == uri }?.favorite ?: false
-    val next = listOf(RecentFile(name, uri, kept)) + recent.filterNot { it.uri == uri }
+    val next = listOf(RecentFile(name, uri, kept, openedAt, size)) + recent.filterNot { it.uri == uri }
     return capRecent(next, max)
 }
 
@@ -42,22 +52,30 @@ private fun capRecent(recent: List<RecentFile>, max: Int): List<RecentFile> {
     return recent.filter { it.favorite || ++others <= max }
 }
 
-/** The favorites first, then the rest, each in the order they were opened. */
-internal fun listedRecent(recent: List<RecentFile>): List<RecentFile> =
-    recent.filter { it.favorite } + recent.filterNot { it.favorite }
+/** The starred drawings, in the order they were opened. */
+internal fun favoritesOf(recent: List<RecentFile>): List<RecentFile> = recent.filter { it.favorite }
 
-/** Text ⇄ list, so the store and its tests agree: a line per drawing, `star<TAB>uri<TAB>name`. */
+/**
+ * Text ⇄ list, so the store and its tests agree: a line per drawing,
+ * `star<TAB>uri<TAB>openedAt<TAB>size<TAB>name`.
+ */
 internal fun encodeRecent(recent: List<RecentFile>): String =
     recent.joinToString("\n") {
-        listOf(if (it.favorite) "1" else "0", flat(it.uri), flat(it.name)).joinToString("\t")
+        listOf(if (it.favorite) "1" else "0", flat(it.uri), it.openedAt, it.size, flat(it.name)).joinToString("\t")
     }
 
-/** Unreadable lines and repeated drawings are dropped. */
+/** Unreadable lines and repeated drawings are dropped; the older `star, uri, name` lines still read. */
 internal fun decodeRecent(text: String): List<RecentFile> =
     text.lineSequence().mapNotNull { line ->
-        val parts = line.split('\t', limit = 3)
+        val parts = line.split('\t')
         if (parts.size < 3 || parts[1].isEmpty()) return@mapNotNull null
-        RecentFile(parts[2].ifEmpty { "drawing" }, parts[1], parts[0] == "1")
+        val (opened, size) = if (parts.size >= 5) {
+            (parts[2].toLongOrNull() ?: 0L) to (parts[3].toLongOrNull() ?: 0L)
+        } else {
+            0L to 0L
+        }
+        val name = if (parts.size >= 5) parts[4] else parts[2]
+        RecentFile(name.ifEmpty { "drawing" }, parts[1], parts[0] == "1", opened.coerceAtLeast(0), size.coerceAtLeast(0))
     }.distinctBy { it.uri }.toList()
 
 private fun flat(text: String) = text.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')

@@ -31,6 +31,7 @@
     <string name="no_3d_part">В этом чертеже нет 3D-части для сечения.</string>
     <string name="pick_axis">Выберите ось, чтобы рассечь чертёж плоскостью.</string>
     <string name="section_hint">Отсекает закрашенный 3D-чертёж за плоскостью.</string>
+    <string name="close_drawing">Закрыть</string>
     <string name="save_as">Сохранить как</string>
     <string name="version">Версия</string>
     <string name="paper">Бумага</string>

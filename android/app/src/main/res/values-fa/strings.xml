@@ -31,6 +31,7 @@
     <string name="no_3d_part">این نقشه بخش سه‌بعدی برای برش ندارد.</string>
     <string name="pick_axis">یک محور برای برش نقشه در یک صفحه انتخاب کنید.</string>
     <string name="section_hint">نقشهٔ سه‌بعدی سایه‌دار را آن‌سوی صفحه می‌برد.</string>
+    <string name="close_drawing">بستن</string>
     <string name="save_as">ذخیره به‌عنوان</string>
     <string name="version">نسخه</string>
     <string name="company">بهین رایانش آزاد</string>

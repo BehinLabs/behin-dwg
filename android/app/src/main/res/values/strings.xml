@@ -16,6 +16,7 @@
 
     <string name="fit_drawing">Fit drawing</string>
     <string name="open">Open</string>
+    <string name="close_drawing">Close</string>
     <string name="layers">Layers</string>
     <string name="more_options">More options</string>
     <string name="layouts">Layouts</string>
@@ -72,6 +73,9 @@
 
     <string name="preparing">Preparing…</string>
     <string name="recent_files">Recent</string>
+    <string name="favorite_files">Favorites</string>
+    <string name="no_favorites">No favorites yet. Tap the star on a drawing to keep it here.</string>
+    <string name="welcome_short">Open a DWG or DXF drawing to view it.</string>
     <string name="recent_star">Add to favorites</string>
     <string name="recent_unstar">Remove from favorites</string>
     <string name="recent_forget">Remove from the list</string>

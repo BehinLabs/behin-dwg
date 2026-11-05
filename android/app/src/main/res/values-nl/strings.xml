@@ -31,6 +31,7 @@
     <string name="no_3d_part">Deze tekening heeft geen 3D-deel om door te snijden.</string>
     <string name="pick_axis">Kies een as om de tekening in een vlak door te snijden.</string>
     <string name="section_hint">Snijdt de gearceerde 3D-tekening voorbij het vlak af.</string>
+    <string name="close_drawing">Sluiten</string>
     <string name="save_as">Opslaan als</string>
     <string name="version">Versie</string>
     <string name="paper">Papier</string>

@@ -31,6 +31,7 @@
     <string name="no_3d_part">Hierdie tekening het geen 3D-deel om te sny nie.</string>
     <string name="pick_axis">Kies \'n as om die tekening by \'n vlak te sny.</string>
     <string name="section_hint">Sny die geskakeerde 3D-tekening anderkant die vlak af.</string>
+    <string name="close_drawing">Maak toe</string>
     <string name="save_as">Stoor as</string>
     <string name="version">Weergawe</string>
     <string name="paper">Papier</string>

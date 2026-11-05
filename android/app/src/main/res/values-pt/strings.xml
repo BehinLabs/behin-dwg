@@ -31,6 +31,7 @@
     <string name="no_3d_part">Este desenho não tem parte 3D para cortar.</string>
     <string name="pick_axis">Escolha um eixo para cortar o desenho num plano.</string>
     <string name="section_hint">Corta o desenho 3D sombreado além do plano.</string>
+    <string name="close_drawing">Fechar</string>
     <string name="save_as">Salvar como</string>
     <string name="version">Versão</string>
     <string name="paper">Papel</string>

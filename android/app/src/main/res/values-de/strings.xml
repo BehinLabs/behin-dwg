@@ -31,6 +31,7 @@
     <string name="no_3d_part">Diese Zeichnung hat keinen 3D-Teil zum Schneiden.</string>
     <string name="pick_axis">Wählen Sie eine Achse, um die Zeichnung an einer Ebene zu schneiden.</string>
     <string name="section_hint">Schneidet die schattierte 3D-Zeichnung jenseits der Ebene ab.</string>
+    <string name="close_drawing">Schließen</string>
     <string name="save_as">Speichern unter</string>
     <string name="version">Version</string>
     <string name="paper">Papier</string>

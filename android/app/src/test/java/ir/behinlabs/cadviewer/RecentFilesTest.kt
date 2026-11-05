@@ -34,9 +34,28 @@ class RecentFilesTest {
     }
 
     @Test
-    fun favoritesAreListedFirst() {
-        val r = listedRecent(listOf(f("a"), f("b", fav = true), f("c")))
-        assertEquals(listOf("b", "a", "c"), r.map { it.uri.removePrefix("content://") })
+    fun favoritesAreTheStarredOnesInOrder() {
+        val r = favoritesOf(listOf(f("a"), f("b", fav = true), f("c", fav = true)))
+        assertEquals(listOf("b", "c"), r.map { it.uri.removePrefix("content://") })
+    }
+
+    @Test
+    fun openingRecordsTheTimeAndSize() {
+        val r = withRecentFile(listOf(f("a")), "a.dwg", "content://a", openedAt = 1_700_000_000_000, size = 4096)
+        assertEquals(RecentFile("a.dwg", "content://a", false, 1_700_000_000_000, 4096), r.single())
+    }
+
+    @Test
+    fun anOlderListStillReads() {
+        // The first format: star, uri, name (no time or size).
+        assertEquals(listOf(RecentFile("a.dwg", "content://a", true)), decodeRecent("1\tcontent://a\ta.dwg"))
+    }
+
+    @Test
+    fun theSubtitleNamesWhatIsKnown() {
+        assertEquals("Nov 5, 9:46 PM · 1.2 MB", recentSubtitle("Nov 5, 9:46 PM", "1.2 MB"))
+        assertEquals("1.2 MB", recentSubtitle(null, "1.2 MB"))
+        assertEquals("", recentSubtitle(null, null))
     }
 
     @Test
@@ -48,8 +67,8 @@ class RecentFilesTest {
 
     @Test
     fun encodingRoundTripsAndSkipsBadEntries() {
-        val l = listOf(f("a", fav = true), f("b"))
+        val l = listOf(RecentFile("a.dwg", "content://a", true, 5, 6), f("b"))
         assertEquals(l, decodeRecent(encodeRecent(l)))
-        assertEquals(listOf(f("a")), decodeRecent("0\tcontent://a\ta.dwg\nbroken\n1\t\tno-uri\n1\tcontent://a\tdup"))
+        assertEquals(listOf(f("a")), decodeRecent("0\tcontent://a\t0\t0\ta.dwg\nbroken\n1\t\t0\t0\tno-uri\n1\tcontent://a\t0\t0\tdup"))
     }
 }

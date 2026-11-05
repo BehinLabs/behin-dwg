@@ -31,6 +31,7 @@
     <string name="no_3d_part">此圖面沒有可剖切的三維部分。</string>
     <string name="pick_axis">選擇一個軸，以平面剖切圖面。</string>
     <string name="section_hint">剖切平面之外的著色三維圖面。</string>
+    <string name="close_drawing">關閉</string>
     <string name="save_as">另存新檔</string>
     <string name="version">版本</string>
     <string name="paper">圖紙</string>

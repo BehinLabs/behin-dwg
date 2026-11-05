@@ -31,6 +31,7 @@
     <string name="no_3d_part">此图纸没有可剖切的三维部分。</string>
     <string name="pick_axis">选择一个轴，按平面剖切图纸。</string>
     <string name="section_hint">剖切平面之外的着色三维图纸。</string>
+    <string name="close_drawing">关闭</string>
     <string name="save_as">另存为</string>
     <string name="version">版本</string>
     <string name="paper">图纸</string>

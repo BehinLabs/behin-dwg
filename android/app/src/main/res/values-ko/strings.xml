@@ -31,6 +31,7 @@
     <string name="no_3d_part">이 도면에는 자를 3D 부분이 없습니다.</string>
     <string name="pick_axis">축을 선택하여 평면으로 도면을 자릅니다.</string>
     <string name="section_hint">평면 너머의 음영 처리된 3D 도면을 자릅니다.</string>
+    <string name="close_drawing">닫기</string>
     <string name="save_as">다른 이름으로 저장</string>
     <string name="version">버전</string>
     <string name="paper">용지</string>

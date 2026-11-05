@@ -132,4 +132,17 @@ class ToolbarTest {
         // A drawing with heights (contours) still gets them.
         assertTrue(toolStates(plan.copy(is3d = true)).of(ToolId.Position).enabled)
     }
+
+    @Test fun theFileMenuOpensAndClosesDrawings() {
+        val tools = toolStates(plan)
+        for (id in listOf(ToolId.OpenFile, ToolId.CloseFile)) {
+            assertEquals(ToolCategory.File, id.category)
+            assertTrue(id.name, tools.of(id).enabled)
+            assertNull(id.name, tools.of(id).active)
+        }
+        // Not while a drawing is still being read.
+        val loading = toolStates(plan.copy(ready = false))
+        assertFalse(loading.of(ToolId.OpenFile).enabled)
+        assertFalse(loading.of(ToolId.CloseFile).enabled)
+    }
 }

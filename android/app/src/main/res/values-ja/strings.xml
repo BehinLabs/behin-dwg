@@ -31,6 +31,7 @@
     <string name="no_3d_part">この図面には切断できる 3D 部分がありません。</string>
     <string name="pick_axis">軸を選ぶと、その平面で図面を切断します。</string>
     <string name="section_hint">平面より先のシェーディングされた 3D 図面を切断します。</string>
+    <string name="close_drawing">閉じる</string>
     <string name="save_as">名前を付けて保存</string>
     <string name="version">バージョン</string>
     <string name="paper">用紙</string>

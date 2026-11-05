@@ -31,6 +31,7 @@
     <string name="no_3d_part">اس ڈرائنگ میں کاٹنے کے لیے کوئی تھری ڈی حصہ نہیں ہے۔</string>
     <string name="pick_axis">ڈرائنگ کو کسی سطح پر کاٹنے کے لیے ایک محور منتخب کریں۔</string>
     <string name="section_hint">سطح سے آگے کی سایہ دار تھری ڈی ڈرائنگ کو کاٹتا ہے۔</string>
+    <string name="close_drawing">بند کریں</string>
     <string name="save_as">بطور محفوظ کریں</string>
     <string name="version">ورژن</string>
     <string name="paper">کاغذ</string>

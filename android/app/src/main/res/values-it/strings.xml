@@ -31,6 +31,7 @@
     <string name="no_3d_part">Questo disegno non ha parti 3D da tagliare.</string>
     <string name="pick_axis">Scegli un asse per tagliare il disegno con un piano.</string>
     <string name="section_hint">Taglia il disegno 3D ombreggiato oltre il piano.</string>
+    <string name="close_drawing">Chiudi</string>
     <string name="save_as">Salva con nome</string>
     <string name="version">Versione</string>
     <string name="paper">Carta</string>

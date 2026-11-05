@@ -31,6 +31,7 @@
     <string name="no_3d_part">Bu çizimde kesilecek 3B bölüm yok.</string>
     <string name="pick_axis">Çizimi bir düzlemde kesmek için bir eksen seçin.</string>
     <string name="section_hint">Gölgeli 3B çizimi düzlemin ötesinden keser.</string>
+    <string name="close_drawing">Kapat</string>
     <string name="save_as">Farklı kaydet</string>
     <string name="version">Sürüm</string>
     <string name="paper">Kâğıt</string>

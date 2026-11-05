@@ -95,6 +95,8 @@ private val ToolId.label: Int
         ToolId.Isolate -> R.string.isolate
         ToolId.Hide -> R.string.hide
         ToolId.ShowAll -> R.string.show_all
+        ToolId.OpenFile -> R.string.open
+        ToolId.CloseFile -> R.string.close_drawing
         ToolId.DrawingInfo -> R.string.drawing_details
         ToolId.SaveAs -> R.string.save_as
     }
@@ -123,6 +125,8 @@ private val ToolId.icon: ImageVector
         ToolId.Isolate -> AppIcons.Isolate
         ToolId.Hide -> AppIcons.Hide
         ToolId.ShowAll -> AppIcons.ShowAll
+        ToolId.OpenFile -> AppIcons.Open
+        ToolId.CloseFile -> AppIcons.Close
         ToolId.DrawingInfo -> AppIcons.Description
         ToolId.SaveAs -> AppIcons.Save
     }

@@ -31,6 +31,7 @@
     <string name="no_3d_part">Bản vẽ này không có phần 3D để cắt.</string>
     <string name="pick_axis">Chọn một trục để cắt bản vẽ tại một mặt phẳng.</string>
     <string name="section_hint">Cắt bản vẽ 3D đổ bóng phía sau mặt phẳng.</string>
+    <string name="close_drawing">Đóng</string>
     <string name="save_as">Lưu thành</string>
     <string name="version">Phiên bản</string>
     <string name="paper">Giấy</string>

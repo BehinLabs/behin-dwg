@@ -31,6 +31,7 @@
     <string name="no_3d_part">לשרטוט זה אין חלק תלת-ממדי לחיתוך.</string>
     <string name="pick_axis">בחרו ציר כדי לחתוך את השרטוט במישור.</string>
     <string name="section_hint">חותך את השרטוט התלת-ממדי המוצלל מעבר למישור.</string>
+    <string name="close_drawing">סגירה</string>
     <string name="save_as">שמירה בשם</string>
     <string name="version">גרסה</string>
     <string name="paper">נייר</string>
