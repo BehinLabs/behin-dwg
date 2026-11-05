@@ -201,9 +201,18 @@ impl Drawing {
     /// main thread. Copy a content:// document to a file first.
     #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Drawing>, DwgError> {
+        Drawing::open_with_fonts(path, Vec::new())
+    }
+
+    /// [`Drawing::open`], also looking for the drawing's SHX fonts in
+    /// `font_dirs` (and a few levels below them): the fonts the app ships.
+    /// The drawing's own folder is searched first.
+    #[uniffi::constructor]
+    pub fn open_with_fonts(path: String, font_dirs: Vec<String>) -> Result<Arc<Drawing>, DwgError> {
         // Text is drawn as glyph outlines, so the fonts are needed.
         dwg_render::fonts::load_now();
-        let doc = Document::open(Path::new(&path), &[], None).map_err(DwgError::Open)?;
+        let dirs: Vec<std::path::PathBuf> = font_dirs.into_iter().map(Into::into).collect();
+        let doc = Document::open(Path::new(&path), &dirs, None).map_err(DwgError::Open)?;
         // A phone cannot hold the millions of tiny surfaces of a big model.
         doc.set_detail_floor(DETAIL_FLOOR);
         let visible = doc.layers.iter().map(|l| l.on && !l.frozen).collect();

@@ -860,7 +860,7 @@ pub struct Document {
     /// Folders searched for SHX fonts, and what was found there (by
     /// normalised file stem), built on first use.
     shx_dirs: Vec<(PathBuf, usize)>,
-    shx_index: std::sync::OnceLock<HashMap<String, PathBuf>>,
+    shx_index: std::sync::OnceLock<ShxIndex>,
     shx_cache: std::sync::Mutex<HashMap<String, Option<Arc<ShxFont>>>>,
     /// Dash patterns by linetype record handle (continuous ones are absent).
     patterns: HashMap<u64, Arc<Pattern>>,
@@ -1460,27 +1460,37 @@ impl Document {
         if lower.is_empty() || [".ttf", ".otf", ".ttc"].iter().any(|e| lower.ends_with(e)) {
             return None;
         }
-        let key = norm_font_name(&lower);
+        let key = font_key(&lower);
         let mut cache = self.shx_cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(f) = cache.get(&key) {
             return f.clone();
         }
-        let index = self.shx_index.get_or_init(|| index_shx(&self.shx_dirs));
-        let font = index
-            .get(&key)
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|d| ShxFont::parse(&d))
-            .map(Arc::new);
+        let font = self
+            .shx_index()
+            .get(&lower)
+            .and_then(|p| match std::fs::read(p) {
+                Ok(d) => ShxFont::parse(&d).map(Arc::new).or_else(|| {
+                    eprintln!("{}: not a readable SHX font", p.display());
+                    None
+                }),
+                Err(e) => {
+                    eprintln!("{}: {e}", p.display());
+                    None
+                }
+            });
         cache.insert(key, font.clone());
         font
+    }
+
+    fn shx_index(&self) -> &ShxIndex {
+        self.shx_index.get_or_init(|| index_shx(&self.shx_dirs))
     }
 
     /// Where an SHX font was found (for display).
     pub fn shx_path(&self, name: &str) -> Option<PathBuf> {
         self.shx_font(name)?;
-        let index = self.shx_index.get()?;
-        index
-            .get(&norm_font_name(&name.to_ascii_lowercase()))
+        self.shx_index()
+            .get(&name.trim().to_ascii_lowercase())
             .cloned()
     }
 
@@ -6598,27 +6608,52 @@ fn default_shx_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// The `.shx` files under the folders (a few levels deep), by normalised name.
-fn index_shx(dirs: &[(PathBuf, usize)]) -> HashMap<String, PathBuf> {
-    fn walk(
-        dir: &Path,
-        depth: usize,
-        max_depth: usize,
-        out: &mut HashMap<String, PathBuf>,
-        budget: &mut usize,
-    ) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in rd.flatten() {
-            if *budget == 0 {
+/// The `.shx` files found in the search folders: by exact name (lower case,
+/// no extension) and by normalised name. Font packs hold different fonts
+/// whose names normalise alike (`TRAFICB` and `TRAFIC_B`), so the exact name
+/// is tried first. Within each map an earlier folder wins.
+#[derive(Debug, Default)]
+struct ShxIndex {
+    exact: HashMap<String, PathBuf>,
+    normalised: HashMap<String, PathBuf>,
+}
+
+impl ShxIndex {
+    /// `name`: lower case, with or without the `.shx` extension.
+    fn get(&self, name: &str) -> Option<&PathBuf> {
+        let stem = name.strip_suffix(".shx").unwrap_or(name);
+        self.exact
+            .get(stem)
+            .or_else(|| self.normalised.get(&norm_font_name(stem)))
+    }
+}
+
+/// The cache key of a font name: exact lookups and normalised fallbacks
+/// differ, so it keeps the exact stem.
+fn font_key(lower: &str) -> String {
+    lower.strip_suffix(".shx").unwrap_or(lower).to_string()
+}
+
+/// The `.shx` files under the folders (a few levels deep). Entries are taken
+/// in name order, so which of two alike-named fonts wins does not depend on
+/// the file system.
+fn index_shx(dirs: &[(PathBuf, usize)]) -> ShxIndex {
+    fn walk(dir: &Path, depth: usize, max_depth: usize, out: &mut ShxIndex, budget: &mut usize) {
+        let mut entries: Vec<_> = match std::fs::read_dir(dir) {
+            Ok(rd) => rd.flatten().take(*budget).collect(),
+            // Most search folders (the drawing's `fonts`) do not exist.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => {
+                eprintln!("SHX search: {}: {e}", dir.display());
                 return;
             }
-            *budget -= 1;
+        };
+        *budget -= entries.len();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
             let path = e.path();
-            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-            if is_dir {
-                if depth < max_depth {
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if depth < max_depth && *budget > 0 {
                     walk(&path, depth + 1, max_depth, out, budget);
                 }
             } else if path
@@ -6626,11 +6661,15 @@ fn index_shx(dirs: &[(PathBuf, usize)]) -> HashMap<String, PathBuf> {
                 .is_some_and(|x| x.eq_ignore_ascii_case("shx"))
                 && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
             {
-                out.entry(norm_font_name(stem)).or_insert(path);
+                let lower = stem.to_ascii_lowercase();
+                out.normalised
+                    .entry(norm_font_name(&lower))
+                    .or_insert_with(|| path.clone());
+                out.exact.entry(lower).or_insert(path);
             }
         }
     }
-    let mut out = HashMap::new();
+    let mut out = ShxIndex::default();
     for (d, max_depth) in dirs {
         // Each folder has its own allowance of entries.
         let mut budget = 20_000;
@@ -8330,6 +8369,64 @@ fn inside(p: P, pts: &[P]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fresh folder under the system temp dir, named for the test.
+    fn shx_dir(name: &str, files: &[&str]) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("dwg-render-shx-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for f in files {
+            let p = d.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, f.as_bytes()).unwrap();
+        }
+        d
+    }
+
+    /// Two fonts whose names normalise alike are both reachable by their own
+    /// names; a name that only normalises alike still finds one.
+    #[test]
+    fn shx_index_prefers_the_exact_name() {
+        let d = shx_dir(
+            "exact",
+            &["TRAFICB.SHX", "TRAFIC_B.SHX", "KETABI1.SHX", "KETABI_1.SHX"],
+        );
+        let index = index_shx(&[(d.clone(), 0)]);
+        let found = |n: &str| {
+            index
+                .get(n)
+                .and_then(|p| p.file_name())
+                .and_then(|f| f.to_str().map(str::to_owned))
+        };
+        assert_eq!(found("trafic_b").as_deref(), Some("TRAFIC_B.SHX"));
+        assert_eq!(found("traficb.shx").as_deref(), Some("TRAFICB.SHX"));
+        assert_eq!(found("ketabi_1").as_deref(), Some("KETABI_1.SHX"));
+        // `Trafic-B` is neither file's exact name: the normalised match, the
+        // first by name order, stands in.
+        assert_eq!(found("trafic-b").as_deref(), Some("TRAFICB.SHX"));
+        assert_eq!(found("missing"), None);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// An earlier folder wins over a later one (the drawing's own fonts over
+    /// the bundled ones), and folders deeper than allowed are not searched.
+    #[test]
+    fn shx_index_keeps_folder_priority_and_depth() {
+        let first = shx_dir("first", &["romans.shx"]);
+        let second = shx_dir("second", &["ROMANS.SHX", "txt.shx", "a/b/deep.shx"]);
+        let index = index_shx(&[
+            (first.clone(), 0),
+            (second.clone(), 1),
+            (first.join("none"), 2),
+        ]);
+        assert_eq!(index.get("romans"), Some(&first.join("romans.shx")));
+        assert_eq!(index.get("txt"), Some(&second.join("txt.shx")));
+        assert_eq!(index.get("deep"), None);
+        let index = index_shx(&[(second.clone(), 2)]);
+        assert_eq!(index.get("deep"), Some(&second.join("a/b/deep.shx")));
+        std::fs::remove_dir_all(first).unwrap();
+        std::fs::remove_dir_all(second).unwrap();
+    }
 
     /// A text's box starts at its anchor for left-aligned text, ends there
     /// for right-aligned, is centred on it for centred, and turns with it.

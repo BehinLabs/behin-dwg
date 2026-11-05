@@ -94,11 +94,13 @@ the diagnostics panel with the font that stood in for them.
 SHX stroke fonts are drawn from their own glyph data (`shapes 1.0` and
 `unifont 1.0` files; vectors, arcs, bulges and subshapes), including the
 legacy Persian/Arabic SHX fonts whose text is stored as font-specific
-character codes. They are looked up by name (ignoring case, `_` and `-`) in
-the drawing's folder (top level, and a `fonts` subfolder), in the folders of
-`DWGVIEW_SHX_PATH`, in `~/.local/share/dwgview/shx` (or the platform's
-equivalent), and in folders added with File ▸ Add SHX font folder…, which are
-remembered. Fonts that are not found are substituted as described above.
+character codes. They are looked up by name in the drawing's folder (top
+level, and a `fonts` subfolder), in the folders of `DWGVIEW_SHX_PATH`, in
+`~/.local/share/dwgview/shx` (or the platform's equivalent), and in folders
+added with File ▸ Add SHX font folder…, which are remembered; the Android app
+also searches the SHX fonts it ships. The exact name is tried first, then one
+that differs only in case, `_`, `-` and the like (`Naskh_D` finds
+`NASKHD.SHX`). Fonts that are not found are substituted as described above.
 
 Right-to-left scripts are supported: Arabic and Persian letters are joined
 into their contextual forms, lines are reordered visually (Unicode bidi, with

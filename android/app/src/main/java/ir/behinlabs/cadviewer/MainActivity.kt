@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity(), AppActions {
         enableEdgeToEdge()
         state.actions = this
         settingsStore = SettingsStore(this)
+        BundledFonts.warmUp(this)
         state.settings = settingsStore.load()
         state.appVersion = appVersion()
         if (inAppLanguagePicker) {
@@ -207,7 +208,9 @@ class MainActivity : ComponentActivity(), AppActions {
         state.identifying = false
         state.unloading = true
         thread {
-            val d = runCatching { Drawing.open(file.absolutePath) }
+            // The shipped SHX fonts, after the drawing's own folder.
+            val fonts = listOfNotNull(BundledFonts.dir(this)?.absolutePath)
+            val d = runCatching { Drawing.openWithFonts(file.absolutePath, fonts) }
             runOnUiThread {
             d.onSuccess {
                 drawing = it

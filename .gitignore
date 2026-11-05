@@ -5,3 +5,6 @@
 /dist
 .agents/
 .claude/
+
+# SHX fonts the Android app can ship; not ours to license (docs/android.md).
+/android/app/fonts.zip
