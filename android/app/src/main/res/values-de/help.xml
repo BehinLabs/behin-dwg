@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Erste Schritte</string>
     <string name="help_cat_settings">Einstellungen</string>
     <string name="help_open_title">Zeichnung öffnen</string>
-    <string name="help_open_body">Tippen Sie oben auf „Öffnen“ und wählen Sie eine DWG- oder DXF-Zeichnung vom Gerät. Ist sie geöffnet, finden Sie Layouts, Layer und Details in der Werkzeugleiste.</string>
+    <string name="help_open_body">Tippen Sie oben auf „Öffnen“ und wählen Sie eine DWG- oder DXF-Zeichnung vom Gerät. Ist sie geöffnet, finden Sie Layouts, Layer und Details in der Werkzeugleiste. Der Reiter „Ordner“ auf dem Startbildschirm listet die Zeichnungen der Projektordner, die Sie hinzufügen; tippen Sie auf eine, um sie zu öffnen.</string>
     <string name="help_navigate_title">Verschieben, zoomen und drehen</string>
     <string name="help_navigate_body">Mit einem Finger ziehen verschiebt, Zusammenziehen zoomt. Zwei Finger drehen einen Plan. Die Schaltfläche „Zeichnung einpassen“ zeigt wieder alles.</string>
     <string name="help_history_title">Vorherige und nächste Ansicht</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Speichert Ihre aktuelle Position als Punkt in einer CSV-Datei im App-Ordner: Nummer, Nordwert, Ostwert, Höhe und Code, mit Breite, Länge, Genauigkeit und Zeit. Braucht eine Position in der Zeichnung.</string>
     <string name="help_tool_points">Listet die Vermessungspunkte dieses Layouts (POINT-Objekte und Blöcke mit Attributen). Suchen Sie nach Nummer, Code oder Text, tippen Sie einen an, um dorthin zu gehen, und exportieren Sie sie in eine CSV-Datei.</string>
     <string name="help_tool_basemap">Zeigt eine Karte unter der Zeichnung. Wählen Sie OpenStreetMap oder eine eigene Kachel-URL, stellen Sie die Deckkraft ein und speichern Sie den sichtbaren Bereich für die Offline-Nutzung. Braucht ein Koordinatensystem und den Grundriss des Modells.</string>
-    <string name="help_tool_layers">Listet die Layer der Zeichnung mit ihren Farben. Schalten Sie einen Layer aus, um ihn in der Ansicht und in den Bildexporten (PNG, SVG, PDF) auszublenden.</string>
+    <string name="help_tool_layers">Listet die Layer der Zeichnung mit ihren Farben. Schalten Sie einen Layer aus, um ihn in der Ansicht und in den Bildexporten (PNG, SVG, PDF) auszublenden. Layer mit gleichem Präfix (TOPO-…, PNT-…) bilden oben Gruppen: Tippen Sie auf eine Gruppe, um sie ganz umzuschalten, halten Sie sie, um nur diese Gruppe zu zeigen. Speichern Sie die eingeschalteten Layer als benannten Zustand, um mit einem Tippen dorthin zurückzukehren; halten Sie einen Zustand, um ihn zu löschen.</string>
     <string name="help_tool_layouts">Wechselt zwischen Modell und Papier-Layouts der Zeichnung.</string>
     <string name="help_tool_section">Für 3D-Zeichnungen. Schneidet das Modell mit einer Ebene entlang X, Y oder Z; der Schieberegler verschiebt sie, und Sie wählen die Seite, die bleibt. Braucht die GPU-Darstellung.</string>
     <string name="help_tool_wireframe">Für 3D-Zeichnungen. Aus zeichnet schattierte Flächen, an zeigt alle Kanten, auch verdeckte.</string>

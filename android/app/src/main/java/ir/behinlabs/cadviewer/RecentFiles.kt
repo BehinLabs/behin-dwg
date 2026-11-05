@@ -19,6 +19,11 @@ data class RecentFile(
     val openedAt: Long = 0,
     /** Its size in bytes; 0 if not known. */
     val size: Long = 0,
+    /**
+     * Listed under Recent. A favorite taken off Recent stays (false) so it
+     * keeps its star; opening it again lists it again.
+     */
+    val inRecent: Boolean = true,
 )
 
 /**
@@ -34,17 +39,38 @@ internal fun withRecentFile(
     max: Int = RECENT_FILES_MAX,
 ): List<RecentFile> {
     val kept = recent.firstOrNull { it.uri == uri }?.favorite ?: false
-    val next = listOf(RecentFile(name, uri, kept, openedAt, size)) + recent.filterNot { it.uri == uri }
+    val next = listOf(RecentFile(name, uri, kept, openedAt, size, inRecent = true)) + recent.filterNot { it.uri == uri }
     return capRecent(next, max)
 }
 
-/** [recent] with the star of the drawing at [uri] flipped (unknown: unchanged). */
+/**
+ * [recent] with the star of the drawing at [uri] flipped (unknown: unchanged).
+ * Unstarring a drawing that is no longer under Recent drops it: nothing lists it then.
+ */
 internal fun toggledFavorite(recent: List<RecentFile>, uri: String, max: Int = RECENT_FILES_MAX): List<RecentFile> =
-    capRecent(recent.map { if (it.uri == uri) it.copy(favorite = !it.favorite) else it }, max)
+    capRecent(
+        recent.mapNotNull {
+            when {
+                it.uri != uri -> it
+                it.favorite && !it.inRecent -> null
+                else -> it.copy(favorite = !it.favorite)
+            }
+        },
+        max,
+    )
 
-/** [recent] without the drawing at [uri]. */
+/**
+ * [recent] with the drawing at [uri] taken off Recent: a favorite stays
+ * among the favorites; any other drawing is dropped.
+ */
 internal fun withoutRecentFile(recent: List<RecentFile>, uri: String): List<RecentFile> =
-    recent.filterNot { it.uri == uri }
+    recent.mapNotNull {
+        when {
+            it.uri != uri -> it
+            it.favorite -> it.copy(inRecent = false)
+            else -> null
+        }
+    }
 
 /** Every favorite, and the newest [max] others; the order kept. */
 private fun capRecent(recent: List<RecentFile>, max: Int): List<RecentFile> {
@@ -52,16 +78,26 @@ private fun capRecent(recent: List<RecentFile>, max: Int): List<RecentFile> {
     return recent.filter { it.favorite || ++others <= max }
 }
 
+/** The drawings listed under Recent, newest first. */
+internal fun recentOf(recent: List<RecentFile>): List<RecentFile> = recent.filter { it.inRecent }
+
 /** The starred drawings, in the order they were opened. */
 internal fun favoritesOf(recent: List<RecentFile>): List<RecentFile> = recent.filter { it.favorite }
 
 /**
  * Text ⇄ list, so the store and its tests agree: a line per drawing,
- * `star<TAB>uri<TAB>openedAt<TAB>size<TAB>name`.
+ * `star<TAB>uri<TAB>openedAt<TAB>size<TAB>name`. The star is `0` (recent
+ * only), `1` (a favorite, also recent) or `2` (a favorite taken off Recent),
+ * so lists written before `2` existed read unchanged.
  */
 internal fun encodeRecent(recent: List<RecentFile>): String =
     recent.joinToString("\n") {
-        listOf(if (it.favorite) "1" else "0", flat(it.uri), it.openedAt, it.size, flat(it.name)).joinToString("\t")
+        val star = when {
+            !it.favorite -> "0"
+            it.inRecent -> "1"
+            else -> "2"
+        }
+        listOf(star, flat(it.uri), it.openedAt, it.size, flat(it.name)).joinToString("\t")
     }
 
 /** Unreadable lines and repeated drawings are dropped; the older `star, uri, name` lines still read. */
@@ -75,7 +111,14 @@ internal fun decodeRecent(text: String): List<RecentFile> =
             0L to 0L
         }
         val name = if (parts.size >= 5) parts[4] else parts[2]
-        RecentFile(name.ifEmpty { "drawing" }, parts[1], parts[0] == "1", opened.coerceAtLeast(0), size.coerceAtLeast(0))
+        RecentFile(
+            name.ifEmpty { "drawing" },
+            parts[1],
+            favorite = parts[0] == "1" || parts[0] == "2",
+            openedAt = opened.coerceAtLeast(0),
+            size = size.coerceAtLeast(0),
+            inRecent = parts[0] != "2",
+        )
     }.distinctBy { it.uri }.toList()
 
 private fun flat(text: String) = text.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')

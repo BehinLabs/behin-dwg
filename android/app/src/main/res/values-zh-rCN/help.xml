@@ -7,7 +7,7 @@
     <string name="help_cat_basics">入门</string>
     <string name="help_cat_settings">设置</string>
     <string name="help_open_title">打开图纸</string>
-    <string name="help_open_body">点按顶部栏的“打开”，从设备选择 DWG 或 DXF 图纸。打开后，其布局、图层和详情都在工具栏中。</string>
+    <string name="help_open_body">点按顶部栏的“打开”，从设备选择 DWG 或 DXF 图纸。打开后，其布局、图层和详情都在工具栏中。开始屏幕上的“文件夹”标签页会列出您添加的项目文件夹中的图纸；点按即可打开。</string>
     <string name="help_navigate_title">平移、缩放和旋转</string>
     <string name="help_navigate_body">单指拖动平移，双指捏合缩放。双指扭转可旋转平面图。“适合窗口”按钮可再次显示整张图纸。</string>
     <string name="help_history_title">上一个与下一个视图</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">将您当前的位置作为点保存到应用文件夹内的 CSV 文件中：编号、北坐标、东坐标、高程和代码，以及纬度、经度、精度和时间。需要图纸上的位置。</string>
     <string name="help_tool_points">列出此布局的测量点（POINT 对象和带属性的块）。可按编号、代码或文字搜索，点按某个点即可前往，并可导出为 CSV 文件。</string>
     <string name="help_tool_basemap">在图纸下方显示地图。可选 OpenStreetMap 或自己的瓦片 URL，设置不透明度，并保存当前查看的区域供离线使用。需要坐标系和模型的平面图。</string>
-    <string name="help_tool_layers">列出图纸的图层及其颜色。关闭某个图层即可在视图和图像导出（PNG、SVG、PDF）中隐藏它。</string>
+    <string name="help_tool_layers">列出图纸的图层及其颜色。关闭某个图层即可在视图和图像导出（PNG、SVG、PDF）中隐藏它。前缀相同的图层（TOPO-…、PNT-…）会在顶部组成分组：点按分组可整体开关，长按则只显示该分组。将当前打开的图层保存为命名状态，一次点按即可恢复；长按某个状态可将其删除。</string>
     <string name="help_tool_layouts">在图纸的模型与纸张布局之间切换。</string>
     <string name="help_tool_section">用于 3D 图纸。用沿 X、Y 或 Z 的平面切开模型；拖动滑块移动平面，并选择保留哪一侧。需要 GPU 绘制。</string>
     <string name="help_tool_wireframe">用于 3D 图纸。关闭时绘制着色曲面；开启时显示所有边，包括隐藏的边。</string>

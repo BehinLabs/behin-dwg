@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Premiers pas</string>
     <string name="help_cat_settings">Paramètres</string>
     <string name="help_open_title">Ouvrir un dessin</string>
-    <string name="help_open_body">Touchez Ouvrir dans la barre du haut et choisissez un dessin DWG ou DXF sur l’appareil. Une fois ouvert, ses présentations, calques et détails sont dans la barre d’outils.</string>
+    <string name="help_open_body">Touchez Ouvrir dans la barre du haut et choisissez un dessin DWG ou DXF sur l’appareil. Une fois ouvert, ses présentations, calques et détails sont dans la barre d’outils. L’onglet Dossiers de l’écran d’accueil liste les dessins des dossiers de projet que vous ajoutez ; touchez-en un pour l’ouvrir.</string>
     <string name="help_navigate_title">Déplacer, zoomer et tourner</string>
     <string name="help_navigate_body">Faites glisser un doigt pour déplacer et pincez pour zoomer. Tournez deux doigts pour faire pivoter un plan. Le bouton Ajuster le dessin le montre de nouveau en entier.</string>
     <string name="help_history_title">Vue précédente et suivante</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Enregistre votre position actuelle comme point dans un fichier CSV du dossier de l’app : numéro, nord, est, altitude et code, avec latitude, longitude, précision et heure. Nécessite une position sur le dessin.</string>
     <string name="help_tool_points">Liste les points topographiques de cette présentation (objets POINT et blocs à attributs). Cherchez par numéro, code ou texte, touchez-en un pour y aller et exportez-les dans un fichier CSV.</string>
     <string name="help_tool_basemap">Affiche une carte sous le dessin. Choisissez OpenStreetMap ou votre propre URL de tuiles, réglez l’opacité et enregistrez la zone visible pour l’usage hors ligne. Nécessite un système de coordonnées et le plan du modèle.</string>
-    <string name="help_tool_layers">Liste les calques du dessin avec leurs couleurs. Désactivez un calque pour le masquer de la vue et des exports d’image (PNG, SVG, PDF).</string>
+    <string name="help_tool_layers">Liste les calques du dessin avec leurs couleurs. Désactivez un calque pour le masquer de la vue et des exports d’image (PNG, SVG, PDF). Les calques qui partagent un préfixe (TOPO-…, PNT-…) forment des groupes en haut : touchez un groupe pour le basculer en entier, maintenez-le pour n’afficher que ce groupe. Enregistrez les calques visibles comme un état nommé pour y revenir d’un toucher ; maintenez un état pour le supprimer.</string>
     <string name="help_tool_layouts">Bascule entre le modèle et les présentations papier du dessin.</string>
     <string name="help_tool_section">Pour les dessins 3D. Coupe le modèle par un plan selon X, Y ou Z ; faites glisser le curseur pour le déplacer et choisissez le côté conservé. Nécessite le rendu GPU.</string>
     <string name="help_tool_wireframe">Pour les dessins 3D. Désactivé, dessine des surfaces ombrées ; activé, montre toutes les arêtes, y compris cachées.</string>

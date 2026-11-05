@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Aan die gang kom</string>
     <string name="help_cat_settings">Instellings</string>
     <string name="help_open_title">’n Tekening oopmaak</string>
-    <string name="help_open_body">Tik Maak oop in die boonste balk en kies ’n DWG- of DXF-tekening op die toestel. Sodra dit oop is, is die uitlegte, lae en besonderhede in die nutsbalk.</string>
+    <string name="help_open_body">Tik Maak oop in die boonste balk en kies ’n DWG- of DXF-tekening op die toestel. Sodra dit oop is, is die uitlegte, lae en besonderhede in die nutsbalk. Die Vouers-oortjie op die beginskerm lys die tekeninge in die projekvouers wat jy byvoeg; tik een om dit oop te maak.</string>
     <string name="help_navigate_title">Skuif, zoem en draai</string>
     <string name="help_navigate_body">Sleep met een vinger om te skuif en knyp om te zoem. Draai twee vingers om ’n plan te draai. Die knoppie Pas tekening wys alles weer.</string>
     <string name="help_history_title">Vorige en volgende aansig</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Stoor u huidige posisie as ’n punt in ’n CSV-lêer in die toepassing se gids: nommer, noord, oos, hoogte en kode, met breedte, lengte, akkuraatheid en tyd. Vereis ’n posisie op die tekening.</string>
     <string name="help_tool_points">Lys die opmetingspunte van hierdie uitleg (POINT-voorwerpe en blokke met eienskappe). Soek op nommer, kode of teks, tik een om soontoe te gaan en voer hulle uit na ’n CSV-lêer.</string>
     <string name="help_tool_basemap">Wys ’n kaart onder die tekening. Kies OpenStreetMap of u eie teël-URL, stel die deursigtigheid en stoor die gebied wat u sien vir vanlyn gebruik. Vereis ’n koördinaatstelsel en die plan van die model.</string>
-    <string name="help_tool_layers">Lys die tekening se lae met hul kleure. Skakel ’n laag af om dit in die aansig en in beeldeksporte (PNG, SVG, PDF) te versteek.</string>
+    <string name="help_tool_layers">Lys die tekening se lae met hul kleure. Skakel ’n laag af om dit in die aansig en in beeldeksporte (PNG, SVG, PDF) te versteek. Lae met dieselfde voorvoegsel (TOPO-…, PNT-…) vorm groepe bo-aan: tik ’n groep om dit heeltemal aan of af te skakel, hou dit vas om net daardie groep te wys. Stoor die lae wat aan is as ’n benoemde toestand om met een tik daarheen terug te keer; hou ’n toestand vas om dit te skrap.</string>
     <string name="help_tool_layouts">Wissel tussen die model en die papieruitlegte van die tekening.</string>
     <string name="help_tool_section">Vir 3D-tekeninge. Sny die model met ’n vlak langs X, Y of Z; sleep die gleiers om dit te skuif en kies watter kant bly. Vereis GPU-tekening.</string>
     <string name="help_tool_wireframe">Vir 3D-tekeninge. Af teken geskakeerde oppervlaktes; aan wys alle rande, ook versteekte.</string>

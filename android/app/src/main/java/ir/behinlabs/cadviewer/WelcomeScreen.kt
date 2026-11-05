@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,12 +61,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Which list the start screen shows. */
-private enum class RecentTab { Recent, Favorites }
+private enum class RecentTab { Recent, Favorites, Folders }
 
 /**
  * The start screen. With nothing opened yet: the app, what to open and how to
- * move about. Once there are recent drawings: the same, compact, over two
- * tabs of drawings (all recent, or the starred).
+ * move about. Once there are recent drawings or project folders: the same,
+ * compact, over three tabs (all recent, the starred, the project folders).
  */
 @Composable
 internal fun WelcomeScreen(state: AppState) {
@@ -76,8 +77,8 @@ internal fun WelcomeScreen(state: AppState) {
             visible = shown,
             enter = fadeIn(tween(500)) + slideInVertically(tween(500)) { it / 6 },
         ) {
-            if (state.recentFiles.isEmpty()) {
-                FullWelcome { state.actions.open() }
+            if (state.recentFiles.isEmpty() && state.projectFolders.isEmpty()) {
+                FullWelcome({ state.actions.open() }, { state.actions.addProjectFolder() })
             } else {
                 Column(
                     Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 64.dp),
@@ -92,7 +93,7 @@ internal fun WelcomeScreen(state: AppState) {
 
 /** The welcome with nothing to list: the app, its use and the button. */
 @Composable
-private fun FullWelcome(onOpen: () -> Unit) {
+private fun FullWelcome(onOpen: () -> Unit, onAddFolder: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(32.dp),
@@ -123,6 +124,12 @@ private fun FullWelcome(onOpen: () -> Unit) {
             Icon(AppIcons.Open, contentDescription = null, Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
             Text(stringResource(R.string.choose_drawing))
+        }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onAddFolder) {
+            Icon(AppIcons.Folder, contentDescription = null, Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(R.string.add_project_folder))
         }
     }
 }
@@ -167,10 +174,14 @@ private fun CompactWelcome(onOpen: () -> Unit) {
     }
 }
 
-/** The "Recent" and "Favorites" tabs over their list. */
+/** The "Recent", "Favorites" and "Folders" tabs over their list. */
 @Composable
 private fun RecentTabs(state: AppState) {
-    var tab by rememberSaveable { mutableStateOf(RecentTab.Recent) }
+    // With folders but nothing opened yet, the folders are what there is to see.
+    var tab by rememberSaveable {
+        mutableStateOf(if (state.recentFiles.isEmpty()) RecentTab.Folders else RecentTab.Recent)
+    }
+    val recent = remember(state.recentFiles) { recentOf(state.recentFiles) }
     val favorites = remember(state.recentFiles) { favoritesOf(state.recentFiles) }
     TabRow(selectedTabIndex = tab.ordinal, containerColor = MaterialTheme.colorScheme.background) {
         Tab(
@@ -183,11 +194,20 @@ private fun RecentTabs(state: AppState) {
             onClick = { tab = RecentTab.Favorites },
             text = { Text(stringResource(R.string.favorite_files)) },
         )
+        Tab(
+            selected = tab == RecentTab.Folders,
+            onClick = { tab = RecentTab.Folders },
+            text = { Text(stringResource(R.string.project_folders)) },
+        )
     }
-    val files = if (tab == RecentTab.Recent) state.recentFiles else favorites
+    if (tab == RecentTab.Folders) {
+        FoldersTab(state)
+        return
+    }
+    val files = if (tab == RecentTab.Recent) recent else favorites
     if (files.isEmpty()) {
         Text(
-            stringResource(R.string.no_favorites),
+            stringResource(if (tab == RecentTab.Recent) R.string.no_recent else R.string.no_favorites),
             Modifier.fillMaxWidth().padding(32.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -196,20 +216,23 @@ private fun RecentTabs(state: AppState) {
         return
     }
     LazyColumn(Modifier.fillMaxSize().widthIn(max = 640.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
-        items(files, key = { it.uri }) { file -> RecentRow(state, file) }
+        items(files, key = { it.uri }) { file -> RecentRow(state, file, forgettable = tab == RecentTab.Recent) }
     }
 }
 
-/** One drawing: its preview, name, when it was opened and its size; the star and the cross. */
+/**
+ * One drawing: its preview, name, when it was opened and its size; the star,
+ * and under Recent the cross that takes it off Recent (a favorite keeps its star).
+ */
 @Composable
-private fun RecentRow(state: AppState, file: RecentFile) {
+private fun RecentRow(state: AppState, file: RecentFile, forgettable: Boolean) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     Row(
         Modifier.fillMaxWidth().clickable { state.actions.openRecent(file) }.padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Preview(state, file)
+        DrawingPreview(state, file.uri)
         Spacer(Modifier.size(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -244,24 +267,28 @@ private fun RecentRow(state: AppState, file: RecentFile) {
                 tint = if (file.favorite) colors.primary else colors.onSurfaceVariant,
             )
         }
-        IconButton(onClick = { state.actions.forgetRecent(file) }) {
-            Icon(
-                AppIcons.Close,
-                contentDescription = stringResource(R.string.recent_forget),
-                Modifier.size(18.dp),
-                tint = colors.onSurfaceVariant,
-            )
+        if (forgettable) {
+            IconButton(onClick = { state.actions.forgetRecent(file) }) {
+                Icon(
+                    AppIcons.Close,
+                    contentDescription = stringResource(R.string.recent_forget),
+                    Modifier.size(18.dp),
+                    tint = colors.onSurfaceVariant,
+                )
+            }
         }
     }
 }
 
-/** The drawing's picture (a placeholder until it is drawn, or when it cannot be). */
+/** The drawing at [uri]'s picture (a placeholder until it is drawn, or when it cannot be). */
 @Composable
-private fun Preview(state: AppState, file: RecentFile) {
+internal fun DrawingPreview(state: AppState, uri: String) {
     val context = LocalContext.current
-    val picture by produceState<ImageBitmap?>(null, file.uri, state.thumbnailRevision) {
+    val picture by produceState<ImageBitmap?>(null, uri, state.thumbnailRevision) {
         value = withContext(Dispatchers.IO) {
-            runCatching { BitmapFactory.decodeFile(thumbnailFile(context, file.uri).path)?.asImageBitmap() }.getOrNull()
+            runCatching {
+                thumbnailFile(context, uri).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
+            }.getOrNull()
         }
     }
     Box(

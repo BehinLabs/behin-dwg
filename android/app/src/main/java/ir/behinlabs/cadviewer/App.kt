@@ -278,6 +278,18 @@ interface AppActions {
     fun setLayer(i: UInt, visible: Boolean)
     fun setAllLayers(visible: Boolean)
     fun setLayers(indices: List<Int>, visible: Boolean)
+    /** Turns [on] on and [off] off in one change (one redraw). */
+    fun setLayerVisibility(on: List<Int>, off: List<Int>)
+    /** Keeps which layers are on now as the drawing's state [name] (replacing one of that name). */
+    fun saveLayerState(name: String)
+    fun restoreLayerState(layerState: LayerState)
+    fun deleteLayerState(name: String)
+    /** Asks for a folder to list on the start screen. */
+    fun addProjectFolder()
+    /** Takes a folder off the start screen and gives its access back. */
+    fun removeProjectFolder(folder: ProjectFolder)
+    /** Opens a drawing listed in a project folder. */
+    fun openFolderDrawing(folder: ProjectFolder, entry: FolderEntry)
     fun setSection(axis: Int, at: Double, flip: Boolean)
     fun clearSection()
     fun isolate()
@@ -301,6 +313,8 @@ class AppState {
     var layouts by mutableStateOf<List<String>>(emptyList())
     var layout by mutableStateOf(0u)
     var layers by mutableStateOf<List<Layer>>(emptyList())
+    /** The open drawing's saved layer states. */
+    var layerStates by mutableStateOf<List<LayerState>>(emptyList())
     var gpu by mutableStateOf(true)
     var sheet by mutableStateOf<Sheet?>(null)
     var settings by mutableStateOf(AppSettings())
@@ -335,6 +349,8 @@ class AppState {
     var drawingGeo by mutableStateOf(DrawingGeo())
     /** Drawings opened lately and starred ones (newest first), as the welcome screen lists them. */
     var recentFiles by mutableStateOf<List<RecentFile>>(emptyList())
+    /** The folders the start screen lists drawings from. */
+    var projectFolders by mutableStateOf<List<ProjectFolder>>(emptyList())
     /** Counts the previews drawn, so the list loads them again. */
     var thumbnailRevision by mutableStateOf(0)
     /** Coordinate systems applied lately (any drawing), newest first. */
@@ -1212,83 +1228,6 @@ internal fun SearchField(
                 tint = colors.onSurfaceVariant,
             )
         }
-    }
-}
-
-@Composable
-private fun LayersSheet(state: AppState) {
-    var query by remember { mutableStateOf("") }
-    // The layers whose name has the text (any case), with their index.
-    val shown = remember(state.layers, query) {
-        val q = query.trim()
-        state.layers.withIndex().filter { q.isEmpty() || it.value.name.contains(q, ignoreCase = true) }
-    }
-    val filtered = query.isNotBlank()
-    ModalBottomSheet(
-        onDismissRequest = { state.actions.dismissSheet() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 24.dp, end = 8.dp, top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.layers_title), style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    if (filtered) {
-                        stringResource(R.string.layers_match, shown.size, state.layers.size, shown.count { it.value.visible })
-                    } else {
-                        stringResource(R.string.layers_shown, state.layers.count { it.visible }, state.layers.size)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // With a search, the buttons act on the layers found only.
-            TextButton({ state.actions.setLayers(shown.map { it.index }, true) }) { Text(stringResource(R.string.all)) }
-            TextButton({ state.actions.setLayers(shown.map { it.index }, false) }) { Text(stringResource(R.string.none)) }
-        }
-        SearchField(
-            query,
-            { query = it },
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
-        )
-        if (shown.isEmpty()) {
-            Text(
-                stringResource(R.string.no_layer_matches),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-            )
-        }
-        LazyColumn(Modifier.heightIn(max = 460.dp)) {
-            items(shown, key = { it.index }) { (i, layer) ->
-                ListItem(
-                    headlineContent = {
-                        Text(layer.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    // The layer's own colour, as the drawing draws it.
-                    leadingContent = {
-                        Box(
-                            Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(Color((0xFF000000u or layer.color).toInt())),
-                        )
-                    },
-                    trailingContent = {
-                        Checkbox(
-                            checked = layer.visible,
-                            onCheckedChange = { on -> state.actions.setLayer(i.toUInt(), on) },
-                        )
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                )
-            }
-        }
-        Spacer(Modifier.height(24.dp))
     }
 }
 

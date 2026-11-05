@@ -7,7 +7,7 @@
     <string name="help_cat_basics">시작하기</string>
     <string name="help_cat_settings">설정</string>
     <string name="help_open_title">도면 열기</string>
-    <string name="help_open_body">상단 바에서 열기를 누르고 기기에서 DWG 또는 DXF 도면을 고르세요. 열리면 배치, 레이어, 상세 정보는 도구 모음에 있습니다.</string>
+    <string name="help_open_body">상단 바에서 열기를 누르고 기기에서 DWG 또는 DXF 도면을 고르세요. 열리면 배치, 레이어, 상세 정보는 도구 모음에 있습니다. 시작 화면의 폴더 탭에는 추가한 프로젝트 폴더의 도면이 표시됩니다. 도면을 탭하면 열립니다.</string>
     <string name="help_navigate_title">이동, 확대/축소, 회전</string>
     <string name="help_navigate_body">한 손가락으로 끌어 이동하고 두 손가락을 모아 확대/축소합니다. 두 손가락을 비틀면 평면도가 회전합니다. 도면 맞춤 버튼은 전체를 다시 보여 줍니다.</string>
     <string name="help_history_title">이전 보기와 다음 보기</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">현재 위치를 앱 폴더의 CSV 파일에 점으로 저장합니다. 번호, 북, 동, 고도, 코드와 함께 위도, 경도, 정확도, 시간이 기록됩니다. 도면 위의 위치가 필요합니다.</string>
     <string name="help_tool_points">이 배치의 측량 점(POINT 객체와 속성이 있는 블록)을 나열합니다. 번호, 코드, 텍스트로 검색하고, 점을 누르면 그곳으로 이동하며, CSV 파일로 내보낼 수 있습니다.</string>
     <string name="help_tool_basemap">도면 아래에 지도를 표시합니다. OpenStreetMap이나 직접 만든 타일 URL을 고르고, 투명도를 정하고, 보고 있는 영역을 오프라인용으로 저장하세요. 좌표계와 모델의 평면도가 필요합니다.</string>
-    <string name="help_tool_layers">도면의 레이어를 색과 함께 나열합니다. 레이어를 끄면 보기와 이미지 내보내기(PNG, SVG, PDF)에서 숨겨집니다.</string>
+    <string name="help_tool_layers">도면의 레이어를 색과 함께 나열합니다. 레이어를 끄면 보기와 이미지 내보내기(PNG, SVG, PDF)에서 숨겨집니다. 접두사가 같은 레이어(TOPO-…, PNT-…)는 위쪽에 그룹으로 묶입니다. 그룹을 탭하면 전체가 켜지거나 꺼지고, 길게 누르면 그 그룹만 표시됩니다. 켜져 있는 레이어를 이름 있는 상태로 저장하면 한 번의 탭으로 돌아갈 수 있습니다. 상태를 길게 누르면 삭제됩니다.</string>
     <string name="help_tool_layouts">도면의 모델과 종이 배치 사이를 전환합니다.</string>
     <string name="help_tool_section">3D 도면용입니다. X, Y, Z 방향의 평면으로 모델을 자릅니다. 슬라이더를 끌어 옮기고 남길 쪽을 고르세요. GPU 그리기가 필요합니다.</string>
     <string name="help_tool_wireframe">3D 도면용입니다. 끄면 음영 처리된 면을, 켜면 숨은 모서리를 포함한 모든 모서리를 보여 줍니다.</string>

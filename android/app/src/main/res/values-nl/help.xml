@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Aan de slag</string>
     <string name="help_cat_settings">Instellingen</string>
     <string name="help_open_title">Een tekening openen</string>
-    <string name="help_open_body">Tik bovenaan op Openen en kies een DWG- of DXF-tekening op het apparaat. Eenmaal geopend staan de lay-outs, lagen en gegevens in de werkbalk.</string>
+    <string name="help_open_body">Tik bovenaan op Openen en kies een DWG- of DXF-tekening op het apparaat. Eenmaal geopend staan de lay-outs, lagen en gegevens in de werkbalk. Het tabblad Mappen op het startscherm toont de tekeningen in de projectmappen die u toevoegt; tik op een tekening om die te openen.</string>
     <string name="help_navigate_title">Verschuiven, zoomen en draaien</string>
     <string name="help_navigate_body">Sleep met één vinger om te verschuiven en knijp om te zoomen. Draai met twee vingers om een plattegrond te draaien. De knop Tekening passend maken toont alles weer.</string>
     <string name="help_history_title">Vorige en volgende weergave</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Slaat uw huidige positie op als punt in een CSV-bestand in de app-map: nummer, noord, oost, hoogte en code, met breedte, lengte, nauwkeurigheid en tijd. Vereist een positie op de tekening.</string>
     <string name="help_tool_points">Toont de meetpunten van deze lay-out (POINT-objecten en blokken met attributen). Zoek op nummer, code of tekst, tik op een punt om erheen te gaan en exporteer ze naar een CSV-bestand.</string>
     <string name="help_tool_basemap">Toont een kaart onder de tekening. Kies OpenStreetMap of uw eigen tegel-URL, stel de dekking in en bewaar het zichtbare gebied voor offline gebruik. Vereist een coördinatenstelsel en de plattegrond van het model.</string>
-    <string name="help_tool_layers">Toont de lagen van de tekening met hun kleuren. Zet een laag uit om hem te verbergen in de weergave en in afbeeldingsexports (PNG, SVG, PDF).</string>
+    <string name="help_tool_layers">Toont de lagen van de tekening met hun kleuren. Zet een laag uit om hem te verbergen in de weergave en in afbeeldingsexports (PNG, SVG, PDF). Lagen met hetzelfde voorvoegsel (TOPO-…, PNT-…) vormen bovenaan groepen: tik op een groep om die helemaal te schakelen, houd hem vast om alleen die groep te tonen. Bewaar de zichtbare lagen als een benoemde status om er met één tik naar terug te keren; houd een status vast om hem te verwijderen.</string>
     <string name="help_tool_layouts">Wisselt tussen het model en de papierlay-outs van de tekening.</string>
     <string name="help_tool_section">Voor 3D-tekeningen. Snijdt het model met een vlak langs X, Y of Z; sleep de schuif om het te verplaatsen en kies welke kant blijft. Vereist Tekenen met GPU.</string>
     <string name="help_tool_wireframe">Voor 3D-tekeningen. Uit tekent gearceerde vlakken; aan toont alle randen, ook verborgen.</string>

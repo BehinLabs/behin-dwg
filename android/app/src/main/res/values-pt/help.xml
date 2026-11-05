@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Primeiros passos</string>
     <string name="help_cat_settings">Configurações</string>
     <string name="help_open_title">Abrir um desenho</string>
-    <string name="help_open_body">Toque em Abrir na barra superior e escolha um desenho DWG ou DXF no aparelho. Depois de aberto, seus layouts, camadas e detalhes ficam na barra de ferramentas.</string>
+    <string name="help_open_body">Toque em Abrir na barra superior e escolha um desenho DWG ou DXF no aparelho. Depois de aberto, seus layouts, camadas e detalhes ficam na barra de ferramentas. A aba Pastas da tela inicial lista os desenhos das pastas de projeto que você adicionar; toque em um para abri-lo.</string>
     <string name="help_navigate_title">Mover, ampliar e girar</string>
     <string name="help_navigate_body">Arraste com um dedo para mover e faça pinça para ampliar. Gire dois dedos para girar uma planta. O botão Ajustar desenho mostra tudo de novo.</string>
     <string name="help_history_title">Visualização anterior e seguinte</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Salva sua posição atual como ponto num arquivo CSV da pasta do app: número, norte, leste, elevação e código, com latitude, longitude, precisão e hora. Precisa de uma posição no desenho.</string>
     <string name="help_tool_points">Lista os pontos topográficos deste layout (objetos POINT e blocos com atributos). Pesquise por número, código ou texto, toque em um para ir até ele e exporte-os para um arquivo CSV.</string>
     <string name="help_tool_basemap">Mostra um mapa sob o desenho. Escolha OpenStreetMap ou sua própria URL de blocos, ajuste a opacidade e salve a área visível para uso off-line. Precisa de um sistema de coordenadas e da planta do modelo.</string>
-    <string name="help_tool_layers">Lista as camadas do desenho com suas cores. Desative uma camada para ocultá-la da vista e das exportações de imagem (PNG, SVG, PDF).</string>
+    <string name="help_tool_layers">Lista as camadas do desenho com suas cores. Desative uma camada para ocultá-la da vista e das exportações de imagem (PNG, SVG, PDF). Camadas com o mesmo prefixo (TOPO-…, PNT-…) formam grupos no topo: toque em um grupo para ligá-lo ou desligá-lo inteiro, mantenha pressionado para mostrar só esse grupo. Salve as camadas ligadas como um estado com nome para voltar a ele com um toque; mantenha um estado pressionado para excluí-lo.</string>
     <string name="help_tool_layouts">Alterna entre o modelo e os layouts de papel do desenho.</string>
     <string name="help_tool_section">Para desenhos 3D. Corta o modelo com um plano em X, Y ou Z; arraste o controle para movê-lo e escolha o lado mantido. Precisa de Desenho com GPU.</string>
     <string name="help_tool_wireframe">Para desenhos 3D. Desligado desenha superfícies sombreadas; ligado mostra todas as arestas, inclusive as ocultas.</string>

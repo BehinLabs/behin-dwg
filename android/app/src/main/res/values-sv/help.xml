@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Komma igång</string>
     <string name="help_cat_settings">Inställningar</string>
     <string name="help_open_title">Öppna en ritning</string>
-    <string name="help_open_body">Tryck på Öppna i övre fältet och välj en DWG- eller DXF-ritning på enheten. När den är öppen finns layouter, lager och information i verktygsfältet.</string>
+    <string name="help_open_body">Tryck på Öppna i övre fältet och välj en DWG- eller DXF-ritning på enheten. När den är öppen finns layouter, lager och information i verktygsfältet. Fliken Mappar på startskärmen listar ritningarna i de projektmappar du lägger till; tryck på en för att öppna den.</string>
     <string name="help_navigate_title">Panorera, zooma och vrid</string>
     <string name="help_navigate_body">Dra med ett finger för att panorera och nyp för att zooma. Vrid två fingrar för att vrida en plan. Knappen Anpassa ritningen visar allt igen.</string>
     <string name="help_history_title">Föregående och nästa vy</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Sparar din aktuella position som en punkt i en CSV-fil i appens mapp: nummer, nord, öst, höjd och kod, med latitud, longitud, noggrannhet och tid. Kräver en position på ritningen.</string>
     <string name="help_tool_points">Listar mätpunkterna i denna layout (POINT-objekt och block med attribut). Sök på nummer, kod eller text, tryck på en för att gå dit och exportera dem till en CSV-fil.</string>
     <string name="help_tool_basemap">Visar en karta under ritningen. Välj OpenStreetMap eller egen kakel-URL, ställ in opaciteten och spara området du ser för offlineanvändning. Kräver ett koordinatsystem och modellens plan.</string>
-    <string name="help_tool_layers">Listar ritningens lager med deras färger. Stäng av ett lager för att dölja det i vyn och i bildexporterna (PNG, SVG, PDF).</string>
+    <string name="help_tool_layers">Listar ritningens lager med deras färger. Stäng av ett lager för att dölja det i vyn och i bildexporterna (PNG, SVG, PDF). Lager med samma prefix (TOPO-…, PNT-…) bildar grupper överst: tryck på en grupp för att växla hela gruppen, håll den för att visa bara den gruppen. Spara de tända lagren som ett namngivet läge för att återgå till det med ett tryck; håll ett läge för att ta bort det.</string>
     <string name="help_tool_layouts">Växlar mellan modellen och ritningens papperslayouter.</string>
     <string name="help_tool_section">För 3D-ritningar. Skär modellen med ett plan längs X, Y eller Z; dra reglaget för att flytta det och välj vilken sida som behålls. Kräver GPU-ritning.</string>
     <string name="help_tool_wireframe">För 3D-ritningar. Av ritar skuggade ytor; på visar alla kanter, även dolda.</string>

@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Pierwsze kroki</string>
     <string name="help_cat_settings">Ustawienia</string>
     <string name="help_open_title">Otwieranie rysunku</string>
-    <string name="help_open_body">Stuknij Otwórz na górnym pasku i wybierz rysunek DWG lub DXF z urządzenia. Po otwarciu jego układy, warstwy i szczegóły są na pasku narzędzi.</string>
+    <string name="help_open_body">Stuknij Otwórz na górnym pasku i wybierz rysunek DWG lub DXF z urządzenia. Po otwarciu jego układy, warstwy i szczegóły są na pasku narzędzi. Karta Foldery na ekranie startowym pokazuje rysunki z dodanych folderów projektu; dotknij rysunku, aby go otworzyć.</string>
     <string name="help_navigate_title">Przesuwanie, powiększanie i obracanie</string>
     <string name="help_navigate_body">Przeciągnij jednym palcem, aby przesunąć, i ściągnij palce, aby powiększyć. Obróć dwa palce, aby obrócić plan. Przycisk Dopasuj rysunek pokazuje go znów w całości.</string>
     <string name="help_history_title">Poprzedni i następny widok</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Zapisuje twoją bieżącą pozycję jako punkt w pliku CSV w folderze aplikacji: numer, północ, wschód, wysokość i kod, z szerokością, długością, dokładnością i czasem. Wymaga pozycji na rysunku.</string>
     <string name="help_tool_points">Wyświetla punkty pomiarowe tego układu (obiekty POINT i bloki z atrybutami). Szukaj po numerze, kodzie lub tekście, stuknij punkt, aby do niego przejść, i wyeksportuj je do pliku CSV.</string>
     <string name="help_tool_basemap">Pokazuje mapę pod rysunkiem. Wybierz OpenStreetMap lub własny adres kafelków, ustaw krycie i zapisz oglądany obszar do użycia offline. Wymaga układu współrzędnych i planu modelu.</string>
-    <string name="help_tool_layers">Wyświetla warstwy rysunku z ich kolorami. Wyłącz warstwę, aby ukryć ją w widoku i w eksportach obrazu (PNG, SVG, PDF).</string>
+    <string name="help_tool_layers">Wyświetla warstwy rysunku z ich kolorami. Wyłącz warstwę, aby ukryć ją w widoku i w eksportach obrazu (PNG, SVG, PDF). Warstwy o wspólnym przedrostku (TOPO-…, PNT-…) tworzą grupy na górze: dotknij grupy, aby przełączyć ją całą, przytrzymaj, aby pokazać tylko tę grupę. Zapisz włączone warstwy jako nazwany stan, aby wrócić do niego jednym dotknięciem; przytrzymaj stan, aby go usunąć.</string>
     <string name="help_tool_layouts">Przełącza między modelem a układami papieru rysunku.</string>
     <string name="help_tool_section">Dla rysunków 3D. Tnie model płaszczyzną wzdłuż X, Y lub Z; przeciągnij suwak, aby ją przesunąć, i wybierz, która strona zostaje. Wymaga rysowania na GPU.</string>
     <string name="help_tool_wireframe">Dla rysunków 3D. Wyłączone rysuje cieniowane powierzchnie; włączone pokazuje wszystkie krawędzie, także ukryte.</string>

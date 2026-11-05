@@ -45,6 +45,8 @@ class MainActivity : ComponentActivity(), AppActions {
     private lateinit var geoStore: DrawingGeoStore
     private lateinit var recentCrsStore: RecentCrsStore
     private lateinit var recentFilesStore: RecentFilesStore
+    private lateinit var projectFoldersStore: ProjectFoldersStore
+    private lateinit var layerStateStore: LayerStateStore
     private val position = PositionController(this, state) { viewer }
     private val basemap by lazy { BasemapDriver(this, state) { viewer } }
 
@@ -54,6 +56,11 @@ class MainActivity : ComponentActivity(), AppActions {
                 keepAccess(it)
                 open(it)
             }
+        }
+
+    private val folderPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            uri?.let(::addProjectFolder)
         }
 
     /** What the save dialog is for: set when it opens, used when a file is chosen. */
@@ -87,6 +94,9 @@ class MainActivity : ComponentActivity(), AppActions {
         state.recentCrs = distinctCrs(recentCrsStore.load(), ::resolveCrsOrNull)
         recentFilesStore = RecentFilesStore(this)
         state.recentFiles = recentFilesStore.load()
+        projectFoldersStore = ProjectFoldersStore(this)
+        state.projectFolders = projectFoldersStore.load()
+        layerStateStore = LayerStateStore(this)
         BundledFonts.warmUp(this)
         state.settings = settingsStore.load()
         state.appVersion = appVersion()
@@ -254,6 +264,7 @@ class MainActivity : ComponentActivity(), AppActions {
         state.bbox = null
         state.layouts = emptyList()
         state.layers = emptyList()
+        state.layerStates = emptyList()
         state.recorded = emptyList()
         state.name = null
         state.drawingKey = null
@@ -262,6 +273,41 @@ class MainActivity : ComponentActivity(), AppActions {
     }
 
     override fun openRecent(file: RecentFile) = open(Uri.parse(file.uri))
+
+    override fun addProjectFolder() {
+        runCatching { folderPicker.launch(null) }
+            .onFailure {
+                Log.w(TAG, "no folder picker", it)
+                state.notice = Notice(getString(R.string.folder_picker_missing), isError = true)
+            }
+    }
+
+    /** Keeps read access to the picked tree and lists it (its name read off the main thread). */
+    private fun addProjectFolder(tree: Uri) {
+        runCatching { contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            .onFailure { Log.w(TAG, "$tree: folder access not kept", it) }
+        thread {
+            val name = FolderReader.treeName(this, tree) ?: tree.lastPathSegment?.substringAfterLast(':') ?: "folder"
+            runOnUiThread { updateFolders { withProjectFolder(it, ProjectFolder(name, tree.toString())) } }
+        }
+    }
+
+    override fun removeProjectFolder(folder: ProjectFolder) {
+        runCatching {
+            contentResolver.releasePersistableUriPermission(Uri.parse(folder.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }.onFailure { Log.w(TAG, "${folder.uri}: no access to give back", it) }
+        updateFolders { withoutProjectFolder(it, folder.uri) }
+    }
+
+    override fun openFolderDrawing(folder: ProjectFolder, entry: FolderEntry) =
+        open(FolderReader.documentUri(Uri.parse(folder.uri), entry.documentId))
+
+    private fun updateFolders(change: (List<ProjectFolder>) -> List<ProjectFolder>) {
+        val next = change(state.projectFolders)
+        if (next == state.projectFolders) return
+        state.projectFolders = next
+        runCatching { projectFoldersStore.save(next) }.onFailure { Log.w(TAG, "project folders not saved", it) }
+    }
 
     override fun toggleFavorite(file: RecentFile) = updateRecent { toggledFavorite(it, file.uri) }
 
@@ -317,6 +363,7 @@ class MainActivity : ComponentActivity(), AppActions {
                     .getOrNull()
             }
             val recorded = if (d.isSuccess) position.loadRecorded(key) else emptyList()
+            val layerStates = if (d.isSuccess) layerStateStore.load(key) else emptyList()
             runOnUiThread {
             d.onSuccess {
                 drawing = it
@@ -332,6 +379,7 @@ class MainActivity : ComponentActivity(), AppActions {
                 state.layout = start
                 countPoints()
                 state.layers = it.layers()
+                state.layerStates = layerStates
                 state.sheet = null
                 state.notice = null
                 state.is3d = false
@@ -749,6 +797,35 @@ class MainActivity : ComponentActivity(), AppActions {
         for (i in indices) d.setLayerVisible(i.toUInt(), visible)
         state.layers = d.layers()
         viewer.layersChanged()
+    }
+
+    override fun setLayerVisibility(on: List<Int>, off: List<Int>) {
+        val d = drawing ?: return
+        for (i in on) d.setLayerVisible(i.toUInt(), true)
+        for (i in off) d.setLayerVisible(i.toUInt(), false)
+        state.layers = d.layers()
+        viewer.layersChanged()
+    }
+
+    override fun saveLayerState(name: String) {
+        val key = state.drawingKey ?: return
+        if (name.isBlank()) return
+        val layers = state.layers
+        val next = withLayerState(state.layerStates, captureLayerState(name, layers.map { it.name }, layers.map { it.visible }))
+        state.layerStates = next
+        runCatching { layerStateStore.save(key, next) }.onFailure { Log.w(TAG, "layer states not saved", it) }
+    }
+
+    override fun restoreLayerState(layerState: LayerState) {
+        val (on, off) = applyLayerState(layerState, state.layers.map { it.name })
+        setLayerVisibility(on, off)
+    }
+
+    override fun deleteLayerState(name: String) {
+        val key = state.drawingKey ?: return
+        val next = withoutLayerState(state.layerStates, name)
+        state.layerStates = next
+        runCatching { layerStateStore.save(key, next) }.onFailure { Log.w(TAG, "layer states not saved", it) }
     }
 
     override fun setSection(axis: Int, at: Double, flip: Boolean) {

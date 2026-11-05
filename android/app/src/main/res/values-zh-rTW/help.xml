@@ -7,7 +7,7 @@
     <string name="help_cat_basics">入門</string>
     <string name="help_cat_settings">設定</string>
     <string name="help_open_title">開啟圖面</string>
-    <string name="help_open_body">點一下上方列的「開啟」，從裝置選擇 DWG 或 DXF 圖面。開啟後，其配置、圖層和詳細資料都在工具列中。</string>
+    <string name="help_open_body">點一下上方列的「開啟」，從裝置選擇 DWG 或 DXF 圖面。開啟後，其配置、圖層和詳細資料都在工具列中。開始畫面上的「資料夾」分頁會列出您新增的專案資料夾中的圖面；輕觸即可開啟。</string>
     <string name="help_navigate_title">平移、縮放和旋轉</string>
     <string name="help_navigate_body">單指拖曳平移，雙指捏合縮放。雙指扭轉可旋轉平面圖。「符合視窗」按鈕可再次顯示整張圖面。</string>
     <string name="help_history_title">上一個與下一個檢視</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">將您目前的位置作為點儲存到應用程式資料夾內的 CSV 檔案中：編號、北座標、東座標、高程和代碼，以及緯度、經度、精度和時間。需要圖面上的位置。</string>
     <string name="help_tool_points">列出此配置的測量點（POINT 物件和帶屬性的區塊）。可依編號、代碼或文字搜尋，點選某個點即可前往，並可匯出為 CSV 檔案。</string>
     <string name="help_tool_basemap">在圖面下方顯示地圖。可選 OpenStreetMap 或自己的圖磚 URL，設定不透明度，並儲存目前檢視的區域供離線使用。需要座標系統和模型的平面圖。</string>
-    <string name="help_tool_layers">列出圖面的圖層及其顏色。關閉某個圖層即可在檢視和影像匯出（PNG、SVG、PDF）中隱藏它。</string>
+    <string name="help_tool_layers">列出圖面的圖層及其顏色。關閉某個圖層即可在檢視和影像匯出（PNG、SVG、PDF）中隱藏它。前綴相同的圖層（TOPO-…、PNT-…）會在上方組成群組：輕觸群組可整體開關，長按則只顯示該群組。將目前開啟的圖層儲存為具名狀態，輕觸一次即可還原；長按某個狀態可將其刪除。</string>
     <string name="help_tool_layouts">在圖面的模型與紙張配置之間切換。</string>
     <string name="help_tool_section">用於 3D 圖面。用沿 X、Y 或 Z 的平面切開模型；拖曳滑桿移動平面，並選擇保留哪一側。需要 GPU 繪製。</string>
     <string name="help_tool_wireframe">用於 3D 圖面。關閉時繪製著色曲面；開啟時顯示所有邊，包括隱藏的邊。</string>

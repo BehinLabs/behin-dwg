@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
  */
 object AppIcons {
     val Open by lazy { icon("Open", FOLDER_OPEN) }
+    val Folder by lazy { icon("Folder", FOLDER) }
     val Star by lazy { icon("Star", STAR) }
     val StarOutline by lazy { icon("StarOutline", STAR_OUTLINE) }
     val Fit by lazy { icon("Fit", FIT_SCREEN) }
@@ -79,6 +80,10 @@ private const val TRANSLATE =
         "M14.34 14H9.66c-.09-.66-.16-1.32-.16-2s.07-1.35.16-2h4.68c.09.65.16 1.32.16 2s-.07 1.34-.16 2z" +
         "m.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95c-.96 1.65-2.49 2.93-4.33 3.56z" +
         "M16.36 14c.08-.66.14-1.32.14-2s-.06-1.34-.14-2h3.38c.16.64.26 1.31.26 2s-.1 1.36-.26 2h-3.38z"
+
+/** Material "folder". */
+private const val FOLDER =
+    "M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"
 
 private const val FOLDER_OPEN =
     "M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2z" +

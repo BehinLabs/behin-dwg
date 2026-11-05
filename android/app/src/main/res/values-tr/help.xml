@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Başlarken</string>
     <string name="help_cat_settings">Ayarlar</string>
     <string name="help_open_title">Çizim açma</string>
-    <string name="help_open_body">Üst çubukta Aç’a dokunun ve aygıttan bir DWG veya DXF çizimi seçin. Açıldıktan sonra yerleşimleri, katmanları ve ayrıntıları araç çubuğundadır.</string>
+    <string name="help_open_body">Üst çubukta Aç’a dokunun ve aygıttan bir DWG veya DXF çizimi seçin. Açıldıktan sonra yerleşimleri, katmanları ve ayrıntıları araç çubuğundadır. Başlangıç ekranındaki Klasörler sekmesi, eklediğiniz proje klasörlerindeki çizimleri listeler; açmak için birine dokunun.</string>
     <string name="help_navigate_title">Kaydırma, yakınlaştırma ve döndürme</string>
     <string name="help_navigate_body">Kaydırmak için tek parmakla sürükleyin, yakınlaştırmak için parmaklarınızı açın. Planı döndürmek için iki parmağınızı çevirin. Çizimi sığdır düğmesi hepsini yeniden gösterir.</string>
     <string name="help_history_title">Önceki ve sonraki görünüm</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Geçerli konumunuzu uygulama klasöründeki bir CSV dosyasına nokta olarak kaydeder: numara, kuzey, doğu, kot ve kod; ayrıca enlem, boylam, doğruluk ve zaman. Çizim üzerinde bir konum gerekir.</string>
     <string name="help_tool_points">Bu yerleşimin ölçü noktalarını (POINT nesneleri ve öznitelikli bloklar) listeler. Numara, kod veya metinle arayın, gitmek için birine dokunun ve bir CSV dosyasına aktarın.</string>
     <string name="help_tool_basemap">Çizimin altında bir harita gösterir. OpenStreetMap’i veya kendi karo URL’nizi seçin, saydamlığı ayarlayın ve gördüğünüz alanı çevrimdışı kullanım için kaydedin. Koordinat sistemi ve modelin planı gerekir.</string>
-    <string name="help_tool_layers">Çizimin katmanlarını renkleriyle listeler. Bir katmanı kapatarak görünümden ve görüntü dışa aktarımlarından (PNG, SVG, PDF) gizleyin.</string>
+    <string name="help_tool_layers">Çizimin katmanlarını renkleriyle listeler. Bir katmanı kapatarak görünümden ve görüntü dışa aktarımlarından (PNG, SVG, PDF) gizleyin. Aynı öneki paylaşan katmanlar (TOPO-…, PNT-…) üstte gruplar oluşturur: bir grubun tamamını açıp kapatmak için ona dokunun, yalnızca o grubu göstermek için basılı tutun. Açık katmanları adlandırılmış bir durum olarak kaydedin ve tek dokunuşla ona dönün; silmek için bir durumu basılı tutun.</string>
     <string name="help_tool_layouts">Çizimin modeli ile kâğıt yerleşimleri arasında geçiş yapar.</string>
     <string name="help_tool_section">3B çizimler için. Modeli X, Y veya Z boyunca bir düzlemle keser; kaydırıcıyı sürükleyerek düzlemi oynatın ve hangi tarafın kalacağını seçin. GPU ile çizim gerekir.</string>
     <string name="help_tool_wireframe">3B çizimler için. Kapalıyken gölgeli yüzeyler çizilir; açıkken gizli olanlar dahil tüm kenarlar görünür.</string>

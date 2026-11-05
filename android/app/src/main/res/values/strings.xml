@@ -247,4 +247,26 @@
     <string name="basemap_google_satellite" translatable="false">Google Satellite</string>
     <string name="basemap_google_hybrid" translatable="false">Google Hybrid</string>
     <string name="basemap_attribution_google" translatable="false">© Google</string>
+    <string name="project_folders">Folders</string>
+    <string name="add_project_folder">Add project folder</string>
+    <string name="remove_project_folder">Remove folder</string>
+    <string name="no_project_folders">No project folders yet. Add a folder to list the drawings in it and its subfolders.</string>
+    <string name="no_recent">No drawings opened yet.</string>
+    <string name="folder_up">Up</string>
+    <string name="search_folder">Search drawings</string>
+    <string name="folder_empty">No drawings or folders here.</string>
+    <string name="folder_no_matches">No drawing here matches</string>
+    <string name="folder_unreadable">This folder cannot be read. Its access may have been taken back or its storage removed.</string>
+    <string name="folder_picker_missing">This device has no folder picker.</string>
+    <string name="retry">Retry</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="layer_groups">Groups</string>
+    <string name="layer_groups_hint">Tap to switch, hold to show only</string>
+    <string name="layer_group_state">%1$s: %2$d of %3$d layers on</string>
+    <string name="layer_states">States</string>
+    <string name="layer_state_save">Save state</string>
+    <string name="layer_state_name">Name</string>
+    <string name="layer_state_replaces">Replaces the state of this name</string>
+    <string name="layer_state_delete">Delete the layer state “%1$s”?</string>
 </resources>

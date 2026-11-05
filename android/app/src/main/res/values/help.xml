@@ -9,7 +9,7 @@
     <string name="help_cat_settings">Settings</string>
 
     <string name="help_open_title">Open a drawing</string>
-    <string name="help_open_body">Tap Open in the top bar and pick a DWG or DXF drawing from your device. Once it is open, its layouts, layers and details are in the tool bar.</string>
+    <string name="help_open_body">Tap Open in the top bar and pick a DWG or DXF drawing from your device. Once it is open, its layouts, layers and details are in the tool bar. The Folders tab on the start screen lists the drawings in the project folders you add; tap one to open it.</string>
     <string name="help_navigate_title">Pan, zoom and turn</string>
     <string name="help_navigate_body">Drag with one finger to pan and pinch to zoom. Twist two fingers to turn a plan. The Fit button over the drawing shows all of it again.</string>
     <string name="help_history_title">Previous and next view</string>
@@ -34,7 +34,7 @@
     <string name="help_tool_record_point">Saves your current position as a point in a CSV file in the app\'s folder: number, northing, easting, elevation and code, with the latitude, longitude, accuracy and time. Needs a position on the drawing.</string>
     <string name="help_tool_points">Lists the survey points of this layout (POINT objects and blocks with attributes). Search by number, code or text, tap one to go to it, and export them to a CSV file.</string>
     <string name="help_tool_basemap">Shows a map under the drawing. Choose OpenStreetMap or your own tile URL, set the opacity, and save the area you are viewing for offline use. Needs a coordinate system and the plan of the model.</string>
-    <string name="help_tool_layers">Lists the drawing\'s layers with their colors. Switch a layer off to hide it from the view and from the picture exports (PNG, SVG, PDF).</string>
+    <string name="help_tool_layers">Lists the drawing\'s layers with their colors. Switch a layer off to hide it from the view and from the picture exports (PNG, SVG, PDF). Layers that share a prefix (TOPO-…, PNT-…) form groups at the top: tap a group to switch all of it, hold it to show only that group. Save the layers that are on as a named state to return to it with one tap; hold a state to delete it.</string>
     <string name="help_tool_layouts">Switches between the model and the paper layouts of the drawing.</string>
     <string name="help_tool_section">For 3D drawings. Cuts the model with a plane along X, Y or Z; drag the slider to move it, and choose which side to keep. Needs GPU drawing.</string>
     <string name="help_tool_wireframe">For 3D drawings. Off draws shaded surfaces; on shows every edge, including hidden ones.</string>

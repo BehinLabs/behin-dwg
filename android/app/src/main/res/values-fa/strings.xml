@@ -217,4 +217,26 @@
     <string name="basemap_caching">در حال ذخیرهٔ کاشی‌ها…</string>
     <string name="basemap_cached">%1$d کاشی ذخیره شد</string>
     <string name="basemap_cache_partial">%1$d از %2$d کاشی ذخیره شد</string>
+    <string name="project_folders">پوشه‌ها</string>
+    <string name="add_project_folder">افزودن پوشهٔ پروژه</string>
+    <string name="remove_project_folder">حذف پوشه</string>
+    <string name="no_project_folders">هنوز پوشهٔ پروژه‌ای نیست. یک پوشه بیفزایید تا نقشه‌های آن و زیرپوشه‌هایش فهرست شوند.</string>
+    <string name="no_recent">هنوز نقشه‌ای باز نشده است.</string>
+    <string name="folder_up">بالا</string>
+    <string name="search_folder">جستجوی نقشه‌ها</string>
+    <string name="folder_empty">اینجا نقشه یا پوشه‌ای نیست.</string>
+    <string name="folder_no_matches">هیچ نقشه‌ای در اینجا مطابقت ندارد</string>
+    <string name="folder_unreadable">این پوشه خوانده نمی‌شود. شاید دسترسی به آن پس گرفته یا حافظهٔ آن جدا شده باشد.</string>
+    <string name="folder_picker_missing">این دستگاه انتخابگر پوشه ندارد.</string>
+    <string name="retry">تلاش دوباره</string>
+    <string name="cancel">لغو</string>
+    <string name="delete">حذف</string>
+    <string name="layer_groups">گروه‌ها</string>
+    <string name="layer_groups_hint">لمس برای روشن و خاموش، نگه‌داشتن برای نمایش تنها</string>
+    <string name="layer_group_state">%1$s: %2$d از %3$d لایه روشن</string>
+    <string name="layer_states">وضعیت‌ها</string>
+    <string name="layer_state_save">ذخیرهٔ وضعیت</string>
+    <string name="layer_state_name">نام</string>
+    <string name="layer_state_replaces">جایگزین وضعیتی با همین نام می‌شود</string>
+    <string name="layer_state_delete">وضعیت لایه‌ها «%1$s» حذف شود؟</string>
 </resources>

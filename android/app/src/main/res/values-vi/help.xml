@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Bắt đầu</string>
     <string name="help_cat_settings">Cài đặt</string>
     <string name="help_open_title">Mở bản vẽ</string>
-    <string name="help_open_body">Chạm Mở trên thanh trên cùng và chọn bản vẽ DWG hoặc DXF từ thiết bị. Khi đã mở, bố cục, lớp và chi tiết của nó nằm trong thanh công cụ.</string>
+    <string name="help_open_body">Chạm Mở trên thanh trên cùng và chọn bản vẽ DWG hoặc DXF từ thiết bị. Khi đã mở, bố cục, lớp và chi tiết của nó nằm trong thanh công cụ. Thẻ Thư mục trên màn hình bắt đầu liệt kê các bản vẽ trong thư mục dự án bạn thêm; chạm vào một bản vẽ để mở.</string>
     <string name="help_navigate_title">Kéo, thu phóng và xoay</string>
     <string name="help_navigate_body">Kéo một ngón để di chuyển và chụm để thu phóng. Xoay hai ngón để xoay mặt bằng. Nút Vừa khít bản vẽ hiện lại toàn bộ.</string>
     <string name="help_history_title">Chế độ xem trước và sau</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Lưu vị trí hiện tại của bạn thành một điểm trong tệp CSV ở thư mục của ứng dụng: số, bắc, đông, cao độ và mã, kèm vĩ độ, kinh độ, độ chính xác và thời gian. Cần có vị trí trên bản vẽ.</string>
     <string name="help_tool_points">Liệt kê các điểm khảo sát của bố cục này (đối tượng POINT và block có thuộc tính). Tìm theo số, mã hoặc văn bản, chạm một điểm để đến đó và xuất chúng ra tệp CSV.</string>
     <string name="help_tool_basemap">Hiện bản đồ bên dưới bản vẽ. Chọn OpenStreetMap hoặc URL ô bản đồ riêng, đặt độ trong suốt và lưu vùng đang xem để dùng ngoại tuyến. Cần hệ tọa độ và mặt bằng của mô hình.</string>
-    <string name="help_tool_layers">Liệt kê các lớp của bản vẽ cùng màu của chúng. Tắt một lớp để ẩn nó khỏi chế độ xem và khỏi xuất hình ảnh (PNG, SVG, PDF).</string>
+    <string name="help_tool_layers">Liệt kê các lớp của bản vẽ cùng màu của chúng. Tắt một lớp để ẩn nó khỏi chế độ xem và khỏi xuất hình ảnh (PNG, SVG, PDF). Các lớp có cùng tiền tố (TOPO-…, PNT-…) tạo thành nhóm ở trên cùng: chạm vào một nhóm để bật hoặc tắt cả nhóm, giữ để chỉ hiện nhóm đó. Lưu các lớp đang bật thành một trạng thái có tên để quay lại bằng một lần chạm; giữ một trạng thái để xóa nó.</string>
     <string name="help_tool_layouts">Chuyển giữa mô hình và các bố cục giấy của bản vẽ.</string>
     <string name="help_tool_section">Dành cho bản vẽ 3D. Cắt mô hình bằng một mặt phẳng dọc X, Y hoặc Z; kéo thanh trượt để dời mặt phẳng và chọn phía được giữ lại. Cần Vẽ bằng GPU.</string>
     <string name="help_tool_wireframe">Dành cho bản vẽ 3D. Tắt thì vẽ các bề mặt đổ bóng; bật thì hiện mọi cạnh, kể cả cạnh bị khuất.</string>

@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Mulai</string>
     <string name="help_cat_settings">Setelan</string>
     <string name="help_open_title">Membuka gambar</string>
-    <string name="help_open_body">Ketuk Buka di bilah atas dan pilih gambar DWG atau DXF dari perangkat. Setelah terbuka, tata letak, layer, dan detailnya ada di bilah alat.</string>
+    <string name="help_open_body">Ketuk Buka di bilah atas dan pilih gambar DWG atau DXF dari perangkat. Setelah terbuka, tata letak, layer, dan detailnya ada di bilah alat. Tab Folder di layar awal mencantumkan gambar dalam folder proyek yang Anda tambahkan; ketuk salah satu untuk membukanya.</string>
     <string name="help_navigate_title">Geser, zoom, dan putar</string>
     <string name="help_navigate_body">Seret dengan satu jari untuk menggeser dan cubit untuk zoom. Putar dua jari untuk memutar denah. Tombol Sesuaikan gambar menampilkan seluruh gambar lagi.</string>
     <string name="help_history_title">Tampilan sebelumnya dan berikutnya</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Menyimpan posisi Anda saat ini sebagai titik di berkas CSV dalam folder aplikasi: nomor, utara, timur, elevasi, dan kode, beserta lintang, bujur, akurasi, dan waktu. Memerlukan posisi pada gambar.</string>
     <string name="help_tool_points">Mendaftar titik survei pada tata letak ini (objek POINT dan blok berisi atribut). Cari berdasarkan nomor, kode, atau teks, ketuk satu untuk menuju ke sana, dan ekspor ke berkas CSV.</string>
     <string name="help_tool_basemap">Menampilkan peta di bawah gambar. Pilih OpenStreetMap atau URL ubin Anda sendiri, atur opasitas, dan simpan area yang terlihat untuk dipakai offline. Memerlukan sistem koordinat dan denah model.</string>
-    <string name="help_tool_layers">Mendaftar layer gambar beserta warnanya. Matikan layer untuk menyembunyikannya dari tampilan dan dari ekspor gambar (PNG, SVG, PDF).</string>
+    <string name="help_tool_layers">Mendaftar layer gambar beserta warnanya. Matikan layer untuk menyembunyikannya dari tampilan dan dari ekspor gambar (PNG, SVG, PDF). Layer dengan awalan yang sama (TOPO-…, PNT-…) membentuk grup di atas: ketuk grup untuk mengalihkan semuanya, tahan untuk menampilkan grup itu saja. Simpan layer yang menyala sebagai keadaan bernama untuk kembali ke sana dengan satu ketukan; tahan suatu keadaan untuk menghapusnya.</string>
     <string name="help_tool_layouts">Beralih antara model dan tata letak kertas pada gambar.</string>
     <string name="help_tool_section">Untuk gambar 3D. Memotong model dengan bidang sepanjang X, Y, atau Z; seret penggeser untuk memindahkannya dan pilih sisi yang dipertahankan. Memerlukan Gambar dengan GPU.</string>
     <string name="help_tool_wireframe">Untuk gambar 3D. Mati menggambar permukaan berbayang; hidup menampilkan semua tepi, termasuk yang tersembunyi.</string>

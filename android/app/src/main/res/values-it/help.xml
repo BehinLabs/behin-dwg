@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Per iniziare</string>
     <string name="help_cat_settings">Impostazioni</string>
     <string name="help_open_title">Aprire un disegno</string>
-    <string name="help_open_body">Tocca Apri nella barra in alto e scegli un disegno DWG o DXF dal dispositivo. Una volta aperto, layout, livelli e dettagli sono nella barra degli strumenti.</string>
+    <string name="help_open_body">Tocca Apri nella barra in alto e scegli un disegno DWG o DXF dal dispositivo. Una volta aperto, layout, livelli e dettagli sono nella barra degli strumenti. La scheda Cartelle della schermata iniziale elenca i disegni delle cartelle di progetto che aggiungi; tocca un disegno per aprirlo.</string>
     <string name="help_navigate_title">Spostare, ingrandire e ruotare</string>
     <string name="help_navigate_body">Trascina con un dito per spostare e pizzica per ingrandire. Ruota due dita per girare una pianta. Il pulsante Adatta il disegno lo mostra di nuovo per intero.</string>
     <string name="help_history_title">Vista precedente e successiva</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">Salva la tua posizione attuale come punto in un file CSV nella cartella dell’app: numero, nord, est, quota e codice, con latitudine, longitudine, precisione e ora. Richiede una posizione sul disegno.</string>
     <string name="help_tool_points">Elenca i punti di rilievo di questo layout (oggetti POINT e blocchi con attributi). Cerca per numero, codice o testo, tocca un punto per andarci ed esportali in un file CSV.</string>
     <string name="help_tool_basemap">Mostra una mappa sotto il disegno. Scegli OpenStreetMap o un tuo URL di tessere, imposta l’opacità e salva l’area visibile per l’uso offline. Richiede un sistema di coordinate e la pianta del modello.</string>
-    <string name="help_tool_layers">Elenca i livelli del disegno con i loro colori. Disattiva un livello per nasconderlo dalla vista e dalle esportazioni di immagini (PNG, SVG, PDF).</string>
+    <string name="help_tool_layers">Elenca i livelli del disegno con i loro colori. Disattiva un livello per nasconderlo dalla vista e dalle esportazioni di immagini (PNG, SVG, PDF). I layer con lo stesso prefisso (TOPO-…, PNT-…) formano gruppi in alto: tocca un gruppo per attivarlo o disattivarlo tutto, tienilo premuto per mostrare solo quel gruppo. Salva i layer accesi come stato con un nome per tornarci con un tocco; tieni premuto uno stato per eliminarlo.</string>
     <string name="help_tool_layouts">Passa dal modello ai layout di carta del disegno.</string>
     <string name="help_tool_section">Per disegni 3D. Taglia il modello con un piano lungo X, Y o Z; trascina il cursore per spostarlo e scegli il lato da tenere. Richiede Disegno con GPU.</string>
     <string name="help_tool_wireframe">Per disegni 3D. Disattivato disegna superfici ombreggiate; attivato mostra tutti gli spigoli, anche nascosti.</string>

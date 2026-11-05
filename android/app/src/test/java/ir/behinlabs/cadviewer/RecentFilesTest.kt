@@ -66,6 +66,42 @@ class RecentFilesTest {
     }
 
     @Test
+    fun forgettingAFavoriteFromRecentKeepsItInFavorites() {
+        val l = listOf(f("a", fav = true), f("b"))
+        val r = withoutRecentFile(l, "content://a")
+        assertEquals(listOf("b"), recentOf(r).map { it.uri.removePrefix("content://") })
+        assertEquals(listOf("a"), favoritesOf(r).map { it.uri.removePrefix("content://") })
+    }
+
+    @Test
+    fun reopeningAForgottenFavoriteListsItInRecentAgain() {
+        val forgotten = withoutRecentFile(listOf(f("a", fav = true)), "content://a")
+        val r = withRecentFile(forgotten, "a.dwg", "content://a")
+        assertEquals(listOf("a"), recentOf(r).map { it.uri.removePrefix("content://") })
+        assertEquals(true, r.single().favorite)
+    }
+
+    @Test
+    fun unstarringAFavoriteNotInRecentDropsIt() {
+        val forgotten = withoutRecentFile(listOf(f("a", fav = true), f("b")), "content://a")
+        assertEquals(listOf(f("b")), toggledFavorite(forgotten, "content://a"))
+    }
+
+    @Test
+    fun hiddenFavoritesDoNotCountAgainstTheRecentCap() {
+        val hidden = withoutRecentFile(listOf(f("a", fav = true)), "content://a")
+        val r = withRecentFile(hidden + f("x1"), "n.dwg", "content://n", max = 2)
+        assertEquals(listOf("n", "a", "x1"), r.map { it.uri.removePrefix("content://") })
+    }
+
+    @Test
+    fun aFavoriteHiddenFromRecentRoundTrips() {
+        val l = withoutRecentFile(listOf(RecentFile("a.dwg", "content://a", true, 5, 6), f("b")), "content://a")
+        assertEquals(l, decodeRecent(encodeRecent(l)))
+        assertEquals(false, decodeRecent(encodeRecent(l)).first().inRecent)
+    }
+
+    @Test
     fun encodingRoundTripsAndSkipsBadEntries() {
         val l = listOf(RecentFile("a.dwg", "content://a", true, 5, 6), f("b"))
         assertEquals(l, decodeRecent(encodeRecent(l)))

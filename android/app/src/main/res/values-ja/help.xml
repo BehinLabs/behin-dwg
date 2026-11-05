@@ -7,7 +7,7 @@
     <string name="help_cat_basics">はじめに</string>
     <string name="help_cat_settings">設定</string>
     <string name="help_open_title">図面を開く</string>
-    <string name="help_open_body">上部バーの「開く」をタップし、端末から DWG または DXF の図面を選びます。開くと、レイアウト、レイヤー、詳細はツールバーにあります。</string>
+    <string name="help_open_body">上部バーの「開く」をタップし、端末から DWG または DXF の図面を選びます。開くと、レイアウト、レイヤー、詳細はツールバーにあります。開始画面の「フォルダ」タブには、追加したプロジェクトフォルダ内の図面が表示されます。タップすると開きます。</string>
     <string name="help_navigate_title">移動、拡大縮小、回転</string>
     <string name="help_navigate_body">1 本指のドラッグで移動、ピンチで拡大縮小します。2 本指をひねると平面図が回ります。「図面を全体表示」ボタンで全体を表示し直せます。</string>
     <string name="help_history_title">前の表示と次の表示</string>
@@ -31,7 +31,7 @@
     <string name="help_tool_record_point">現在地をアプリのフォルダー内の CSV ファイルに点として保存します。番号、北距、東距、標高、コードに加え、緯度、経度、精度、時刻です。図面上の位置が必要です。</string>
     <string name="help_tool_points">このレイアウトの測量点（POINT オブジェクトと属性付きブロック）を一覧表示します。番号、コード、テキストで検索し、点をタップするとそこへ移動し、CSV ファイルに書き出せます。</string>
     <string name="help_tool_basemap">図面の下に地図を表示します。OpenStreetMap または独自のタイル URL を選び、不透明度を設定し、表示中の範囲をオフライン用に保存できます。座標系とモデルの平面図が必要です。</string>
-    <string name="help_tool_layers">図面のレイヤーを色とともに一覧表示します。レイヤーをオフにすると、表示と画像の書き出し（PNG、SVG、PDF）から隠れます。</string>
+    <string name="help_tool_layers">図面のレイヤーを色とともに一覧表示します。レイヤーをオフにすると、表示と画像の書き出し（PNG、SVG、PDF）から隠れます。同じ接頭辞を持つレイヤー（TOPO-…、PNT-…）は上部でグループになります。グループをタップするとまとめて切り替わり、長押しするとそのグループだけを表示します。表示中のレイヤーを名前付きの状態として保存すれば、ワンタップで戻せます。状態を長押しすると削除できます。</string>
     <string name="help_tool_layouts">図面のモデルと用紙レイアウトを切り替えます。</string>
     <string name="help_tool_section">3D 図面用です。X、Y、Z のいずれかに沿った平面でモデルを切ります。スライダーをドラッグして動かし、残す側を選びます。GPU 描画が必要です。</string>
     <string name="help_tool_wireframe">3D 図面用です。オフではシェーディングされた面を、オンでは隠れた辺を含むすべての辺を表示します。</string>
