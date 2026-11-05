@@ -47,6 +47,19 @@ class ToolbarTest {
         assertEquals(ToolCategory.Measure, ToolId.Angle.category)
     }
 
+    @Test fun deselectAndSelectionInfoNeedASelectionButDrawingInfoDoesNot() {
+        val none = toolStates(plan)
+        assertFalse(none.of(ToolId.Deselect).enabled)
+        assertFalse(none.of(ToolId.SelectionInfo).enabled)
+        assertTrue(none.of(ToolId.DrawingInfo).enabled)
+        val picked = toolStates(plan.copy(hasSelection = true))
+        assertTrue(picked.of(ToolId.Deselect).enabled)
+        assertTrue(picked.of(ToolId.SelectionInfo).enabled)
+        assertEquals(ToolCategory.Select, ToolId.Deselect.category)
+        assertEquals(ToolCategory.Select, ToolId.SelectionInfo.category)
+        assertEquals(ToolCategory.File, ToolId.DrawingInfo.category)
+    }
+
     @Test fun aPlanHasNoThreeDTools() {
         val ids = toolStates(plan).map { it.id }
         assertFalse(ToolId.Section in ids)

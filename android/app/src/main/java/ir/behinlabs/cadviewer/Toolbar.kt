@@ -26,10 +26,12 @@ enum class ToolId(val category: ToolCategory) {
     Layouts(ToolCategory.View),
     Section(ToolCategory.View),
     Wireframe(ToolCategory.View),
-    Details(ToolCategory.Select),
+    Deselect(ToolCategory.Select),
+    SelectionInfo(ToolCategory.Select),
     Isolate(ToolCategory.Select),
     Hide(ToolCategory.Select),
     ShowAll(ToolCategory.Select),
+    DrawingInfo(ToolCategory.File),
     SaveAs(ToolCategory.File),
 }
 
@@ -91,10 +93,12 @@ fun toolStates(c: ToolContext): List<ToolState> = buildList {
         add(ToolState(ToolId.Section, r && c.gpu, null))
         add(ToolState(ToolId.Wireframe, r, c.wireframe))
     }
-    add(ToolState(ToolId.Details, r, null))
+    add(ToolState(ToolId.Deselect, r && c.hasSelection, null))
+    add(ToolState(ToolId.SelectionInfo, r && c.hasSelection, null))
     add(ToolState(ToolId.Isolate, r && c.hasSelection && !c.isolated, null))
     add(ToolState(ToolId.Hide, r && c.hasSelection && !c.isolated, null))
     add(ToolState(ToolId.ShowAll, r && c.isolated, null))
+    add(ToolState(ToolId.DrawingInfo, r, null))
     add(ToolState(ToolId.SaveAs, r, null))
 }
 
@@ -125,9 +129,11 @@ fun AppActions.run(id: ToolId) = when (id) {
     ToolId.Layouts -> showLayouts()
     ToolId.Section -> showSection()
     ToolId.Wireframe -> toggleWireframe()
-    ToolId.Details -> showInfo()
+    ToolId.Deselect -> clearSelection()
+    ToolId.SelectionInfo -> showSelectionDetails()
     ToolId.Isolate -> isolate()
     ToolId.Hide -> hideSelection()
     ToolId.ShowAll -> showAll()
+    ToolId.DrawingInfo -> showInfo()
     ToolId.SaveAs -> showExport()
 }

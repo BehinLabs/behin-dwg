@@ -219,6 +219,8 @@ interface AppActions {
     fun showLayers()
     fun showSection()
     fun showInfo()
+    /** Opens the selection's details again (after the sheet was closed). */
+    fun showSelectionDetails()
     fun showExport()
     /** The drawing's coordinate system, units and ground factor. */
     fun showGeo()

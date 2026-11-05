@@ -29,6 +29,7 @@ object AppIcons {
     val Dark by lazy { icon("Dark", DARK_MODE) }
     val Light by lazy { icon("Light", LIGHT_MODE) }
     val Info by lazy { icon("Info", INFO) }
+    val Description by lazy { icon("Description", DESCRIPTION) }
     val Gpu by lazy { icon("Gpu", MEMORY) }
     val Settings by lazy { icon("Settings", SETTINGS) }
     val Palette by lazy { icon("Palette", PALETTE) }
@@ -212,6 +213,10 @@ private const val POLYGON =
 /** Two arms from a vertex with the arc between them: an angle to measure. */
 private const val ANGLE =
     "M2.5 21 20.2 5.6l1.3 1.5L7.6 19H21v2H2.5z"
+
+/** Material "description": a page of text, the drawing's details. */
+private const val DESCRIPTION =
+    "M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"
 
 /** A horseshoe magnet: snapping. */
 private const val MAGNET =

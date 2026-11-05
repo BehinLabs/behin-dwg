@@ -369,6 +369,11 @@ class MainActivity : ComponentActivity(), AppActions {
         }
     }
 
+    override fun showSelectionDetails() {
+        if (state.selection == null) return
+        state.sheet = Sheet.Details
+    }
+
     override fun showSection() {
         if (viewer !is GlDrawingView) return
         state.sheet = Sheet.Section

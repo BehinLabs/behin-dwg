@@ -90,10 +90,12 @@ private val ToolId.label: Int
         ToolId.Layouts -> R.string.layouts
         ToolId.Section -> R.string.section
         ToolId.Wireframe -> R.string.wireframe
-        ToolId.Details -> R.string.drawing_details
+        ToolId.Deselect -> R.string.deselect
+        ToolId.SelectionInfo -> R.string.details
         ToolId.Isolate -> R.string.isolate
         ToolId.Hide -> R.string.hide
         ToolId.ShowAll -> R.string.show_all
+        ToolId.DrawingInfo -> R.string.drawing_details
         ToolId.SaveAs -> R.string.save_as
     }
 
@@ -116,10 +118,12 @@ private val ToolId.icon: ImageVector
         ToolId.Layouts -> AppIcons.Layout
         ToolId.Section -> AppIcons.Section
         ToolId.Wireframe -> AppIcons.Cube
-        ToolId.Details -> AppIcons.Info
+        ToolId.Deselect -> AppIcons.Close
+        ToolId.SelectionInfo -> AppIcons.Info
         ToolId.Isolate -> AppIcons.Isolate
         ToolId.Hide -> AppIcons.Hide
         ToolId.ShowAll -> AppIcons.ShowAll
+        ToolId.DrawingInfo -> AppIcons.Description
         ToolId.SaveAs -> AppIcons.Save
     }
 
