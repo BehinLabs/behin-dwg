@@ -503,7 +503,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 72.dp, bottom = 12.dp + barClearance),
+                    .padding(start = 12.dp, end = 72.dp, bottom = 32.dp + barClearance),
             )
 
             AnimatedVisibility(
@@ -519,6 +519,25 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 if (n != null) NoticePill(n) else Spacer(Modifier.height(40.dp))
             }
 
+            // The map's credit, as its source asks, while it is shown: under the tool bar and its panels,
+            // bottom left, above the tool bar, and dim. Only over a drawing, and
+            // not under a full-screen page (the pages are drawn after it).
+            if (state.hasDrawing && state.basemapOn && state.georef?.hasCrs() == true && state.layout == 0u &&
+                !settingsOpen && !aboutOpen && !helpOpen
+            ) {
+                Text(
+                    basemapAttribution(state.settings.basemap),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .navigationBarsPadding()
+                        .padding(start = 8.dp, bottom = 4.dp + barClearance)
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+
             AnimatedVisibility(
                 visible = state.hasDrawing,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -526,22 +545,6 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 exit = slideOutVertically { it } + fadeOut(),
             ) {
                 ToolBar(state)
-            }
-
-            // The map's credit, as its source asks, while it is shown: under the
-            // title bar, where no button is, and dim.
-            if (state.basemapOn && state.georef?.hasCrs() == true && state.layout == 0u) {
-                Text(
-                    basemapAttribution(state.settings.basemap),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 64.dp)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
             }
 
             when (state.sheet) {
