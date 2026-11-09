@@ -1,0 +1,62 @@
+# Maintainer: Alireza <alireza6677@gmail.com>
+#
+# GDAL/OGR driver (DWGLIB) for DWG and DXF. Builds the working tree this file
+# lives in (packaging/arch-gdal/ of the repository), not a release tarball:
+#   cd packaging/arch-gdal && makepkg -f
+#
+# The plugin goes to /usr/lib/gdalplugins, where GDAL scans for drivers. A
+# plugin must run in the GDAL minor version it was built for, so the package
+# depends on that exact minor series and has to be rebuilt after GDAL moves
+# to a new minor version.
+pkgname=gdal-dwglib
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='GDAL/OGR driver to read and write DWG (R13-R2018) and DXF files'
+arch=('x86_64')
+url='https://github.com/alireza/dwg'
+license=('MIT' 'Apache-2.0')
+depends=('gcc-libs' 'glibc' 'gdal')
+makedepends=('cargo' 'gcc')
+options=('!lto')
+
+prepare() {
+  rm -rf "$srcdir/$pkgname"
+  mkdir -p "$srcdir/$pkgname"
+  tar -C "$startdir/../.." \
+    --exclude=./target --exclude=./corpus --exclude=./fuzz --exclude=./.git \
+    --exclude=./packaging --exclude=./android --exclude=./dist \
+    --exclude=./gdal-plugin/build --exclude=./gdal-plugin/.cache \
+    -cf - . | tar -C "$srcdir/$pkgname" -xf -
+  cd "$srcdir/$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$srcdir/$pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR="$PWD/target"
+  export RUSTFLAGS="${RUSTFLAGS} --remap-path-prefix=$PWD=/build"
+  # build.sh builds crates/dwg-gdal, then compiles the driver against the
+  # installed GDAL headers (gdal-config).
+  CARGO_NET_OFFLINE=true gdal-plugin/build.sh --out "$PWD/gdal-plugin/build/out"
+}
+
+check() {
+  cd "$srcdir/$pkgname"
+  local drivers="$PWD/gdal-plugin/build/out"
+  # The plugin must load and register the driver in the installed GDAL.
+  GDAL_DRIVER_PATH="$drivers" ogrinfo --formats | grep -q DWGLIB
+}
+
+package() {
+  cd "$srcdir/$pkgname"
+  # Tie the package to the GDAL minor series it was built against.
+  local gdalver minor
+  gdalver=$(gdal-config --version)
+  minor=${gdalver%.*}
+  depends+=("gdal>=$minor" "gdal<$(( ${minor%.*} )).$(( ${minor#*.} + 1 ))")
+
+  install -Dm755 gdal-plugin/build/out/gdal_DWGLIB.so \
+    "$pkgdir$(gdal-config --plugindir)/gdal_DWGLIB.so"
+  install -Dm644 gdal-plugin/README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}
