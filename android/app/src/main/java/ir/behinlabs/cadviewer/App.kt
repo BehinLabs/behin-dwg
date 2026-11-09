@@ -498,14 +498,6 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 }
             }
 
-            SurveyCards(
-                state,
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 72.dp, bottom = 32.dp + barClearance),
-            )
-
             AnimatedVisibility(
                 visible = state.notice != null,
                 modifier = Modifier
@@ -537,6 +529,14 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
+
+            SurveyCards(
+                state,
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, end = 72.dp, bottom = 12.dp + barClearance),
+            )
 
             AnimatedVisibility(
                 visible = state.hasDrawing,
