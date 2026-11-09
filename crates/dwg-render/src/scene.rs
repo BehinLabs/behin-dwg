@@ -583,6 +583,22 @@ pub struct TextShape {
 }
 
 impl TextShape {
+    /// Where a text `w` long lies along its baseline, from the anchor: to
+    /// the right, both ways or to the left by the alignment, and the other
+    /// way round for backward text, which runs to the left of its start.
+    fn span(&self, w: f64) -> (f64, f64) {
+        let (x0, x1) = match self.h {
+            1 => (-w / 2.0, w / 2.0),
+            2 => (-w, 0.0),
+            _ => (0.0, w),
+        };
+        if self.style.backward && self.h != 1 {
+            (-x1, -x0)
+        } else {
+            (x0, x1)
+        }
+    }
+
     /// A box that holds the text: as wide as an average letter makes it
     /// (the real glyph widths are the renderer's), from the anchor to the
     /// right, both ways or to the left by the alignment, and turned with
@@ -601,11 +617,7 @@ impl TextShape {
                 .sum::<usize>();
         let w = self.height * 0.75 * chars as f64 * self.style.width.max(0.1);
         let hh = self.height * 1.2 * self.text.lines().count().max(1) as f64;
-        let (x0, x1) = match self.h {
-            1 => (-w / 2.0, w / 2.0),
-            2 => (-w, 0.0),
-            _ => (0.0, w),
-        };
+        let (x0, x1) = self.span(w);
         let (sn, cs) = self.rotation.sin_cos();
         [(x0, -hh), (x1, -hh), (x0, hh), (x1, hh)].iter().fold(
             [
@@ -8413,11 +8425,7 @@ fn text_pick_distance(p: P, t: &TextShape, tol: f64) -> f64 {
     // height (0.72 of the em).
     let w = 0.74 * h * (chars.max(first + extra)) as f64 * t.style.width.max(0.1) + 0.3 * h;
     let pad = 0.15 * h;
-    let (x0, x1) = match t.h {
-        1 => (-w / 2.0, w / 2.0),
-        2 => (-w, 0.0),
-        _ => (0.0, w),
-    };
+    let (x0, x1) = t.span(w);
     let (x0, x1) = (x0 - pad, x1 + pad);
     // Lines stack downward from the first.
     let below = (lines - 1) as f64 * 1.5 * h;
@@ -8787,6 +8795,39 @@ mod tests {
         assert_eq!(g.pick([6.0, 10.0], 0.5, |_| true), None);
         // On the circle's outline, which overlaps the text's end region.
         assert_eq!(g.pick([11.0, 20.0], 0.5, |_| true), Some(2));
+    }
+
+    #[test]
+    fn picking_backward_text_hits_left_of_its_anchor() {
+        let text = Prim {
+            shape: Shape::Text(TextShape {
+                pos: [0.0, 0.0],
+                height: 8.0,
+                rotation: 0.0,
+                text: "1025.51".into(),
+                h: 0,
+                v: 0,
+                style: TextStyle {
+                    backward: true,
+                    ..TextStyle::default()
+                },
+                extra: Vec::new(),
+            }),
+            layer: 0,
+            color: FOREGROUND,
+            entity: 1,
+            source: 1,
+            bbox: [-50.0, -10.0, 0.0, 10.0],
+            dashing: None,
+            alpha: 255,
+        };
+        let g = Geometry {
+            prims: vec![text],
+            tri_start: 1,
+            ..Default::default()
+        };
+        assert_eq!(g.pick([-20.0, 3.0], 0.5, |_| true), Some(1));
+        assert_eq!(g.pick([20.0, 3.0], 0.5, |_| true), None);
     }
 
     #[test]
