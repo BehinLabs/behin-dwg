@@ -127,6 +127,21 @@ class DrawingView(context: Context) : View(context), Viewer {
         }
     }
 
+    override fun clear() {
+        history.reset()
+        // Work for it still running sees `drawing !== d` and drops its result.
+        drawing = null
+        sceneRevision++
+        frame?.recycle()
+        frame = null
+        frameWindow = null
+        pendingView = null
+        nav.onOrbit = null
+        nav.rotatable = false
+        invalidate()
+        Log.i(MainActivity.TAG, "CPU view cleared")
+    }
+
     private val orbit: (Float, Float) -> Unit = { dx, dy ->
         target = Angle(
             target.azimuth + dx * ORBIT_DEG_PER_PX,

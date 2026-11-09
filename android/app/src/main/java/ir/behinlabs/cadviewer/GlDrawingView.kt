@@ -243,6 +243,36 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         prepare()
     }
 
+    override fun clear() {
+        previewWanted?.let { previewWanted = null; it.done(null) }
+        previewToRead = null
+        // A scene or overlay still being made is closed when it comes back.
+        generation++
+        removeCallbacks(overlayTask)
+        overlayPending = false
+        overlayDirty = false
+        history.reset()
+        drawing = null
+        selectedHandle = null
+        fitWindow = null
+        fitWhenBuilt = false
+        restoreWhenBuilt = null
+        keepViewWhenBuilt = false
+        solid = false
+        nav.onOrbit = null
+        nav.rotatable = false
+        val (old, oldOverlay) = scene to overlay
+        scene = null
+        overlay = null
+        sceneRevision++
+        // The renderer's own references go here; its GPU buffers with the next frame.
+        renderer.clear()
+        old?.close()
+        oldOverlay?.close()
+        requestRender()
+        Log.i(MainActivity.TAG, "GPU view cleared")
+    }
+
     private var restoreWhenBuilt: ViewPoint? = null
 
     /** The next scene is of the same view with other entities shown: its centre may have moved. */

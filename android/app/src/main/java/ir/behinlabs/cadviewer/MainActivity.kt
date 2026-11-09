@@ -212,6 +212,8 @@ class MainActivity : ComponentActivity(), AppActions {
             // The cut survives a switch (the CPU path cannot draw it).
             state.selection?.let { s -> v.setSelected(s.handle) }
             state.section?.let { s -> (v as? GlDrawingView)?.setSection(s.axis, s.at, s.flip) }
+            // The new view builds its own: the old one's scene and buffers go now.
+            old.clear()
         } else {
             v.dark = systemDark()
         }
@@ -222,6 +224,12 @@ class MainActivity : ComponentActivity(), AppActions {
         state.notice = notice
         // The new drawing is built (or failed): the old one is gone for good.
         if (notice?.busy != true) state.unloading = false
+    }
+
+    override fun onDestroy() {
+        // A restart (a language change) opens it again; its native memory goes now.
+        releaseDrawing()
+        super.onDestroy()
     }
 
     override fun onStart() {
@@ -253,8 +261,25 @@ class MainActivity : ComponentActivity(), AppActions {
     private fun busyOpening(): Boolean =
         state.opening.also { if (it) Log.i(TAG, "a drawing is still opening: another open ignored") }
 
+    /**
+     * Frees the open drawing at once: the viewer lets go of what it built of
+     * it (scenes, GPU buffers), then the drawing itself is closed instead of
+     * being left to the garbage collector, which does not see its native
+     * memory (gigabytes for a big drawing) and would let the next drawing be
+     * opened beside it. Work still running on it finishes first (UniFFI waits
+     * for calls in flight); later calls on it fail and are caught.
+     */
+    private fun releaseDrawing() {
+        val d = drawing ?: return
+        drawing = null
+        viewer.clear()
+        runCatching { d.close() }
+            .onSuccess { Log.i(TAG, "drawing released") }
+            .onFailure { Log.w(TAG, "drawing not closed", it) }
+    }
+
     override fun closeDrawing() {
-        if (drawing == null) return
+        if (drawing == null && !state.hasDrawing) return
         // Modes that mean something only on a drawing.
         if (state.measuring) measure(state.measureMode)
         state.identifying = false
@@ -273,7 +298,7 @@ class MainActivity : ComponentActivity(), AppActions {
         state.recorded = emptyList()
         state.name = null
         state.drawingKey = null
-        drawing = null
+        releaseDrawing()
         state.hasDrawing = false
     }
 
@@ -353,15 +378,20 @@ class MainActivity : ComponentActivity(), AppActions {
             runCatching {
                 contentResolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
             }.onFailure { runOnUiThread { failed(name, it) } }
-                .onSuccess { open(f, DrawingKey(name, uri.toString())) }
+                .onSuccess { runOnUiThread { open(f, DrawingKey(name, uri.toString())) } }
         }
     }
 
+    /** Opens [file] (on the main thread; read on a worker), freeing the drawing open now first. */
     private fun open(file: File, key: DrawingKey) {
         val name = key.name
         state.notice = Notice(getString(R.string.opening, name), busy = true)
         state.identifying = false
         state.unloading = true
+        // The old drawing goes before the new one is read, not after it is
+        // shown: both at once ran a big pair out of memory. `unloading`
+        // hides the empty view meanwhile.
+        releaseDrawing()
         thread {
             // The shipped SHX and TrueType fonts (SHX after the drawing's own folder).
             val fonts = BundledFonts.dirs(this).map { it.absolutePath }
@@ -431,8 +461,10 @@ class MainActivity : ComponentActivity(), AppActions {
         val gl = viewer as? GlDrawingView
         if (gl == null) {
             thread {
-                saveThumbnail(this, d, d.defaultLayout(), source)
-                saved()
+                // Closed meanwhile (another drawing opened): no preview.
+                runCatching { d.defaultLayout() }
+                    .onSuccess { saveThumbnail(this, d, it, source); saved() }
+                    .onFailure { Log.w(TAG, "$source: preview not drawn", it) }
             }
             return
         }
@@ -452,6 +484,8 @@ class MainActivity : ComponentActivity(), AppActions {
 
     private fun failed(name: String, e: Throwable) {
         Log.w(TAG, "$name: opening failed", e)
+        // The drawing that was open is already freed: back to the start screen.
+        if (drawing == null && state.hasDrawing) closeDrawing()
         state.unloading = false
         state.notice = Notice("$name: ${e.message ?: getString(R.string.opening_failed)}", isError = true)
     }

@@ -26,6 +26,14 @@ interface Viewer {
 
     fun show(d: Drawing, layout: UInt = 0u)
 
+    /**
+     * Lets go of the drawing and everything built of it (scenes, overlays,
+     * frames, GPU buffers): the drawing was closed, or another is about to be
+     * opened. Work still running for it is dropped when it returns. The caller
+     * closes the [Drawing] itself. Shows the blank background until [show].
+     */
+    fun clear()
+
     /** Looks for an entity under a tap at a pixel of the view. */
     fun pickAt(x: Float, y: Float)
 
