@@ -652,6 +652,9 @@ struct State {
     /// (the map's version, whether it is on).
     basemap: Option<Arc<crate::basemap::Basemap>>,
     basemap_sent: Option<(u64, u64)>,
+    /// [`GlRenderer::clear`] was called: the next frame (on the GL thread)
+    /// empties the GPU buffers of the scene that was shown.
+    release: bool,
 }
 
 /// The colour of the selection (as the desktop viewer's).
@@ -686,6 +689,8 @@ impl GlRenderer {
         };
         st.lost = st.scene.is_some();
         st.sel_for = None;
+        // The old context's buffers are gone with it.
+        st.release = false;
         st.gl = Some(Gl {
             gl,
             shared,
@@ -748,6 +753,34 @@ impl GlRenderer {
         st.lost = false;
     }
 
+    /// Nothing to draw any more (any thread): the drawing was closed. The
+    /// scene, its overlay and selection are let go here, so the drawing's
+    /// memory is freed once the app lets go of its own handles too, and the
+    /// next frame (call [`GlRenderer::draw`]) empties the GPU buffers.
+    /// Without it they would live until the next scene is shown, beside the
+    /// next drawing as it is opened.
+    pub fn clear(&self) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.scene = None;
+        st.overlay = None;
+        st.sel = None;
+        st.sel_for = None;
+        st.selected = None;
+        st.section = None;
+        st.lost = false;
+        st.basemap_sent = None;
+        st.release = st.gl.is_some();
+    }
+
+    /// Whether a scene is shown (for tests and the app's checks).
+    pub fn has_scene(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .scene
+            .is_some()
+    }
+
     /// Draws a frame `width` x `height` pixels (`onDrawFrame`). `density`:
     /// pixels per point, which lines are wide.
     pub fn draw(
@@ -769,6 +802,9 @@ impl GlRenderer {
         else {
             return;
         };
+        if std::mem::take(&mut st.release) && !shared.release_buffers(gl) {
+            eprintln!("GPU buffers of the closed drawing not released");
+        }
         let (w, h) = (width as i32, height as i32);
         let dark = st.scene.as_ref().map(|s| s.dark).unwrap_or(st.dark);
         let bg = background(dark);
@@ -1247,6 +1283,54 @@ mod tests {
             restored.world.as_ref().unwrap().scene.tris.len(),
             shaded.world.as_ref().unwrap().scene.tris.len()
         );
+    }
+
+    /// Closing a drawing must free it: the renderer held the shown scene
+    /// (and through it the whole drawing) until the next one replaced it, so
+    /// a big drawing lived on beside the next one being opened.
+    #[test]
+    fn clearing_the_renderer_lets_the_drawing_go() {
+        let d = crate::tests::wireframe_cube();
+        let weak = Arc::downgrade(&d);
+        let scene = d.clone().gpu_scene(0, true, 45.0, 35.264).unwrap();
+        let r = GlRenderer::new();
+        r.set_selected(Some(1));
+        r.set_section(2, 0.0, false);
+        r.show(scene);
+        assert!(r.has_scene());
+        // The app's own handles go (its scene and drawing are closed).
+        drop(d);
+        assert!(
+            weak.upgrade().is_some(),
+            "the shown scene keeps the drawing"
+        );
+        r.clear();
+        assert!(!r.has_scene());
+        assert!(weak.upgrade().is_none(), "the drawing is freed");
+        let st = r.state.lock().unwrap();
+        assert!(st.overlay.is_none() && st.sel.is_none() && st.selected.is_none());
+        assert!(st.section.is_none());
+        // No GL context in a test: nothing waits to be released on it.
+        assert!(!st.release && !st.lost);
+    }
+
+    /// A cleared renderer shows a new scene as one that never had another.
+    #[test]
+    fn a_cleared_renderer_shows_the_next_scene() {
+        let r = GlRenderer::new();
+        r.show(
+            crate::tests::wireframe_cube()
+                .gpu_scene(0, true, 45.0, 35.264)
+                .unwrap(),
+        );
+        r.clear();
+        r.show(
+            crate::tests::cube_and_line()
+                .gpu_scene(0, false, 0.0, 90.0)
+                .unwrap(),
+        );
+        assert!(r.has_scene());
+        assert!(!r.needs_scene());
     }
 
     /// A view of `width` x `height` pixels centred on where the drawing

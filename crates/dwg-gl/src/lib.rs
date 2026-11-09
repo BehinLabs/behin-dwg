@@ -2326,6 +2326,71 @@ impl GlShared {
         }
     }
 
+    /// Frees what the scene holds on the GPU (on the GL thread): the
+    /// shapes', surfaces' and selection's buffers are emptied, the pictures'
+    /// textures deleted and anything still waiting for upload dropped. The
+    /// programs and buffer names stay, so the next scene uploads as usual.
+    /// For a drawing that is closed: its buffers are as big as the drawing,
+    /// and would otherwise live until the next one replaces them. `false` if
+    /// nothing could be released (the state is poisoned or has no buffers).
+    #[must_use]
+    pub fn release_buffers(&self, gl: &glow::Context) -> bool {
+        let Ok(mut g) = self.inner.lock() else {
+            return false;
+        };
+        let g = &mut *g;
+        g.pending = None;
+        g.pending_sel = None;
+        g.pending_world = None;
+        g.picture_set = None;
+        g.picture_dirty = false;
+        g.selection = Arc::new(Vec::new());
+        g.selection_gen = g.selection_gen.wrapping_add(1);
+        // A raster drawn in several cells shares one texture.
+        let mut textures: Vec<glow::Texture> = Vec::new();
+        for t in std::mem::take(&mut g.picture_textures)
+            .into_iter()
+            .filter_map(|t| t.texture)
+        {
+            if !textures.contains(&t) {
+                textures.push(t);
+            }
+        }
+        unsafe {
+            for t in textures {
+                gl.delete_texture(t);
+            }
+        }
+        let Some(res) = g.res.as_mut() else {
+            return false;
+        };
+        unsafe {
+            let empty: &[u8] = &[];
+            let buffers = [res.vbo_fill, res.vbo_wtri, res.vbo_wline]
+                .into_iter()
+                .chain(res.vbo_line.iter().copied())
+                .chain(res.vbo_sel.iter().copied());
+            for buf in buffers {
+                gl.bind_buffer(glow::ARRAY_BUFFER, Some(buf));
+                gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, empty, glow::STATIC_DRAW);
+            }
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            // The index buffer is part of the vertex array's state.
+            gl.bind_vertex_array(Some(res.vao));
+            gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, empty, glow::STATIC_DRAW);
+            gl.bind_vertex_array(None);
+        }
+        res.uploaded = u64::MAX;
+        res.world_uploaded = u64::MAX;
+        res.sel_uploaded = u64::MAX;
+        res.sel_counts = [0; LEVELS];
+        res.wtri_count = 0;
+        res.wtri_chunks = Vec::new();
+        res.wtri_glass = false;
+        res.wline_count = 0;
+        true
+    }
+
     /// Draw the underlay in the 2D view, before anything else of the scene.
     pub fn paint_underlay(&self, gl: &glow::Context, view: &ViewParams, vp: Viewport, ppp: f32) {
         self.paint_set(gl, view, vp, ppp, true);
