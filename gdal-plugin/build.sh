@@ -142,9 +142,16 @@ fi
 out=${out:-$here/build/gdal-$ver}
 mkdir -p "$out"
 echo "compiling the driver against GDAL $ver"
+# Link libgdal when the installed one is the version built for: hosts that load
+# it RTLD_LOCAL (python's osgeo, QGIS) otherwise fail with undefined OGRLayer
+# symbols. Other versions resolve them from the host process.
+gdal_link=()
+if [ "$(gdal-config --version 2>/dev/null)" = "$ver" ]; then
+    read -r -a gdal_link <<<"$(gdal-config --libs)"
+fi
 # shellcheck disable=SC2086
 "$cxx" -std=c++17 $opt -fPIC -shared -Wall "${includes[@]}" -I"$here" \
-    "$here/ogr_dwglib.cpp" "$lib" -lpthread -ldl -lm -o "$out/gdal_DWGLIB.so"
+    "$here/ogr_dwglib.cpp" "$lib" "${gdal_link[@]}" -lpthread -ldl -lm -o "$out/gdal_DWGLIB.so"
 echo "$ver" >"$out/GDAL_VERSION"
 
 echo

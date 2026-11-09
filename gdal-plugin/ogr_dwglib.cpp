@@ -397,7 +397,12 @@ GDALDataset *Create(const char *name, int nx, int ny, int nbands, GDALDataType, 
 
 }  // namespace
 
-extern "C" void GDALRegisterMe() {
+// GDAL >= 3.13 looks the entry point up by the plugin's file name
+// (gdal_DWGLIB.so -> GDALRegister_DWGLIB); older releases use GDALRegisterMe.
+extern "C" void GDALRegister_DWGLIB();
+extern "C" void GDALRegisterMe() { GDALRegister_DWGLIB(); }
+
+extern "C" void GDALRegister_DWGLIB() {
     if (GDALGetDriverByName(DRIVER_NAME)) return;
     auto *d = new GDALDriver();
     d->SetDescription(DRIVER_NAME);
