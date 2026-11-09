@@ -167,14 +167,12 @@ impl Basemap {
                 },
             })
             .collect();
-        let mut list = Vec::with_capacity(tiles.len());
-        for ((id, _), r) in tiles.iter().zip(&rasters) {
-            if let Some((raster, _)) = r {
-                for p in bm::tile_pictures(&georef.0, *id, raster) {
-                    list.push((id.z, p));
-                }
-            }
-        }
+        let placed: Vec<(bm::TileId, Arc<Raster>)> = tiles
+            .iter()
+            .zip(&rasters)
+            .filter_map(|((id, _), r)| r.as_ref().map(|(raster, _)| (*id, raster.clone())))
+            .collect();
+        let mut list = bm::tile_set_pictures(&georef.0, &placed);
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         for ((_, t), r) in tiles.iter().zip(rasters) {
             if let Some((raster, true)) = r {

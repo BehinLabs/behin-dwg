@@ -8,6 +8,7 @@
 //! projected drawing gets tiles turned and skewed to fit; over one tile at
 //! the zoom picked for the screen the warp is affine to well under a pixel.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -193,6 +194,84 @@ pub fn tile_pictures(georef: &Georef, id: TileId, raster: &Arc<Raster>) -> Vec<P
     out
 }
 
+/// The parts of tile `id` (u0, v0, u1, v1: fractions of the tile) that no
+/// other tile of `tiles` covers: a coarse stand-in is drawn only there, so
+/// at a map opacity below 1 it does not show through the finer tiles over it.
+/// `below` holds every tile that has a finer tile of the set under it.
+fn open_parts(id: TileId, tiles: &HashSet<TileId>, below: &HashSet<TileId>) -> Vec<[f64; 4]> {
+    fn walk(
+        base: TileId,
+        node: TileId,
+        tiles: &HashSet<TileId>,
+        below: &HashSet<TileId>,
+        out: &mut Vec<[f64; 4]>,
+    ) {
+        if node != base && tiles.contains(&node) {
+            return;
+        }
+        if !below.contains(&node) {
+            let dz = node.z - base.z;
+            let size = 1.0 / f64::from(1u32 << dz);
+            let u = (f64::from(node.x) - f64::from(base.x << dz)) * size;
+            let v = (f64::from(node.y) - f64::from(base.y << dz)) * size;
+            out.push([u, v, u + size, v + size]);
+            return;
+        }
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let child = TileId {
+                z: node.z + 1,
+                x: node.x * 2 + dx,
+                y: node.y * 2 + dy,
+            };
+            walk(base, child, tiles, below, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(id, id, tiles, below, &mut out);
+    out
+}
+
+/// The pictures of a set of tiles, each with its zoom, so that no part of the
+/// map is drawn twice: where a finer tile is present, the coarser tile under
+/// it is left out (so the map has one opacity everywhere, not a brighter one
+/// where a stand-in lies under finer tiles). Order is the input's.
+pub fn tile_set_pictures(georef: &Georef, tiles: &[(TileId, Arc<Raster>)]) -> Vec<(u8, Picture)> {
+    let present: HashSet<TileId> = tiles.iter().map(|(id, _)| *id).collect();
+    let mut below = HashSet::new();
+    for id in &present {
+        let mut t = *id;
+        while t.z > 0 {
+            t = TileId {
+                z: t.z - 1,
+                x: t.x / 2,
+                y: t.y / 2,
+            };
+            if !below.insert(t) {
+                break;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (id, raster) in tiles {
+        for r in open_parts(*id, &present, &below) {
+            let mut cells = Vec::new();
+            split_part(georef, *id, r, raster, &mut cells);
+            out.extend(cells.into_iter().map(|p| (id.z, p)));
+        }
+    }
+    out
+}
+
+fn split_part(
+    georef: &Georef,
+    id: TileId,
+    r: [f64; 4],
+    raster: &Arc<Raster>,
+    out: &mut Vec<Picture>,
+) {
+    split(georef, id, r, 0, raster, out);
+}
+
 fn split(
     georef: &Georef,
     id: TileId,
@@ -353,6 +432,75 @@ mod tests {
             rgba: vec![0; 4],
         });
         tile_pictures(g, id, &r).len()
+    }
+
+    #[test]
+    fn a_stand_in_is_drawn_only_where_no_finer_tile_covers_it() {
+        let g = utm39();
+        let r = Arc::new(Raster {
+            width: 1,
+            height: 1,
+            rgba: vec![0; 4],
+        });
+        let parent = TileId {
+            z: 14,
+            x: 5_000,
+            y: 3_350,
+        };
+        let child = |dx, dy| TileId {
+            z: 15,
+            x: parent.x * 2 + dx,
+            y: parent.y * 2 + dy,
+        };
+        let area = |v: &[(u8, Picture)], z: u8| -> f64 {
+            v.iter()
+                .filter(|(pz, _)| *pz == z)
+                .map(|(_, p)| (p.uv[2] - p.uv[0]) as f64 * (p.uv[3] - p.uv[1]) as f64)
+                .sum()
+        };
+        // Alone: the whole tile.
+        let alone = tile_set_pictures(&g, &[(parent, r.clone())]);
+        assert!((area(&alone, 14) - 1.0).abs() < 1e-6);
+        // Three of four children present: only the missing quarter remains.
+        let three = tile_set_pictures(
+            &g,
+            &[
+                (parent, r.clone()),
+                (child(0, 0), r.clone()),
+                (child(1, 0), r.clone()),
+                (child(0, 1), r.clone()),
+            ],
+        );
+        assert!(
+            (area(&three, 14) - 0.25).abs() < 1e-6,
+            "{}",
+            area(&three, 14)
+        );
+        assert!((area(&three, 15) - 3.0).abs() < 1e-6);
+        // A grandchild alone leaves three quarters plus three of its siblings' share.
+        let gc = TileId {
+            z: 16,
+            x: child(0, 0).x * 2,
+            y: child(0, 0).y * 2,
+        };
+        let deep = tile_set_pictures(&g, &[(parent, r.clone()), (gc, r.clone())]);
+        assert!(
+            (area(&deep, 14) - (1.0 - 1.0 / 16.0)).abs() < 1e-6,
+            "{}",
+            area(&deep, 14)
+        );
+        // All four: nothing of the stand-in.
+        let all = tile_set_pictures(
+            &g,
+            &[
+                (parent, r.clone()),
+                (child(0, 0), r.clone()),
+                (child(1, 0), r.clone()),
+                (child(0, 1), r.clone()),
+                (child(1, 1), r),
+            ],
+        );
+        assert_eq!(area(&all, 14), 0.0);
     }
 
     #[test]
