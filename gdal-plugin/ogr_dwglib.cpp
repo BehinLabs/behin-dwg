@@ -1,6 +1,8 @@
-// A read-only OGR vector driver for DWG and DXF files, on top of the Rust
-// reader (crates/dwg-gdal). One layer, "entities", with the drawing seen from
-// above: lines, polygons (hatches, solid fills), points and text as points.
+// An OGR vector driver for DWG and DXF files, on top of the Rust library
+// (crates/dwg-gdal). Reading: one layer, "entities", with the drawing seen
+// from above: lines, polygons (hatches, solid fills), points and text as
+// points. Writing (Create): every layer's features go into one drawing, saved
+// when the dataset closes.
 
 #include "gdal_priv.h"
 #include "ogrsf_frmts.h"
@@ -8,8 +10,12 @@
 #include "cpl_conv.h"
 #include "cpl_string.h"
 
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "dwg_gdal.h"
 
@@ -19,6 +25,11 @@
 #define DWG_CONST const
 #else
 #define DWG_CONST
+#endif
+#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 11, 0)
+#define DWG_OPTIONS CSLConstList
+#else
+#define DWG_OPTIONS char **
 #endif
 
 namespace {
@@ -146,6 +157,14 @@ class DwgDataset final : public GDALDataset {
             CPLError(CE_Failure, CPLE_OpenFailed, "DWGLIB: %s: %s", path, err);
             return false;
         }
+        // An open option wins; else the drawing's own coordinate system.
+        char embedded[32] = "";
+        if (!(crs && *crs)) {
+            if (uint32_t epsg = dwg_ds_epsg(m_ds)) {
+                snprintf(embedded, sizeof embedded, "EPSG:%u", epsg);
+                crs = embedded;
+            }
+        }
         m_layer = std::make_unique<DwgLayer>(m_ds, "entities", crs);
         return true;
     }
@@ -188,6 +207,194 @@ GDALDataset *Open(GDALOpenInfo *oi) {
     return ds.release();
 }
 
+// ---- Writing -------------------------------------------------------------
+
+class DwgWriteDataset;
+
+class DwgWriteLayer final : public OGRLayer {
+  public:
+    DwgWriteLayer(DwgWriteDataset *ds, const char *name, OGRwkbGeometryType gt, const OGRSpatialReference *srs)
+        : m_owner(ds) {
+        m_defn = new OGRFeatureDefn(name);
+        m_defn->Reference();
+        m_defn->SetGeomType(gt == wkbNone ? gt : wkbSetZ(gt));  // heights are kept
+        if (srs && m_defn->GetGeomFieldCount() > 0) {
+            m_defn->GetGeomFieldDefn(0)->SetSpatialRef(srs);
+        }
+        SetDescription(name);
+    }
+    ~DwgWriteLayer() override { m_defn->Release(); }
+
+    DWG_CONST OGRFeatureDefn *GetLayerDefn() DWG_CONST override { return m_defn; }
+    void ResetReading() override {}
+    OGRFeature *GetNextFeature() override { return nullptr; }
+
+    int TestCapability(const char *cap) DWG_CONST override {
+        return EQUAL(cap, OLCSequentialWrite) || EQUAL(cap, OLCCreateField) || EQUAL(cap, OLCStringsAsUTF8) ||
+               EQUAL(cap, OLCZGeometries);
+    }
+
+    // Any field may be created; "Layer", "Color", "Text", "Height" and "Rotation"
+    // (any case) are the ones the drawing uses, the others are dropped.
+    OGRErr CreateField(const OGRFieldDefn *f, int) override {
+        m_defn->AddFieldDefn(f);
+        return OGRERR_NONE;
+    }
+
+    OGRErr ICreateFeature(OGRFeature *f) override;
+
+  private:
+    DwgWriteDataset *m_owner;
+    OGRFeatureDefn *m_defn = nullptr;
+    GIntBig m_next = 0;
+};
+
+class DwgWriteDataset final : public GDALDataset {
+  public:
+    DwgWriteDataset(const char *path, const char *version)
+        : m_path(path), m_version(version ? version : ""), m_wr(dwg_wr_new()) {}
+
+    ~DwgWriteDataset() override {
+        // Normally written by FlushCache(true) from GDALClose.
+        FlushCache(true);
+        dwg_wr_free(m_wr);
+    }
+
+    CPLErr FlushCache(bool bAtClosing) override {
+        CPLErr e = GDALDataset::FlushCache(bAtClosing);
+        if (!bAtClosing || m_written) return e;
+        m_written = true;
+        char err[512] = "";
+        int r = dwg_wr_finish(m_wr, m_path.c_str(), m_version.empty() ? nullptr : m_version.c_str(), err, sizeof err);
+        if (!r) {
+            CPLError(CE_Failure, CPLE_AppDefined, "DWGLIB: cannot write %s: %s", m_path.c_str(), err);
+            return CE_Failure;
+        }
+        if (r == 2) {
+            CPLError(CE_Warning, CPLE_AppDefined,
+                     "DWGLIB: the coordinate system is not stored: it needs VERSION=R2010 or later");
+        }
+        return e;
+    }
+
+    int GetLayerCount() DWG_CONST override { return static_cast<int>(m_layers.size()); }
+    DWG_CONST OGRLayer *GetLayer(int i) DWG_CONST override {
+        return i >= 0 && static_cast<size_t>(i) < m_layers.size() ? m_layers[i].get() : nullptr;
+    }
+    int TestCapability(const char *cap) DWG_CONST override {
+        return EQUAL(cap, ODsCCreateLayer) || EQUAL(cap, ODsCZGeometries);
+    }
+
+    bool Add(const char *layer, uint32_t color, const char *text, double height, double rotation, const uint8_t *wkb,
+             size_t len) {
+        char err[512] = "";
+        if (!dwg_wr_add(m_wr, layer, color, text, height, rotation, wkb, len, err, sizeof err)) {
+            CPLError(CE_Failure, CPLE_AppDefined, "DWGLIB: %s", err);
+            return false;
+        }
+        return true;
+    }
+
+    // Stores the coordinate system of the first layer that has one, if EPSG
+    // names it.
+    void SetCrs(const OGRSpatialReference *srs) {
+        if (m_crs_set || !srs) return;
+        m_crs_set = true;
+        const char *auth = srs->GetAuthorityName(nullptr);
+        const char *code = srs->GetAuthorityCode(nullptr);
+        int epsg = (auth && code && EQUAL(auth, "EPSG")) ? atoi(code) : 0;
+        if (!epsg) {
+            // Not tagged: let PROJ look for an equal one.
+            OGRSpatialReference copy(*srs);
+            if (copy.AutoIdentifyEPSG() == OGRERR_NONE && copy.GetAuthorityCode(nullptr)) {
+                epsg = atoi(copy.GetAuthorityCode(nullptr));
+            }
+        }
+        if (!epsg) {
+            CPLError(CE_Warning, CPLE_AppDefined,
+                     "DWGLIB: the coordinate system has no EPSG code, so it is not stored in the file");
+            return;
+        }
+        const bool geographic = srs->IsGeographic() != 0;
+        int units = 0;
+        if (!geographic) {
+            double m = srs->GetLinearUnits();
+            if (fabs(m - 1.0) < 1e-9) units = 6;
+            else if (fabs(m - 0.3048) < 1e-4) units = 2;
+        }
+        const char *name = srs->GetName();
+        dwg_wr_set_crs(m_wr, static_cast<uint32_t>(epsg), name, geographic, units);
+    }
+
+  protected:
+#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 11, 0)
+    OGRLayer *ICreateLayer(const char *name, const OGRGeomFieldDefn *g, CSLConstList) override {
+        const OGRSpatialReference *srs = g ? g->GetSpatialRef() : nullptr;
+        OGRwkbGeometryType gt = g ? g->GetType() : wkbUnknown;
+#else
+    OGRLayer *ICreateLayer(const char *name, const OGRSpatialReference *srs, OGRwkbGeometryType gt, char **) override {
+#endif
+        SetCrs(srs);
+        m_layers.push_back(std::make_unique<DwgWriteLayer>(this, name, gt, srs));
+        return m_layers.back().get();
+    }
+
+  private:
+    std::string m_path;
+    std::string m_version;
+    DwgWr *m_wr;
+    bool m_written = false;
+    bool m_crs_set = false;
+    std::vector<std::unique_ptr<DwgWriteLayer>> m_layers;
+};
+
+// The index of the field called `name` (any case), or -1.
+int FieldIndex(const OGRFeatureDefn *d, const char *name) { return d->GetFieldIndex(name); }
+
+OGRErr DwgWriteLayer::ICreateFeature(OGRFeature *f) {
+    const OGRGeometry *g = f->GetGeometryRef();
+    if (!g || g->IsEmpty()) return OGRERR_NONE;  // nothing to draw
+    std::unique_ptr<OGRGeometry> lin(g->getLinearGeometry());  // arcs become segments
+    if (!lin) return OGRERR_FAILURE;
+    std::vector<uint8_t> wkb(lin->WkbSize());
+    if (lin->exportToWkb(wkbNDR, wkb.data(), wkbVariantIso) != OGRERR_NONE) return OGRERR_FAILURE;
+
+    auto str = [&](const char *n) -> const char * {
+        int i = FieldIndex(m_defn, n);
+        return i >= 0 && f->IsFieldSetAndNotNull(i) ? f->GetFieldAsString(i) : nullptr;
+    };
+    auto real = [&](const char *n) {
+        int i = FieldIndex(m_defn, n);
+        return i >= 0 && f->IsFieldSetAndNotNull(i) ? f->GetFieldAsDouble(i) : 0.0;
+    };
+    const char *layer = str("Layer");
+    if (!layer || !*layer) layer = m_defn->GetName();
+    uint32_t color = 0xFFFFFFFFu;
+    if (const char *c = str("Color")) {
+        unsigned rgb = 0;
+        if (c[0] == '#' && strlen(c) == 7 && sscanf(c + 1, "%6x", &rgb) == 1) color = rgb;
+    }
+    const char *text = str("Text");
+    if (!m_owner->Add(layer, color, text, real("Height"), real("Rotation"), wkb.data(), wkb.size())) {
+        return OGRERR_FAILURE;
+    }
+    f->SetFID(m_next++);
+    return OGRERR_NONE;
+}
+
+GDALDataset *Create(const char *name, int nx, int ny, int nbands, GDALDataType, DWG_OPTIONS options) {
+    if (nx != 0 || ny != 0 || nbands != 0) {
+        CPLError(CE_Failure, CPLE_NotSupported, "DWGLIB: only vector output is supported");
+        return nullptr;
+    }
+    if (!HasExt(name, "dwg") && !HasExt(name, "dxf")) {
+        CPLError(CE_Failure, CPLE_AppDefined, "DWGLIB: the output name must end in .dwg or .dxf");
+        return nullptr;
+    }
+    const char *version = CSLFetchNameValue(options, "VERSION");
+    return new DwgWriteDataset(name, version);
+}
+
 }  // namespace
 
 extern "C" void GDALRegisterMe() {
@@ -195,13 +402,26 @@ extern "C" void GDALRegisterMe() {
     auto *d = new GDALDriver();
     d->SetDescription(DRIVER_NAME);
     d->SetMetadataItem(GDAL_DCAP_VECTOR, "YES");
-    d->SetMetadataItem(GDAL_DMD_LONGNAME, "AutoCAD DWG/DXF (dwg library, read only)");
+    d->SetMetadataItem(GDAL_DMD_LONGNAME, "AutoCAD DWG/DXF (dwg library)");
     d->SetMetadataItem(GDAL_DMD_EXTENSIONS, "dwg dxf");
     d->SetMetadataItem(GDAL_DMD_OPENOPTIONLIST,
                        "<OpenOptionList>"
                        "  <Option name='CRS' type='string' description='Coordinate system of the drawing, "
                        "for example EPSG:32639 (DWG files do not carry one)'/>"
                        "</OpenOptionList>");
+    d->SetMetadataItem(GDAL_DCAP_CREATE_LAYER, "YES");
+    d->SetMetadataItem(GDAL_DCAP_Z_GEOMETRIES, "YES");
+    d->SetMetadataItem(GDAL_DCAP_CREATE_FIELD, "YES");
+    d->SetMetadataItem(GDAL_DMD_CREATIONFIELDDATATYPES, "Integer Integer64 Real String");
+    d->SetMetadataItem(GDAL_DMD_CREATIONOPTIONLIST,
+                       "<CreationOptionList>"
+                       "  <Option name='VERSION' type='string-select' default='R2000' "
+                       "description='Version of the file (a .dxf file takes the same). The coordinate system is stored from R2010 (default then)'>"
+                       "    <Value>R13</Value><Value>R14</Value><Value>R2000</Value><Value>R2004</Value>"
+                       "    <Value>R2007</Value><Value>R2010</Value><Value>R2013</Value><Value>R2018</Value>"
+                       "  </Option>"
+                       "</CreationOptionList>");
+    d->pfnCreate = Create;
     d->pfnOpen = Open;
     d->pfnIdentify = Identify;
     GetGDALDriverManager()->RegisterDriver(d);

@@ -104,8 +104,8 @@ pub fn body_dxf<S: DxfIo>(data: &mut ObjectData, s: &mut S, cx: &BodyCtx) -> Opt
         D::TableStyle(b) => b.dxf(s, cx),
         D::Field(b) => b.dxf(s, cx),
         D::CellStyleMap(b) => b.dxf(s, cx),
-        D::GeoData(_)
-        | D::Proxy(_)
+        D::GeoData(b) => b.dxf(s, cx),
+        D::Proxy(_)
         | D::SpatialIndex(_)
         | D::TableContent(_)
         | D::TableGeometry(_)

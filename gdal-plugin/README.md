@@ -1,7 +1,7 @@
-# GDAL/OGR driver (read only)
+# GDAL/OGR driver
 
 `gdal_DWGLIB.so` lets GDAL and OGR open DWG (R13–R2018) and DXF files with this
-library: `ogrinfo`, `ogr2ogr`, QGIS, GeoPandas and so on.
+library, and write them: `ogrinfo`, `ogr2ogr`, QGIS, GeoPandas and so on.
 
 ```sh
 ./build.sh                            # builds crates/dwg-gdal, then the plugin
@@ -46,7 +46,45 @@ Fields: `Layer`, `EntityHandle` (hex), `EntityType`, `Color` (`#rrggbb`, empty
 when it follows the layer), `Text`, `Height`, `Rotation` (degrees).
 
 Open option `CRS` (for example `-oo CRS=EPSG:32639`) sets the layer's spatial
-reference: DWG files do not carry one.
+reference. Without it, the layer takes the file's GEODATA coordinate system
+when that names an EPSG code (see Writing); most DWG files have none.
+
+## Writing
+
+`ogr2ogr -f DWGLIB out.dwg in.gpkg` (or `out.dxf`) makes a new drawing; the
+file is written when the dataset closes. Every layer goes into the one
+drawing. There is no update mode: opening an existing file for update fails.
+
+```sh
+ogr2ogr -f DWGLIB out.dwg in.gpkg -dsco VERSION=R2018
+```
+
+| Feature | Becomes |
+|---|---|
+| point | `POINT` (with a `Text` value: `TEXT`, using `Height` and `Rotation`) |
+| line string | `LWPOLYLINE`; a 3D `POLYLINE` when a point has a height; closed when the first and last points match |
+| polygon | solid `HATCH`, holes as islands |
+| multi-geometry | one entity per part; curves are linearized first |
+
+Attributes, read by name (any case): `Layer` (the OGR layer name when empty),
+`Color` (`#rrggbb`; empty follows the layer), `Text`, `Height`, `Rotation`.
+Other fields are dropped.
+
+The spatial reference is stored as GEODATA (the object AutoCAD uses for
+georeferencing), when it has an EPSG code (or PROJ can find one) and the
+version is R2010 or later; with a CRS the default version is R2010. The
+definition written is the name, the axes and the EPSG alias, not the full
+projection parameters. Without an EPSG code, or with an older `VERSION`,
+the file is written without it and GDAL warns. Reading takes the CRS from the
+EPSG alias in the file's GEODATA, so files from AutoCAD that use an EPSG
+coordinate system work too; `-oo CRS=` overrides it.
+Layer names lose `< > / \ " : ; ? * | = \``.
+
+Creation option `VERSION` (`R13` ... `R2018`, default `R2000`, or `R2010` with a CRS) sets the file
+version, for DXF too. True colours exist from R2004; older versions get the
+nearest of the 255 indexed colours. A reader of the result: this library, and
+`ogr2ogr` back to GPKG; it has not been opened in AutoCAD, so whether AutoCAD accepts the reduced
+coordinate system definition is unconfirmed.
 
 ## Limits
 
@@ -55,6 +93,6 @@ reference: DWG files do not carry one.
   solids appear as their edges only.
 - Dimensions, leaders and the like come out as the lines and text they draw.
 - Pattern hatches are polygons without the pattern lines.
-- Model space only; read only.
+- Model space only.
 - The code is `ogr_dwglib.cpp` over a C interface (`dwg_gdal.h`, implemented
   by `crates/dwg-gdal`).

@@ -2391,6 +2391,74 @@ impl DxfBody for Xrecord {
     }
 }
 
+impl DxfBody for GeoData {
+    fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
+        s.subclass("AcDbGeoData")?;
+        s.num(90, &mut self.object_version)?;
+        s.handle(330, &mut self.host_block)?;
+        s.num(70, &mut self.coordinate_type)?;
+        s.point(10, &mut self.design_point)?;
+        s.point(11, &mut self.reference_point)?;
+        s.num_or(40, &mut self.horizontal_unit_scale, 1.0)?;
+        s.num(91, &mut self.horizontal_units)?;
+        s.num_or(41, &mut self.vertical_unit_scale, 1.0)?;
+        s.num(92, &mut self.vertical_units)?;
+        s.point_or(210, &mut self.up_direction, Point3::Z_AXIS)?;
+        let mut north = Point2 {
+            x: self.north_direction.x,
+            y: self.north_direction.y,
+        };
+        s.point2(12, &mut north)?;
+        self.north_direction = Point3::new(north.x, north.y, 0.0);
+        s.num(95, &mut self.scale_estimation)?;
+        s.num_or(141, &mut self.user_scale_factor, 1.0)?;
+        s.num(294, &mut self.sea_level_correction)?;
+        s.num(142, &mut self.sea_level_elevation)?;
+        s.num(143, &mut self.projection_radius)?;
+        // The coordinate system (XML): newlines as `^J`, in pieces of 255
+        // characters; every piece but the last is group 303, the last 301.
+        if s.is_reading() {
+            let mut text = String::new();
+            while s.exists(303, false) {
+                let mut part = String::new();
+                s.str(303, &mut part)?;
+                text.push_str(&part);
+            }
+            let mut last = String::new();
+            s.str(301, &mut last)?;
+            text.push_str(&last);
+            self.coordinate_system = text.replace("^J", "\n");
+        } else {
+            let text = self.coordinate_system.replace('\n', "^J");
+            let chars: Vec<char> = text.chars().collect();
+            let mut pieces: Vec<String> = chars.chunks(255).map(|c| c.iter().collect()).collect();
+            if pieces.is_empty() {
+                pieces.push(String::new());
+            }
+            let last = pieces.pop().unwrap_or_default();
+            for mut piece in pieces {
+                s.str(303, &mut piece)?;
+            }
+            let mut last = last;
+            s.str(301, &mut last)?;
+        }
+        s.str_opt(302, &mut self.geo_rss_tag)?;
+        s.str_opt(305, &mut self.observation_tags.0)?;
+        s.str_opt(306, &mut self.observation_tags.1)?;
+        s.str_opt(307, &mut self.observation_tags.2)?;
+        s.list(93, &mut self.mesh_points, |s, (a, b)| {
+            s.point2(13, a)?;
+            s.point2(14, b)
+        })?;
+        s.list(96, &mut self.mesh_faces, |s, f| {
+            s.num(97, &mut f[0])?;
+            s.num(98, &mut f[1])?;
+            s.num(99, &mut f[2])
+        })?;
+        Ok(())
+    }
+}
+
 impl DxfBody for MLeaderStyle {
     fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()> {
         let v = s.version();

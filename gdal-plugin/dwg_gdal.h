@@ -29,6 +29,29 @@ size_t dwg_ds_count(const DwgDs *ds);
 /* 1 and fills out, or 0. Pointers stay valid until dwg_ds_close. */
 int dwg_ds_feature(const DwgDs *ds, size_t i, DwgFeature *out);
 
+/* The EPSG code of the drawing's coordinate system (GEODATA), 0 for none. */
+uint32_t dwg_ds_epsg(const DwgDs *ds);
+
+/* Writing: collect features, then save them as DXF (path ends in .dxf) or DWG. */
+typedef struct DwgWr DwgWr;
+
+DwgWr *dwg_wr_new(void);
+void dwg_wr_free(DwgWr *wr);
+/* layer may be NULL; color is 0xRRGGBB or 0xFFFFFFFF (the layer's); text is
+ * NULL unless the feature is text; wkb is ISO or EWKB well-known binary.
+ * 1 on success, else 0 with the reason in err. */
+int dwg_wr_add(DwgWr *wr, const char *layer, uint32_t color, const char *text,
+               double height, double rotation, const uint8_t *wkb, size_t wkb_len,
+               char *err, size_t err_len);
+/* Sets the coordinate system stored in the file (R2010 and later). units is
+ * AutoCAD's unit code: 6 metres, 2 feet, 0 none. */
+void dwg_wr_set_crs(DwgWr *wr, uint32_t epsg, const char *name, int geographic, int units);
+/* version: "R2000", "R2018", ... or NULL (R2000; R2010 with a coordinate
+ * system). 1 on success, 2 on success without the coordinate system (version
+ * older than R2010), else 0. */
+int dwg_wr_finish(const DwgWr *wr, const char *path, const char *version,
+                  char *err, size_t err_len);
+
 #ifdef __cplusplus
 }
 #endif

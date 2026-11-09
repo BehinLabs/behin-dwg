@@ -228,6 +228,7 @@ fn standard_class(dxf: &str) -> Option<(&'static str, bool)> {
         "RASTERVARIABLES" => ("AcDbRasterVariables", false),
         "SORTENTSTABLE" => ("AcDbSortentsTable", false),
         "SPATIAL_FILTER" => ("AcDbSpatialFilter", false),
+        "GEODATA" => ("AcDbGeoData", false),
         "LAYER_INDEX" => ("AcDbLayerIndex", false),
         "SPATIAL_INDEX" => ("AcDbSpatialIndex", false),
         "IDBUFFER" => ("AcDbIdBuffer", false),
