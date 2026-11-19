@@ -15,7 +15,7 @@ class ToolbarTest {
     private fun List<ToolState>.of(id: ToolId) = first { it.id == id }
 
     @Test fun everyToolIsInItsCategoryAndEveryCategoryIsShown() {
-        val tools = toolStates(plan.copy(is3d = true, hasPoints = true, placed = true))
+        val tools = toolStates(plan.copy(is3d = true, hasPoints = true))
         assertEquals(ToolId.entries.toSet(), tools.map { it.id }.toSet())
         assertEquals(ToolCategory.entries, categories(tools))
     }
@@ -28,14 +28,16 @@ class ToolbarTest {
         assertEquals(ToolCategory.Survey, tool.id.category)
     }
 
-    @Test fun theMapNeedsAPlacedDrawingOnTheModelUnlessItIsOn() {
-        assertFalse(toolStates(plan).of(ToolId.Basemap).enabled)
-        assertTrue(toolStates(plan.copy(placed = true)).of(ToolId.Basemap).enabled)
-        assertEquals(true, toolStates(plan.copy(placed = true, basemapOn = true)).of(ToolId.Basemap).active)
-        // On a paper layout there is no map to show or to turn off.
-        assertFalse(toolStates(plan.copy(placed = true, model = false)).of(ToolId.Basemap).enabled)
-        // Still on when the drawing lost its place: it can be turned off.
-        assertTrue(toolStates(plan.copy(basemapOn = true)).of(ToolId.Basemap).enabled)
+    @Test fun theMapToolIsAlwaysOfferedAndItsSheetExplains() {
+        // No coordinate system, or a paper layout: the sheet explains instead
+        // of the button being greyed out.
+        assertTrue(toolStates(plan).of(ToolId.Basemap).enabled)
+        assertTrue(toolStates(plan.copy(model = false)).of(ToolId.Basemap).enabled)
+        // The mode dot still follows the map being on.
+        assertEquals(true, toolStates(plan.copy(basemapOn = true)).of(ToolId.Basemap).active)
+        assertEquals(false, toolStates(plan).of(ToolId.Basemap).active)
+        // Not while a drawing is still being read.
+        assertFalse(toolStates(plan.copy(ready = false)).of(ToolId.Basemap).enabled)
     }
 
     @Test fun theAngleToolIsOnlyOnWhileMeasuringAnAngle() {

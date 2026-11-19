@@ -20,6 +20,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -57,58 +58,72 @@ fun BasemapSheet(state: AppState) {
     ) {
         Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.tool_basemap), style = MaterialTheme.typography.headlineSmall)
-            SwitchRow(
-                AppIcons.Map, stringResource(R.string.basemap_show),
-                stringResource(if (placed) R.string.basemap_hint else R.string.basemap_needs_crs),
-                state.basemapOn && placed,
-            ) { if (placed) state.actions.setBasemapOn(it) }
+            when {
+                // No coordinate system: the map has nowhere to sit. Straight to the CRS sheet.
+                !placed -> {
+                    Text(stringResource(R.string.basemap_needs_crs), style = MaterialTheme.typography.bodyMedium)
+                    TextButton({ state.actions.showGeo() }) { Text(stringResource(R.string.coordinate_system)) }
+                }
+                // A paper layout: the map is drawn on a plan of the model only.
+                state.layout != 0u -> {
+                    Text(stringResource(R.string.basemap_unavailable), style = MaterialTheme.typography.bodyMedium)
+                    TextButton({ state.actions.showLayouts() }) { Text(stringResource(R.string.layouts)) }
+                }
+                else -> {
+                    SwitchRow(
+                        AppIcons.Map, stringResource(R.string.basemap_show),
+                        stringResource(R.string.basemap_hint),
+                        state.basemapOn,
+                    ) { state.actions.setBasemapOn(it) }
 
-            Text(stringResource(R.string.basemap_source), style = MaterialTheme.typography.titleMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (p in BasemapProvider.entries) {
-                    FilterChip(
-                        selected = prefs.provider == p,
-                        onClick = { set(prefs.copy(provider = p)) },
-                        label = { Text(basemapProviderName(p)) },
+                    Text(stringResource(R.string.basemap_source), style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (p in BasemapProvider.entries) {
+                            FilterChip(
+                                selected = prefs.provider == p,
+                                onClick = { set(prefs.copy(provider = p)) },
+                                label = { Text(basemapProviderName(p)) },
+                            )
+                        }
+                    }
+                    if (prefs.provider == BasemapProvider.Custom) {
+                        OutlinedTextField(
+                            prefs.customTemplate, { set(prefs.copy(customTemplate = it)) },
+                            label = { Text(stringResource(R.string.basemap_url)) },
+                            supportingText = {
+                                Text(stringResource(if (prefs.template() == null) R.string.basemap_url_invalid else R.string.basemap_url_hint))
+                            },
+                            isError = prefs.customTemplate.isNotBlank() && prefs.template() == null,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    Text(stringResource(R.string.basemap_opacity), style = MaterialTheme.typography.titleMedium)
+                    Slider(
+                        value = prefs.coercedOpacity(),
+                        onValueChange = { set(prefs.copy(opacity = it)) },
+                        valueRange = BasemapPrefs.MIN_OPACITY..1f,
+                    )
+
+                    OutlinedButton(
+                        onClick = { state.actions.cacheBasemapArea() },
+                        enabled = state.basemapOn && prefs.template() != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.basemap_cache)) }
+                    Text(
+                        stringResource(R.string.basemap_policy),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        basemapAttribution(prefs),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            if (prefs.provider == BasemapProvider.Custom) {
-                OutlinedTextField(
-                    prefs.customTemplate, { set(prefs.copy(customTemplate = it)) },
-                    label = { Text(stringResource(R.string.basemap_url)) },
-                    supportingText = {
-                        Text(stringResource(if (prefs.template() == null) R.string.basemap_url_invalid else R.string.basemap_url_hint))
-                    },
-                    isError = prefs.customTemplate.isNotBlank() && prefs.template() == null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            Text(stringResource(R.string.basemap_opacity), style = MaterialTheme.typography.titleMedium)
-            Slider(
-                value = prefs.coercedOpacity(),
-                onValueChange = { set(prefs.copy(opacity = it)) },
-                valueRange = BasemapPrefs.MIN_OPACITY..1f,
-            )
-
-            OutlinedButton(
-                onClick = { state.actions.cacheBasemapArea() },
-                enabled = placed && state.basemapOn && prefs.template() != null,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(R.string.basemap_cache)) }
-            Text(
-                stringResource(R.string.basemap_policy),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                basemapAttribution(prefs),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
         Spacer(Modifier.height(24.dp))
     }

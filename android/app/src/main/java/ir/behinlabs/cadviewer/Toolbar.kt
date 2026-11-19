@@ -64,8 +64,6 @@ data class ToolContext(
     val hasPoints: Boolean = false,
     /** The map under the drawing is on. */
     val basemapOn: Boolean = false,
-    /** The drawing is placed on the earth (a map can be shown). */
-    val placed: Boolean = false,
 )
 
 /** A tool as shown: `active` is null for an action, else whether its mode is on. */
@@ -88,7 +86,9 @@ fun toolStates(c: ToolContext): List<ToolState> = buildList {
     add(ToolState(ToolId.Stakeout, plan, c.stakingOut))
     add(ToolState(ToolId.RecordPoint, plan && c.located, null))
     if (c.hasPoints) add(ToolState(ToolId.Points, r, null))
-    add(ToolState(ToolId.Basemap, plan && (c.placed || c.basemapOn), c.basemapOn))
+    // Offered even where the map cannot show (no coordinate system, a paper
+    // layout): the sheet explains and points to the way to fix it.
+    add(ToolState(ToolId.Basemap, r, c.basemapOn))
     add(ToolState(ToolId.Layers, r, null))
     add(ToolState(ToolId.Layouts, r, null))
     if (c.is3d) {

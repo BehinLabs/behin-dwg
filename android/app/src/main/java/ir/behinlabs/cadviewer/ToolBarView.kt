@@ -170,7 +170,6 @@ internal fun AppState.toolContext() = ToolContext(
     model = layout == 0u,
     hasPoints = pointCount > 0u,
     basemapOn = basemapOn,
-    placed = georef?.hasCrs() == true,
 )
 
 /** The widest the tool panel grows on a tablet or in landscape. */
