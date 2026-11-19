@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer ouvre des dessins AutoCAD DWG et DXF sur votre téléphone, sans AutoCAD et sans connexion Internet. Déplacez, zoomez, faites pivoter un plan, naviguez entre les présentations et les calques, sélectionnez une entité et exportez un dessin ou seulement l\'entité sélectionnée dans un autre format.</string>
+    <string name="about_free_title">Gratuit et open source</string>
+    <string name="about_free">Behin CAD Viewer est gratuit, sans publicité et sans pisteurs, et il est open source : le code est publié sous les licences MIT et Apache 2.0, pour que vous puissiez le lire, le réutiliser et l\'améliorer.</string>
+    <string name="about_more">Découvrez notre WebGIS et nos autres applications sur Web-GIS.ir.</string>
     <string name="welcome_body">Ouvrez un dessin DWG ou DXF pour l\'afficher.\nFaites glisser pour déplacer, pincez pour zoomer, tournez deux doigts pour pivoter un plan ; un modèle 3D tourne avec un doigt.</string>
     <string name="choose_drawing">Choisir un dessin</string>
     <string name="fit_drawing">Ajuster le dessin</string>
@@ -54,6 +59,13 @@
     <string name="none">Aucun</string>
     <string name="no_layer_matches">Aucun calque ne correspond.</string>
     <string name="preparing">Préparation…</string>
+    <string name="recent_files">Récents</string>
+    <string name="favorite_files">Favoris</string>
+    <string name="no_favorites">Aucun favori pour l\'instant. Touchez l\'étoile d\'un dessin pour le garder ici.</string>
+    <string name="welcome_short">Ouvrez un dessin DWG ou DXF pour l\'afficher.</string>
+    <string name="recent_star">Ajouter aux favoris</string>
+    <string name="recent_unstar">Retirer des favoris</string>
+    <string name="recent_forget">Retirer de la liste</string>
     <string name="opening">Ouverture de %1$s…</string>
     <string name="opening_failed">échec de l\'ouverture</string>
     <string name="saving">Enregistrement en %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Dessine avec le GPU (OpenGL). Désactivez pour utiliser le rendu logiciel.</string>
     <string name="about">À propos</string>
     <string name="back">Retour</string>
+    <string name="id_point">Identifier un point</string>
+    <string name="id_point_drag">Faites glisser le cercle pour identifier un point</string>
+    <string name="id_point_plane">XY sur Z=0</string>
+    <string name="id_point_edge_on">XY indisponible en vue par la tranche</string>
+    <string name="id_point_snapped">Accroché à un sommet</string>
+    <string name="id_point_snapped_plane">Accroché · XY sur Z=0</string>
+    <string name="wireframe">Fil de fer</string>
 
     <string name="tools_measure">Mesurer</string>
     <string name="tools_survey">Topographie</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Enregistrement des tuiles…</string>
     <string name="basemap_cached">%1$d tuiles enregistrées</string>
     <string name="basemap_cache_partial">%1$d tuiles sur %2$d enregistrées</string>
+    <string name="project_folders">Dossiers</string>
+    <string name="add_project_folder">Ajouter un dossier de projet</string>
+    <string name="remove_project_folder">Retirer le dossier</string>
+    <string name="no_project_folders">Aucun dossier de projet pour l\'instant. Ajoutez un dossier pour lister les dessins qu\'il contient et ceux de ses sous-dossiers.</string>
+    <string name="no_recent">Aucun dessin ouvert pour l\'instant.</string>
+    <string name="folder_up">Monter</string>
+    <string name="search_folder">Rechercher des dessins</string>
+    <string name="folder_empty">Aucun dessin ni dossier ici.</string>
+    <string name="folder_no_matches">Aucun dessin ici ne correspond.</string>
+    <string name="folder_unreadable">Impossible de lire ce dossier. L\'accès a peut-être été révoqué ou le stockage a été retiré.</string>
+    <string name="folder_picker_missing">Cet appareil n\'a pas de sélecteur de dossier.</string>
+    <string name="retry">Réessayer</string>
+    <string name="cancel">Annuler</string>
+    <string name="delete">Supprimer</string>
+    <string name="layer_groups">Groupes</string>
+    <string name="layer_groups_hint">Touchez pour basculer, maintenez pour montrer uniquement</string>
+    <string name="layer_group_state">%1$s : %2$d calques activés sur %3$d</string>
+    <string name="layer_states">États</string>
+    <string name="layer_state_save">Enregistrer l\'état</string>
+    <string name="layer_state_name">Nom</string>
+    <string name="layer_state_replaces">Remplace l\'état de ce nom</string>
+    <string name="layer_state_delete">Supprimer l\'état des calques « %1$s » ?</string>
 </resources>

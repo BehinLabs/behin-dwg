@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer opent AutoCAD DWG- en DXF-tekeningen op je telefoon, zonder AutoCAD en zonder internet. Schuif, zoom, draai een plattegrond, wissel tussen lay-outs en lagen, selecteer een entiteit en exporteer een tekening of alleen de geselecteerde entiteit naar een ander formaat.</string>
+    <string name="about_free_title">Gratis en open source</string>
+    <string name="about_free">Behin CAD Viewer is gratis, zonder advertenties en zonder tracking, en is open source: de code wordt vrijgegeven onder de MIT- en Apache 2.0-licenties, zodat je die kunt lezen, hergebruiken en verbeteren.</string>
+    <string name="about_more">Bekijk onze WebGIS en onze andere apps op Web-GIS.ir.</string>
     <string name="welcome_body">Open een DWG- of DXF-tekening om die te bekijken.\nSleep om te verschuiven, knijp om te zoomen, draai met twee vingers om een plattegrond te draaien; een 3D-model draait met één vinger.</string>
     <string name="choose_drawing">Tekening kiezen</string>
     <string name="fit_drawing">Tekening passend maken</string>
@@ -54,6 +59,13 @@
     <string name="none">Geen</string>
     <string name="no_layer_matches">Geen laag komt overeen.</string>
     <string name="preparing">Voorbereiden…</string>
+    <string name="recent_files">Recent</string>
+    <string name="favorite_files">Favorieten</string>
+    <string name="no_favorites">Nog geen favorieten. Tik op de ster bij een tekening om die hier te bewaren.</string>
+    <string name="welcome_short">Open een DWG- of DXF-tekening om die te bekijken.</string>
+    <string name="recent_star">Aan favorieten toevoegen</string>
+    <string name="recent_unstar">Uit favorieten verwijderen</string>
+    <string name="recent_forget">Uit de lijst verwijderen</string>
     <string name="opening">%1$s openen…</string>
     <string name="opening_failed">openen mislukt</string>
     <string name="saving">%1$s opslaan…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Tekent met de GPU (OpenGL). Zet uit voor de softwarerenderer.</string>
     <string name="about">Over</string>
     <string name="back">Terug</string>
+    <string name="id_point">Punt identificeren</string>
+    <string name="id_point_drag">Sleep de cirkel om een punt te identificeren</string>
+    <string name="id_point_plane">XY op Z=0</string>
+    <string name="id_point_edge_on">XY niet beschikbaar in randweergave</string>
+    <string name="id_point_snapped">Gesnapt aan hoekpunt</string>
+    <string name="id_point_snapped_plane">Gesnapt · XY op Z=0</string>
+    <string name="wireframe">Draadmodel</string>
 
     <string name="tools_measure">Meten</string>
     <string name="tools_survey">Landmeten</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Tegels opslaan…</string>
     <string name="basemap_cached">%1$d tegels opgeslagen</string>
     <string name="basemap_cache_partial">%1$d van %2$d tegels opgeslagen</string>
+    <string name="project_folders">Mappen</string>
+    <string name="add_project_folder">Projectmap toevoegen</string>
+    <string name="remove_project_folder">Map verwijderen</string>
+    <string name="no_project_folders">Nog geen projectmappen. Voeg een map toe om de tekeningen daarin en in de submappen te tonen.</string>
+    <string name="no_recent">Nog geen tekeningen geopend.</string>
+    <string name="folder_up">Omhoog</string>
+    <string name="search_folder">Tekeningen zoeken</string>
+    <string name="folder_empty">Hier zijn geen tekeningen of mappen.</string>
+    <string name="folder_no_matches">Hier komt geen tekening overeen.</string>
+    <string name="folder_unreadable">Deze map kan niet gelezen worden. De toegang is mogelijk ingetrokken of de opslag is verwijderd.</string>
+    <string name="folder_picker_missing">Dit apparaat heeft geen mapkiezer.</string>
+    <string name="retry">Opnieuw proberen</string>
+    <string name="cancel">Annuleren</string>
+    <string name="delete">Verwijderen</string>
+    <string name="layer_groups">Groepen</string>
+    <string name="layer_groups_hint">Tik om te wisselen, houd ingedrukt om alleen te tonen</string>
+    <string name="layer_group_state">%1$s: %2$d van %3$d lagen aan</string>
+    <string name="layer_states">Statussen</string>
+    <string name="layer_state_save">Status opslaan</string>
+    <string name="layer_state_name">Naam</string>
+    <string name="layer_state_replaces">Vervangt de status met deze naam</string>
+    <string name="layer_state_delete">Laagstatus ‘%1$s’ verwijderen?</string>
 </resources>

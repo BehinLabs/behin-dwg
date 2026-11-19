@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">بهین رایانش آزاد</string>
+    <string name="about_app">Behin CAD Viewer آٹوکےڈ کی DWG اور DXF ڈرائنگز آپ کے فون پر کھولتا ہے، بغیر آٹوکےڈ اور بغیر انٹرنیٹ۔ پین کریں، زوم کریں، نقشہ گھمائیں، لے آؤٹس اور پرتوں کے درمیان جائیں، کوئی شے منتخب کریں، اور پوری ڈرائنگ یا صرف منتخب شدہ شے کسی اور فارمیٹ میں برآمد کریں۔</string>
+    <string name="about_free_title">مفت اور اوپن سورس</string>
+    <string name="about_free">Behin CAD Viewer مفت ہے، بغیر اشتہارات اور بغیر ٹریکنگ، اور اوپن سورس ہے: اس کا کوڈ MIT اور Apache 2.0 لائسنسوں کے تحت جاری کیا گیا ہے تاکہ آپ اسے پڑھ سکیں، دوبارہ استعمال کر سکیں اور بہتر بنا سکیں۔</string>
+    <string name="about_more">ہمارا WebGIS اور ہماری دیگر ایپس Web-GIS.ir پر دیکھیں۔</string>
     <string name="welcome_body">دیکھنے کے لیے کوئی DWG یا DXF ڈرائنگ کھولیں۔\nکھسکانے کے لیے گھسیٹیں، زوم کے لیے انگلیاں پھیلائیں، نقشہ گھمانے کے لیے دو انگلیاں گھمائیں؛ تھری ڈی ماڈل ایک انگلی سے گھومتا ہے۔</string>
     <string name="choose_drawing">ڈرائنگ منتخب کریں</string>
     <string name="fit_drawing">ڈرائنگ سکرین میں سمائیں</string>
@@ -54,6 +59,13 @@
     <string name="none">کوئی نہیں</string>
     <string name="no_layer_matches">کوئی پرت مطابقت نہیں رکھتی۔</string>
     <string name="preparing">تیاری ہو رہی ہے…</string>
+    <string name="recent_files">حالیہ</string>
+    <string name="favorite_files">پسندیدہ</string>
+    <string name="no_favorites">ابھی کوئی پسندیدہ نہیں۔ ڈرائنگ کے ستارے پر تھپتھپائیں تاکہ وہ یہاں محفوظ رہے۔</string>
+    <string name="welcome_short">دیکھنے کے لیے کوئی DWG یا DXF ڈرائنگ کھولیں۔</string>
+    <string name="recent_star">پسندیدہ میں شامل کریں</string>
+    <string name="recent_unstar">پسندیدہ سے ہٹائیں</string>
+    <string name="recent_forget">فہرست سے ہٹائیں</string>
     <string name="opening">%1$s کھل رہا ہے…</string>
     <string name="opening_failed">کھولنا ناکام رہا</string>
     <string name="saving">%1$s محفوظ ہو رہا ہے…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">GPU (OpenGL) سے ڈرا کرتا ہے۔ سافٹ ویئر رینڈرر کے لیے بند کریں۔</string>
     <string name="about">کے بارے میں</string>
     <string name="back">واپس</string>
+    <string name="id_point">نقطے کی نشاندہی</string>
+    <string name="id_point_drag">نقطے کی نشاندہی کے لیے دائرہ گھسیٹیں</string>
+    <string name="id_point_plane">XY، Z=0 پر</string>
+    <string name="id_point_edge_on">کنارے کے رخ منظر میں XY دستیاب نہیں</string>
+    <string name="id_point_snapped">راس پر اسنیپ</string>
+    <string name="id_point_snapped_plane">اسنیپ · XY، Z=0 پر</string>
+    <string name="wireframe">وائر فریم</string>
 
     <string name="tools_measure">پیمائش</string>
     <string name="tools_survey">سروے</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">ٹائلیں محفوظ ہو رہی ہیں…</string>
     <string name="basemap_cached">%1$d ٹائلیں محفوظ ہوئیں</string>
     <string name="basemap_cache_partial">%2$d میں سے %1$d ٹائلیں محفوظ ہوئیں</string>
+    <string name="project_folders">فولڈرز</string>
+    <string name="add_project_folder">پروجیکٹ فولڈر شامل کریں</string>
+    <string name="remove_project_folder">فولڈر ہٹائیں</string>
+    <string name="no_project_folders">ابھی کوئی پروجیکٹ فولڈر نہیں۔ فولڈر شامل کریں تاکہ اس میں اور اس کے ذیلی فولڈرز میں موجود ڈرائنگز فہرست ہو جائیں۔</string>
+    <string name="no_recent">ابھی کوئی ڈرائنگ نہیں کھلی۔</string>
+    <string name="folder_up">اوپر</string>
+    <string name="search_folder">ڈرائنگز تلاش کریں</string>
+    <string name="folder_empty">یہاں کوئی ڈرائنگ یا فولڈر نہیں۔</string>
+    <string name="folder_no_matches">یہاں کوئی مطابقت رکھنے والی ڈرائنگ نہیں۔</string>
+    <string name="folder_unreadable">یہ فولڈر پڑھا نہیں جا سکتا۔ ممکن ہے اس کی اجازت واپس لے لی گئی ہو یا اس اسٹوریج کو ہٹا دیا گیا ہو۔</string>
+    <string name="folder_picker_missing">اس ڈیوائس پر فولڈر منتخب کرنے کا آلہ نہیں۔</string>
+    <string name="retry">دوبارہ کوشش کریں</string>
+    <string name="cancel">منسوخ کریں</string>
+    <string name="delete">حذف کریں</string>
+    <string name="layer_groups">گروپس</string>
+    <string name="layer_groups_hint">آن آف کے لیے تھپتھپائیں، صرف دکھانے کے لیے دبائے رکھیں</string>
+    <string name="layer_group_state">%1$s: %2$d از %3$d پرتیں روشن</string>
+    <string name="layer_states">حالتیں</string>
+    <string name="layer_state_save">حالت محفوظ کریں</string>
+    <string name="layer_state_name">نام</string>
+    <string name="layer_state_replaces">اس نام کی حالت کی جگہ لے گا</string>
+    <string name="layer_state_delete">پرتوں کی حالت “%1$s” حذف کریں؟</string>
 </resources>

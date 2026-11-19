@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer apre disegni AutoCAD DWG e DXF sul telefono, senza AutoCAD e senza connessione Internet. Sposta, ingrandisci, ruota un piano, passa tra layout e livelli, seleziona un\'entità ed esporta un disegno o solo l\'entità selezionata in un altro formato.</string>
+    <string name="about_free_title">Gratuito e open source</string>
+    <string name="about_free">Behin CAD Viewer è gratuito, senza pubblicità e senza tracciamento, ed è open source: il codice è rilasciato con le licenze MIT e Apache 2.0, così puoi leggerlo, riutilizzarlo e migliorarlo.</string>
+    <string name="about_more">Dai un\'occhiata al nostro WebGIS e alle nostre altre app su Web-GIS.ir.</string>
     <string name="welcome_body">Apri un disegno DWG o DXF per visualizzarlo.\nTrascina per spostare, pizzica per ingrandire, ruota due dita per ruotare una pianta; un modello 3D ruota con un dito.</string>
     <string name="choose_drawing">Scegli disegno</string>
     <string name="fit_drawing">Adatta il disegno</string>
@@ -54,6 +59,13 @@
     <string name="none">Nessuno</string>
     <string name="no_layer_matches">Nessun livello corrisponde.</string>
     <string name="preparing">Preparazione…</string>
+    <string name="recent_files">Recenti</string>
+    <string name="favorite_files">Preferiti</string>
+    <string name="no_favorites">Ancora nessun preferito. Tocca la stella di un disegno per tenerlo qui.</string>
+    <string name="welcome_short">Apri un disegno DWG o DXF per visualizzarlo.</string>
+    <string name="recent_star">Aggiungi ai preferiti</string>
+    <string name="recent_unstar">Rimuovi dai preferiti</string>
+    <string name="recent_forget">Rimuovi dall\'elenco</string>
     <string name="opening">Apertura di %1$s…</string>
     <string name="opening_failed">apertura non riuscita</string>
     <string name="saving">Salvataggio di %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Disegna con la GPU (OpenGL). Disattiva per usare il rendering software.</string>
     <string name="about">Informazioni</string>
     <string name="back">Indietro</string>
+    <string name="id_point">Identifica punto</string>
+    <string name="id_point_drag">Trascina il cerchio per identificare un punto</string>
+    <string name="id_point_plane">XY su Z=0</string>
+    <string name="id_point_edge_on">XY non disponibile in vista di taglio</string>
+    <string name="id_point_snapped">Agganciato a un vertice</string>
+    <string name="id_point_snapped_plane">Agganciato · XY su Z=0</string>
+    <string name="wireframe">Wireframe</string>
 
     <string name="tools_measure">Misura</string>
     <string name="tools_survey">Rilievo</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Salvataggio tessere…</string>
     <string name="basemap_cached">%1$d tessere salvate</string>
     <string name="basemap_cache_partial">%1$d di %2$d tessere salvate</string>
+    <string name="project_folders">Cartelle</string>
+    <string name="add_project_folder">Aggiungi cartella di progetto</string>
+    <string name="remove_project_folder">Rimuovi cartella</string>
+    <string name="no_project_folders">Ancora nessuna cartella di progetto. Aggiungi una cartella per elencare i disegni in essa e nelle sue sottocartelle.</string>
+    <string name="no_recent">Ancora nessun disegno aperto.</string>
+    <string name="folder_up">Su</string>
+    <string name="search_folder">Cerca disegni</string>
+    <string name="folder_empty">Qui non ci sono disegni o cartelle.</string>
+    <string name="folder_no_matches">Nessun disegno qui corrisponde.</string>
+    <string name="folder_unreadable">Impossibile leggere questa cartella. L\'accesso potrebbe essere stato revocato o l\'archiviazione rimossa.</string>
+    <string name="folder_picker_missing">Questo dispositivo non ha un selettore di cartelle.</string>
+    <string name="retry">Riprova</string>
+    <string name="cancel">Annulla</string>
+    <string name="delete">Elimina</string>
+    <string name="layer_groups">Gruppi</string>
+    <string name="layer_groups_hint">Tocca per attivare o disattivare, tieni premuto per mostrare solo</string>
+    <string name="layer_group_state">%1$s: %2$d di %3$d livelli attivi</string>
+    <string name="layer_states">Stati</string>
+    <string name="layer_state_save">Salva stato</string>
+    <string name="layer_state_name">Nome</string>
+    <string name="layer_state_replaces">Sostituisce lo stato con questo nome</string>
+    <string name="layer_state_delete">Eliminare lo stato dei livelli «%1$s»?</string>
 </resources>

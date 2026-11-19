@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">बेहिन रायनेश आज़ाद</string>
+    <string name="about_app">Behin CAD Viewer आपके फ़ोन पर AutoCAD की DWG और DXF ड्रॉइंग खोलता है — बिना AutoCAD और बिना इंटरनेट। पैन करें, ज़ूम करें, प्लान घुमाएँ, लेआउट और लेयर के बीच जाएँ, कोई इकाई चुनें, और पूरी ड्रॉइंग या केवल चुनी हुई इकाई किसी और फ़ॉर्मैट में निर्यात करें।</string>
+    <string name="about_free_title">मुफ़्त और ओपन सोर्स</string>
+    <string name="about_free">Behin CAD Viewer मुफ़्त है, बिना विज्ञापन और बिना ट्रैकिंग, और ओपन सोर्स है: इसका कोड MIT और Apache 2.0 लाइसेंस के तहत जारी किया गया है, ताकि आप उसे पढ़ सकें, दोबारा इस्तेमाल कर सकें और सुधार सकें।</string>
+    <string name="about_more">हमारा WebGIS और हमारी अन्य ऐप्स Web-GIS.ir पर देखें।</string>
     <string name="welcome_body">देखने के लिए कोई DWG या DXF ड्रॉइंग खोलें।\nखिसकाने के लिए ड्रैग करें, ज़ूम के लिए पिंच करें, प्लान घुमाने के लिए दो उँगलियाँ मोड़ें; 3D मॉडल एक उँगली से घूमता है।</string>
     <string name="choose_drawing">ड्रॉइंग चुनें</string>
     <string name="fit_drawing">ड्रॉइंग स्क्रीन में समाएँ</string>
@@ -54,6 +59,13 @@
     <string name="none">कोई नहीं</string>
     <string name="no_layer_matches">कोई लेयर मेल नहीं खाती।</string>
     <string name="preparing">तैयार हो रहा है…</string>
+    <string name="recent_files">हाल की</string>
+    <string name="favorite_files">पसंदीदा</string>
+    <string name="no_favorites">अभी कोई पसंदीदा नहीं। ड्रॉइंग के तारे को टैप करें ताकि वह यहाँ बना रहे।</string>
+    <string name="welcome_short">देखने के लिए कोई DWG या DXF ड्रॉइंग खोलें।</string>
+    <string name="recent_star">पसंदीदा में जोड़ें</string>
+    <string name="recent_unstar">पसंदीदा से हटाएँ</string>
+    <string name="recent_forget">सूची से हटाएँ</string>
     <string name="opening">%1$s खुल रहा है…</string>
     <string name="opening_failed">खोलना विफल रहा</string>
     <string name="saving">%1$s सहेजा जा रहा है…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">GPU (OpenGL) से चित्र बनाता है। सॉफ़्टवेयर रेंडरर के लिए बंद करें।</string>
     <string name="about">जानकारी</string>
     <string name="back">वापस</string>
+    <string name="id_point">बिंदु पहचानें</string>
+    <string name="id_point_drag">बिंदु पहचानने के लिए वृत्त खींचें</string>
+    <string name="id_point_plane">XY, Z=0 पर</string>
+    <string name="id_point_edge_on">किनारे से दिखने पर XY उपलब्ध नहीं</string>
+    <string name="id_point_snapped">शिरोबिंदु पर स्नैप</string>
+    <string name="id_point_snapped_plane">स्नैप · XY, Z=0 पर</string>
+    <string name="wireframe">वायरफ़्रेम</string>
 
     <string name="tools_measure">मापें</string>
     <string name="tools_survey">सर्वेक्षण</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">टाइलें सहेजी जा रही हैं…</string>
     <string name="basemap_cached">%1$d टाइलें सहेजी गईं</string>
     <string name="basemap_cache_partial">%2$d में से %1$d टाइलें सहेजी गईं</string>
+    <string name="project_folders">फ़ोल्डर</string>
+    <string name="add_project_folder">प्रोजेक्ट फ़ोल्डर जोड़ें</string>
+    <string name="remove_project_folder">फ़ोल्डर हटाएँ</string>
+    <string name="no_project_folders">अभी कोई प्रोजेक्ट फ़ोल्डर नहीं। कोई फ़ोल्डर जोड़ें ताकि उसमें और उसके सबफ़ोल्डर में मौजूद ड्रॉइंग सूचीबद्ध हों।</string>
+    <string name="no_recent">अभी कोई ड्रॉइंग नहीं खोली गई।</string>
+    <string name="folder_up">ऊपर</string>
+    <string name="search_folder">ड्रॉइंग खोजें</string>
+    <string name="folder_empty">यहाँ कोई ड्रॉइंग या फ़ोल्डर नहीं है।</string>
+    <string name="folder_no_matches">यहाँ कोई ड्रॉइंग मेल नहीं खाती।</string>
+    <string name="folder_unreadable">यह फ़ोल्डर पढ़ा नहीं जा सकता। संभव है कि इसकी अनुमति वापस ले ली गई हो या उसका स्टोरेज हटा दिया गया हो।</string>
+    <string name="folder_picker_missing">इस डिवाइस में फ़ोल्डर चुनने की सुविधा नहीं है।</string>
+    <string name="retry">फिर से कोशिश करें</string>
+    <string name="cancel">रद्द करें</string>
+    <string name="delete">मिटाएँ</string>
+    <string name="layer_groups">समूह</string>
+    <string name="layer_groups_hint">बदलने के लिए टैप करें, केवल दिखाने के लिए दबाकर रखें</string>
+    <string name="layer_group_state">%1$s: %3$d में से %2$d लेयर चालू</string>
+    <string name="layer_states">स्थितियाँ</string>
+    <string name="layer_state_save">स्थिति सहेजें</string>
+    <string name="layer_state_name">नाम</string>
+    <string name="layer_state_replaces">इस नाम की स्थिति की जगह लेगा</string>
+    <string name="layer_state_delete">लेयर स्थिति “%1$s” मिटाएँ?</string>
 </resources>

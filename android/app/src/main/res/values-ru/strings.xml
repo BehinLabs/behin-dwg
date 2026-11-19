@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer открывает чертежи AutoCAD DWG и DXF на телефоне — без AutoCAD и без интернета. Сдвигайте, увеличивайте, поворачивайте план, переключайтесь между листами и слоями, выбирайте объект и экспортируйте чертёж или только выбранный объект в другой формат.</string>
+    <string name="about_free_title">Бесплатно и с открытым кодом</string>
+    <string name="about_free">Behin CAD Viewer бесплатен, без рекламы и без слежки, и распространяется как открытый код: он выпущен под лицензиями MIT и Apache 2.0, так что вы можете читать его, повторно использовать и улучшать.</string>
+    <string name="about_more">Посмотрите наш WebGIS и другие наши приложения на Web-GIS.ir.</string>
     <string name="welcome_body">Откройте чертёж DWG или DXF для просмотра.\nПеретаскивайте для сдвига, сводите пальцы для масштаба, поворачивайте двумя пальцами план; 3D-модель вращается одним пальцем.</string>
     <string name="choose_drawing">Выбрать чертёж</string>
     <string name="fit_drawing">Вписать чертёж</string>
@@ -54,6 +59,13 @@
     <string name="none">Ничего</string>
     <string name="no_layer_matches">Нет подходящих слоёв.</string>
     <string name="preparing">Подготовка…</string>
+    <string name="recent_files">Недавние</string>
+    <string name="favorite_files">Избранное</string>
+    <string name="no_favorites">Пока нет избранного. Нажмите на звёздочку у чертежа, чтобы сохранить его здесь.</string>
+    <string name="welcome_short">Откройте чертёж DWG или DXF для просмотра.</string>
+    <string name="recent_star">Добавить в избранное</string>
+    <string name="recent_unstar">Убрать из избранного</string>
+    <string name="recent_forget">Убрать из списка</string>
     <string name="opening">Открытие %1$s…</string>
     <string name="opening_failed">не удалось открыть</string>
     <string name="saving">Сохранение %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Рисует на GPU (OpenGL). Отключите, чтобы использовать программную отрисовку.</string>
     <string name="about">О приложении</string>
     <string name="back">Назад</string>
+    <string name="id_point">Определение точки</string>
+    <string name="id_point_drag">Перетащите круг, чтобы определить точку</string>
+    <string name="id_point_plane">XY на Z=0</string>
+    <string name="id_point_edge_on">XY недоступно при виде с ребра</string>
+    <string name="id_point_snapped">Привязка к вершине</string>
+    <string name="id_point_snapped_plane">Привязка · XY на Z=0</string>
+    <string name="wireframe">Каркас</string>
 
     <string name="tools_measure">Измерить</string>
     <string name="tools_survey">Съёмка</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Сохранение плиток…</string>
     <string name="basemap_cached">Сохранено плиток: %1$d</string>
     <string name="basemap_cache_partial">Сохранено плиток: %1$d из %2$d</string>
+    <string name="project_folders">Папки</string>
+    <string name="add_project_folder">Добавить папку проекта</string>
+    <string name="remove_project_folder">Убрать папку</string>
+    <string name="no_project_folders">Пока нет папок проектов. Добавьте папку, чтобы видеть чертежи в ней и её подпапках.</string>
+    <string name="no_recent">Пока ни одного открытого чертежа.</string>
+    <string name="folder_up">Вверх</string>
+    <string name="search_folder">Поиск чертежей</string>
+    <string name="folder_empty">Здесь нет чертежей и папок.</string>
+    <string name="folder_no_matches">Здесь нет подходящих чертежей.</string>
+    <string name="folder_unreadable">Эту папку не удаётся прочитать. Доступ могли отозвать или носитель могли отключить.</string>
+    <string name="folder_picker_missing">На этом устройстве нет средства выбора папок.</string>
+    <string name="retry">Повторить</string>
+    <string name="cancel">Отмена</string>
+    <string name="delete">Удалить</string>
+    <string name="layer_groups">Группы</string>
+    <string name="layer_groups_hint">Нажмите, чтобы переключить, удерживайте, чтобы показать только её</string>
+    <string name="layer_group_state">%1$s: %2$d из %3$d слоёв включено</string>
+    <string name="layer_states">Состояния</string>
+    <string name="layer_state_save">Сохранить состояние</string>
+    <string name="layer_state_name">Название</string>
+    <string name="layer_state_replaces">Заменит состояние с этим названием</string>
+    <string name="layer_state_delete">Удалить состояние слоёв «%1$s»?</string>
 </resources>

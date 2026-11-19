@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer 可在手機上開啟 AutoCAD 的 DWG 與 DXF 圖面，不需 AutoCAD，也不需網際網路。可平移、縮放、旋轉平面圖，在配置與圖層之間切換，選取物件，並將圖面或僅所選物件匯出成其他格式。</string>
+    <string name="about_free_title">免費開放原始碼</string>
+    <string name="about_free">Behin CAD Viewer 免費，無廣告、無追蹤，且為開放原始碼：程式碼以 MIT 與 Apache 2.0 授權釋出，您可以閱讀、重複使用並改進。</string>
+    <string name="about_more">歡迎到 Web-GIS.ir 認識我們的 WebGIS 與其他應用程式。</string>
     <string name="welcome_body">開啟 DWG 或 DXF 圖面即可檢視。\n拖曳平移，雙指捏合縮放，雙指扭轉可旋轉平面圖；三維模型以單指旋轉。</string>
     <string name="choose_drawing">選擇圖面</string>
     <string name="fit_drawing">符合視窗</string>
@@ -54,6 +59,13 @@
     <string name="none">無</string>
     <string name="no_layer_matches">沒有符合的圖層。</string>
     <string name="preparing">準備中…</string>
+    <string name="recent_files">最近</string>
+    <string name="favorite_files">我的最愛</string>
+    <string name="no_favorites">還沒有我的最愛。點圖面上的星號即可保存在這裡。</string>
+    <string name="welcome_short">開啟 DWG 或 DXF 圖面即可檢視。</string>
+    <string name="recent_star">加入我的最愛</string>
+    <string name="recent_unstar">從我的最愛移除</string>
+    <string name="recent_forget">從清單中移除</string>
     <string name="opening">正在開啟 %1$s…</string>
     <string name="opening_failed">開啟失敗</string>
     <string name="saving">正在儲存 %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">使用 GPU（OpenGL）繪製。關閉後使用軟體算繪。</string>
     <string name="about">關於</string>
     <string name="back">返回</string>
+    <string name="id_point">點查詢</string>
+    <string name="id_point_drag">拖曳圓圈以查詢點</string>
+    <string name="id_point_plane">Z=0 平面上的 XY</string>
+    <string name="id_point_edge_on">側視時無法查詢 XY</string>
+    <string name="id_point_snapped">已鎖定到頂點</string>
+    <string name="id_point_snapped_plane">已鎖定 · Z=0 平面上的 XY</string>
+    <string name="wireframe">線框</string>
 
     <string name="tools_measure">測量</string>
     <string name="tools_survey">測量</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">正在儲存圖磚…</string>
     <string name="basemap_cached">已儲存 %1$d 個圖磚</string>
     <string name="basemap_cache_partial">已儲存 %1$d / %2$d 個圖磚</string>
+    <string name="project_folders">資料夾</string>
+    <string name="add_project_folder">新增專案資料夾</string>
+    <string name="remove_project_folder">移除資料夾</string>
+    <string name="no_project_folders">還沒有專案資料夾。新增資料夾後，其中與其子資料夾內的圖面會列出來。</string>
+    <string name="no_recent">尚未開啟過圖面。</string>
+    <string name="folder_up">上一層</string>
+    <string name="search_folder">搜尋圖面</string>
+    <string name="folder_empty">這裡沒有圖面或資料夾。</string>
+    <string name="folder_no_matches">這裡沒有符合的圖面。</string>
+    <string name="folder_unreadable">無法讀取這個資料夾。可能存取權已被收回，或儲存裝置已被移除。</string>
+    <string name="folder_picker_missing">此裝置沒有資料夾選擇器。</string>
+    <string name="retry">重試</string>
+    <string name="cancel">取消</string>
+    <string name="delete">刪除</string>
+    <string name="layer_groups">群組</string>
+    <string name="layer_groups_hint">點按切換，長按僅顯示</string>
+    <string name="layer_group_state">%1$s：%3$d 個圖層中 %2$d 個開啟</string>
+    <string name="layer_states">狀態</string>
+    <string name="layer_state_save">儲存狀態</string>
+    <string name="layer_state_name">名稱</string>
+    <string name="layer_state_replaces">將取代同名狀態</string>
+    <string name="layer_state_delete">刪除圖層狀態「%1$s」？</string>
 </resources>

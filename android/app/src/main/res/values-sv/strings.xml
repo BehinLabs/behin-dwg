@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer öppnar AutoCAD DWG- och DXF-ritningar på telefonen, utan AutoCAD och utan internetanslutning. Panorera, zooma, vrid en plan, växla mellan layouter och lager, markera ett objekt och exportera en ritning eller bara det markerade objektet till ett annat format.</string>
+    <string name="about_free_title">Gratis och öppen källkod</string>
+    <string name="about_free">Behin CAD Viewer är gratis, utan reklam och utan spårning, och är öppen källkod: koden ges ut under MIT- och Apache 2.0-licenserna, så att du kan läsa den, återanvända den och förbättra den.</string>
+    <string name="about_more">Se vår WebGIS och våra andra appar på Web-GIS.ir.</string>
     <string name="welcome_body">Öppna en DWG- eller DXF-ritning för att visa den.\nDra för att panorera, nyp för att zooma, vrid två fingrar för att vrida en plan; en 3D-modell vrids med ett finger.</string>
     <string name="choose_drawing">Välj ritning</string>
     <string name="fit_drawing">Anpassa ritningen</string>
@@ -54,6 +59,13 @@
     <string name="none">Inga</string>
     <string name="no_layer_matches">Inget lager matchar.</string>
     <string name="preparing">Förbereder…</string>
+    <string name="recent_files">Senaste</string>
+    <string name="favorite_files">Favoriter</string>
+    <string name="no_favorites">Inga favoriter ännu. Tryck på stjärnan på en ritning för att spara den här.</string>
+    <string name="welcome_short">Öppna en DWG- eller DXF-ritning för att visa den.</string>
+    <string name="recent_star">Lägg till i favoriter</string>
+    <string name="recent_unstar">Ta bort från favoriter</string>
+    <string name="recent_forget">Ta bort från listan</string>
     <string name="opening">Öppnar %1$s…</string>
     <string name="opening_failed">det gick inte att öppna</string>
     <string name="saving">Sparar %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Ritar med GPU:n (OpenGL). Stäng av för att använda mjukvarurendering.</string>
     <string name="about">Om</string>
     <string name="back">Tillbaka</string>
+    <string name="id_point">Identifiera punkt</string>
+    <string name="id_point_drag">Dra cirkeln för att identifiera en punkt</string>
+    <string name="id_point_plane">XY på Z=0</string>
+    <string name="id_point_edge_on">XY inte tillgängligt i kantvy</string>
+    <string name="id_point_snapped">Snäppt till hörnpunkt</string>
+    <string name="id_point_snapped_plane">Snäppt · XY på Z=0</string>
+    <string name="wireframe">Trådmodell</string>
 
     <string name="tools_measure">Mät</string>
     <string name="tools_survey">Mätning</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Sparar brickor…</string>
     <string name="basemap_cached">%1$d brickor sparade</string>
     <string name="basemap_cache_partial">%1$d av %2$d brickor sparade</string>
+    <string name="project_folders">Mappar</string>
+    <string name="add_project_folder">Lägg till projektmapp</string>
+    <string name="remove_project_folder">Ta bort mapp</string>
+    <string name="no_project_folders">Inga projektmappar ännu. Lägg till en mapp för att lista ritningarna i den och i dess undermappar.</string>
+    <string name="no_recent">Inga ritningar har öppnats ännu.</string>
+    <string name="folder_up">Upp</string>
+    <string name="search_folder">Sök ritningar</string>
+    <string name="folder_empty">Inga ritningar eller mappar här.</string>
+    <string name="folder_no_matches">Ingen ritning här matchar.</string>
+    <string name="folder_unreadable">Den här mappen kan inte läsas. Åtkomsten kan ha återtagits eller lagringen kan ha tagits bort.</string>
+    <string name="folder_picker_missing">Den här enheten har ingen mapppväljare.</string>
+    <string name="retry">Försök igen</string>
+    <string name="cancel">Avbryt</string>
+    <string name="delete">Ta bort</string>
+    <string name="layer_groups">Grupper</string>
+    <string name="layer_groups_hint">Tryck för att växla, håll inne för att visa enbart</string>
+    <string name="layer_group_state">%1$s: %2$d av %3$d lager på</string>
+    <string name="layer_states">Tillstånd</string>
+    <string name="layer_state_save">Spara tillstånd</string>
+    <string name="layer_state_name">Namn</string>
+    <string name="layer_state_replaces">Ersätter tillståndet med detta namn</string>
+    <string name="layer_state_delete">Ta bort lagertillståndet ”%1$s”?</string>
 </resources>

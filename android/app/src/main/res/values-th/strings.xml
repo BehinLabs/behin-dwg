@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer เปิดแบบ DWG และ DXF ของ AutoCAD บนโทรศัพท์ของคุณ โดยไม่ต้องมี AutoCAD และไม่ต้องต่ออินเทอร์เน็ต เลื่อน ซูม หมุนแปลน สลับระหว่างเลย์เอาต์และเลเยอร์ เลือกออบเจ็กต์ และส่งออกแบบหรือเฉพาะออบเจ็กต์ที่เลือกเป็นรูปแบบอื่น</string>
+    <string name="about_free_title">ฟรีและโอเพนซอร์ส</string>
+    <string name="about_free">Behin CAD Viewer ฟรี ไม่มีโฆษณาและไม่มีการติดตาม และเป็นโอเพนซอร์ส: โค้ดเผยแพร่ภายใต้สัญญาอนุญาต MIT และ Apache 2.0 เพื่อให้คุณอ่าน ใช้ซ้ำ และพัฒนาต่อได้</string>
+    <string name="about_more">ดู WebGIS และแอปอื่น ๆ ของเราที่ Web-GIS.ir</string>
     <string name="welcome_body">เปิดแบบ DWG หรือ DXF เพื่อดู\nลากเพื่อเลื่อน บีบนิ้วเพื่อซูม บิดสองนิ้วเพื่อหมุนแปลน โมเดล 3 มิติหมุนได้ด้วยนิ้วเดียว</string>
     <string name="choose_drawing">เลือกแบบ</string>
     <string name="fit_drawing">พอดีกับแบบ</string>
@@ -54,6 +59,13 @@
     <string name="none">ไม่เลือก</string>
     <string name="no_layer_matches">ไม่มีเลเยอร์ที่ตรงกัน</string>
     <string name="preparing">กำลังเตรียม…</string>
+    <string name="recent_files">ล่าสุด</string>
+    <string name="favorite_files">รายการโปรด</string>
+    <string name="no_favorites">ยังไม่มีรายการโปรด แตะดาวที่แบบเพื่อเก็บไว้ที่นี่</string>
+    <string name="welcome_short">เปิดแบบ DWG หรือ DXF เพื่อดู</string>
+    <string name="recent_star">เพิ่มในรายการโปรด</string>
+    <string name="recent_unstar">นำออกจากรายการโปรด</string>
+    <string name="recent_forget">นำออกจากรายการ</string>
     <string name="opening">กำลังเปิด %1$s…</string>
     <string name="opening_failed">เปิดไม่สำเร็จ</string>
     <string name="saving">กำลังบันทึก %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">วาดด้วย GPU (OpenGL) ปิดเพื่อใช้ตัวเรนเดอร์ซอฟต์แวร์</string>
     <string name="about">เกี่ยวกับ</string>
     <string name="back">กลับ</string>
+    <string name="id_point">ระบุจุด</string>
+    <string name="id_point_drag">ลากวงกลมเพื่อระบุจุด</string>
+    <string name="id_point_plane">XY บนระนาบ Z=0</string>
+    <string name="id_point_edge_on">ใช้ XY ไม่ได้เมื่อมองตามขอบ</string>
+    <string name="id_point_snapped">สแนปที่จุดยอด</string>
+    <string name="id_point_snapped_plane">สแนป · XY บนระนาบ Z=0</string>
+    <string name="wireframe">โครงลวด</string>
 
     <string name="tools_measure">วัด</string>
     <string name="tools_survey">สำรวจ</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">กำลังบันทึกกระเบื้อง…</string>
     <string name="basemap_cached">บันทึกแล้ว %1$d แผ่น</string>
     <string name="basemap_cache_partial">บันทึกแล้ว %1$d จาก %2$d แผ่น</string>
+    <string name="project_folders">โฟลเดอร์</string>
+    <string name="add_project_folder">เพิ่มโฟลเดอร์โครงการ</string>
+    <string name="remove_project_folder">นำโฟลเดอร์ออก</string>
+    <string name="no_project_folders">ยังไม่มีโฟลเดอร์โครงการ เพิ่มโฟลเดอร์เพื่อแสดงรายการแบบในนั้นและในโฟลเดอร์ย่อย</string>
+    <string name="no_recent">ยังไม่ได้เปิดแบบใด</string>
+    <string name="folder_up">ขึ้น</string>
+    <string name="search_folder">ค้นหาแบบ</string>
+    <string name="folder_empty">ไม่มีแบบหรือโฟลเดอร์ที่นี่</string>
+    <string name="folder_no_matches">ไม่มีแบบที่ตรงกันที่นี่</string>
+    <string name="folder_unreadable">อ่านโฟลเดอร์นี้ไม่ได้ อาจถูกเพิกถอนสิทธิ์เข้าถึง หรือหน่วยจัดเก็บถูกถอดออก</string>
+    <string name="folder_picker_missing">อุปกรณ์นี้ไม่มีตัวเลือกโฟลเดอร์</string>
+    <string name="retry">ลองอีกครั้ง</string>
+    <string name="cancel">ยกเลิก</string>
+    <string name="delete">ลบ</string>
+    <string name="layer_groups">กลุ่ม</string>
+    <string name="layer_groups_hint">แตะเพื่อสลับ กดค้างเพื่อแสดงเฉพาะกลุ่มนี้</string>
+    <string name="layer_group_state">%1$s: เปิด %2$d จาก %3$d เลเยอร์</string>
+    <string name="layer_states">สถานะ</string>
+    <string name="layer_state_save">บันทึกสถานะ</string>
+    <string name="layer_state_name">ชื่อ</string>
+    <string name="layer_state_replaces">จะแทนที่สถานะชื่อนี้</string>
+    <string name="layer_state_delete">ลบสถานะเลเยอร์ “%1$s” หรือไม่</string>
 </resources>

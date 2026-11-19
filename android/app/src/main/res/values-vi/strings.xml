@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer mở bản vẽ AutoCAD DWG và DXF trên điện thoại của bạn, không cần AutoCAD và không cần kết nối Internet. Trượt, thu phóng, xoay mặt bằng, chuyển giữa các bố cục và lớp, chọn một đối tượng, và xuất bản vẽ hoặc chỉ đối tượng đã chọn sang định dạng khác.</string>
+    <string name="about_free_title">Miễn phí và mã nguồn mở</string>
+    <string name="about_free">Behin CAD Viewer miễn phí, không quảng cáo và không theo dõi, và là mã nguồn mở: mã được phát hành theo giấy phép MIT và Apache 2.0, để bạn có thể đọc, dùng lại và cải tiến.</string>
+    <string name="about_more">Xem WebGIS của chúng tôi và các ứng dụng khác của chúng tôi tại Web-GIS.ir.</string>
     <string name="welcome_body">Mở bản vẽ DWG hoặc DXF để xem.\nKéo để di chuyển, chụm để thu phóng, xoay hai ngón tay để xoay mặt bằng; mô hình 3D xoay bằng một ngón tay.</string>
     <string name="choose_drawing">Chọn bản vẽ</string>
     <string name="fit_drawing">Vừa khít bản vẽ</string>
@@ -54,6 +59,13 @@
     <string name="none">Không</string>
     <string name="no_layer_matches">Không có lớp nào khớp.</string>
     <string name="preparing">Đang chuẩn bị…</string>
+    <string name="recent_files">Gần đây</string>
+    <string name="favorite_files">Yêu thích</string>
+    <string name="no_favorites">Chưa có mục yêu thích. Chạm ngôi sao trên bản vẽ để giữ nó ở đây.</string>
+    <string name="welcome_short">Mở bản vẽ DWG hoặc DXF để xem.</string>
+    <string name="recent_star">Thêm vào yêu thích</string>
+    <string name="recent_unstar">Xóa khỏi yêu thích</string>
+    <string name="recent_forget">Xóa khỏi danh sách</string>
     <string name="opening">Đang mở %1$s…</string>
     <string name="opening_failed">mở không thành công</string>
     <string name="saving">Đang lưu %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Vẽ bằng GPU (OpenGL). Tắt để dùng trình kết xuất phần mềm.</string>
     <string name="about">Giới thiệu</string>
     <string name="back">Quay lại</string>
+    <string name="id_point">Xác định điểm</string>
+    <string name="id_point_drag">Kéo vòng tròn để xác định một điểm</string>
+    <string name="id_point_plane">XY trên mặt phẳng Z=0</string>
+    <string name="id_point_edge_on">XY không khả dụng khi nhìn dọc mặt phẳng</string>
+    <string name="id_point_snapped">Bắt vào đỉnh</string>
+    <string name="id_point_snapped_plane">Đã bắt · XY trên mặt phẳng Z=0</string>
+    <string name="wireframe">Khung dây</string>
 
     <string name="tools_measure">Đo</string>
     <string name="tools_survey">Khảo sát</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Đang lưu ô bản đồ…</string>
     <string name="basemap_cached">Đã lưu %1$d ô</string>
     <string name="basemap_cache_partial">Đã lưu %1$d trên %2$d ô</string>
+    <string name="project_folders">Thư mục</string>
+    <string name="add_project_folder">Thêm thư mục dự án</string>
+    <string name="remove_project_folder">Xóa thư mục</string>
+    <string name="no_project_folders">Chưa có thư mục dự án. Thêm thư mục để liệt kê các bản vẽ trong đó và trong các thư mục con.</string>
+    <string name="no_recent">Chưa mở bản vẽ nào.</string>
+    <string name="folder_up">Lên</string>
+    <string name="search_folder">Tìm bản vẽ</string>
+    <string name="folder_empty">Không có bản vẽ hay thư mục nào ở đây.</string>
+    <string name="folder_no_matches">Không có bản vẽ nào ở đây khớp.</string>
+    <string name="folder_unreadable">Không thể đọc thư mục này. Có thể quyền truy cập đã bị thu hồi hoặc bộ nhớ đã bị gỡ.</string>
+    <string name="folder_picker_missing">Thiết bị này không có bộ chọn thư mục.</string>
+    <string name="retry">Thử lại</string>
+    <string name="cancel">Hủy</string>
+    <string name="delete">Xóa</string>
+    <string name="layer_groups">Nhóm</string>
+    <string name="layer_groups_hint">Chạm để bật/tắt, giữ để chỉ hiện</string>
+    <string name="layer_group_state">%1$s: %2$d trong %3$d lớp đang bật</string>
+    <string name="layer_states">Trạng thái</string>
+    <string name="layer_state_save">Lưu trạng thái</string>
+    <string name="layer_state_name">Tên</string>
+    <string name="layer_state_replaces">Sẽ thay thế trạng thái cùng tên</string>
+    <string name="layer_state_delete">Xóa trạng thái lớp “%1$s”?</string>
 </resources>

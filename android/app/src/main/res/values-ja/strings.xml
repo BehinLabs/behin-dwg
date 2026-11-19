@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer は、AutoCAD の DWG / DXF 図面を AutoCAD もインターネット接続もなしにスマートフォンで開けます。移動、拡大縮小、平面図の回転、レイアウトやレイヤーの切り替え、図形の選択ができ、図面全体または選択した図形だけを別の形式に書き出せます。</string>
+    <string name="about_free_title">無料・オープンソース</string>
+    <string name="about_free">Behin CAD Viewer は無料で、広告もトラッキングもなく、オープンソースです。コードは MIT および Apache 2.0 ライセンスで公開されており、読んだり、再利用したり、改良したりできます。</string>
+    <string name="about_more">WebGIS やその他のアプリは Web-GIS.ir をご覧ください。</string>
     <string name="welcome_body">DWG または DXF の図面を開いて表示します。\nドラッグで移動、ピンチで拡大縮小、2 本指でひねると平面図が回転します。3D モデルは 1 本指で回転します。</string>
     <string name="choose_drawing">図面を選択</string>
     <string name="fit_drawing">図面を全体表示</string>
@@ -54,6 +59,13 @@
     <string name="none">なし</string>
     <string name="no_layer_matches">一致するレイヤーがありません。</string>
     <string name="preparing">準備中…</string>
+    <string name="recent_files">最近</string>
+    <string name="favorite_files">お気に入り</string>
+    <string name="no_favorites">お気に入りはまだありません。図面の星マークをタップするとここに表示されます。</string>
+    <string name="welcome_short">DWG または DXF の図面を開いて表示します。</string>
+    <string name="recent_star">お気に入りに追加</string>
+    <string name="recent_unstar">お気に入りから削除</string>
+    <string name="recent_forget">一覧から削除</string>
     <string name="opening">%1$s を開いています…</string>
     <string name="opening_failed">開けませんでした</string>
     <string name="saving">%1$s を保存しています…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">GPU（OpenGL）で描画します。オフにするとソフトウェアレンダラーを使います。</string>
     <string name="about">このアプリについて</string>
     <string name="back">戻る</string>
+    <string name="id_point">点を識別</string>
+    <string name="id_point_drag">円をドラッグして点を識別します</string>
+    <string name="id_point_plane">Z=0 平面上の XY</string>
+    <string name="id_point_edge_on">真横から見た状態では XY を表示できません</string>
+    <string name="id_point_snapped">頂点にスナップ</string>
+    <string name="id_point_snapped_plane">スナップ · Z=0 平面上の XY</string>
+    <string name="wireframe">ワイヤーフレーム</string>
 
     <string name="tools_measure">計測</string>
     <string name="tools_survey">測量</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">タイルを保存中…</string>
     <string name="basemap_cached">%1$d 枚のタイルを保存しました</string>
     <string name="basemap_cache_partial">%2$d 枚中 %1$d 枚のタイルを保存しました</string>
+    <string name="project_folders">フォルダ</string>
+    <string name="add_project_folder">プロジェクトフォルダを追加</string>
+    <string name="remove_project_folder">フォルダを削除</string>
+    <string name="no_project_folders">プロジェクトフォルダはまだありません。フォルダを追加すると、そのフォルダとサブフォルダ内の図面が一覧表示されます。</string>
+    <string name="no_recent">まだ図面を開いていません。</string>
+    <string name="folder_up">上へ</string>
+    <string name="search_folder">図面を検索</string>
+    <string name="folder_empty">ここに図面やフォルダはありません。</string>
+    <string name="folder_no_matches">一致する図面がここにありません。</string>
+    <string name="folder_unreadable">このフォルダを読み取れません。アクセスが取り消されたか、ストレージが取り外された可能性があります。</string>
+    <string name="folder_picker_missing">この端末にはフォルダ選択機能がありません。</string>
+    <string name="retry">再試行</string>
+    <string name="cancel">キャンセル</string>
+    <string name="delete">削除</string>
+    <string name="layer_groups">グループ</string>
+    <string name="layer_groups_hint">タップで切り替え、長押しでこのグループだけを表示</string>
+    <string name="layer_group_state">%1$s: %3$d レイヤーのうち %2$d 個を表示中</string>
+    <string name="layer_states">状態</string>
+    <string name="layer_state_save">状態を保存</string>
+    <string name="layer_state_name">名前</string>
+    <string name="layer_state_replaces">同じ名前の状態を上書きします</string>
+    <string name="layer_state_delete">レイヤー状態「%1$s」を削除しますか？</string>
 </resources>

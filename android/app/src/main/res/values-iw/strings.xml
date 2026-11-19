@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer פותח שרטוטי AutoCAD בפורמט DWG ו־DXF בטלפון שלכם, בלי AutoCAD ובלי אינטרנט. הזיזו, הגדילו, סובבו תוכנית, עברו בין פריסות ושכבות, בחרו ישות וייצאו שרטוט או רק את הישות הנבחרת לפורמט אחר.</string>
+    <string name="about_free_title">חינמי ובקוד פתוח</string>
+    <string name="about_free">Behin CAD Viewer חינמי, בלי פרסומות ובלי מעקב, ובקוד פתוח: הקוד מופץ ברישיונות MIT ו־Apache 2.0, כדי שתוכלו לקרוא אותו, לעשות בו שימוש חוזר ולשפר אותו.</string>
+    <string name="about_more">עיינו ב־WebGIS שלנו ובשאר היישומים שלנו ב־Web-GIS.ir.</string>
     <string name="welcome_body">פתחו שרטוט DWG או DXF כדי להציג אותו.\nגררו להזזה, צובטים להגדלה, מסובבים שני אצבעות כדי לסובב תוכנית; מודל תלת-ממדי מסתובב באצבע אחת.</string>
     <string name="choose_drawing">בחירת שרטוט</string>
     <string name="fit_drawing">התאמת השרטוט למסך</string>
@@ -54,6 +59,13 @@
     <string name="none">ללא</string>
     <string name="no_layer_matches">אין שכבה תואמת.</string>
     <string name="preparing">מתכונן…</string>
+    <string name="recent_files">אחרונים</string>
+    <string name="favorite_files">מועדפים</string>
+    <string name="no_favorites">אין עדיין מועדפים. הקישו על הכוכב של שרטוט כדי לשמור אותו כאן.</string>
+    <string name="welcome_short">פתחו שרטוט DWG או DXF כדי להציג אותו.</string>
+    <string name="recent_star">הוספה למועדפים</string>
+    <string name="recent_unstar">הסרה מהמועדפים</string>
+    <string name="recent_forget">הסרה מהרשימה</string>
     <string name="opening">פותח את %1$s…</string>
     <string name="opening_failed">הפתיחה נכשלה</string>
     <string name="saving">שומר את %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">מצייר באמצעות ה-GPU (‏OpenGL). כבו כדי להשתמש בעיבוד תוכנתי.</string>
     <string name="about">אודות</string>
     <string name="back">חזרה</string>
+    <string name="id_point">זיהוי נקודה</string>
+    <string name="id_point_drag">גררו את העיגול כדי לזהות נקודה</string>
+    <string name="id_point_plane">XY במישור Z=0</string>
+    <string name="id_point_edge_on">XY לא זמין בתצוגה מהצד</string>
+    <string name="id_point_snapped">נצמד לקודקוד</string>
+    <string name="id_point_snapped_plane">נצמד · XY במישור Z=0</string>
+    <string name="wireframe">מודל תיל</string>
 
     <string name="tools_measure">מדידה</string>
     <string name="tools_survey">מדידה</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">שומר אריחים…</string>
     <string name="basemap_cached">נשמרו %1$d אריחים</string>
     <string name="basemap_cache_partial">נשמרו %1$d מתוך %2$d אריחים</string>
+    <string name="project_folders">תיקיות</string>
+    <string name="add_project_folder">הוספת תיקיית פרויקט</string>
+    <string name="remove_project_folder">הסרת התיקייה</string>
+    <string name="no_project_folders">אין עדיין תיקיות פרויקט. הוסיפו תיקייה כדי לראות את השרטוטים בה ובתיקיות המשנה שלה.</string>
+    <string name="no_recent">עדיין לא נפתחו שרטוטים.</string>
+    <string name="folder_up">למעלה</string>
+    <string name="search_folder">חיפוש שרטוטים</string>
+    <string name="folder_empty">אין כאן שרטוטים או תיקיות.</string>
+    <string name="folder_no_matches">אין כאן שרטוט תואם.</string>
+    <string name="folder_unreadable">לא ניתן לקרוא את התיקייה הזאת. ייתכן שהגישה נשללה או שהאחסון הוסר.</string>
+    <string name="folder_picker_missing">אין בוחר תיקיות במכשיר הזה.</string>
+    <string name="retry">ניסיון חוזר</string>
+    <string name="cancel">ביטול</string>
+    <string name="delete">מחיקה</string>
+    <string name="layer_groups">קבוצות</string>
+    <string name="layer_groups_hint">הקישו להחלפה, החזיקו להצגה בלבד</string>
+    <string name="layer_group_state">%1$s: %2$d מתוך %3$d שכבות פעילות</string>
+    <string name="layer_states">מצבים</string>
+    <string name="layer_state_save">שמירת מצב</string>
+    <string name="layer_state_name">שם</string>
+    <string name="layer_state_replaces">מחליף את המצב בשם הזה</string>
+    <string name="layer_state_delete">למחוק את מצב השכבות „%1$s”?</string>
 </resources>

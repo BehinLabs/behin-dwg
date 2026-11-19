@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer는 AutoCAD DWG, DXF 도면을 AutoCAD와 인터넷 연결 없이 휴대전화에서 엽니다. 이동하고, 확대·축소하고, 평면도를 회전하고, 배치와 레이어 사이를 전환하고, 객체를 선택하고, 도면 전체나 선택한 객체만 다른 형식으로 내보낼 수 있습니다.</string>
+    <string name="about_free_title">무료 오픈 소스</string>
+    <string name="about_free">Behin CAD Viewer는 무료이며 광고와 추적이 없고 오픈 소스입니다. 코드는 MIT 및 Apache 2.0 라이선스로 공개되어 있어 읽고, 재사용하고, 개선할 수 있습니다.</string>
+    <string name="about_more">WebGIS와 다른 앱은 Web-GIS.ir에서 확인하세요.</string>
     <string name="welcome_body">DWG 또는 DXF 도면을 열어 보세요.\n드래그하여 이동하고, 핀치하여 확대하며, 두 손가락을 비틀어 평면도를 회전합니다. 3D 모델은 한 손가락으로 회전합니다.</string>
     <string name="choose_drawing">도면 선택</string>
     <string name="fit_drawing">도면 맞춤</string>
@@ -54,6 +59,13 @@
     <string name="none">없음</string>
     <string name="no_layer_matches">일치하는 레이어가 없습니다.</string>
     <string name="preparing">준비 중…</string>
+    <string name="recent_files">최근</string>
+    <string name="favorite_files">즐겨찾기</string>
+    <string name="no_favorites">아직 즐겨찾기가 없습니다. 도면의 별표를 탭하면 여기에 표시됩니다.</string>
+    <string name="welcome_short">DWG 또는 DXF 도면을 열어 보세요.</string>
+    <string name="recent_star">즐겨찾기에 추가</string>
+    <string name="recent_unstar">즐겨찾기에서 제거</string>
+    <string name="recent_forget">목록에서 제거</string>
     <string name="opening">%1$s 여는 중…</string>
     <string name="opening_failed">열기 실패</string>
     <string name="saving">%1$s 저장 중…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">GPU(OpenGL)로 그립니다. 끄면 소프트웨어 렌더러를 사용합니다.</string>
     <string name="about">정보</string>
     <string name="back">뒤로</string>
+    <string name="id_point">점 확인</string>
+    <string name="id_point_drag">원을 드래그하여 점을 확인합니다</string>
+    <string name="id_point_plane">Z=0 평면의 XY</string>
+    <string name="id_point_edge_on">옆에서 본 상태에서는 XY를 사용할 수 없습니다</string>
+    <string name="id_point_snapped">꼭짓점에 스냅</string>
+    <string name="id_point_snapped_plane">스냅 · Z=0 평면의 XY</string>
+    <string name="wireframe">와이어프레임</string>
 
     <string name="tools_measure">측정</string>
     <string name="tools_survey">측량</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">타일 저장 중…</string>
     <string name="basemap_cached">타일 %1$d개 저장함</string>
     <string name="basemap_cache_partial">타일 %2$d개 중 %1$d개 저장함</string>
+    <string name="project_folders">폴더</string>
+    <string name="add_project_folder">프로젝트 폴더 추가</string>
+    <string name="remove_project_folder">폴더 제거</string>
+    <string name="no_project_folders">아직 프로젝트 폴더가 없습니다. 폴더를 추가하면 그 폴더와 하위 폴더의 도면이 표시됩니다.</string>
+    <string name="no_recent">아직 연 도면이 없습니다.</string>
+    <string name="folder_up">위로</string>
+    <string name="search_folder">도면 검색</string>
+    <string name="folder_empty">여기에 도면이나 폴더가 없습니다.</string>
+    <string name="folder_no_matches">여기에 일치하는 도면이 없습니다.</string>
+    <string name="folder_unreadable">이 폴더를 읽을 수 없습니다. 접근 권한이 회수되었거나 저장 공간이 제거되었을 수 있습니다.</string>
+    <string name="folder_picker_missing">이 기기에는 폴더 선택기가 없습니다.</string>
+    <string name="retry">다시 시도</string>
+    <string name="cancel">취소</string>
+    <string name="delete">삭제</string>
+    <string name="layer_groups">그룹</string>
+    <string name="layer_groups_hint">탭하여 전환하고, 길게 눌러 이 그룹만 표시</string>
+    <string name="layer_group_state">%1$s: %3$d개 레이어 중 %2$d개 켜짐</string>
+    <string name="layer_states">상태</string>
+    <string name="layer_state_save">상태 저장</string>
+    <string name="layer_state_name">이름</string>
+    <string name="layer_state_replaces">같은 이름의 상태를 대체합니다</string>
+    <string name="layer_state_delete">레이어 상태 “%1$s”을(를) 삭제할까요?</string>
 </resources>

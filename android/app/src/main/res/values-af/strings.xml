@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer maak AutoCAD DWG- en DXF-tekeninge op jou selfoon oop, sonder AutoCAD en sonder internetverbinding. Skuif, zoem, draai \'n plan, wissel tussen uitlegte en lae, kies \'n entiteit en voer \'n tekening of net die gekose entiteit na \'n ander formaat uit.</string>
+    <string name="about_free_title">Gratis en oopbron</string>
+    <string name="about_free">Behin CAD Viewer is gratis, sonder advertensies en sonder opsporing, en is oopbron: die kode word onder die MIT- en Apache 2.0-lisensies vrygestel, sodat jy dit kan lees, hergebruik en verbeter.</string>
+    <string name="about_more">Sien ons WebGIS en ons ander programme by Web-GIS.ir.</string>
     <string name="welcome_body">Maak \'n DWG- of DXF-tekening oop om dit te sien.\nSleep om te skuif, knyp om te zoem, draai twee vingers om \'n plan te draai; \'n 3D-model draai met een vinger.</string>
     <string name="choose_drawing">Kies tekening</string>
     <string name="fit_drawing">Pas tekening</string>
@@ -54,6 +59,13 @@
     <string name="none">Geen</string>
     <string name="no_layer_matches">Geen laag pas nie.</string>
     <string name="preparing">Berei voor…</string>
+    <string name="recent_files">Onlangs geopen</string>
+    <string name="favorite_files">Gunstelinge</string>
+    <string name="no_favorites">Nog geen gunstelinge nie. Tik op die ster by \'n tekening om dit hier te hou.</string>
+    <string name="welcome_short">Maak \'n DWG- of DXF-tekening oop om dit te sien.</string>
+    <string name="recent_star">Voeg by gunstelinge</string>
+    <string name="recent_unstar">Verwyder uit gunstelinge</string>
+    <string name="recent_forget">Verwyder uit die lys</string>
     <string name="opening">Maak %1$s oop…</string>
     <string name="opening_failed">kon nie oopmaak nie</string>
     <string name="saving">Stoor %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Teken met die GPU (OpenGL). Skakel af om die sagteware-teken te gebruik.</string>
     <string name="about">Oor</string>
     <string name="back">Terug</string>
+    <string name="id_point">Identifiseer punt</string>
+    <string name="id_point_drag">Sleep die sirkel om \'n punt te identifiseer</string>
+    <string name="id_point_plane">XY op Z=0</string>
+    <string name="id_point_edge_on">XY nie in kantaansig beskikbaar nie</string>
+    <string name="id_point_snapped">Vasgeklik op hoekpunt</string>
+    <string name="id_point_snapped_plane">Vasgeklik · XY op Z=0</string>
+    <string name="wireframe">Draadmodel</string>
 
     <string name="tools_measure">Meet</string>
     <string name="tools_survey">Opmeting</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Stoor teëls…</string>
     <string name="basemap_cached">%1$d teëls gestoor</string>
     <string name="basemap_cache_partial">%1$d van %2$d teëls gestoor</string>
+    <string name="project_folders">Vouers</string>
+    <string name="add_project_folder">Voeg projekvouer by</string>
+    <string name="remove_project_folder">Verwyder vouer</string>
+    <string name="no_project_folders">Nog geen projekvouers nie. Voeg \'n vouer by om die tekeninge daarin en in sy subvouers te lys.</string>
+    <string name="no_recent">Nog geen tekeninge oopgemaak nie.</string>
+    <string name="folder_up">Op</string>
+    <string name="search_folder">Soek tekeninge</string>
+    <string name="folder_empty">Geen tekeninge of vouers hier nie.</string>
+    <string name="folder_no_matches">Geen tekening hier stem ooreen nie.</string>
+    <string name="folder_unreadable">Hierdie vouer kan nie gelees word nie. Toegang is dalk teruggeneem of die berging is verwyder.</string>
+    <string name="folder_picker_missing">Hierdie toestel het geen vouerkieser nie.</string>
+    <string name="retry">Probeer weer</string>
+    <string name="cancel">Kanselleer</string>
+    <string name="delete">Vee uit</string>
+    <string name="layer_groups">Groepe</string>
+    <string name="layer_groups_hint">Tik om te wissel, hou vas om net te wys</string>
+    <string name="layer_group_state">%1$s: %2$d van %3$d lae aan</string>
+    <string name="layer_states">Toestande</string>
+    <string name="layer_state_save">Stoor toestand</string>
+    <string name="layer_state_name">Naam</string>
+    <string name="layer_state_replaces">Vervang die toestand met hierdie naam</string>
+    <string name="layer_state_delete">Vee die latoestand “%1$s” uit?</string>
 </resources>

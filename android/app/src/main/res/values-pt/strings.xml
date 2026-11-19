@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">O Behin CAD Viewer abre desenhos AutoCAD DWG e DXF no seu telefone, sem AutoCAD e sem conexão à internet. Mova, amplie, gire uma planta, alterne entre layouts e camadas, selecione uma entidade e exporte um desenho ou apenas a entidade selecionada para outro formato.</string>
+    <string name="about_free_title">Gratuito e de código aberto</string>
+    <string name="about_free">O Behin CAD Viewer é gratuito, sem anúncios e sem rastreamento, e é de código aberto: o código é publicado sob as licenças MIT e Apache 2.0, para que você possa lê-lo, reutilizá-lo e melhorá-lo.</string>
+    <string name="about_more">Conheça nosso WebGIS e nossos outros apps em Web-GIS.ir.</string>
     <string name="welcome_body">Abra um desenho DWG ou DXF para visualizá-lo.\nArraste para mover, junte os dedos para ampliar, gire dois dedos para girar uma planta; um modelo 3D gira com um dedo.</string>
     <string name="choose_drawing">Escolher desenho</string>
     <string name="fit_drawing">Ajustar desenho</string>
@@ -54,6 +59,13 @@
     <string name="none">Nenhuma</string>
     <string name="no_layer_matches">Nenhuma camada corresponde.</string>
     <string name="preparing">Preparando…</string>
+    <string name="recent_files">Recentes</string>
+    <string name="favorite_files">Favoritos</string>
+    <string name="no_favorites">Ainda sem favoritos. Toque na estrela de um desenho para mantê-lo aqui.</string>
+    <string name="welcome_short">Abra um desenho DWG ou DXF para visualizá-lo.</string>
+    <string name="recent_star">Adicionar aos favoritos</string>
+    <string name="recent_unstar">Remover dos favoritos</string>
+    <string name="recent_forget">Remover da lista</string>
     <string name="opening">Abrindo %1$s…</string>
     <string name="opening_failed">falha ao abrir</string>
     <string name="saving">Salvando %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Desenha com a GPU (OpenGL). Desative para usar a renderização por software.</string>
     <string name="about">Sobre</string>
     <string name="back">Voltar</string>
+    <string name="id_point">Identificar ponto</string>
+    <string name="id_point_drag">Arraste o círculo para identificar um ponto</string>
+    <string name="id_point_plane">XY em Z=0</string>
+    <string name="id_point_edge_on">XY indisponível em vista de canto</string>
+    <string name="id_point_snapped">Ajustado a um vértice</string>
+    <string name="id_point_snapped_plane">Ajustado · XY em Z=0</string>
+    <string name="wireframe">Wireframe</string>
 
     <string name="tools_measure">Medir</string>
     <string name="tools_survey">Levantamento</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Salvando mosaicos…</string>
     <string name="basemap_cached">%1$d mosaicos salvos</string>
     <string name="basemap_cache_partial">%1$d de %2$d mosaicos salvos</string>
+    <string name="project_folders">Pastas</string>
+    <string name="add_project_folder">Adicionar pasta de projeto</string>
+    <string name="remove_project_folder">Remover pasta</string>
+    <string name="no_project_folders">Ainda sem pastas de projeto. Adicione uma pasta para listar os desenhos dela e das subpastas.</string>
+    <string name="no_recent">Nenhum desenho aberto ainda.</string>
+    <string name="folder_up">Subir</string>
+    <string name="search_folder">Pesquisar desenhos</string>
+    <string name="folder_empty">Aqui não há desenhos nem pastas.</string>
+    <string name="folder_no_matches">Nenhum desenho daqui corresponde.</string>
+    <string name="folder_unreadable">Não é possível ler esta pasta. O acesso pode ter sido revogado ou o armazenamento removido.</string>
+    <string name="folder_picker_missing">Este dispositivo não tem seletor de pastas.</string>
+    <string name="retry">Tentar novamente</string>
+    <string name="cancel">Cancelar</string>
+    <string name="delete">Excluir</string>
+    <string name="layer_groups">Grupos</string>
+    <string name="layer_groups_hint">Toque para alternar, segure para mostrar só</string>
+    <string name="layer_group_state">%1$s: %2$d de %3$d camadas ativas</string>
+    <string name="layer_states">Estados</string>
+    <string name="layer_state_save">Salvar estado</string>
+    <string name="layer_state_name">Nome</string>
+    <string name="layer_state_replaces">Substitui o estado com este nome</string>
+    <string name="layer_state_delete">Excluir o estado de camadas “%1$s”?</string>
 </resources>

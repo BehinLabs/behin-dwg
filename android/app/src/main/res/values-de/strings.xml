@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer öffnet AutoCAD-Zeichnungen (DWG und DXF) auf Ihrem Handy, ohne AutoCAD und ohne Internetverbindung. Verschieben und zoomen Sie, drehen Sie einen Plan, wechseln Sie zwischen Layouts und Layern, wählen Sie ein Objekt aus und exportieren Sie eine Zeichnung oder nur das ausgewählte Objekt in ein anderes Format.</string>
+    <string name="about_free_title">Kostenlos und Open Source</string>
+    <string name="about_free">Behin CAD Viewer ist kostenlos, ohne Werbung und ohne Tracking, und open source: Der Code steht unter den Lizenzen MIT und Apache 2.0, damit Sie ihn lesen, weiterverwenden und verbessern können.</string>
+    <string name="about_more">Sehen Sie sich unser WebGIS und unsere weiteren Apps auf Web-GIS.ir an.</string>
     <string name="welcome_body">Öffnen Sie eine DWG- oder DXF-Zeichnung, um sie anzuzeigen.\nZiehen zum Verschieben, Spreizen zum Zoomen, zwei Finger drehen, um einen Plan zu drehen; ein 3D-Modell dreht sich mit einem Finger.</string>
     <string name="choose_drawing">Zeichnung auswählen</string>
     <string name="fit_drawing">Zeichnung einpassen</string>
@@ -54,6 +59,13 @@
     <string name="none">Keine</string>
     <string name="no_layer_matches">Kein Layer passt.</string>
     <string name="preparing">Vorbereiten…</string>
+    <string name="recent_files">Zuletzt verwendet</string>
+    <string name="favorite_files">Favoriten</string>
+    <string name="no_favorites">Noch keine Favoriten. Tippen Sie auf den Stern einer Zeichnung, um sie hier zu behalten.</string>
+    <string name="welcome_short">Öffnen Sie eine DWG- oder DXF-Zeichnung, um sie anzuzeigen.</string>
+    <string name="recent_star">Zu Favoriten hinzufügen</string>
+    <string name="recent_unstar">Aus Favoriten entfernen</string>
+    <string name="recent_forget">Aus der Liste entfernen</string>
     <string name="opening">%1$s wird geöffnet…</string>
     <string name="opening_failed">Öffnen fehlgeschlagen</string>
     <string name="saving">%1$s wird gespeichert…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Zeichnet mit der GPU (OpenGL). Ausschalten, um den Software-Renderer zu verwenden.</string>
     <string name="about">Info</string>
     <string name="back">Zurück</string>
+    <string name="id_point">Punkt identifizieren</string>
+    <string name="id_point_drag">Ziehen Sie den Kreis, um einen Punkt zu identifizieren</string>
+    <string name="id_point_plane">XY auf Z=0</string>
+    <string name="id_point_edge_on">XY in der Kantenansicht nicht verfügbar</string>
+    <string name="id_point_snapped">Am Eckpunkt gefangen</string>
+    <string name="id_point_snapped_plane">Gefangen · XY auf Z=0</string>
+    <string name="wireframe">Drahtmodell</string>
 
     <string name="tools_measure">Messen</string>
     <string name="tools_survey">Vermessung</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Kacheln werden gespeichert…</string>
     <string name="basemap_cached">%1$d Kacheln gespeichert</string>
     <string name="basemap_cache_partial">%1$d von %2$d Kacheln gespeichert</string>
+    <string name="project_folders">Ordner</string>
+    <string name="add_project_folder">Projektordner hinzufügen</string>
+    <string name="remove_project_folder">Ordner entfernen</string>
+    <string name="no_project_folders">Noch keine Projektordner. Fügen Sie einen Ordner hinzu, um die Zeichnungen darin und in seinen Unterordnern aufzulisten.</string>
+    <string name="no_recent">Noch keine Zeichnungen geöffnet.</string>
+    <string name="folder_up">Nach oben</string>
+    <string name="search_folder">Zeichnungen suchen</string>
+    <string name="folder_empty">Hier sind keine Zeichnungen oder Ordner.</string>
+    <string name="folder_no_matches">Hier passt keine Zeichnung dazu.</string>
+    <string name="folder_unreadable">Dieser Ordner kann nicht gelesen werden. Der Zugriff wurde vielleicht entzogen oder der Speicher entfernt.</string>
+    <string name="folder_picker_missing">Auf diesem Gerät gibt es keine Ordnerauswahl.</string>
+    <string name="retry">Erneut versuchen</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="delete">Löschen</string>
+    <string name="layer_groups">Gruppen</string>
+    <string name="layer_groups_hint">Tippen zum Umschalten, gedrückt halten, um nur diese anzuzeigen</string>
+    <string name="layer_group_state">%1$s: %2$d von %3$d Layern aktiv</string>
+    <string name="layer_states">Zustände</string>
+    <string name="layer_state_save">Zustand speichern</string>
+    <string name="layer_state_name">Name</string>
+    <string name="layer_state_replaces">Ersetzt den Zustand mit diesem Namen</string>
+    <string name="layer_state_delete">Layerzustand „%1$s“ löschen?</string>
 </resources>

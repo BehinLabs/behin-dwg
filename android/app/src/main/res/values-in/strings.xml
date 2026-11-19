@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer membuka gambar AutoCAD DWG dan DXF di ponsel Anda, tanpa AutoCAD dan tanpa internet. Geser, perbesar, putar denah, beralih antar tata letak dan layer, pilih entitas, dan ekspor gambar atau hanya entitas yang dipilih ke format lain.</string>
+    <string name="about_free_title">Gratis dan open source</string>
+    <string name="about_free">Behin CAD Viewer gratis, tanpa iklan dan tanpa pelacakan, serta open source: kodenya dirilis di bawah lisensi MIT dan Apache 2.0, sehingga Anda bisa membacanya, menggunakannya kembali, dan memperbaikinya.</string>
+    <string name="about_more">Lihat WebGIS kami dan aplikasi kami yang lain di Web-GIS.ir.</string>
     <string name="welcome_body">Buka gambar DWG atau DXF untuk melihatnya.\nSeret untuk menggeser, cubit untuk memperbesar, putar dua jari untuk memutar denah; model 3D diputar dengan satu jari.</string>
     <string name="choose_drawing">Pilih gambar</string>
     <string name="fit_drawing">Sesuaikan gambar</string>
@@ -54,6 +59,13 @@
     <string name="none">Tidak ada</string>
     <string name="no_layer_matches">Tidak ada layer yang cocok.</string>
     <string name="preparing">Menyiapkan…</string>
+    <string name="recent_files">Terbaru</string>
+    <string name="favorite_files">Favorit</string>
+    <string name="no_favorites">Belum ada favorit. Ketuk bintang pada gambar untuk menyimpannya di sini.</string>
+    <string name="welcome_short">Buka gambar DWG atau DXF untuk melihatnya.</string>
+    <string name="recent_star">Tambahkan ke favorit</string>
+    <string name="recent_unstar">Hapus dari favorit</string>
+    <string name="recent_forget">Hapus dari daftar</string>
     <string name="opening">Membuka %1$s…</string>
     <string name="opening_failed">gagal membuka</string>
     <string name="saving">Menyimpan %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Menggambar dengan GPU (OpenGL). Matikan untuk memakai perender perangkat lunak.</string>
     <string name="about">Tentang</string>
     <string name="back">Kembali</string>
+    <string name="id_point">Identifikasi titik</string>
+    <string name="id_point_drag">Seret lingkaran untuk mengidentifikasi titik</string>
+    <string name="id_point_plane">XY pada bidang Z=0</string>
+    <string name="id_point_edge_on">XY tidak tersedia saat dilihat dari tepi</string>
+    <string name="id_point_snapped">Menempel ke titik sudut</string>
+    <string name="id_point_snapped_plane">Menempel · XY pada bidang Z=0</string>
+    <string name="wireframe">Wireframe</string>
 
     <string name="tools_measure">Ukur</string>
     <string name="tools_survey">Survei</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Menyimpan ubin…</string>
     <string name="basemap_cached">%1$d ubin disimpan</string>
     <string name="basemap_cache_partial">%1$d dari %2$d ubin disimpan</string>
+    <string name="project_folders">Folder</string>
+    <string name="add_project_folder">Tambah folder proyek</string>
+    <string name="remove_project_folder">Hapus folder</string>
+    <string name="no_project_folders">Belum ada folder proyek. Tambahkan folder untuk menampilkan gambar di dalamnya dan di subfoldernya.</string>
+    <string name="no_recent">Belum ada gambar yang dibuka.</string>
+    <string name="folder_up">Ke atas</string>
+    <string name="search_folder">Cari gambar</string>
+    <string name="folder_empty">Tidak ada gambar atau folder di sini.</string>
+    <string name="folder_no_matches">Tidak ada gambar di sini yang cocok.</string>
+    <string name="folder_unreadable">Folder ini tidak dapat dibaca. Aksesnya mungkin telah dicabut atau penyimpanannya dilepas.</string>
+    <string name="folder_picker_missing">Perangkat ini tidak punya pemilih folder.</string>
+    <string name="retry">Coba lagi</string>
+    <string name="cancel">Batal</string>
+    <string name="delete">Hapus</string>
+    <string name="layer_groups">Grup</string>
+    <string name="layer_groups_hint">Ketuk untuk mengalihkan, tahan untuk menampilkan saja</string>
+    <string name="layer_group_state">%1$s: %2$d dari %3$d layer aktif</string>
+    <string name="layer_states">Status</string>
+    <string name="layer_state_save">Simpan status</string>
+    <string name="layer_state_name">Nama</string>
+    <string name="layer_state_replaces">Menggantikan status dengan nama ini</string>
+    <string name="layer_state_delete">Hapus status layer “%1$s”?</string>
 </resources>

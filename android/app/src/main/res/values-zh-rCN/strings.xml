@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer 可在手机上打开 AutoCAD 的 DWG 和 DXF 图纸，无需 AutoCAD，也无需联网。可平移、缩放、旋转平面图，在布局和图层之间切换，选择对象，并将图纸或仅所选对象导出为其他格式。</string>
+    <string name="about_free_title">免费开源</string>
+    <string name="about_free">Behin CAD Viewer 免费，无广告、无跟踪，且开放源代码：代码以 MIT 和 Apache 2.0 许可证发布，您可以阅读、复用并改进它。</string>
+    <string name="about_more">欢迎在 Web-GIS.ir 了解我们的 WebGIS 和其他应用。</string>
     <string name="welcome_body">打开 DWG 或 DXF 图纸即可查看。\n拖动平移，双指捏合缩放，双指扭转可旋转平面图；三维模型用单指旋转。</string>
     <string name="choose_drawing">选择图纸</string>
     <string name="fit_drawing">适合窗口</string>
@@ -54,6 +59,13 @@
     <string name="none">无</string>
     <string name="no_layer_matches">没有匹配的图层。</string>
     <string name="preparing">正在准备…</string>
+    <string name="recent_files">最近</string>
+    <string name="favorite_files">收藏</string>
+    <string name="no_favorites">还没有收藏。点按图纸上的星标即可保存在这里。</string>
+    <string name="welcome_short">打开 DWG 或 DXF 图纸即可查看。</string>
+    <string name="recent_star">添加到收藏</string>
+    <string name="recent_unstar">从收藏中移除</string>
+    <string name="recent_forget">从列表中移除</string>
     <string name="opening">正在打开 %1$s…</string>
     <string name="opening_failed">打开失败</string>
     <string name="saving">正在保存 %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">使用 GPU（OpenGL）绘制。关闭后使用软件渲染。</string>
     <string name="about">关于</string>
     <string name="back">返回</string>
+    <string name="id_point">点查询</string>
+    <string name="id_point_drag">拖动圆圈以查询点</string>
+    <string name="id_point_plane">Z=0 平面上的 XY</string>
+    <string name="id_point_edge_on">侧视时无法查询 XY</string>
+    <string name="id_point_snapped">已捕捉到顶点</string>
+    <string name="id_point_snapped_plane">已捕捉 · Z=0 平面上的 XY</string>
+    <string name="wireframe">线框</string>
 
     <string name="tools_measure">测量</string>
     <string name="tools_survey">测量</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">正在保存瓦片…</string>
     <string name="basemap_cached">已保存 %1$d 个瓦片</string>
     <string name="basemap_cache_partial">已保存 %1$d / %2$d 个瓦片</string>
+    <string name="project_folders">文件夹</string>
+    <string name="add_project_folder">添加项目文件夹</string>
+    <string name="remove_project_folder">移除文件夹</string>
+    <string name="no_project_folders">还没有项目文件夹。添加文件夹后，其中及其子文件夹中的图纸会列出来。</string>
+    <string name="no_recent">还没有打开过图纸。</string>
+    <string name="folder_up">上一级</string>
+    <string name="search_folder">搜索图纸</string>
+    <string name="folder_empty">这里没有图纸或文件夹。</string>
+    <string name="folder_no_matches">这里没有匹配的图纸。</string>
+    <string name="folder_unreadable">无法读取此文件夹。可能访问权限已被收回，或存储设备已被移除。</string>
+    <string name="folder_picker_missing">此设备没有文件夹选择器。</string>
+    <string name="retry">重试</string>
+    <string name="cancel">取消</string>
+    <string name="delete">删除</string>
+    <string name="layer_groups">组</string>
+    <string name="layer_groups_hint">点按切换，长按仅显示</string>
+    <string name="layer_group_state">%1$s：%3$d 个图层中 %2$d 个开启</string>
+    <string name="layer_states">状态</string>
+    <string name="layer_state_save">保存状态</string>
+    <string name="layer_state_name">名称</string>
+    <string name="layer_state_replaces">将替换同名状态</string>
+    <string name="layer_state_delete">删除图层状态“%1$s”？</string>
 </resources>

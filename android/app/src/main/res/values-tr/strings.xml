@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer, AutoCAD DWG ve DXF çizimlerini telefonunuzda AutoCAD olmadan ve internet bağlantısı olmadan açar. Kaydırın, yakınlaştırın, bir planı döndürün, yerleşimler ve katmanlar arasında geçiş yapın, bir nesne seçin ve bir çizimi ya da yalnızca seçili nesneyi başka bir biçime aktarın.</string>
+    <string name="about_free_title">Ücretsiz ve açık kaynak</string>
+    <string name="about_free">Behin CAD Viewer ücretsizdir, reklam yok, izleme yok ve açık kaynaklıdır: kod MIT ve Apache 2.0 lisanslarıyla yayımlanır; böylece kodu okuyabilir, yeniden kullanabilir ve geliştirebilirsiniz.</string>
+    <string name="about_more">WebGIS\'imizi ve diğer uygulamalarımızı Web-GIS.ir\'de görün.</string>
     <string name="welcome_body">Görüntülemek için bir DWG veya DXF çizimi açın.\nKaydırmak için sürükleyin, yakınlaştırmak için çimdikleyin, planı döndürmek için iki parmağınızı çevirin; 3B model tek parmakla döner.</string>
     <string name="choose_drawing">Çizim seç</string>
     <string name="fit_drawing">Çizimi sığdır</string>
@@ -54,6 +59,13 @@
     <string name="none">Hiçbiri</string>
     <string name="no_layer_matches">Eşleşen katman yok.</string>
     <string name="preparing">Hazırlanıyor…</string>
+    <string name="recent_files">Son açılanlar</string>
+    <string name="favorite_files">Favoriler</string>
+    <string name="no_favorites">Henüz favori yok. Bir çizimin yıldızına dokunun; böylece burada kalır.</string>
+    <string name="welcome_short">Görüntülemek için bir DWG veya DXF çizimi açın.</string>
+    <string name="recent_star">Favorilere ekle</string>
+    <string name="recent_unstar">Favorilerden kaldır</string>
+    <string name="recent_forget">Listeden kaldır</string>
     <string name="opening">%1$s açılıyor…</string>
     <string name="opening_failed">açılamadı</string>
     <string name="saving">%1$s kaydediliyor…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">GPU (OpenGL) ile çizer. Yazılım oluşturucuyu kullanmak için kapatın.</string>
     <string name="about">Hakkında</string>
     <string name="back">Geri</string>
+    <string name="id_point">Nokta belirle</string>
+    <string name="id_point_drag">Bir noktayı belirlemek için daireyi sürükleyin</string>
+    <string name="id_point_plane">XY, Z=0 düzleminde</string>
+    <string name="id_point_edge_on">Kenardan görünümde XY kullanılamaz</string>
+    <string name="id_point_snapped">Tepe noktasına yakalandı</string>
+    <string name="id_point_snapped_plane">Yakalandı · XY, Z=0 düzleminde</string>
+    <string name="wireframe">Tel kafes</string>
 
     <string name="tools_measure">Ölç</string>
     <string name="tools_survey">Ölçme</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Karolar kaydediliyor…</string>
     <string name="basemap_cached">%1$d karo kaydedildi</string>
     <string name="basemap_cache_partial">%2$d karodan %1$d kaydedildi</string>
+    <string name="project_folders">Klasörler</string>
+    <string name="add_project_folder">Proje klasörü ekle</string>
+    <string name="remove_project_folder">Klasörü kaldır</string>
+    <string name="no_project_folders">Henüz proje klasörü yok. Bir klasör ekleyin; içindeki ve alt klasörlerindeki çizimler listelenir.</string>
+    <string name="no_recent">Henüz çizim açılmadı.</string>
+    <string name="folder_up">Yukarı</string>
+    <string name="search_folder">Çizim ara</string>
+    <string name="folder_empty">Burada çizim ya da klasör yok.</string>
+    <string name="folder_no_matches">Burada eşleşen çizim yok.</string>
+    <string name="folder_unreadable">Bu klasör okunamıyor. Erişimi geri alınmış ya da depolama alanı kaldırılmış olabilir.</string>
+    <string name="folder_picker_missing">Bu cihazda klasör seçici yok.</string>
+    <string name="retry">Yeniden dene</string>
+    <string name="cancel">İptal</string>
+    <string name="delete">Sil</string>
+    <string name="layer_groups">Gruplar</string>
+    <string name="layer_groups_hint">Açıp kapatmak için dokunun, yalnızca göstermek için basılı tutun</string>
+    <string name="layer_group_state">%1$s: %3$d katmandan %2$d tanesi açık</string>
+    <string name="layer_states">Durumlar</string>
+    <string name="layer_state_save">Durumu kaydet</string>
+    <string name="layer_state_name">Ad</string>
+    <string name="layer_state_replaces">Bu addaki durumun yerine geçer</string>
+    <string name="layer_state_delete">“%1$s” katman durumu silinsin mi?</string>
 </resources>

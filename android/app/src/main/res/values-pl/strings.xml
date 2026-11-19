@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">Behin Rayanesh Azad</string>
+    <string name="about_app">Behin CAD Viewer otwiera rysunki AutoCAD DWG i DXF na telefonie — bez AutoCAD-a i bez internetu. Przesuwaj, powiększaj, obracaj plan, przełączaj między układami i warstwami, wybieraj obiekty i eksportuj rysunek albo tylko wybrany obiekt do innego formatu.</string>
+    <string name="about_free_title">Bezpłatny i open source</string>
+    <string name="about_free">Behin CAD Viewer jest bezpłatny, bez reklam i bez śledzenia, i ma otwarty kod źródłowy: kod jest udostępniony na licencjach MIT i Apache 2.0, więc możesz go czytać, używać ponownie i ulepszać.</string>
+    <string name="about_more">Zobacz nasz WebGIS i nasze pozostałe aplikacje na Web-GIS.ir.</string>
     <string name="welcome_body">Otwórz rysunek DWG lub DXF, aby go wyświetlić.\nPrzeciągnij, aby przesunąć, uszczypnij, aby powiększyć, obróć dwa palce, aby obrócić plan; model 3D obraca się jednym palcem.</string>
     <string name="choose_drawing">Wybierz rysunek</string>
     <string name="fit_drawing">Dopasuj rysunek</string>
@@ -54,6 +59,13 @@
     <string name="none">Żadne</string>
     <string name="no_layer_matches">Żadna warstwa nie pasuje.</string>
     <string name="preparing">Przygotowywanie…</string>
+    <string name="recent_files">Ostatnie</string>
+    <string name="favorite_files">Ulubione</string>
+    <string name="no_favorites">Nie ma jeszcze ulubionych. Dotknij gwiazdki przy rysunku, aby zachować go tutaj.</string>
+    <string name="welcome_short">Otwórz rysunek DWG lub DXF, aby go wyświetlić.</string>
+    <string name="recent_star">Dodaj do ulubionych</string>
+    <string name="recent_unstar">Usuń z ulubionych</string>
+    <string name="recent_forget">Usuń z listy</string>
     <string name="opening">Otwieranie %1$s…</string>
     <string name="opening_failed">otwieranie nie powiodło się</string>
     <string name="saving">Zapisywanie %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">Rysuje przy użyciu GPU (OpenGL). Wyłącz, aby użyć renderowania programowego.</string>
     <string name="about">Informacje</string>
     <string name="back">Wstecz</string>
+    <string name="id_point">Identyfikacja punktu</string>
+    <string name="id_point_drag">Przeciągnij okrąg, aby zidentyfikować punkt</string>
+    <string name="id_point_plane">XY na Z=0</string>
+    <string name="id_point_edge_on">XY niedostępne w widoku z krawędzi</string>
+    <string name="id_point_snapped">Przyciągnięto do wierzchołka</string>
+    <string name="id_point_snapped_plane">Przyciągnięto · XY na Z=0</string>
+    <string name="wireframe">Szkielet</string>
 
     <string name="tools_measure">Mierz</string>
     <string name="tools_survey">Pomiary</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">Zapisywanie kafelków…</string>
     <string name="basemap_cached">Zapisano kafelki: %1$d</string>
     <string name="basemap_cache_partial">Zapisano %1$d z %2$d kafelków</string>
+    <string name="project_folders">Foldery</string>
+    <string name="add_project_folder">Dodaj folder projektu</string>
+    <string name="remove_project_folder">Usuń folder</string>
+    <string name="no_project_folders">Nie ma jeszcze folderów projektów. Dodaj folder, aby wyświetlić rysunki w nim i jego podfolderach.</string>
+    <string name="no_recent">Nie otwarto jeszcze żadnego rysunku.</string>
+    <string name="folder_up">W górę</string>
+    <string name="search_folder">Szukaj rysunków</string>
+    <string name="folder_empty">Nie ma tu rysunków ani folderów.</string>
+    <string name="folder_no_matches">Żaden rysunek tutaj nie pasuje.</string>
+    <string name="folder_unreadable">Tego folderu nie można odczytać. Dostęp mógł zostać cofnięty albo nośnik mógł zostać odłączony.</string>
+    <string name="folder_picker_missing">To urządzenie nie ma wyboru folderów.</string>
+    <string name="retry">Ponów próbę</string>
+    <string name="cancel">Anuluj</string>
+    <string name="delete">Usuń</string>
+    <string name="layer_groups">Grupy</string>
+    <string name="layer_groups_hint">Dotknij, aby przełączyć, przytrzymaj, aby pokazać tylko</string>
+    <string name="layer_group_state">%1$s: %2$d z %3$d warstw włączonych</string>
+    <string name="layer_states">Stany</string>
+    <string name="layer_state_save">Zapisz stan</string>
+    <string name="layer_state_name">Nazwa</string>
+    <string name="layer_state_replaces">Zastąpi stan o tej nazwie</string>
+    <string name="layer_state_delete">Usunąć stan warstw „%1$s”?</string>
 </resources>

@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="company">بهین رایانش آزاد</string>
+    <string name="about_app">يفتح Behin CAD Viewer رسومات AutoCAD بصيغة DWG و DXF على هاتفك، دون AutoCAD ودون اتصال بالإنترنت. حرّك وقرّب وأدِر مخططًا وبدّل بين التخطيطات والطبقات واختر كيانًا وصدّر رسمًا أو الكيان المختار فقط إلى صيغة أخرى.</string>
+    <string name="about_free_title">مجاني ومفتوح المصدر</string>
+    <string name="about_free">Behin CAD Viewer مجاني، بلا إعلانات وبلا تتبع، ومفتوح المصدر: نُشرت شيفرته تحت رخصتَي MIT و Apache 2.0، فيمكنك قراءتها وإعادة استخدامها وتحسينها.</string>
+    <string name="about_more">اطّلع على WebGIS الخاص بنا وتطبيقاتنا الأخرى على Web-GIS.ir.</string>
     <string name="welcome_body">افتح رسمًا بصيغة DWG أو DXF لعرضه.\nاسحب للتحريك، واقرص للتكبير، وأدِر إصبعين لتدوير المخطط؛ ويدور النموذج ثلاثي الأبعاد بإصبع واحد.</string>
     <string name="choose_drawing">اختيار رسم</string>
     <string name="fit_drawing">ملاءمة الرسم</string>
@@ -54,6 +59,13 @@
     <string name="none">لا شيء</string>
     <string name="no_layer_matches">لا توجد طبقة مطابقة.</string>
     <string name="preparing">جارٍ التحضير…</string>
+    <string name="recent_files">الأحدث</string>
+    <string name="favorite_files">المفضلة</string>
+    <string name="no_favorites">لا مفضلة بعد. انقر على نجمة رسم ليُحفظ هنا.</string>
+    <string name="welcome_short">افتح رسمًا بصيغة DWG أو DXF لعرضه.</string>
+    <string name="recent_star">إضافة إلى المفضلة</string>
+    <string name="recent_unstar">إزالة من المفضلة</string>
+    <string name="recent_forget">إزالة من القائمة</string>
     <string name="opening">جارٍ فتح %1$s…</string>
     <string name="opening_failed">فشل الفتح</string>
     <string name="saving">جارٍ حفظ %1$s…</string>
@@ -82,6 +94,13 @@
     <string name="gpu_hint">يرسم باستخدام وحدة GPU ‏(OpenGL). أوقفه لاستخدام العرض البرمجي.</string>
     <string name="about">حول</string>
     <string name="back">رجوع</string>
+    <string name="id_point">تحديد نقطة</string>
+    <string name="id_point_drag">اسحب الدائرة لتحديد نقطة</string>
+    <string name="id_point_plane">XY على Z=0</string>
+    <string name="id_point_edge_on">XY غير متاح في العرض من الحافة</string>
+    <string name="id_point_snapped">التقط إلى رأس</string>
+    <string name="id_point_snapped_plane">التقط · XY على Z=0</string>
+    <string name="wireframe">إطار سلكي</string>
 
     <string name="tools_measure">قياس</string>
     <string name="tools_survey">مسح</string>
@@ -205,4 +224,26 @@
     <string name="basemap_caching">جارٍ حفظ البلاطات…</string>
     <string name="basemap_cached">تم حفظ %1$d بلاطة</string>
     <string name="basemap_cache_partial">تم حفظ %1$d من %2$d بلاطة</string>
+    <string name="project_folders">المجلدات</string>
+    <string name="add_project_folder">إضافة مجلد مشروع</string>
+    <string name="remove_project_folder">إزالة المجلد</string>
+    <string name="no_project_folders">لا مجلدات مشاريع بعد. أضف مجلدًا لعرض الرسومات فيه وفي مجلداته الفرعية.</string>
+    <string name="no_recent">لم يُفتح أي رسم بعد.</string>
+    <string name="folder_up">أعلى</string>
+    <string name="search_folder">البحث في الرسومات</string>
+    <string name="folder_empty">لا رسومات ولا مجلدات هنا.</string>
+    <string name="folder_no_matches">لا يوجد رسم مطابق هنا.</string>
+    <string name="folder_unreadable">لا يمكن قراءة هذا المجلد. ربما سُحب الإذن بالوصول إليه أو أُزيلت وحدة التخزين.</string>
+    <string name="folder_picker_missing">لا يوجد منتقي مجلدات على هذا الجهاز.</string>
+    <string name="retry">إعادة المحاولة</string>
+    <string name="cancel">إلغاء</string>
+    <string name="delete">حذف</string>
+    <string name="layer_groups">المجموعات</string>
+    <string name="layer_groups_hint">انقر للتبديل، واضغط مطولًا للعرض وحده</string>
+    <string name="layer_group_state">%1$s: %2$d من %3$d طبقات مفعّلة</string>
+    <string name="layer_states">الحالات</string>
+    <string name="layer_state_save">حفظ الحالة</string>
+    <string name="layer_state_name">الاسم</string>
+    <string name="layer_state_replaces">يستبدل الحالة بهذا الاسم</string>
+    <string name="layer_state_delete">حذف حالة الطبقات «%1$s»؟</string>
 </resources>

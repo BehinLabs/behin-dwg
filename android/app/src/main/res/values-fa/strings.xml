@@ -201,7 +201,7 @@
     <string name="tool_basemap">نقشه</string>
     <string name="basemap_show">نمایش نقشه زیر نقشهٔ کارشناسی</string>
     <string name="basemap_hint">کاشی‌ها هنگام دیدن دریافت و در این دستگاه نگه‌داری می‌شوند.</string>
-    <string name="basemap_needs_crs">ابتدا سامانهٔ مختصات را تعیین کنید (نقشه‌برداری، سامانهٔ مختصات).</string>
+    <string name="basemap_needs_crs">ابتدا سیستم مختصات را تعیین کنید (نقشه‌برداری، سیستم مختصات).</string>
     <string name="basemap_source">منبع نقشه</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">نشانی دلخواه</string>
@@ -239,4 +239,11 @@
     <string name="layer_state_name">نام</string>
     <string name="layer_state_replaces">جایگزین وضعیتی با همین نام می‌شود</string>
     <string name="layer_state_delete">وضعیت لایه‌ها «%1$s» حذف شود؟</string>
+    <string name="recent_files">اخیر</string>
+    <string name="favorite_files">علاقه‌مندی‌ها</string>
+    <string name="no_favorites">هنوز موردی به علاقه‌مندی‌ها اضافه نشده است. برای نگه‌داشتن یک نقشه در اینجا، نشان ستارهٔ آن را لمس کنید.</string>
+    <string name="welcome_short">برای مشاهده، یک فایل DWG یا DXF را باز کنید.</string>
+    <string name="recent_star">افزودن به علاقه‌مندی‌ها</string>
+    <string name="recent_unstar">حذف از علاقه‌مندی‌ها</string>
+    <string name="recent_forget">حذف از فهرست</string>
 </resources>
