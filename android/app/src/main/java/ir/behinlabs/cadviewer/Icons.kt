@@ -52,6 +52,7 @@ object AppIcons {
     val AddLocation by lazy { icon("AddLocation", ADD_LOCATION) }
     val Place by lazy { icon("Place", PLACE) }
     val Map by lazy { icon("Map", MAP) }
+    val Share by lazy { icon("Share", SHARE) }
 
     /** The icon is black; [androidx.compose.material3.Icon] tints it. */
     /** [mirror]: an arrow that points the other way in a right-to-left language. */
@@ -263,3 +264,10 @@ private const val STAR =
 private const val STAR_OUTLINE =
     "M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24z" +
         "M12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"
+
+/** The share glyph: three nodes joined by two bars. */
+private const val SHARE = (
+    "M15,5a3,3 0 1,0 6,0a3,3 0 1,0 -6,0zM3,12a3,3 0 1,0 6,0a3,3 0 1,0 -6,0z" +
+    "M15,19a3,3 0 1,0 6,0a3,3 0 1,0 -6,0zM5.5,11.14L17.5,4.14L18.5,5.86L6.5,12.86z" +
+    "M5.5,12.86L17.5,19.86L18.5,18.14L6.5,11.14z"
+    )

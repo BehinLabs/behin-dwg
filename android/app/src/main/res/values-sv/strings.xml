@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Ritar bara det valda objektet, som det syns nu.</string>
     <string name="selected_only">Endast det valda objektet</string>
     <string name="save">Spara</string>
+    <string name="share">Dela</string>
     <string name="layout">Layout</string>
     <string name="search_layers">Sök lager</string>
     <string name="clear_search">Rensa sökning</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Snäppt till hörnpunkt</string>
     <string name="id_point_snapped_plane">Snäppt · XY på Z=0</string>
     <string name="wireframe">Trådmodell</string>
+    <string name="tool_search">Sök</string>
+    <string name="find_hint">Sök i ritningens texter</string>
+    <string name="find_none">Inget matchar.</string>
 
     <string name="tools_measure">Mät</string>
     <string name="tools_survey">Mätning</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Latitud / longitud</string>
     <string name="latlon_decimal">Grader</string>
     <string name="show_latlon">Visa latitud / longitud</string>
-    <string name="show_latlon_hint">Vid ID Point, när ritningens koordinatsystem är känt.</string>
+    <string name="show_latlon_hint">Under Identifiera punkt, när ritningens koordinatsystem är känt.</string>
+    <string name="calc_title">Omvandla koordinater</string>
+    <string name="calc_from">Från</string>
+    <string name="calc_to">Till</string>
+    <string name="calc_swap">Byt</string>
+    <string name="calc_longitude">Longitud</string>
+    <string name="calc_latitude">Latitud</string>
+    <string name="calc_easting">Östkoordinat</string>
+    <string name="calc_northing">Nordkoordinat</string>
+    <string name="calc_invalid">Punkten går inte att omvandla.</string>
+    <string name="calc_copy">Kopiera</string>
+    <string name="calc_hint">Omvandla en punkt mellan koordinatsystem</string>
 
     <string name="tool_area">Area</string>
     <string name="tool_angle">Vinkel</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">Tryck på andra skänkelns ände</string>
     <string name="snaps">Snäpp</string>
     <string name="snaps_defaults">Standard</string>
-    <string name="snaps_hint">Mät och ID-punkten snäpper till dessa inom fingerräckhåll. Vinkelrät fälls från den senast uppmätta punkten.</string>
+    <string name="snaps_hint">Mät och Identifiera punkt snäpper till dessa inom fingerräckhåll. Vinkelrät fälls från den senast uppmätta punkten.</string>
     <string name="snap_end">Slutpunkt</string>
     <string name="snap_mid">Mittpunkt</string>
     <string name="snap_center">Centrum</string>
@@ -158,11 +173,13 @@
     <string name="snapped_to_plane">Snäppt till %1$s · XY på Z=0</string>
     <string name="measure_area_prompt">Tryck på hörnen</string>
     <string name="undo">Ångra</string>
+    <string name="measure_keep">Behåll</string>
+    <string name="measure_clear_kept">Rensa behållna</string>
     <string name="perimeter">Omkrets %1$s</string>
     <string name="length">Längd</string>
     <string name="area">Area</string>
     <string name="direction_format">Riktning</string>
-    <string name="direction_bearing">Kurs</string>
+    <string name="direction_bearing">Bäring</string>
     <string name="direction_azimuth">Azimut</string>
 
     <string name="tool_position">Min position</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">Vänster %1$s</string>
     <string name="stake_cut">Schakt %1$s</string>
     <string name="stake_fill">Fyllning %1$s</string>
+    <string name="gnss_title">Positionskälla</string>
+    <string name="gnss_device">Enhetens GPS</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Välj mottagare</string>
+    <string name="gnss_none">Ingen parkopplad mottagare.</string>
+    <string name="gnss_hint">En extern mottagare skickar sina positioner som NMEA över Bluetooth; positionen och utsättningen använder dem.</string>
     <string name="point_number">Nummer</string>
     <string name="point_code">Kod</string>
     <string name="point_file_hint">Sparas i appens mapp, i %1$s</string>
     <string name="record">Registrera</string>
     <string name="point_recorded">Punkt %1$s sparad i %2$s</string>
     <string name="point_not_recorded">Punkten sparades inte: %1$s</string>
+    <string name="track_points">Spår: %1$d punkter</string>
+    <string name="track_recording">Spelar in spår: %1$d punkter</string>
+    <string name="track_record">Spela in spår</string>
+    <string name="track_stop">Stoppa</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Rensa</string>
+    <string name="track_hint">Din positions väg sparas med ritningen och exporteras som GPX.</string>
     <string name="tool_points">Punkter</string>
     <string name="point_elevation">Höjd</string>
     <string name="point_description">Beskrivning</string>
@@ -205,6 +235,14 @@
     <string name="points_save_csv">Spara CSV</string>
     <string name="points_saved">Punkter sparade: %1$d</string>
     <string name="points_not_saved">Punkter sparades inte: %1$s</string>
+    <string name="points_import">Importera punkter</string>
+    <string name="points_import_pick">Välj en fil…</string>
+    <string name="points_import_clear">Ta bort importerade</string>
+    <string name="points_imported_count">Importerade punkter här: %1$d</string>
+    <string name="points_imported">Importerade %1$d punkter</string>
+    <string name="points_skipped">%1$d rader lästes inte</string>
+    <string name="points_none_imported">Filen har inga punkter.</string>
+    <string name="import_failed">Importen misslyckades: %1$s</string>
     <string name="tool_basemap">Karta</string>
     <string name="basemap_show">Visa karta under ritningen</string>
     <string name="basemap_hint">Brickor hämtas när du tittar och sparas på den här enheten.</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">Kartkälla</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">Egen URL</string>
+    <string name="basemap_mbtiles">MBTiles-fil</string>
+    <string name="basemap_mbtiles_none">Ingen fil vald.</string>
+    <string name="basemap_mbtiles_pick">Välj en MBTiles-fil…</string>
+    <string name="basemap_mbtiles_invalid">Ingen MBTiles-fil.</string>
+    <string name="basemap_mbtiles_set">Karta: %1$s</string>
     <string name="basemap_url">Bricks-URL</string>
     <string name="basemap_url_hint">https-URL med {z}, {x} och {y}</string>
     <string name="basemap_url_invalid">Kräver https samt {z}, {x} och {y}</string>
@@ -234,7 +277,7 @@
     <string name="folder_empty">Inga ritningar eller mappar här.</string>
     <string name="folder_no_matches">Ingen ritning här matchar.</string>
     <string name="folder_unreadable">Den här mappen kan inte läsas. Åtkomsten kan ha återtagits eller lagringen kan ha tagits bort.</string>
-    <string name="folder_picker_missing">Den här enheten har ingen mapppväljare.</string>
+    <string name="folder_picker_missing">Den här enheten har ingen mappväljare.</string>
     <string name="retry">Försök igen</string>
     <string name="cancel">Avbryt</string>
     <string name="delete">Ta bort</string>

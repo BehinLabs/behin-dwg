@@ -98,6 +98,8 @@ class BasemapController(
         val v = latest ?: return
         if (gen != generation.get()) return
         val template = v.prefs.template() ?: return
+        // Open/update any MBTiles archive synchronously on this worker before checking or fetching tiles.
+        runCatching { store.setArchive(v.prefs) }
         val tiles = runCatching { tilesOf(v) }
             .onFailure { Log.w(TAG, "map tiles not chosen", it) }.getOrDefault(emptyList())
         val have = HashMap<Tile, java.io.File>()

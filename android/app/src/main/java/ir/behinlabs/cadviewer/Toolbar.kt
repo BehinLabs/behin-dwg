@@ -28,6 +28,7 @@ enum class ToolId(val category: ToolCategory) {
     Wireframe(ToolCategory.View),
     Deselect(ToolCategory.Select),
     SelectionInfo(ToolCategory.Select),
+    Search(ToolCategory.Select),
     Isolate(ToolCategory.Select),
     Hide(ToolCategory.Select),
     ShowAll(ToolCategory.Select),
@@ -85,7 +86,7 @@ fun toolStates(c: ToolContext): List<ToolState> = buildList {
     add(ToolState(ToolId.HeadingUp, plan && c.positionOn, c.headingUp))
     add(ToolState(ToolId.Stakeout, plan, c.stakingOut))
     add(ToolState(ToolId.RecordPoint, plan && c.located, null))
-    if (c.hasPoints) add(ToolState(ToolId.Points, r, null))
+    add(ToolState(ToolId.Points, r, null))
     // Offered even where the map cannot show (no coordinate system, a paper
     // layout): the sheet explains and points to the way to fix it.
     add(ToolState(ToolId.Basemap, r, c.basemapOn))
@@ -97,6 +98,7 @@ fun toolStates(c: ToolContext): List<ToolState> = buildList {
     }
     add(ToolState(ToolId.Deselect, r && c.hasSelection, null))
     add(ToolState(ToolId.SelectionInfo, r && c.hasSelection, null))
+    add(ToolState(ToolId.Search, r, null))
     add(ToolState(ToolId.Isolate, r && c.hasSelection && !c.isolated, null))
     add(ToolState(ToolId.Hide, r && c.hasSelection && !c.isolated, null))
     add(ToolState(ToolId.ShowAll, r && c.isolated, null))
@@ -135,6 +137,7 @@ fun AppActions.run(id: ToolId) = when (id) {
     ToolId.Wireframe -> toggleWireframe()
     ToolId.Deselect -> clearSelection()
     ToolId.SelectionInfo -> showSelectionDetails()
+    ToolId.Search -> showFind()
     ToolId.Isolate -> isolate()
     ToolId.Hide -> hideSelection()
     ToolId.ShowAll -> showAll()

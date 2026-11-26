@@ -141,7 +141,7 @@ fun GeoSheet(state: AppState) {
                     label = { Text(stringResource(R.string.geo_base_x)) },
                     isError = baseXValue == null,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
@@ -150,7 +150,7 @@ fun GeoSheet(state: AppState) {
                     label = { Text(stringResource(R.string.geo_base_y)) },
                     isError = baseYValue == null,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -192,7 +192,7 @@ fun GeoSheet(state: AppState) {
  * the field. The one the field names ([selected], canonical) is checked.
  */
 @Composable
-private fun RecentCrsChips(recent: List<String>, selected: String?, onPick: (String) -> Unit) {
+internal fun RecentCrsChips(recent: List<String>, selected: String?, onPick: (String) -> Unit) {
     if (recent.isEmpty()) return
     Column {
         Text(

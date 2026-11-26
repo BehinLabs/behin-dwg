@@ -15,14 +15,14 @@
     <string name="help_toolbar_title">Die Werkzeugleiste</string>
     <string name="help_toolbar_body">Alle Werkzeuge liegen in der Leiste unten, in Kategorien. Tippen Sie auf eine Kategorie, um ihre Werkzeuge zu öffnen, dann auf ein Werkzeug, um es auszuführen. Ein Punkt an einer Kategorie bedeutet: Einer ihrer Modi ist an. Ein ausgegrautes Werkzeug braucht zuerst etwas, etwa ein ausgewähltes Objekt.</string>
     <string name="help_3d_title">3D-Modelle</string>
-    <string name="help_3d_body">Ein 3D-Modell dreht sich mit einem Finger und zoomt mit zwei. Wireframe zeigt verdeckte Kanten, Schnitt trennt das Modell mit einer Ebene. Für echte Strecken im Grundriss nutzen Sie die Draufsicht.</string>
+    <string name="help_3d_body">Ein 3D-Modell dreht sich mit einem Finger und zoomt mit zwei. Drahtmodell zeigt verdeckte Kanten, Schnitt trennt das Modell mit einer Ebene. Für echte Strecken im Grundriss nutzen Sie die Draufsicht.</string>
     <string name="help_select_title">Objekte auswählen</string>
     <string name="help_select_body">Tippen Sie ein Objekt an, um es auszuwählen; ein gestrichelter Rahmen markiert es. Ein Tipp auf leere Fläche hebt die Auswahl auf. Ein Teil eines Blocks wählt den ganzen Block. Danach nutzen Sie Details, Isolieren, Ausblenden oder Auswahl aufheben in der Kategorie Auswahl.</string>
-    <string name="help_tool_distance">Tippen Sie zwei Punkte an; jeder rastet an nahe Geometrie ein. Im Grundriss erhalten Sie die horizontale Strecke, ΔE und ΔN sowie Richtung oder Azimut auf dem Gitter, das auch der ID Point zeigt. Haben beide Enden Höhen, kommen ΔZ, Schrägstrecke und Gefälle hinzu.</string>
+    <string name="help_tool_distance">Tippen Sie zwei Punkte an; jeder rastet an nahe Geometrie ein. Im Grundriss erhalten Sie die horizontale Strecke, ΔE und ΔN sowie Kurswinkel oder Azimut auf dem Gitter, das auch „Punkt identifizieren“ zeigt. Haben beide Enden Höhen, kommen ΔZ, Schrägstrecke und Gefälle hinzu.</string>
     <string name="help_tool_area">Tippen Sie die Ecken einer Fläche an, so viele Sie brauchen; „Rückgängig“ in der Meldung entfernt den letzten. Fläche und Umfang erscheinen in m² und Hektar oder in ft² und Acres.</string>
     <string name="help_tool_angle">Tippen Sie das Ende des ersten Schenkels, dann den Scheitel, dann das Ende des zweiten Schenkels. Der Winkel am Scheitel wird angezeigt.</string>
     <string name="help_tool_id_point">Zeigt einen verschiebbaren Kreis mit einem Pfeil. Die Pfeilspitze liest ihre Koordinaten aus, während Sie sie oder die Zeichnung bewegen, und rastet an nahen Eckpunkten ein. Nur der Kreis nimmt Berührungen an; der Rest der Zeichnung behält seine Gesten.</string>
-    <string name="help_tool_snaps">Legt fest, woran Strecke, Fläche, Winkel und der ID Point einrasten: Endpunkt, Mittelpunkt, Mittelpunkt von Kreisen, Knoten, Einfügepunkt, Schnittpunkt, Lot und nächster Punkt. Das Lot fällt vom zuletzt gemessenen Punkt.</string>
+    <string name="help_tool_snaps">Legt fest, woran Strecke, Fläche, Winkel und „Punkt identifizieren“ einrasten: Endpunkt, Mittelpunkt, Zentrum, Knoten, Einfügepunkt, Schnittpunkt, Lotrecht und Nächster. Lotrecht fällt vom zuletzt gemessenen Punkt.</string>
     <string name="help_tool_coordinate_system">Zeigt das Koordinatensystem, das die Zeichnung angibt, und lässt Sie ein anderes per EPSG-Code oder Name setzen, dazu die Zeichnungseinheiten und einen kombinierten Maßstabsfaktor. Es wird je Zeichnung gespeichert. Karte, Ihre Position und Breite/Länge brauchen es.</string>
     <string name="help_tool_position">Zeigt Ihren Standort in der Zeichnung, mit Kompassrichtung, wenn das Gerät einen hat. Es fragt nach der Standortberechtigung, braucht eine Zeichnung mit Koordinatensystem und arbeitet im Grundriss des Modells.</string>
     <string name="help_tool_follow">Hält die Ansicht auf Ihre Position zentriert, während Sie sich bewegen. Ziehen mit einem Finger beendet das. Braucht „Meine Position“.</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">Für 3D-Zeichnungen. Aus zeichnet schattierte Flächen, an zeigt alle Kanten, auch verdeckte.</string>
     <string name="help_tool_deselect">Hebt die Auswahl des Objekts auf.</string>
     <string name="help_tool_details">Zeigt die Eigenschaften des ausgewählten Objekts, auch Länge und Fläche, wenn es sie hat. Von dort können Sie darauf zoomen, es isolieren oder ausblenden.</string>
+    <string name="help_tool_search">Sucht die Zeichnung nach einem Text (einer Beschriftung, einem Namen, einer Notiz) und zoomt dorthin: eingeben, dann einen Treffer antippen.</string>
     <string name="help_tool_isolate">Zeigt nur das ausgewählte Objekt und blendet alles andere aus. „Alle einblenden“ holt den Rest zurück.</string>
     <string name="help_tool_hide">Blendet das ausgewählte Objekt aus. „Alle einblenden“ holt es zurück.</string>
     <string name="help_tool_show_all">Holt alles zurück, was Isolieren oder Ausblenden entfernt hat.</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">Sprache</string>
     <string name="help_language_body">Ab Android 13 legt Einstellungen → Sprache die Sprache der App fest oder folgt dem System. Die App startet dafür neu. Ältere Versionen nutzen die Systemsprache.</string>
     <string name="help_coordinates_title">Koordinatenanzeige</string>
-    <string name="help_coordinates_body">Einstellungen → Koordinaten legt Reihenfolge (N, E oder E, N), Einheiten, Nachkommastellen, die Richtung als Bezugswinkel oder Azimut fest und ob Breite und Länge unter dem ID Point stehen.</string>
+    <string name="help_coordinates_body">Einstellungen → Koordinaten legt Reihenfolge (N, E oder E, N), Einheiten, Nachkommastellen, die Richtung als Kurswinkel oder Azimut fest und ob Breite und Länge unter „Punkt identifizieren“ stehen.</string>
     <string name="help_rendering_title">GPU-Darstellung</string>
     <string name="help_rendering_body">Zeichnet für mehr Tempo mit dem Grafikchip. Schalten Sie sie in Einstellungen → Rendering oder im Menü aus, wenn eine Zeichnung falsch aussieht; dann übernimmt der Software-Renderer. Schnitt braucht die GPU.</string>
 </resources>

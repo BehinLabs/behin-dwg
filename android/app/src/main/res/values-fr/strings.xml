@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Dessine uniquement l\'objet sélectionné, tel qu\'il est vu maintenant.</string>
     <string name="selected_only">Objet sélectionné uniquement</string>
     <string name="save">Enregistrer</string>
+    <string name="share">Partager</string>
     <string name="layout">Présentation</string>
     <string name="search_layers">Rechercher des calques</string>
     <string name="clear_search">Effacer la recherche</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Accroché à un sommet</string>
     <string name="id_point_snapped_plane">Accroché · XY sur Z=0</string>
     <string name="wireframe">Fil de fer</string>
+    <string name="tool_search">Rechercher</string>
+    <string name="find_hint">Chercher dans les textes du dessin</string>
+    <string name="find_none">Rien ne correspond.</string>
 
     <string name="tools_measure">Mesurer</string>
     <string name="tools_survey">Topographie</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Latitude / longitude</string>
     <string name="latlon_decimal">Degrés</string>
     <string name="show_latlon">Afficher latitude / longitude</string>
-    <string name="show_latlon_hint">Avec ID Point, quand le système de coordonnées du dessin est connu.</string>
+    <string name="show_latlon_hint">Sous Identifier un point, quand le système de coordonnées du dessin est connu.</string>
+    <string name="calc_title">Calculatrice de coordonnées</string>
+    <string name="calc_from">De</string>
+    <string name="calc_to">Vers</string>
+    <string name="calc_swap">Inverser</string>
+    <string name="calc_longitude">Longitude</string>
+    <string name="calc_latitude">Latitude</string>
+    <string name="calc_easting">Est</string>
+    <string name="calc_northing">Nord</string>
+    <string name="calc_invalid">Impossible de convertir le point.</string>
+    <string name="calc_copy">Copier</string>
+    <string name="calc_hint">Convertir un point entre systèmes de coordonnées</string>
 
     <string name="tool_area">Aire</string>
     <string name="tool_angle">Angle</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">Touchez l’extrémité du second côté</string>
     <string name="snaps">Accrochages</string>
     <string name="snaps_defaults">Par défaut</string>
-    <string name="snaps_hint">Mesurer et le point ID s\'accrochent à ces points à portée de doigt. La perpendiculaire part du dernier point mesuré.</string>
+    <string name="snaps_hint">Mesurer et Identifier un point s\'accrochent à ces points à portée de doigt. La perpendiculaire part du dernier point mesuré.</string>
     <string name="snap_end">Extrémité</string>
     <string name="snap_mid">Milieu</string>
     <string name="snap_center">Centre</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">Accroché : %1$s · XY sur Z=0</string>
     <string name="measure_area_prompt">Touchez les sommets</string>
     <string name="undo">Annuler</string>
+    <string name="measure_keep">Garder</string>
+    <string name="measure_clear_kept">Effacer les gardés</string>
     <string name="perimeter">Périmètre %1$s</string>
     <string name="length">Longueur</string>
     <string name="area">Aire</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">Gauche %1$s</string>
     <string name="stake_cut">Déblai %1$s</string>
     <string name="stake_fill">Remblai %1$s</string>
+    <string name="gnss_title">Source de la position</string>
+    <string name="gnss_device">GPS de l\'appareil</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Choisir un récepteur</string>
+    <string name="gnss_none">Aucun récepteur apparié.</string>
+    <string name="gnss_hint">Un récepteur externe envoie ses mesures en NMEA par Bluetooth ; la position et l\'implantation les utilisent.</string>
     <string name="point_number">Numéro</string>
     <string name="point_code">Code</string>
     <string name="point_file_hint">Enregistré dans le dossier de l\'app, dans %1$s</string>
     <string name="record">Lever</string>
     <string name="point_recorded">Point %1$s enregistré dans %2$s</string>
     <string name="point_not_recorded">Point non enregistré : %1$s</string>
+    <string name="track_points">Trace : %1$d points</string>
+    <string name="track_recording">Trace en cours : %1$d points</string>
+    <string name="track_record">Enregistrer la trace</string>
+    <string name="track_stop">Arrêter</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Effacer</string>
+    <string name="track_hint">Le chemin de votre position est gardé avec le dessin et exporté en GPX.</string>
     <string name="tool_points">Points</string>
     <string name="point_elevation">Altitude</string>
     <string name="point_description">Description</string>
@@ -205,6 +235,14 @@
     <string name="points_save_csv">Enregistrer le CSV</string>
     <string name="points_saved">Points enregistrés : %1$d</string>
     <string name="points_not_saved">Points non enregistrés : %1$s</string>
+    <string name="points_import">Importer des points</string>
+    <string name="points_import_pick">Choisir un fichier…</string>
+    <string name="points_import_clear">Retirer les importés</string>
+    <string name="points_imported_count">Points importés ici : %1$d</string>
+    <string name="points_imported">%1$d points importés</string>
+    <string name="points_skipped">%1$d lignes non lues</string>
+    <string name="points_none_imported">Le fichier ne contient aucun point.</string>
+    <string name="import_failed">Échec de l\'import : %1$s</string>
     <string name="tool_basemap">Carte</string>
     <string name="basemap_show">Afficher la carte sous le dessin</string>
     <string name="basemap_hint">Les tuiles sont chargées à l\'affichage et gardées sur cet appareil.</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">Source de la carte</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">URL personnalisée</string>
+    <string name="basemap_mbtiles">Fichier MBTiles</string>
+    <string name="basemap_mbtiles_none">Aucun fichier choisi.</string>
+    <string name="basemap_mbtiles_pick">Choisir un fichier MBTiles…</string>
+    <string name="basemap_mbtiles_invalid">Ce n\'est pas un fichier MBTiles.</string>
+    <string name="basemap_mbtiles_set">Carte : %1$s</string>
     <string name="basemap_url">URL des tuiles</string>
     <string name="basemap_url_hint">URL https avec {z}, {x} et {y}</string>
     <string name="basemap_url_invalid">Exige https et {z}, {x} et {y}</string>

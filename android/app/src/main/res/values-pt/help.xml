@@ -18,11 +18,11 @@
     <string name="help_3d_body">Um modelo 3D gira com um dedo e amplia com dois. Wireframe mostra as arestas ocultas e Corte secciona o modelo por um plano. Use uma vista superior para distâncias reais em planta.</string>
     <string name="help_select_title">Selecionar objetos</string>
     <string name="help_select_body">Toque em um objeto para selecioná-lo; uma caixa tracejada o marca. Toque num espaço vazio para limpar a seleção. Uma parte de um bloco seleciona o bloco inteiro. Depois use Detalhes, Isolar, Ocultar ou Desmarcar na categoria Seleção.</string>
-    <string name="help_tool_distance">Toque em dois pontos; cada um se prende à geometria próxima. Na planta você obtém a distância horizontal, ΔE e ΔN e o rumo ou azimute, na grade que o ID Point mostra. Se as duas pontas têm cota, também ΔZ, distância inclinada e declividade.</string>
+    <string name="help_tool_distance">Toque em dois pontos; cada um se prende à geometria próxima. Na planta você obtém a distância horizontal, ΔE e ΔN e o rumo ou azimute, na grade que Identificar ponto mostra. Se as duas pontas têm cota, também ΔZ, distância inclinada e declividade.</string>
     <string name="help_tool_area">Toque nos cantos de uma região, quantos precisar; Desfazer no aviso remove o último. Área e perímetro aparecem em m² e hectares, ou em ft² e acres.</string>
     <string name="help_tool_angle">Toque na ponta do primeiro lado, depois no vértice e depois na ponta do segundo lado. O ângulo no vértice é mostrado.</string>
     <string name="help_tool_id_point">Mostra um círculo arrastável ligado a uma seta. A ponta da seta lê suas coordenadas enquanto você a move ou move o desenho, e se prende a vértices próximos. Só o círculo recebe toques; o resto do desenho mantém seus gestos.</string>
-    <string name="help_tool_snaps">Escolhe a que Distância, Área, Ângulo e ID Point se prendem: extremidade, ponto médio, centro, nó, inserção, interseção, perpendicular e mais próximo. A perpendicular parte do último ponto medido.</string>
+    <string name="help_tool_snaps">Escolhe a que Distância, Área, Ângulo e Identificar ponto se prendem: extremidade, ponto médio, centro, nó, inserção, interseção, perpendicular e mais próximo. A perpendicular parte do último ponto medido.</string>
     <string name="help_tool_coordinate_system">Mostra o sistema de coordenadas que o desenho declara e permite definir outro por código EPSG ou nome, além das unidades do desenho e de um fator de escala combinado. É guardado por desenho. O mapa, sua posição e latitude/longitude precisam dele.</string>
     <string name="help_tool_position">Mostra onde você está no desenho, com a direção da bússola se o aparelho tiver uma. Pede a permissão de localização, exige um desenho com sistema de coordenadas e funciona na planta do modelo.</string>
     <string name="help_tool_follow">Mantém a vista centrada na sua posição enquanto você se move. Arrastar o desenho com um dedo interrompe. Precisa de Minha posição.</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">Para desenhos 3D. Desligado desenha superfícies sombreadas; ligado mostra todas as arestas, inclusive as ocultas.</string>
     <string name="help_tool_deselect">Limpa a seleção do objeto.</string>
     <string name="help_tool_details">Mostra as propriedades do objeto selecionado, incluindo comprimento e área se houver. Daí você pode aproximar, isolar ou ocultá-lo.</string>
+    <string name="help_tool_search">Pesquisa no desenho um texto (um rótulo, um nome, uma nota) e dá zoom nele: digite e toque num resultado.</string>
     <string name="help_tool_isolate">Mostra só o objeto selecionado e oculta o resto. Mostrar tudo traz o resto de volta.</string>
     <string name="help_tool_hide">Oculta o objeto selecionado. Mostrar tudo o traz de volta.</string>
     <string name="help_tool_show_all">Traz de volta tudo que Isolar ou Ocultar retirou.</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">Idioma</string>
     <string name="help_language_body">No Android 13 ou superior, Configurações → Idioma define o idioma do app ou segue o sistema. O app reinicia para aplicá-lo. Versões anteriores usam o idioma do sistema.</string>
     <string name="help_coordinates_title">Exibição de coordenadas</string>
-    <string name="help_coordinates_body">Configurações → Coordenadas define a ordem (N, E ou E, N), as unidades, as casas decimais, a direção como rumo ou azimute e se latitude e longitude aparecem sob o ID Point.</string>
+    <string name="help_coordinates_body">Configurações → Coordenadas define a ordem (N, E ou E, N), as unidades, as casas decimais, a direção como rumo ou azimute e se latitude e longitude aparecem sob Identificar ponto.</string>
     <string name="help_rendering_title">Desenho com GPU</string>
     <string name="help_rendering_body">Desenha com o chip gráfico para ser mais rápido. Desative em Configurações → Renderização, ou no menu, se um desenho parecer errado; o renderizador por software assume. Corte precisa da GPU.</string>
 </resources>

@@ -15,14 +15,14 @@
     <string name="help_toolbar_title">Pasek narzędzi</string>
     <string name="help_toolbar_body">Wszystkie narzędzia są na dolnym pasku, w kategoriach. Stuknij kategorię, aby otworzyć jej narzędzia, potem narzędzie, aby je uruchomić. Kropka przy kategorii oznacza, że jeden z jej trybów jest włączony. Wyszarzone narzędzie wymaga najpierw czegoś, np. zaznaczonego obiektu.</string>
     <string name="help_3d_title">Modele 3D</string>
-    <string name="help_3d_body">Model 3D obraca się jednym palcem i powiększa dwoma. Wireframe pokazuje ukryte krawędzie, a Przekrój tnie model płaszczyzną. Użyj widoku z góry, aby uzyskać prawdziwe odległości na planie.</string>
+    <string name="help_3d_body">Model 3D obraca się jednym palcem i powiększa dwoma. Szkielet pokazuje ukryte krawędzie, a Przekrój tnie model płaszczyzną. Użyj widoku z góry, aby uzyskać prawdziwe odległości na planie.</string>
     <string name="help_select_title">Zaznaczanie obiektów</string>
     <string name="help_select_body">Stuknij obiekt, aby go zaznaczyć; przerywana ramka go oznacza. Stuknij puste miejsce, aby odznaczyć. Część bloku zaznacza cały blok. Potem użyj Szczegóły, Izoluj, Ukryj lub Odznacz w kategorii Zaznaczanie.</string>
-    <string name="help_tool_distance">Stuknij dwa punkty; każdy przyciąga się do pobliskiej geometrii. Na planie dostajesz odległość poziomą, ΔE i ΔN oraz kierunek lub azymut na siatce, którą pokazuje ID Point. Gdy oba końce mają wysokości, także ΔZ, odległość skośną i spadek.</string>
+    <string name="help_tool_distance">Stuknij dwa punkty; każdy przyciąga się do pobliskiej geometrii. Na planie dostajesz odległość poziomą, ΔE i ΔN oraz rumb lub azymut na siatce, którą pokazuje Identyfikacja punktu. Gdy oba końce mają wysokości, także ΔZ, odległość skośną i spadek.</string>
     <string name="help_tool_area">Stuknij narożniki obszaru, ile potrzeba; Cofnij w komunikacie usuwa ostatni. Pole i obwód są w m² i hektarach albo ft² i akrach.</string>
     <string name="help_tool_angle">Stuknij koniec pierwszego ramienia, potem wierzchołek, potem koniec drugiego ramienia. Pokazany jest kąt przy wierzchołku.</string>
     <string name="help_tool_id_point">Pokazuje przeciągane kółko połączone ze strzałką. Koniec strzałki odczytuje współrzędne, gdy przesuwasz go lub rysunek, i przyciąga się do pobliskich wierzchołków. Dotyk przyjmuje tylko kółko; reszta rysunku zachowuje swoje gesty.</string>
-    <string name="help_tool_snaps">Wybiera, do czego przyciągają Odległość, Pole, Kąt i ID Point: punkt końcowy, środek, środek okręgu, węzeł, wstawienie, przecięcie, prostopadły i najbliższy. Prostopadły spada z ostatnio zmierzonego punktu.</string>
+    <string name="help_tool_snaps">Wybiera, do czego przyciągają Odległość, Pole, Kąt i Identyfikacja punktu: punkt końcowy, punkt środkowy, środek, węzeł, punkt wstawienia, przecięcie, prostopadła i najbliższy. Prostopadła spada z ostatnio zmierzonego punktu.</string>
     <string name="help_tool_coordinate_system">Pokazuje układ współrzędnych zadeklarowany w rysunku i pozwala ustawić inny przez kod EPSG lub nazwę, jednostki rysunku i łączny współczynnik skali. Jest zapisany osobno dla każdego rysunku. Mapa, twoja pozycja i szerokość/długość go potrzebują.</string>
     <string name="help_tool_position">Pokazuje, gdzie jesteś na rysunku, z kierunkiem kompasu, jeśli urządzenie go ma. Prosi o zgodę na lokalizację, wymaga rysunku z układem współrzędnych i działa na planie modelu.</string>
     <string name="help_tool_follow">Utrzymuje widok wyśrodkowany na twojej pozycji podczas ruchu. Przeciągnięcie rysunku jednym palcem to zatrzymuje. Wymaga Mojej pozycji.</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">Dla rysunków 3D. Wyłączone rysuje cieniowane powierzchnie; włączone pokazuje wszystkie krawędzie, także ukryte.</string>
     <string name="help_tool_deselect">Odznacza obiekt.</string>
     <string name="help_tool_details">Pokazuje właściwości zaznaczonego obiektu, w tym długość i pole, jeśli je ma. Stąd możesz go przybliżyć, wyizolować lub ukryć.</string>
+    <string name="help_tool_search">Szuka w rysunku tekstu (podpisu, nazwy, notatki) i przybliża do niego: wpisz, a potem dotknij wyniku.</string>
     <string name="help_tool_isolate">Pokazuje tylko zaznaczony obiekt i ukrywa resztę. Pokaż wszystko przywraca resztę.</string>
     <string name="help_tool_hide">Ukrywa zaznaczony obiekt. Pokaż wszystko go przywraca.</string>
     <string name="help_tool_show_all">Przywraca wszystko, co zabrało Izoluj lub Ukryj.</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">Język</string>
     <string name="help_language_body">Od Androida 13 Ustawienia → Język ustawia język aplikacji lub podąża za systemem. Aplikacja uruchomi się ponownie, aby go zastosować. Starsze wersje używają języka systemu.</string>
     <string name="help_coordinates_title">Wyświetlanie współrzędnych</string>
-    <string name="help_coordinates_body">Ustawienia → Współrzędne ustawiają kolejność (N, E lub E, N), jednostki, miejsca po przecinku, kierunek jako kierunek lub azymut oraz czy szerokość i długość widać pod ID Point.</string>
+    <string name="help_coordinates_body">Ustawienia → Współrzędne ustawiają kolejność (N, E lub E, N), jednostki, miejsca po przecinku, kierunek jako rumb lub azymut oraz czy szerokość i długość widać pod Identyfikacją punktu.</string>
     <string name="help_rendering_title">Rysowanie na GPU</string>
     <string name="help_rendering_body">Rysuje układem graficznym dla szybkości. Wyłącz w Ustawienia → Renderowanie lub w menu, jeśli rysunek wygląda źle; wtedy działa renderer programowy. Przekrój wymaga GPU.</string>
 </resources>

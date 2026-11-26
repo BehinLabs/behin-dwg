@@ -15,14 +15,14 @@
     <string name="help_toolbar_title">ツールバー</string>
     <string name="help_toolbar_body">すべてのツールは下部のバーにカテゴリ別に並んでいます。カテゴリをタップするとそのツールが開き、ツールをタップすると実行されます。カテゴリの点は、そのモードのどれかがオンであることを示します。グレーのツールは、選択されたオブジェクトなど、先に必要なものがあります。</string>
     <string name="help_3d_title">3D モデル</string>
-    <string name="help_3d_body">3D モデルは 1 本指で回転、ピンチで拡大縮小します。Wireframe は隠れた辺を表示し、「断面」は平面でモデルを切ります。平面図の正確な距離には真上からの表示を使います。</string>
+    <string name="help_3d_body">3D モデルは 1 本指で回転、ピンチで拡大縮小します。ワイヤーフレームは隠れた辺を表示し、「断面」は平面でモデルを切ります。平面図の正確な距離には真上からの表示を使います。</string>
     <string name="help_select_title">オブジェクトの選択</string>
     <string name="help_select_body">オブジェクトをタップして選択すると、破線の枠で示されます。何もない所をタップすると選択が解除されます。ブロックの一部はブロック全体を選択します。その後、「選択」カテゴリの「詳細」「分離」「非表示」「選択解除」を使います。</string>
-    <string name="help_tool_distance">2 点をタップします。各点は近くの図形にスナップします。平面図では、ID Point が示すグリッド上の水平距離、ΔE と ΔN、方位または方位角が得られます。両端に高さがあれば、ΔZ、斜距離、勾配も表示されます。</string>
+    <string name="help_tool_distance">2 点をタップします。各点は近くの図形にスナップします。平面図では、「点を識別」が示すグリッド上の水平距離、ΔE と ΔN、象限角または方位角が得られます。両端に高さがあれば、ΔZ、斜距離、勾配も表示されます。</string>
     <string name="help_tool_area">領域の角を必要なだけタップします。メッセージの「元に戻す」で最後の点を取り消せます。面積と周長が m² とヘクタール、または ft² とエーカーで表示されます。</string>
     <string name="help_tool_angle">最初の辺の端、頂点、2 番目の辺の端の順にタップします。頂点の角度が表示されます。</string>
     <string name="help_tool_id_point">矢印につながったドラッグ可能な円を表示します。矢印の先は、それや図面を動かすたびに座標を読み取り、近くの頂点にスナップします。タッチを受け付けるのは円だけで、図面のほかの部分は通常のジェスチャーのままです。</string>
-    <string name="help_tool_snaps">「距離」「面積」「角度」と ID Point がスナップする対象を選びます。端点、中点、中心、ノード、挿入点、交点、垂線、最近接点です。垂線は最後に測った点から下ろされます。</string>
+    <string name="help_tool_snaps">「距離」「面積」「角度」「点を識別」がスナップする対象を選びます。端点、中点、中心、ノード、挿入基点、交点、垂線、近接点です。垂線は最後に測った点から下ろされます。</string>
     <string name="help_tool_coordinate_system">図面が宣言している座標系を表示し、EPSG コードまたは名前で別の座標系、図面の単位、結合縮尺係数を設定できます。図面ごとに保存されます。地図、現在地、緯度経度に必要です。</string>
     <string name="help_tool_position">図面上の現在地を表示します。端末にコンパスがあれば向きも表示します。位置情報の許可を求め、座標系のある図面が必要で、モデルの平面図で動作します。</string>
     <string name="help_tool_follow">移動中、表示を現在地の中心に保ちます。1 本指で図面をドラッグすると止まります。「現在地」が必要です。</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">3D 図面用です。オフではシェーディングされた面を、オンでは隠れた辺を含むすべての辺を表示します。</string>
     <string name="help_tool_deselect">オブジェクトの選択を解除します。</string>
     <string name="help_tool_details">選択したオブジェクトのプロパティを、長さや面積があればそれも含めて表示します。ここからズーム、分離、非表示ができます。</string>
+    <string name="help_tool_search">図面内の文字 (ラベル、部屋の名前、注記) を検索してそこへズームします。入力して結果をタップしてください。</string>
     <string name="help_tool_isolate">選択したオブジェクトだけを表示し、ほかをすべて隠します。「すべて表示」で元に戻ります。</string>
     <string name="help_tool_hide">選択したオブジェクトを隠します。「すべて表示」で元に戻ります。</string>
     <string name="help_tool_show_all">「分離」や「非表示」で隠したものをすべて元に戻します。</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">言語</string>
     <string name="help_language_body">Android 13 以降では、設定 → 言語でアプリの言語を設定するか、システムに従います。適用のためアプリが再起動します。それ以前のバージョンではシステムの言語を使います。</string>
     <string name="help_coordinates_title">座標の表示</string>
-    <string name="help_coordinates_body">設定 → 座標で、順序（N, E または E, N）、単位、小数桁、方位または方位角の表記、ID Point の下に緯度経度を表示するかを設定します。</string>
+    <string name="help_coordinates_body">設定 → 座標で、順序（N, E または E, N）、単位、小数桁、象限角または方位角の表記、「点を識別」の下に緯度経度を表示するかを設定します。</string>
     <string name="help_rendering_title">GPU 描画</string>
     <string name="help_rendering_body">速度のためグラフィックチップで描画します。図面が正しく表示されない場合は、設定 → レンダリングまたはメニューでオフにします。ソフトウェア描画に切り替わります。「断面」には GPU が必要です。</string>
 </resources>

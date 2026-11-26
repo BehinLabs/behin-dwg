@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">선택한 개체만 현재 보이는 대로 그립니다.</string>
     <string name="selected_only">선택한 개체만</string>
     <string name="save">저장</string>
+    <string name="share">공유</string>
     <string name="layout">배치</string>
     <string name="search_layers">레이어 검색</string>
     <string name="clear_search">검색 지우기</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">꼭짓점에 스냅</string>
     <string name="id_point_snapped_plane">스냅 · Z=0 평면의 XY</string>
     <string name="wireframe">와이어프레임</string>
+    <string name="tool_search">찾기</string>
+    <string name="find_hint">도면의 문자 검색</string>
+    <string name="find_none">일치하는 것이 없습니다</string>
 
     <string name="tools_measure">측정</string>
     <string name="tools_survey">측량</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">위도 / 경도</string>
     <string name="latlon_decimal">도</string>
     <string name="show_latlon">위도 / 경도 표시</string>
-    <string name="show_latlon_hint">도면의 좌표계를 알 때 ID Point 아래에 표시합니다.</string>
+    <string name="show_latlon_hint">도면의 좌표계를 알 때 점 확인 아래에 표시합니다.</string>
+    <string name="calc_title">좌표 변환</string>
+    <string name="calc_from">변환 전</string>
+    <string name="calc_to">변환 후</string>
+    <string name="calc_swap">바꾸기</string>
+    <string name="calc_longitude">경도</string>
+    <string name="calc_latitude">위도</string>
+    <string name="calc_easting">동좌표</string>
+    <string name="calc_northing">북좌표</string>
+    <string name="calc_invalid">점을 변환할 수 없습니다</string>
+    <string name="calc_copy">복사</string>
+    <string name="calc_hint">좌표계 사이에서 점을 변환합니다</string>
 
     <string name="tool_area">면적</string>
     <string name="tool_angle">각도</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">두 번째 변의 끝을 탭하세요</string>
     <string name="snaps">스냅</string>
     <string name="snaps_defaults">기본값</string>
-    <string name="snaps_hint">측정과 ID 점은 손가락 범위 안에서 이 점들에 스냅합니다. 수직은 마지막으로 측정한 점에서 내립니다.</string>
+    <string name="snaps_hint">측정과 점 확인은 손가락 범위 안에서 이 점들에 스냅합니다. 수직은 마지막으로 측정한 점에서 내립니다.</string>
     <string name="snap_end">끝점</string>
     <string name="snap_mid">중간점</string>
     <string name="snap_center">중심</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">%1$s에 스냅 · Z=0의 XY</string>
     <string name="measure_area_prompt">모서리를 탭하세요</string>
     <string name="undo">실행 취소</string>
+    <string name="measure_keep">유지</string>
+    <string name="measure_clear_kept">유지한 것 삭제</string>
     <string name="perimeter">둘레 %1$s</string>
     <string name="length">길이</string>
     <string name="area">면적</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">왼쪽 %1$s</string>
     <string name="stake_cut">절토 %1$s</string>
     <string name="stake_fill">성토 %1$s</string>
+    <string name="gnss_title">위치 소스</string>
+    <string name="gnss_device">기기 GPS</string>
+    <string name="gnss_bluetooth">블루투스</string>
+    <string name="gnss_pick">수신기 선택</string>
+    <string name="gnss_none">페어링된 수신기가 없습니다</string>
+    <string name="gnss_hint">외부 수신기가 NMEA로 블루투스를 통해 측정을 보냅니다. 내 위치와 측설에 사용됩니다.</string>
     <string name="point_number">번호</string>
     <string name="point_code">코드</string>
     <string name="point_file_hint">앱 폴더의 %1$s에 저장됩니다</string>
     <string name="record">기록</string>
     <string name="point_recorded">점 %1$s을(를) %2$s에 저장했습니다</string>
     <string name="point_not_recorded">점을 저장하지 못했습니다: %1$s</string>
+    <string name="track_points">경로: %1$d개 점</string>
+    <string name="track_recording">경로 기록 중: %1$d개 점</string>
+    <string name="track_record">경로 기록</string>
+    <string name="track_stop">중지</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">지우기</string>
+    <string name="track_hint">내 위치의 경로가 도면과 함께 저장되고 GPX로 내보낼 수 있습니다.</string>
     <string name="tool_points">점</string>
     <string name="point_elevation">표고</string>
     <string name="point_description">설명</string>
@@ -205,6 +235,14 @@
     <string name="points_save_csv">CSV 저장</string>
     <string name="points_saved">점을 저장했습니다: %1$d</string>
     <string name="points_not_saved">점을 저장하지 못했습니다: %1$s</string>
+    <string name="points_import">점 가져오기</string>
+    <string name="points_import_pick">파일 선택…</string>
+    <string name="points_import_clear">가져온 것 제거</string>
+    <string name="points_imported_count">가져온 점: %1$d개</string>
+    <string name="points_imported">점 %1$d개를 가져왔습니다</string>
+    <string name="points_skipped">%1$d줄을 읽지 못했습니다</string>
+    <string name="points_none_imported">파일에 점이 없습니다</string>
+    <string name="import_failed">가져오기 실패: %1$s</string>
     <string name="tool_basemap">지도</string>
     <string name="basemap_show">도면 아래에 지도 표시</string>
     <string name="basemap_hint">타일은 볼 때 받아 이 기기에 보관됩니다.</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">지도 출처</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">사용자 URL</string>
+    <string name="basemap_mbtiles">MBTiles 파일</string>
+    <string name="basemap_mbtiles_none">선택한 파일 없음</string>
+    <string name="basemap_mbtiles_pick">MBTiles 파일 선택…</string>
+    <string name="basemap_mbtiles_invalid">MBTiles 파일이 아닙니다</string>
+    <string name="basemap_mbtiles_set">지도: %1$s</string>
     <string name="basemap_url">타일 URL</string>
     <string name="basemap_url_hint">{z}, {x}, {y}가 있는 https URL</string>
     <string name="basemap_url_invalid">https와 {z}, {x}, {y}가 필요합니다</string>
@@ -220,7 +263,7 @@
     <string name="basemap_policy">공개 타일 서버는 과도한 사용을 제한합니다. 작업 구역 안에서만 쓰세요.</string>
     <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
     <string name="basemap_attribution_custom">지도: 사용자 출처</string>
-    <string name="basemap_unavailable">위치가 지정된 도면의 모델 평면에서 지도를 표시합니다.</string>
+    <string name="basemap_unavailable">먼저 위치가 지정된 도면의 모델 평면에서 지도를 표시하세요.</string>
     <string name="basemap_caching">타일 저장 중…</string>
     <string name="basemap_cached">타일 %1$d개 저장함</string>
     <string name="basemap_cache_partial">타일 %2$d개 중 %1$d개 저장함</string>

@@ -60,6 +60,7 @@
     <string name="export_hint_view_selected">Draws only the selected object, as seen now.</string>
     <string name="selected_only">Selected object only</string>
     <string name="save">Save</string>
+    <string name="share">Share</string>
 
     <string name="layout">Layout</string>
     <string name="search_layers">Search layers</string>
@@ -114,6 +115,9 @@
     <string name="id_point_snapped">Snapped to vertex</string>
     <string name="id_point_snapped_plane">Snapped · XY on Z=0</string>
     <string name="wireframe">Wireframe</string>
+    <string name="tool_search">Find</string>
+    <string name="find_hint">Search the drawing\'s texts</string>
+    <string name="find_none">Nothing matches.</string>
 
     <string name="tools_measure">Measure</string>
     <string name="tools_survey">Survey</string>
@@ -156,6 +160,17 @@
     <string name="latlon_decimal">Degrees</string>
     <string name="show_latlon">Show latitude / longitude</string>
     <string name="show_latlon_hint">Under the ID Point, when the drawing\'s coordinate system is known.</string>
+    <string name="calc_title">Coordinate calculator</string>
+    <string name="calc_from">From</string>
+    <string name="calc_to">To</string>
+    <string name="calc_swap">Swap</string>
+    <string name="calc_longitude">Longitude</string>
+    <string name="calc_latitude">Latitude</string>
+    <string name="calc_easting">Easting</string>
+    <string name="calc_northing">Northing</string>
+    <string name="calc_invalid">The point does not transform.</string>
+    <string name="calc_copy">Copy</string>
+    <string name="calc_hint">Convert a point between coordinate systems</string>
 
     <string name="tool_area">Area</string>
     <string name="tool_angle">Angle</string>
@@ -177,6 +192,8 @@
     <string name="snapped_to_plane">Snapped to %1$s · XY on Z=0</string>
     <string name="measure_area_prompt">Tap the corners</string>
     <string name="undo">Undo</string>
+    <string name="measure_keep">Keep</string>
+    <string name="measure_clear_kept">Clear kept</string>
     <string name="perimeter">Perimeter %1$s</string>
     <string name="length">Length</string>
     <string name="area">Area</string>
@@ -204,12 +221,25 @@
     <string name="stake_left">Left %1$s</string>
     <string name="stake_cut">Cut %1$s</string>
     <string name="stake_fill">Fill %1$s</string>
+    <string name="gnss_title">Position source</string>
+    <string name="gnss_device">Device GPS</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Choose receiver</string>
+    <string name="gnss_none">No paired receiver.</string>
+    <string name="gnss_hint">An external receiver sends its fixes as NMEA over Bluetooth; the position and the stakeout use them.</string>
     <string name="point_number">Number</string>
     <string name="point_code">Code</string>
     <string name="point_file_hint">Saved in the app\'s folder, to %1$s</string>
     <string name="record">Record</string>
     <string name="point_recorded">Point %1$s saved to %2$s</string>
     <string name="point_not_recorded">Point not saved: %1$s</string>
+    <string name="track_points">Track: %1$d points</string>
+    <string name="track_recording">Recording track: %1$d points</string>
+    <string name="track_record">Record track</string>
+    <string name="track_stop">Stop</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Clear</string>
+    <string name="track_hint">Your position\'s path is kept with the drawing and exports as GPX.</string>
     <string name="tool_points">Points</string>
     <string name="point_elevation">Elevation</string>
     <string name="point_description">Description</string>
@@ -225,6 +255,14 @@
     <string name="points_save_csv">Save CSV</string>
     <string name="points_saved">Points saved: %1$d</string>
     <string name="points_not_saved">Points not saved: %1$s</string>
+    <string name="points_import">Import points</string>
+    <string name="points_import_pick">Choose a file…</string>
+    <string name="points_import_clear">Remove imported</string>
+    <string name="points_imported_count">Imported points here: %1$d</string>
+    <string name="points_imported">Imported %1$d points</string>
+    <string name="points_skipped">%1$d lines not read</string>
+    <string name="points_none_imported">The file has no points.</string>
+    <string name="import_failed">Import failed: %1$s</string>
     <string name="tool_basemap">Map</string>
     <string name="basemap_show">Show map under the drawing</string>
     <string name="basemap_hint">Tiles are fetched as you view and kept on this device.</string>
@@ -232,6 +270,11 @@
     <string name="basemap_source">Map source</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">Custom URL</string>
+    <string name="basemap_mbtiles">MBTiles file</string>
+    <string name="basemap_mbtiles_none">No file chosen.</string>
+    <string name="basemap_mbtiles_pick">Choose an MBTiles file…</string>
+    <string name="basemap_mbtiles_invalid">Not an MBTiles file.</string>
+    <string name="basemap_mbtiles_set">Map: %1$s</string>
     <string name="basemap_url">Tile URL</string>
     <string name="basemap_url_hint">https URL with {z}, {x} and {y}</string>
     <string name="basemap_url_invalid">Needs https and {z}, {x} and {y}</string>

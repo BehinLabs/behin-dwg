@@ -7,6 +7,15 @@ import android.util.Log
 /** Whether the interface and the drawing follow the system's light or dark setting. */
 enum class ThemeMode { System, Light, Dark }
 
+/** Where the position's fixes come from. */
+enum class GnssSource {
+    /** The device's own location (the fused provider, or GPS and the network). */
+    Device,
+
+    /** An external receiver over Bluetooth, sending NMEA sentences. */
+    Bluetooth,
+}
+
 /** Where the interface's colours come from. */
 enum class ColorSource {
     /** The wallpaper's Material You colours (Android 12+). */
@@ -32,6 +41,10 @@ data class AppSettings(
     val snapModes: Int = SnapMode.defaults,
     /** The map under the drawing: its source and opacity. */
     val basemap: BasemapPrefs = BasemapPrefs(),
+    /** Where the position's fixes come from (an external receiver's address and name, when Bluetooth). */
+    val gnss: GnssSource = GnssSource.Device,
+    val gnssAddress: String = "",
+    val gnssName: String = "",
 ) {
     /** The light/dark choice as the activity keeps it: null follows the system. */
     val darkOverride: Boolean?
@@ -58,8 +71,12 @@ class SettingsStore(context: Context) {
             basemap = BasemapPrefs(
                 provider = prefs.enum(MAP_PROVIDER, d.basemap.provider),
                 customTemplate = prefs.getString(MAP_URL, null).orEmpty(),
+                mbtilesName = prefs.getString(MAP_MBTILES, null).orEmpty(),
                 opacity = prefs.getFloat(MAP_OPACITY, d.basemap.opacity),
             ),
+            gnss = prefs.enum(GNSS, d.gnss),
+            gnssAddress = prefs.getString(GNSS_ADDRESS, null).orEmpty(),
+            gnssName = prefs.getString(GNSS_NAME, null).orEmpty(),
         )
     }
 
@@ -91,7 +108,11 @@ class SettingsStore(context: Context) {
             .putInt(SNAPS, s.snapModes)
             .putString(MAP_PROVIDER, s.basemap.provider.name)
             .putString(MAP_URL, s.basemap.customTemplate)
+            .putString(MAP_MBTILES, s.basemap.mbtilesName)
             .putFloat(MAP_OPACITY, s.basemap.opacity)
+            .putString(GNSS, s.gnss.name)
+            .putString(GNSS_ADDRESS, s.gnssAddress)
+            .putString(GNSS_NAME, s.gnssName)
             .apply()
     }
 
@@ -117,6 +138,10 @@ class SettingsStore(context: Context) {
         const val SNAPS = "snap_modes"
         const val MAP_PROVIDER = "map_provider"
         const val MAP_URL = "map_url"
+        const val MAP_MBTILES = "map_mbtiles"
         const val MAP_OPACITY = "map_opacity"
+        const val GNSS = "gnss_source"
+        const val GNSS_ADDRESS = "gnss_address"
+        const val GNSS_NAME = "gnss_name"
     }
 }

@@ -275,13 +275,15 @@ class DrawingView(context: Context) : View(context), Viewer {
         return viewXY(x, y, shown.azimuth, shown.elevation)
     }
 
+    override fun drawingPointOf(vx: Double, vy: Double): Pair<Double, Double>? {
+        if (drawing == null) return null
+        return drawingXY(vx, vy, shown.azimuth, shown.elevation)
+    }
+
     override fun lookAt(x: Double, y: Double, rotation: Double?) = nav.lookAt(x, y, rotation)
 
-    override fun coordinateAt(x: Float, y: Float): Pair<Double, Double>? {
-        if (drawing == null) return null
-        val p = nav.toWorld(x, y)
-        return drawingXY(p.first, p.second, shown.azimuth, shown.elevation)
-    }
+    override fun coordinateAt(x: Float, y: Float): Pair<Double, Double>? =
+        nav.toWorld(x, y).let { drawingPointOf(it.first, it.second) }
 
     override fun snapPoint(x: Float, y: Float, result: (IdPointSnap?) -> Unit) {
         val d = drawing

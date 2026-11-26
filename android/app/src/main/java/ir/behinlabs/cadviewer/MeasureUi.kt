@@ -6,10 +6,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
@@ -66,9 +69,13 @@ fun MeasurePrompt(state: AppState, modifier: Modifier = Modifier) {
             color = colors.surfaceContainerHigh.copy(alpha = 0.92f),
             contentColor = colors.onSurface,
         ) {
-            Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 val area = state.measureMode == MeasureMode.Area
                 val angle = state.measureMode == MeasureMode.Angle
+                val plan = state.measureAngle?.let { abs(it.elevation - 90.0) < 1e-6 } ?: true
                 Text(
                     when {
                         area -> stringResource(R.string.measure_area_prompt)
@@ -89,6 +96,21 @@ fun MeasurePrompt(state: AppState, modifier: Modifier = Modifier) {
                 if ((area || angle) && state.measure.isNotEmpty()) {
                     TextButton({ state.actions.undoMeasure() }, contentPadding = PaddingValues(horizontal = 10.dp)) {
                         Text(stringResource(R.string.undo))
+                    }
+                }
+                val complete = when {
+                    area -> state.measure.size >= 3
+                    angle -> state.measure.size == 3
+                    else -> state.measure.size == 2
+                }
+                if (complete && state.layout == 0u && plan) {
+                    TextButton({ state.actions.keepMeasure() }, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                        Text(stringResource(R.string.measure_keep))
+                    }
+                }
+                if (state.savedMeasures.isNotEmpty() && state.layout == 0u) {
+                    TextButton({ state.actions.clearSavedMeasures() }, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                        Text(stringResource(R.string.measure_clear_kept))
                     }
                 }
                 val done = when {
@@ -152,14 +174,14 @@ internal fun angleLines(points: List<MeasurePoint>): Pair<String, List<String>>?
 }
 
 /** The arc of radius `r` at `v` from the ray to `a` to the ray to `b`, the short way round. */
-private fun DrawScope.drawAngleArc(a: Offset, v: Offset, b: Offset, r: Float, width: Float) {
+private fun DrawScope.drawAngleArc(a: Offset, v: Offset, b: Offset, r: Float, width: Float, color: Color) {
     val start = Math.toDegrees(atan2((a.y - v.y).toDouble(), (a.x - v.x).toDouble())).toFloat()
     val end = Math.toDegrees(atan2((b.y - v.y).toDouble(), (b.x - v.x).toDouble())).toFloat()
     // Sweep in (-180, 180]: the interior angle.
     var sweep = (end - start) % 360f
     if (sweep > 180f) sweep -= 360f else if (sweep <= -180f) sweep += 360f
     drawArc(
-        MeasureAccent, start, sweep, false, Offset(v.x - r, v.y - r), Size(2 * r, 2 * r), style = Stroke(width),
+        color, start, sweep, false, Offset(v.x - r, v.y - r), Size(2 * r, 2 * r), style = Stroke(width),
     )
 }
 
@@ -204,54 +226,119 @@ fun MeasureOverlay(state: AppState) {
             screen.toPixel(p.x, p.y).let { (px, py) -> Offset(px.toFloat(), py.toFloat()) }
         val width = 2.dp.toPx()
         val px = points.map(::at)
-        if (area && px.size >= 2) {
-            val ring = Path().apply {
-                moveTo(px[0].x, px[0].y)
-                px.drop(1).forEach { lineTo(it.x, it.y) }
-                close()
-            }
-            if (px.size >= 3) drawPath(ring, MeasureAccent.copy(alpha = 0.18f))
-            drawPath(ring, MeasureAccent, style = Stroke(width))
-        } else if (angle && px.size >= 2) {
-            // The arms meet at the second point, the vertex.
-            drawLine(MeasureAccent, px[1], px[0], width)
-            if (px.size == 3) {
-                drawLine(MeasureAccent, px[1], px[2], width)
-                drawAngleArc(px[0], px[1], px[2], 26.dp.toPx(), width)
-            }
-        } else if (px.size == 2) {
-            drawLine(MeasureAccent, px[0], px[1], width)
-        }
-        // A ring where the finger was; the snap's own marker where it snapped.
-        points.zip(px).forEach { (p, o) ->
-            val kind = p.kind
-            if (kind != null) {
-                drawCircle(MeasureAccent.copy(alpha = 0.22f), 10.dp.toPx(), o)
-                drawSnapGlyph(kind, o, 6.dp.toPx(), MeasureAccent, width)
-            } else {
-                drawCircle(MeasureAccent.copy(alpha = 0.25f), 9.dp.toPx(), o)
-                drawCircle(MeasureAccent, 7.dp.toPx(), o, style = Stroke(width))
-            }
-            drawCircle(MeasureAccent, 1.5.dp.toPx(), o)
-        }
+        drawMeasureShapes(if (area) MeasureMode.Area else if (angle) MeasureMode.Angle else MeasureMode.Distance, points, px, width, MeasureAccent)
         val (main, rest) = label ?: return@Canvas
-        val s = buildAnnotatedString {
-            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 18.sp)) { append(main) }
-            rest.forEach { append("\n"); append(it) }
-        }
-        val pad = 10.dp.toPx()
-        val laid = text.measure(
-            s,
-            TextStyle(color = Color.White, fontSize = 14.sp, lineHeight = 22.sp),
-            constraints = Constraints(maxWidth = (size.width - 2 * pad - 8.dp.toPx()).toInt().coerceAtLeast(1)),
-        )
-        // Over the middle of the line, or the ring's centre.
         val mid = if (angle && px.size == 3) px[1] else Offset(px.sumOf { it.x.toDouble() }.toFloat() / px.size, px.sumOf { it.y.toDouble() }.toFloat() / px.size)
-        val w = laid.size.width + 2 * pad
-        val h = laid.size.height + 2 * pad
-        val x = (mid.x - w / 2).coerceIn(4.dp.toPx(), (size.width - w - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))
-        val y = (mid.y - h - 8.dp.toPx()).let { if (it < 0) mid.y + 8.dp.toPx() else it }
-        drawRoundRect(Color.Black.copy(alpha = 0.78f), Offset(x, y), Size(w, h), CornerRadius(6.dp.toPx()))
-        drawText(laid, topLeft = Offset(x + pad, y + pad))
+        drawMeasureLabel(text, main, rest, mid, size)
     }
+}
+
+/** What the points join to and mark, as the measure tool draws them (and a kept measurement reuses). */
+internal fun DrawScope.drawMeasureShapes(mode: MeasureMode, points: List<MeasurePoint>, px: List<Offset>, width: Float, color: Color) {
+    val area = mode == MeasureMode.Area
+    val angle = mode == MeasureMode.Angle
+    if (area && px.size >= 2) {
+        val ring = Path().apply {
+            moveTo(px[0].x, px[0].y)
+            px.drop(1).forEach { lineTo(it.x, it.y) }
+            close()
+        }
+        if (px.size >= 3) drawPath(ring, color.copy(alpha = 0.18f))
+        drawPath(ring, color, style = Stroke(width))
+    } else if (angle && px.size >= 2) {
+        // The arms meet at the second point, the vertex.
+        drawLine(color, px[1], px[0], width)
+        if (px.size == 3) {
+            drawLine(color, px[1], px[2], width)
+            drawAngleArc(px[0], px[1], px[2], 26.dp.toPx(), width, color)
+        }
+    } else if (px.size == 2) {
+        drawLine(color, px[0], px[1], width)
+    }
+    // A ring where the finger was; the snap's own marker where it snapped.
+    points.zip(px).forEach { (p, o) ->
+        val kind = p.kind
+        if (kind != null) {
+            drawCircle(color.copy(alpha = 0.22f), 10.dp.toPx(), o)
+            drawSnapGlyph(kind, o, 6.dp.toPx(), color, width)
+        } else {
+            drawCircle(color.copy(alpha = 0.25f), 9.dp.toPx(), o)
+            drawCircle(color, 7.dp.toPx(), o, style = Stroke(width))
+        }
+        drawCircle(color, 1.5.dp.toPx(), o)
+    }
+}
+
+/** A measurement's figures in a rounded box over its middle (a kept one draws the same, dimmer). */
+internal fun DrawScope.drawMeasureLabel(
+    text: TextMeasurer,
+    main: String,
+    rest: List<String>,
+    mid: Offset,
+    size: Size,
+) {
+    val s = buildAnnotatedString {
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, fontSize = 18.sp)) { append(main) }
+        rest.forEach { append("\n"); append(it) }
+    }
+    val pad = 10.dp.toPx()
+    val laid = text.measure(
+        s,
+        TextStyle(color = Color.White, fontSize = 14.sp, lineHeight = 22.sp),
+        constraints = Constraints(maxWidth = (size.width - 2 * pad - 8.dp.toPx()).toInt().coerceAtLeast(1)),
+    )
+    val w = laid.size.width + 2 * pad
+    val h = laid.size.height + 2 * pad
+    val x = (mid.x - w / 2).coerceIn(4.dp.toPx(), (size.width - w - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))
+    val y = (mid.y - h - 8.dp.toPx()).let { if (it < 0) mid.y + 8.dp.toPx() else it }
+    drawRoundRect(Color.Black.copy(alpha = 0.78f), Offset(x, y), Size(w, h), CornerRadius(6.dp.toPx()))
+    drawText(laid, topLeft = Offset(x + pad, y + pad))
+}
+
+/** The measurements kept for this drawing, drawn while the view is a plan of the model. */
+@Composable
+fun SavedMeasuresOverlay(state: AppState) {
+    val saved = state.savedMeasures
+    if (saved.isEmpty() || !state.hasDrawing || state.unloading || state.layout != 0u) return
+    val text = rememberTextMeasurer()
+    var tick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) withFrameNanos { tick = it }
+    }
+    // The figures are worked out as it draws, so a change of placement reads true.
+    val labels = saved.map { m -> savedLabel(state, m) }
+    Canvas(Modifier.fillMaxSize()) {
+        tick.let { }
+        val v = state.viewer ?: return@Canvas
+        if (abs(v.angle().elevation - 90.0) >= 1e-6) return@Canvas
+        val screen = v.screen() ?: return@Canvas
+        val width = 1.5.dp.toPx()
+        val color = MeasureAccent.copy(alpha = 0.85f)
+        saved.zip(labels).forEach { (m, label) ->
+            val px = m.points.map { p ->
+                val vp = v.viewPointOf(p.x, p.y) ?: return@forEach
+                screen.toPixel(vp.first, vp.second).let { (a, b) -> Offset(a.toFloat(), b.toFloat()) }
+            }
+            if (px.isEmpty()) return@forEach
+            drawMeasureShapes(m.mode, m.points, px, width, color)
+            val (main, rest) = label ?: return@forEach
+            val mid = if (m.mode == MeasureMode.Angle && px.size == 3) px[1]
+            else Offset(px.sumOf { it.x.toDouble() }.toFloat() / px.size, px.sumOf { it.y.toDouble() }.toFloat() / px.size)
+            drawMeasureLabel(text, main, rest, mid, size)
+        }
+    }
+}
+
+/** A kept measurement's figures, the same ones the live tool shows. */
+@Composable
+private fun savedLabel(state: AppState, m: SavedMeasure): Pair<String, List<String>>? = when {
+    m.mode == MeasureMode.Distance && m.points.size == 2 -> distanceLines(state, m.points[0], m.points[1], true)
+    m.mode == MeasureMode.Angle && m.points.size == 3 -> angleLines(m.points)
+    m.mode == MeasureMode.Area && m.points.size >= 3 -> {
+        val (a, perimeter) = polygonAreaPerimeter(m.points.map { it.x to it.y })
+        val units = effectiveUnits(state.geoInfo, state.drawingGeo)
+        ltr(formatArea(a, units, state.settings.coordinates)) to
+            listOf(stringResource(R.string.perimeter, ltr(formatLength(perimeter, units, state.settings.coordinates))))
+    }
+    else -> null
 }

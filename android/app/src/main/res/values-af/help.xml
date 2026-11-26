@@ -7,7 +7,7 @@
     <string name="help_cat_basics">Aan die gang kom</string>
     <string name="help_cat_settings">Instellings</string>
     <string name="help_open_title">’n Tekening oopmaak</string>
-    <string name="help_open_body">Tik Maak oop in die boonste balk en kies ’n DWG- of DXF-tekening op die toestel. Sodra dit oop is, is die uitlegte, lae en besonderhede in die nutsbalk. Die Vouers-oortjie op die beginskerm lys die tekeninge in die projekvouers wat jy byvoeg; tik een om dit oop te maak.</string>
+    <string name="help_open_body">Tik Maak oop in die boonste balk en kies ’n DWG- of DXF-tekening op die toestel. Sodra dit oop is, is die uitlegte, lae en besonderhede in die nutsbalk. Die Vouers-oortjie op die beginskerm lys die tekeninge in die projekvouers wat u byvoeg; tik een om dit oop te maak.</string>
     <string name="help_navigate_title">Skuif, zoem en draai</string>
     <string name="help_navigate_body">Sleep met een vinger om te skuif en knyp om te zoem. Draai twee vingers om ’n plan te draai. Die knoppie Pas tekening wys alles weer.</string>
     <string name="help_history_title">Vorige en volgende aansig</string>
@@ -15,14 +15,14 @@
     <string name="help_toolbar_title">Die nutsbalk</string>
     <string name="help_toolbar_body">Alle nutsmiddels is in die balk onder, in kategorieë. Tik ’n kategorie om sy nutsmiddels oop te maak, dan ’n nutsmiddel om dit te laat loop. ’n Kolletjie op ’n kategorie beteken een van sy modusse is aan. ’n Gedimde nutsmiddel het eers iets nodig, soos ’n gekose voorwerp.</string>
     <string name="help_3d_title">3D-modelle</string>
-    <string name="help_3d_body">’n 3D-model draai met een vinger en zoem met twee. Wireframe wys versteekte rande en Deursnee sny die model met ’n vlak. Gebruik ’n bo-aansig vir ware afstande in die plan.</string>
+    <string name="help_3d_body">’n 3D-model draai met een vinger en zoem met twee. Draadmodel wys versteekte rande en Deursnit sny die model met ’n vlak. Gebruik ’n bo-aansig vir ware afstande in die plan.</string>
     <string name="help_select_title">Voorwerpe kies</string>
     <string name="help_select_body">Tik ’n voorwerp om dit te kies; ’n stippellynkassie merk dit. Tik leë ruimte om die keuse op te hef. ’n Deel van ’n blok kies die hele blok. Gebruik dan Besonderhede, Isoleer, Versteek of Ontkies in die kategorie Kies.</string>
-    <string name="help_tool_distance">Tik twee punte; elk klik vas aan nabye meetkunde. Op ’n plan kry u die horisontale afstand, ΔE en ΔN en die rigting of azimut, op die rooster wat ID Point wys. Het albei punte hoogtes, kry u ook ΔZ, skuinsafstand en helling.</string>
+    <string name="help_tool_distance">Tik twee punte; elk klik vas aan nabye meetkunde. Op ’n plan kry u die horisontale afstand, ΔE en ΔN en die peiling of asimut, op die rooster wat Identifiseer punt wys. Het albei punte hoogtes, kry u ook ΔZ, skuinsafstand en helling.</string>
     <string name="help_tool_area">Tik die hoeke van ’n gebied, soveel as wat u nodig het; Ontdoen in die boodskap verwyder die laaste een. Oppervlakte en omtrek word in m² en hektaar, of ft² en acre gewys.</string>
     <string name="help_tool_angle">Tik die einde van die eerste been, dan die hoekpunt, dan die einde van die tweede been. Die hoek by die hoekpunt word gewys.</string>
     <string name="help_tool_id_point">Wys ’n sleepbare sirkel wat aan ’n pyl verbind is. Die pylpunt lees sy koördinate soos u dit of die tekening beweeg en klik vas aan nabye hoekpunte. Net die sirkel neem aanrakings; die res van die tekening hou sy gebare.</string>
-    <string name="help_tool_snaps">Kies waaraan Afstand, Oppervlakte, Hoek en ID Point vasklik: eindpunt, middelpunt, middelpunt van sirkels, nodus, invoeging, snypunt, loodreg en naaste. Loodreg val vanaf die laaste gemete punt.</string>
+    <string name="help_tool_snaps">Kies waaraan Afstand, Oppervlakte, Hoek en Identifiseer punt vasklik: eindpunt, middelpunt, middel, nodus, invoeging, snypunt, loodreg en naaste. Loodreg val vanaf die laaste gemete punt.</string>
     <string name="help_tool_coordinate_system">Wys die koördinaatstelsel wat die tekening opgee en laat u ’n ander stel met ’n EPSG-kode of naam, die tekeneenhede en ’n gekombineerde skaalfaktor. Dit word per tekening bewaar. Die kaart, u posisie en breedte/lengte het dit nodig.</string>
     <string name="help_tool_position">Wys waar u op die tekening is, met kompasrigting as die toestel een het. Vra vir die liggingtoestemming, vereis ’n tekening met koördinaatstelsel en werk op die plan van die model.</string>
     <string name="help_tool_follow">Hou die aansig op u posisie gesentreer terwyl u beweeg. Sleep die tekening met een vinger om dit te stop. Vereis My posisie.</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">Vir 3D-tekeninge. Af teken geskakeerde oppervlaktes; aan wys alle rande, ook versteekte.</string>
     <string name="help_tool_deselect">Hef die keuse van die voorwerp op.</string>
     <string name="help_tool_details">Wys die gekose voorwerp se eienskappe, ook lengte en oppervlakte as dit hulle het. Van daar kan u daarop inzoem, dit isoleer of versteek.</string>
+    <string name="help_tool_search">Soek die tekening vir \'n teks (etiket, naam, nota) en zoom daarheen: tik, en tik dan \'n treffer.</string>
     <string name="help_tool_isolate">Wys net die gekose voorwerp en versteek alles anders. Wys alles bring die res terug.</string>
     <string name="help_tool_hide">Versteek die gekose voorwerp. Wys alles bring dit terug.</string>
     <string name="help_tool_show_all">Bring alles terug wat Isoleer of Versteek weggeneem het.</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">Taal</string>
     <string name="help_language_body">Van Android 13 af stel Instellings → Taal die toepassing se taal of volg die stelsel. Die toepassing herbegin om dit toe te pas. Ouer weergawes gebruik die stelseltaal.</string>
     <string name="help_coordinates_title">Koördinaatvertoning</string>
-    <string name="help_coordinates_body">Instellings → Koördinate stel die volgorde (N, E of E, N), eenhede, desimale, die rigting as peiling of azimut en of breedte en lengte onder ID Point verskyn.</string>
+    <string name="help_coordinates_body">Instellings → Koördinate stel die volgorde (N, E of E, N), eenhede, desimale, die rigting as peiling of asimut en of breedte en lengte onder Identifiseer punt verskyn.</string>
     <string name="help_rendering_title">GPU-tekening</string>
     <string name="help_rendering_body">Teken met die grafiese skyfie vir spoed. Skakel dit af in Instellings → Weergawe of in die kieslys as ’n tekening verkeerd lyk; die sagteware-teken neem oor. Deursnee vereis die GPU.</string>
 </resources>

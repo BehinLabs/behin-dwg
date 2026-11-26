@@ -15,14 +15,14 @@
     <string name="help_toolbar_title">工具列</string>
     <string name="help_toolbar_body">所有工具都在底部列中，依類別分組。點一下類別展開其工具，再點一下工具執行。類別上的圓點表示其中某個模式已開啟。灰色的工具需要先有某些條件，例如選取的物件。</string>
     <string name="help_3d_title">3D 模型</string>
-    <string name="help_3d_body">3D 模型單指旋轉，雙指縮放。Wireframe 顯示隱藏的邊，「剖面」用一個平面切開模型。要在平面圖中取得真實距離，請使用俯視圖。</string>
+    <string name="help_3d_body">3D 模型單指旋轉，雙指縮放。「線框」顯示隱藏的邊，「剖面」用一個平面切開模型。要在平面圖中取得真實距離，請使用俯視圖。</string>
     <string name="help_select_title">選取物件</string>
     <string name="help_select_body">點一下物件即可選取，虛線框會標出它。點一下空白處取消選取。點到區塊的一部分會選取整個區塊。然後在「選取」類別中使用「詳細資料」「隔離」「隱藏」或「取消選取」。</string>
-    <string name="help_tool_distance">點兩個點；每個點都會鎖定附近的幾何。在平面圖中，會得到水平距離、ΔE 和 ΔN，以及 ID Point 所示格網上的方位角或方位。若兩端都有高程，還會給出 ΔZ、斜距和坡度。</string>
+    <string name="help_tool_distance">點兩個點；每個點都會鎖定附近的幾何。在平面圖中，會得到水平距離、ΔE 和 ΔN，以及「點查詢」所示格網上的象限角或方位角。若兩端都有高程，還會給出 ΔZ、斜距和坡度。</string>
     <string name="help_tool_area">點選區域的各個角點，數量不限；提示中的「復原」會移除最後一個點。面積和周長以 m² 與公頃，或 ft² 與英畝顯示。</string>
     <string name="help_tool_angle">依序點選第一條邊的端點、頂點和第二條邊的端點。會顯示頂點處的角度。</string>
     <string name="help_tool_id_point">顯示一個與箭頭相連的可拖曳圓圈。移動它或圖面時，箭頭尖端會讀出座標，並鎖定附近的頂點。只有圓圈接收觸控；圖面其餘部分維持原有手勢。</string>
-    <string name="help_tool_snaps">選擇「距離」「面積」「角度」和 ID Point 鎖定的對象：端點、中點、圓心、節點、插入點、交點、垂足和最近點。垂足從您測量的上一個點落下。</string>
+    <string name="help_tool_snaps">選擇「距離」「面積」「角度」和「點查詢」鎖定的對象：端點、中點、中心點、節點、插入點、交點、垂直和最近點。垂足從您測量的上一個點落下。</string>
     <string name="help_tool_coordinate_system">顯示圖面宣告的座標系統，並可用 EPSG 代碼或名稱設定其他座標系統，還可設定圖面單位和組合比例因子。依圖面分別儲存。地圖、您的位置和經緯度都需要它。</string>
     <string name="help_tool_position">在圖面上顯示您所在的位置，裝置有指南針時還顯示朝向。會請求位置權限，需要有座標系統的圖面，並在模型的平面圖上運作。</string>
     <string name="help_tool_follow">移動時讓檢視始終以您的位置為中心。單指拖曳圖面會停止跟隨。需要「我的位置」。</string>
@@ -37,11 +37,12 @@
     <string name="help_tool_wireframe">用於 3D 圖面。關閉時繪製著色曲面；開啟時顯示所有邊，包括隱藏的邊。</string>
     <string name="help_tool_deselect">取消對該物件的選取。</string>
     <string name="help_tool_details">顯示選取物件的屬性，若有長度和面積也會顯示。從這裡可以縮放到它、隔離或隱藏它。</string>
+    <string name="help_tool_search">在圖面中尋找文字（標籤、名稱、註記）並縮放到那裡：輸入後點選一條結果。</string>
     <string name="help_tool_isolate">只顯示選取的物件，隱藏其餘所有物件。「全部顯示」可恢復其餘物件。</string>
     <string name="help_tool_hide">隱藏選取的物件。「全部顯示」可將其恢復。</string>
     <string name="help_tool_show_all">恢復「隔離」或「隱藏」所移除的一切。</string>
-    <string name="help_tool_open_file">開啟另一張圖紙（DWG 或 DXF）。目前的圖紙將被取代；最近開啟的圖紙列在起始頁。</string>
-    <string name="help_tool_close_file">關閉圖紙並返回起始頁，起始頁列出最近和我的最愛的圖紙。</string>
+    <string name="help_tool_open_file">開啟另一張圖面（DWG 或 DXF）。目前的圖面將被取代；最近開啟的圖面列在起始頁。</string>
+    <string name="help_tool_close_file">關閉圖面並返回起始頁，起始頁列出最近和我的最愛的圖面。</string>
     <string name="help_tool_drawing_info">圖面摘要：格式、物件、尺寸、圖層、範圍和大小。</string>
     <string name="help_tool_save_as">將圖面儲存為任一 AutoCAD 版本的 DWG 或 DXF，或儲存為 SVG、PDF、PNG、GeoJSON、KML/KMZ。選取物件時，可只儲存該物件。PNG、SVG 和 PDF 依您目前看到的檢視繪製。</string>
     <string name="help_appearance_title">主題與顏色</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">語言</string>
     <string name="help_language_body">在 Android 13 及更高版本，設定 → 語言可設定應用程式語言或跟隨系統。應用程式會重新啟動以生效。較早版本使用系統語言。</string>
     <string name="help_coordinates_title">座標顯示</string>
-    <string name="help_coordinates_body">設定 → 座標可設定順序（N, E 或 E, N）、單位、小數位數、方向採用方位角還是方位，以及是否在 ID Point 下顯示經緯度。</string>
+    <string name="help_coordinates_body">設定 → 座標可設定順序（N, E 或 E, N）、單位、小數位數、方向採用象限角還是方位角，以及是否在「點查詢」下顯示經緯度。</string>
     <string name="help_rendering_title">GPU 繪製</string>
     <string name="help_rendering_body">用圖形晶片繪製以提速。若圖面顯示異常，請在設定 → 算繪或選單中關閉；將改用軟體算繪。「剖面」需要 GPU。</string>
 </resources>

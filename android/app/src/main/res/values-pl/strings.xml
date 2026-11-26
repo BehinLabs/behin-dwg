@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Rysuje tylko zaznaczony obiekt, tak jak jest teraz widoczny.</string>
     <string name="selected_only">Tylko zaznaczony obiekt</string>
     <string name="save">Zapisz</string>
+    <string name="share">Udostępnij</string>
     <string name="layout">Układ</string>
     <string name="search_layers">Szukaj warstw</string>
     <string name="clear_search">Wyczyść wyszukiwanie</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Przyciągnięto do wierzchołka</string>
     <string name="id_point_snapped_plane">Przyciągnięto · XY na Z=0</string>
     <string name="wireframe">Szkielet</string>
+    <string name="tool_search">Szukaj</string>
+    <string name="find_hint">Szukaj w tekstach rysunku</string>
+    <string name="find_none">Nic nie pasuje.</string>
 
     <string name="tools_measure">Mierz</string>
     <string name="tools_survey">Pomiary</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Szerokość / długość</string>
     <string name="latlon_decimal">Stopnie</string>
     <string name="show_latlon">Pokaż szerokość / długość</string>
-    <string name="show_latlon_hint">Przy ID Point, gdy układ współrzędnych rysunku jest znany.</string>
+    <string name="show_latlon_hint">Przy Identyfikacji punktu, gdy układ współrzędnych rysunku jest znany.</string>
+    <string name="calc_title">Przeliczanie współrzędnych</string>
+    <string name="calc_from">Z</string>
+    <string name="calc_to">Do</string>
+    <string name="calc_swap">Zamień</string>
+    <string name="calc_longitude">Długość</string>
+    <string name="calc_latitude">Szerokość</string>
+    <string name="calc_easting">Wschód</string>
+    <string name="calc_northing">Północ</string>
+    <string name="calc_invalid">Punkt nie przelicza się.</string>
+    <string name="calc_copy">Kopiuj</string>
+    <string name="calc_hint">Przelicz punkt między układami współrzędnych</string>
 
     <string name="tool_area">Pole</string>
     <string name="tool_angle">Kąt</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">Dotknij końca drugiego ramienia</string>
     <string name="snaps">Przyciąganie</string>
     <string name="snaps_defaults">Domyślne</string>
-    <string name="snaps_hint">Pomiar i punkt ID przyciągają się do tych punktów w zasięgu palca. Prostopadła jest prowadzona od ostatniego zmierzonego punktu.</string>
+    <string name="snaps_hint">Pomiar i Identyfikacja punktu przyciągają się do tych punktów w zasięgu palca. Prostopadła jest prowadzona od ostatniego zmierzonego punktu.</string>
     <string name="snap_end">Punkt końcowy</string>
     <string name="snap_mid">Punkt środkowy</string>
     <string name="snap_center">Środek</string>
@@ -158,11 +173,13 @@
     <string name="snapped_to_plane">Przyciągnięto do: %1$s · XY na Z=0</string>
     <string name="measure_area_prompt">Dotknij narożników</string>
     <string name="undo">Cofnij</string>
+    <string name="measure_keep">Zachowaj</string>
+    <string name="measure_clear_kept">Usuń zachowane</string>
     <string name="perimeter">Obwód %1$s</string>
     <string name="length">Długość</string>
     <string name="area">Pole</string>
     <string name="direction_format">Kierunek</string>
-    <string name="direction_bearing">Czwartak</string>
+    <string name="direction_bearing">Rumb</string>
     <string name="direction_azimuth">Azymut</string>
 
     <string name="tool_position">Moja pozycja</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">W lewo %1$s</string>
     <string name="stake_cut">Wykop %1$s</string>
     <string name="stake_fill">Nasyp %1$s</string>
+    <string name="gnss_title">Źródło pozycji</string>
+    <string name="gnss_device">GPS urządzenia</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Wybierz odbiornik</string>
+    <string name="gnss_none">Brak sparowanego odbiornika.</string>
+    <string name="gnss_hint">Zewnętrzny odbiornik wysyła dane jako NMEA przez Bluetooth; pozycja i tyczenie ich używają.</string>
     <string name="point_number">Numer</string>
     <string name="point_code">Kod</string>
     <string name="point_file_hint">Zapisywany w folderze aplikacji, w %1$s</string>
     <string name="record">Zapisz</string>
     <string name="point_recorded">Punkt %1$s zapisany w %2$s</string>
     <string name="point_not_recorded">Punkt nie został zapisany: %1$s</string>
+    <string name="track_points">Trasa: punktów %1$d</string>
+    <string name="track_recording">Nagrywanie trasy: punktów %1$d</string>
+    <string name="track_record">Nagrywaj trasę</string>
+    <string name="track_stop">Stop</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Wyczyść</string>
+    <string name="track_hint">Ścieżka pozycji jest zachowywana z rysunkiem i eksportowana jako GPX.</string>
     <string name="tool_points">Punkty</string>
     <string name="point_elevation">Rzędna</string>
     <string name="point_description">Opis</string>
@@ -205,6 +235,14 @@
     <string name="points_save_csv">Zapisz CSV</string>
     <string name="points_saved">Zapisano punkty: %1$d</string>
     <string name="points_not_saved">Nie zapisano punktów: %1$s</string>
+    <string name="points_import">Importuj punkty</string>
+    <string name="points_import_pick">Wybierz plik…</string>
+    <string name="points_import_clear">Usuń zaimportowane</string>
+    <string name="points_imported_count">Zaimportowane punkty tutaj: %1$d</string>
+    <string name="points_imported">Zaimportowano punktów: %1$d</string>
+    <string name="points_skipped">Nie odczytano wierszy: %1$d</string>
+    <string name="points_none_imported">Plik nie ma punktów.</string>
+    <string name="import_failed">Importowanie nie powiodło się: %1$s</string>
     <string name="tool_basemap">Mapa</string>
     <string name="basemap_show">Pokaż mapę pod rysunkiem</string>
     <string name="basemap_hint">Kafelki są pobierane podczas oglądania i zapisywane na tym urządzeniu.</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">Źródło mapy</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">Własny URL</string>
+    <string name="basemap_mbtiles">Plik MBTiles</string>
+    <string name="basemap_mbtiles_none">Nie wybrano pliku.</string>
+    <string name="basemap_mbtiles_pick">Wybierz plik MBTiles…</string>
+    <string name="basemap_mbtiles_invalid">To nie jest plik MBTiles.</string>
+    <string name="basemap_mbtiles_set">Mapa: %1$s</string>
     <string name="basemap_url">URL kafelków</string>
     <string name="basemap_url_hint">URL https z {z}, {x} i {y}</string>
     <string name="basemap_url_invalid">Wymaga https oraz {z}, {x} i {y}</string>

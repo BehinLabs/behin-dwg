@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Yalnızca seçili nesneyi şu an göründüğü gibi çizer.</string>
     <string name="selected_only">Yalnızca seçili nesne</string>
     <string name="save">Kaydet</string>
+    <string name="share">Paylaş</string>
     <string name="layout">Yerleşim</string>
     <string name="search_layers">Katmanlarda ara</string>
     <string name="clear_search">Aramayı temizle</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Tepe noktasına yakalandı</string>
     <string name="id_point_snapped_plane">Yakalandı · XY, Z=0 düzleminde</string>
     <string name="wireframe">Tel kafes</string>
+    <string name="tool_search">Ara</string>
+    <string name="find_hint">Çizimin metinlerinde ara</string>
+    <string name="find_none">Eşleşen yok.</string>
 
     <string name="tools_measure">Ölç</string>
     <string name="tools_survey">Ölçme</string>
@@ -109,7 +113,7 @@
     <string name="tools_file">Dosya</string>
     <string name="tool_distance">Mesafe</string>
     <string name="coordinate_system">Koordinat sistemi</string>
-    <string name="grid_readout">Grid %1$s</string>
+    <string name="grid_readout">Izgara %1$s</string>
     <string name="geo_none">Çizim nerede olduğunu belirtmiyor.</string>
     <string name="geo_from_drawing">Çizimden: %1$s</string>
     <string name="geo_from_drawing_unknown">Çizim %1$s diyor, ancak tanınmadı: EPSG kodunu girin.</string>
@@ -121,11 +125,11 @@
     <string name="geo_units">Çizim birimleri</string>
     <string name="geo_units_drawing">Çizim (%1$s)</string>
     <string name="geo_units_unitless">Çizim (birimsiz)</string>
-    <string name="geo_ground">Arazi → grid</string>
+    <string name="geo_ground">Arazi → ızgara</string>
     <string name="geo_factor">Birleşik ölçek faktörü</string>
     <string name="geo_base_x">Taban X</string>
     <string name="geo_base_y">Taban Y</string>
-    <string name="geo_ground_hint">Grid = taban + (nokta − taban) × faktör. Çizim zaten grid koordinatlarındaysa 1 bırakın.</string>
+    <string name="geo_ground_hint">Izgara = taban + (nokta − taban) × faktör. Çizim zaten ızgara koordinatlarındaysa 1 bırakın.</string>
     <string name="reset">Sıfırla</string>
     <string name="apply">Uygula</string>
     <string name="coordinates">Koordinatlar</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Enlem / boylam</string>
     <string name="latlon_decimal">Derece</string>
     <string name="show_latlon">Enlem / boylamı göster</string>
-    <string name="show_latlon_hint">Çizimin koordinat sistemi biliniyorsa ID Point altında.</string>
+    <string name="show_latlon_hint">Çizimin koordinat sistemi biliniyorsa Nokta belirle altında.</string>
+    <string name="calc_title">Koordinat dönüştürücü</string>
+    <string name="calc_from">Kaynak</string>
+    <string name="calc_to">Hedef</string>
+    <string name="calc_swap">Değiştir</string>
+    <string name="calc_longitude">Boylam</string>
+    <string name="calc_latitude">Enlem</string>
+    <string name="calc_easting">Doğu</string>
+    <string name="calc_northing">Kuzey</string>
+    <string name="calc_invalid">Nokta dönüştürülemedi.</string>
+    <string name="calc_copy">Kopyala</string>
+    <string name="calc_hint">Bir noktayı koordinat sistemleri arasında dönüştür</string>
 
     <string name="tool_area">Alan</string>
     <string name="tool_angle">Açı</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">İkinci kolun ucuna dokunun</string>
     <string name="snaps">Yakalamalar</string>
     <string name="snaps_defaults">Varsayılan</string>
-    <string name="snaps_hint">Ölçüm ve ID Noktası parmak erimindeki bu noktalara yakalanır. Dik, son ölçülen noktadan indirilir.</string>
+    <string name="snaps_hint">Ölçüm ve Nokta belirle parmak erimindeki bu noktalara yakalanır. Dik, son ölçülen noktadan indirilir.</string>
     <string name="snap_end">Uç nokta</string>
     <string name="snap_mid">Orta nokta</string>
     <string name="snap_center">Merkez</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">Yakalandı: %1$s · Z=0 üzerinde XY</string>
     <string name="measure_area_prompt">Köşelere dokunun</string>
     <string name="undo">Geri al</string>
+    <string name="measure_keep">Koru</string>
+    <string name="measure_clear_kept">Korunanları kaldır</string>
     <string name="perimeter">Çevre %1$s</string>
     <string name="length">Uzunluk</string>
     <string name="area">Alan</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">Sol %1$s</string>
     <string name="stake_cut">Kazı %1$s</string>
     <string name="stake_fill">Dolgu %1$s</string>
+    <string name="gnss_title">Konum kaynağı</string>
+    <string name="gnss_device">Cihaz GPS</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Alıcı seç</string>
+    <string name="gnss_none">Eşleşmiş alıcı yok.</string>
+    <string name="gnss_hint">Harici bir alıcı verilerini Bluetooth üzerinden NMEA olarak gönderir; konum ve aplikasyon bunları kullanır.</string>
     <string name="point_number">Numara</string>
     <string name="point_code">Kod</string>
     <string name="point_file_hint">Uygulamanın klasörüne, %1$s dosyasına kaydedilir</string>
     <string name="record">Kaydet</string>
     <string name="point_recorded">Nokta %1$s, %2$s dosyasına kaydedildi</string>
     <string name="point_not_recorded">Nokta kaydedilmedi: %1$s</string>
+    <string name="track_points">İz: %1$d nokta</string>
+    <string name="track_recording">İz kaydediliyor: %1$d nokta</string>
+    <string name="track_record">İz kaydet</string>
+    <string name="track_stop">Durdur</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Temizle</string>
+    <string name="track_hint">Konumunuzun yolu çizimle birlikte tutulur ve GPX olarak dışa aktarılır.</string>
     <string name="tool_points">Noktalar</string>
     <string name="point_elevation">Kot</string>
     <string name="point_description">Açıklama</string>
@@ -205,13 +235,26 @@
     <string name="points_save_csv">CSV kaydet</string>
     <string name="points_saved">Noktalar kaydedildi: %1$d</string>
     <string name="points_not_saved">Noktalar kaydedilemedi: %1$s</string>
+    <string name="points_import">Nokta içe aktar</string>
+    <string name="points_import_pick">Dosya seç…</string>
+    <string name="points_import_clear">İçe aktarılanları kaldır</string>
+    <string name="points_imported_count">Burada içe aktarılan noktalar: %1$d</string>
+    <string name="points_imported">%1$d nokta içe aktarıldı</string>
+    <string name="points_skipped">%1$d satır okunamadı</string>
+    <string name="points_none_imported">Dosyada nokta yok.</string>
+    <string name="import_failed">Aktarma başarısız: %1$s</string>
     <string name="tool_basemap">Harita</string>
     <string name="basemap_show">Haritayı çizimin altında göster</string>
     <string name="basemap_hint">Karolar görüntülenirken alınır ve bu cihazda saklanır.</string>
-    <string name="basemap_needs_crs">Önce bir koordinat sistemi ayarlayın (Ölçüm, Koordinat sistemi).</string>
+    <string name="basemap_needs_crs">Önce bir koordinat sistemi ayarlayın (Ölçme, Koordinat sistemi).</string>
     <string name="basemap_source">Harita kaynağı</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">Özel URL</string>
+    <string name="basemap_mbtiles">MBTiles dosyası</string>
+    <string name="basemap_mbtiles_none">Dosya seçilmedi.</string>
+    <string name="basemap_mbtiles_pick">MBTiles dosyası seç…</string>
+    <string name="basemap_mbtiles_invalid">MBTiles dosyası değil.</string>
+    <string name="basemap_mbtiles_set">Harita: %1$s</string>
     <string name="basemap_url">Karo URL\'si</string>
     <string name="basemap_url_hint">{z}, {x} ve {y} içeren https URL\'si</string>
     <string name="basemap_url_invalid">https ile {z}, {x} ve {y} gerekir</string>

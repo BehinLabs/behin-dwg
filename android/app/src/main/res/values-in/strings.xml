@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Menggambar hanya objek yang dipilih, seperti yang terlihat sekarang.</string>
     <string name="selected_only">Hanya objek yang dipilih</string>
     <string name="save">Simpan</string>
+    <string name="share">Bagikan</string>
     <string name="layout">Tata letak</string>
     <string name="search_layers">Cari layer</string>
     <string name="clear_search">Hapus pencarian</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Menempel ke titik sudut</string>
     <string name="id_point_snapped_plane">Menempel · XY pada bidang Z=0</string>
     <string name="wireframe">Wireframe</string>
+    <string name="tool_search">Cari</string>
+    <string name="find_hint">Cari di teks gambar</string>
+    <string name="find_none">Tidak ada yang cocok.</string>
 
     <string name="tools_measure">Ukur</string>
     <string name="tools_survey">Survei</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Lintang / bujur</string>
     <string name="latlon_decimal">Derajat</string>
     <string name="show_latlon">Tampilkan lintang / bujur</string>
-    <string name="show_latlon_hint">Di bawah ID Point, jika sistem koordinat gambar diketahui.</string>
+    <string name="show_latlon_hint">Di bawah Identifikasi titik, jika sistem koordinat gambar diketahui.</string>
+    <string name="calc_title">Konverter koordinat</string>
+    <string name="calc_from">Dari</string>
+    <string name="calc_to">Ke</string>
+    <string name="calc_swap">Tukar</string>
+    <string name="calc_longitude">Bujur</string>
+    <string name="calc_latitude">Lintang</string>
+    <string name="calc_easting">Timur</string>
+    <string name="calc_northing">Utara</string>
+    <string name="calc_invalid">Titik tidak dapat ditransformasi.</string>
+    <string name="calc_copy">Salin</string>
+    <string name="calc_hint">Mengubah titik antar sistem koordinat</string>
 
     <string name="tool_area">Luas</string>
     <string name="tool_angle">Sudut</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">Ketuk ujung lengan kedua</string>
     <string name="snaps">Snap</string>
     <string name="snaps_defaults">Bawaan</string>
-    <string name="snaps_hint">Ukur dan ID Point menempel ke titik ini dalam jangkauan jari. Tegak lurus ditarik dari titik terakhir yang diukur.</string>
+    <string name="snaps_hint">Ukur dan Identifikasi titik menempel ke titik ini dalam jangkauan jari. Tegak lurus ditarik dari titik terakhir yang diukur.</string>
     <string name="snap_end">Titik ujung</string>
     <string name="snap_mid">Titik tengah</string>
     <string name="snap_center">Pusat</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">Menempel ke %1$s · XY pada Z=0</string>
     <string name="measure_area_prompt">Ketuk sudut-sudutnya</string>
     <string name="undo">Urungkan</string>
+    <string name="measure_keep">Pertahankan</string>
+    <string name="measure_clear_kept">Hapus yang dipertahankan</string>
     <string name="perimeter">Keliling %1$s</string>
     <string name="length">Panjang</string>
     <string name="area">Luas</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">Kiri %1$s</string>
     <string name="stake_cut">Galian %1$s</string>
     <string name="stake_fill">Timbunan %1$s</string>
+    <string name="gnss_title">Sumber posisi</string>
+    <string name="gnss_device">GPS perangkat</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Pilih penerima</string>
+    <string name="gnss_none">Tidak ada penerima yang dipasangkan.</string>
+    <string name="gnss_hint">Penerima eksternal mengirim datanya sebagai NMEA melalui Bluetooth; posisi dan stakeout memakainya.</string>
     <string name="point_number">Nomor</string>
     <string name="point_code">Kode</string>
     <string name="point_file_hint">Disimpan di folder aplikasi, ke %1$s</string>
     <string name="record">Rekam</string>
     <string name="point_recorded">Titik %1$s disimpan ke %2$s</string>
     <string name="point_not_recorded">Titik tidak disimpan: %1$s</string>
+    <string name="track_points">Lintasan: %1$d titik</string>
+    <string name="track_recording">Merekam lintasan: %1$d titik</string>
+    <string name="track_record">Rekam lintasan</string>
+    <string name="track_stop">Hentikan</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Hapus</string>
+    <string name="track_hint">Jalur posisi Anda disimpan dengan gambar dan diekspor sebagai GPX.</string>
     <string name="tool_points">Titik</string>
     <string name="point_elevation">Elevasi</string>
     <string name="point_description">Deskripsi</string>
@@ -205,6 +235,14 @@
     <string name="points_save_csv">Simpan CSV</string>
     <string name="points_saved">Titik disimpan: %1$d</string>
     <string name="points_not_saved">Titik tidak disimpan: %1$s</string>
+    <string name="points_import">Impor titik</string>
+    <string name="points_import_pick">Pilih berkas…</string>
+    <string name="points_import_clear">Hapus yang diimpor</string>
+    <string name="points_imported_count">Titik yang diimpor di sini: %1$d</string>
+    <string name="points_imported">%1$d titik diimpor</string>
+    <string name="points_skipped">%1$d baris tidak terbaca</string>
+    <string name="points_none_imported">Berkas tidak punya titik.</string>
+    <string name="import_failed">Impor gagal: %1$s</string>
     <string name="tool_basemap">Peta</string>
     <string name="basemap_show">Tampilkan peta di bawah gambar</string>
     <string name="basemap_hint">Ubin diambil saat Anda melihat dan disimpan di perangkat ini.</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">Sumber peta</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">URL khusus</string>
+    <string name="basemap_mbtiles">Berkas MBTiles</string>
+    <string name="basemap_mbtiles_none">Tidak ada berkas dipilih.</string>
+    <string name="basemap_mbtiles_pick">Pilih berkas MBTiles…</string>
+    <string name="basemap_mbtiles_invalid">Bukan berkas MBTiles.</string>
+    <string name="basemap_mbtiles_set">Peta: %1$s</string>
     <string name="basemap_url">URL ubin</string>
     <string name="basemap_url_hint">URL https dengan {z}, {x} dan {y}</string>
     <string name="basemap_url_invalid">Perlu https dan {z}, {x} dan {y}</string>
@@ -220,7 +263,7 @@
     <string name="basemap_policy">Server ubin publik membatasi penggunaan berat: tetaplah di area kerja Anda.</string>
     <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
     <string name="basemap_attribution_custom">Peta: sumber khusus</string>
-    <string name="basemap_unavailable">Tampilkan peta di denah model gambar yang sudah ditempatkan.</string>
+    <string name="basemap_unavailable">Tampilkan peta di denah model gambar yang sudah ditempatkan terlebih dahulu.</string>
     <string name="basemap_caching">Menyimpan ubin…</string>
     <string name="basemap_cached">%1$d ubin disimpan</string>
     <string name="basemap_cache_partial">%1$d dari %2$d ubin disimpan</string>

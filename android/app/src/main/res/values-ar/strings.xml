@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">يرسم الكائن المحدد فقط، كما يُرى الآن.</string>
     <string name="selected_only">الكائن المحدد فقط</string>
     <string name="save">حفظ</string>
+    <string name="share">مشاركة</string>
     <string name="layout">التخطيط</string>
     <string name="search_layers">بحث في الطبقات</string>
     <string name="clear_search">مسح البحث</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">التقط إلى رأس</string>
     <string name="id_point_snapped_plane">التقط · XY على Z=0</string>
     <string name="wireframe">إطار سلكي</string>
+    <string name="tool_search">بحث</string>
+    <string name="find_hint">ابحث في نصوص الرسم</string>
+    <string name="find_none">لا مطابقة.</string>
 
     <string name="tools_measure">قياس</string>
     <string name="tools_survey">مسح</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">خط العرض / خط الطول</string>
     <string name="latlon_decimal">درجات</string>
     <string name="show_latlon">إظهار خط العرض / خط الطول</string>
-    <string name="show_latlon_hint">أسفل ID Point، عندما يكون نظام إحداثيات الرسم معروفًا.</string>
+    <string name="show_latlon_hint">أسفل «تحديد نقطة»، عندما يكون نظام إحداثيات الرسم معروفًا.</string>
+    <string name="calc_title">حاسبة الإحداثيات</string>
+    <string name="calc_from">من</string>
+    <string name="calc_to">إلى</string>
+    <string name="calc_swap">تبديل</string>
+    <string name="calc_longitude">خط الطول</string>
+    <string name="calc_latitude">خط العرض</string>
+    <string name="calc_easting">الشرقي</string>
+    <string name="calc_northing">الشمالي</string>
+    <string name="calc_invalid">يتعذّر تحويل النقطة.</string>
+    <string name="calc_copy">نسخ</string>
+    <string name="calc_hint">تحويل نقطة بين أنظمة الإحداثيات</string>
 
     <string name="tool_area">المساحة</string>
     <string name="tool_angle">زاوية</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">المس نهاية الذراع الثانية</string>
     <string name="snaps">الالتقاط</string>
     <string name="snaps_defaults">الافتراضي</string>
-    <string name="snaps_hint">يلتقط القياس ونقطة التعريف هذه النقاط ضمن مدى الإصبع. العمودي يُسقط من آخر نقطة مقيسة.</string>
+    <string name="snaps_hint">يلتقط القياس و«تحديد نقطة» هذه النقاط ضمن مدى الإصبع. العمودي يُسقط من آخر نقطة مقيسة.</string>
     <string name="snap_end">نقطة النهاية</string>
     <string name="snap_mid">نقطة المنتصف</string>
     <string name="snap_center">المركز</string>
@@ -154,10 +169,12 @@
     <string name="snap_intersection">التقاطع</string>
     <string name="snap_perpendicular">عمودي</string>
     <string name="snap_nearest">الأقرب</string>
-    <string name="snapped_to">التقط %1$s</string>
-    <string name="snapped_to_plane">التقط %1$s · XY على Z=0</string>
+    <string name="snapped_to">التقط إلى %1$s</string>
+    <string name="snapped_to_plane">التقط إلى %1$s · XY على Z=0</string>
     <string name="measure_area_prompt">انقر على الزوايا</string>
     <string name="undo">تراجع</string>
+    <string name="measure_keep">إبقاء</string>
+    <string name="measure_clear_kept">إزالة المحفوظة</string>
     <string name="perimeter">المحيط %1$s</string>
     <string name="length">الطول</string>
     <string name="area">المساحة</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">يسار %1$s</string>
     <string name="stake_cut">حفر %1$s</string>
     <string name="stake_fill">ردم %1$s</string>
+    <string name="gnss_title">مصدر الموقع</string>
+    <string name="gnss_device">GPS الجهاز</string>
+    <string name="gnss_bluetooth">البلوتوث</string>
+    <string name="gnss_pick">اختيار مستقبل</string>
+    <string name="gnss_none">لا مستقبل مقترن.</string>
+    <string name="gnss_hint">يرسل المستقبل الخارجي قياساته بتنسيق NMEA عبر البلوتوث؛ تستخدمهما الموقع والتوقيع.</string>
     <string name="point_number">الرقم</string>
     <string name="point_code">الرمز</string>
     <string name="point_file_hint">تُحفظ في مجلد التطبيق، في %1$s</string>
     <string name="record">تسجيل</string>
     <string name="point_recorded">حُفظت النقطة %1$s في %2$s</string>
     <string name="point_not_recorded">لم تُحفظ النقطة: %1$s</string>
+    <string name="track_points">المسار: %1$d نقطة</string>
+    <string name="track_recording">تسجيل المسار: %1$d نقطة</string>
+    <string name="track_record">تسجيل المسار</string>
+    <string name="track_stop">إيقاف</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">مسح</string>
+    <string name="track_hint">يُحفظ مسار موقعك مع الرسم ويُصدَّر بصيغة GPX.</string>
     <string name="tool_points">النقاط</string>
     <string name="point_elevation">المنسوب</string>
     <string name="point_description">الوصف</string>
@@ -205,13 +235,26 @@
     <string name="points_save_csv">حفظ CSV</string>
     <string name="points_saved">تم حفظ النقاط: %1$d</string>
     <string name="points_not_saved">لم تُحفظ النقاط: %1$s</string>
+    <string name="points_import">استيراد نقاط</string>
+    <string name="points_import_pick">اختيار ملف…</string>
+    <string name="points_import_clear">إزالة المستوردة</string>
+    <string name="points_imported_count">النقاط المستوردة هنا: %1$d</string>
+    <string name="points_imported">استُوردت %1$d نقطة</string>
+    <string name="points_skipped">%1$d سطور لم تُقرأ</string>
+    <string name="points_none_imported">لا نقاط في الملف.</string>
+    <string name="import_failed">فشل الاستيراد: %1$s</string>
     <string name="tool_basemap">الخريطة</string>
     <string name="basemap_show">إظهار الخريطة تحت الرسم</string>
     <string name="basemap_hint">تُجلب البلاطات أثناء العرض وتُحفظ على هذا الجهاز.</string>
-    <string name="basemap_needs_crs">حدد نظام الإحداثيات أولاً (المساحة، نظام الإحداثيات).</string>
+    <string name="basemap_needs_crs">حدد نظام الإحداثيات أولاً (مسح، نظام الإحداثيات).</string>
     <string name="basemap_source">مصدر الخريطة</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">رابط مخصص</string>
+    <string name="basemap_mbtiles">ملف MBTiles</string>
+    <string name="basemap_mbtiles_none">لم يُختر ملف.</string>
+    <string name="basemap_mbtiles_pick">اختيار ملف MBTiles…</string>
+    <string name="basemap_mbtiles_invalid">ليس ملف MBTiles.</string>
+    <string name="basemap_mbtiles_set">الخريطة: %1$s</string>
     <string name="basemap_url">رابط البلاطات</string>
     <string name="basemap_url_hint">رابط https يحوي {z} و{x} و{y}</string>
     <string name="basemap_url_invalid">يتطلب https و{z} و{x} و{y}</string>

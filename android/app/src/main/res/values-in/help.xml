@@ -18,11 +18,11 @@
     <string name="help_3d_body">Model 3D berputar dengan satu jari dan di-zoom dengan dua jari. Wireframe menampilkan tepi tersembunyi dan Penampang memotong model dengan bidang. Gunakan tampilan atas untuk jarak denah yang sebenarnya.</string>
     <string name="help_select_title">Memilih objek</string>
     <string name="help_select_body">Ketuk objek untuk memilihnya; kotak putus-putus menandainya. Ketuk ruang kosong untuk membatalkan pilihan. Bagian dari blok memilih seluruh blok. Lalu gunakan Detail, Isolasi, Sembunyikan, atau Batalkan pilihan di kategori Pilih.</string>
-    <string name="help_tool_distance">Ketuk dua titik; masing-masing menempel ke geometri di dekatnya. Pada denah Anda mendapat jarak horizontal, ΔE dan ΔN, serta arah atau azimut pada grid yang ditampilkan ID Point. Jika kedua ujung punya elevasi, ΔZ, jarak miring, dan kemiringan juga ditampilkan.</string>
+    <string name="help_tool_distance">Ketuk dua titik; masing-masing menempel ke geometri di dekatnya. Pada denah Anda mendapat jarak horizontal, ΔE dan ΔN, serta bearing atau azimut pada grid yang ditampilkan Identifikasi titik. Jika kedua ujung punya elevasi, ΔZ, jarak miring, dan kemiringan juga ditampilkan.</string>
     <string name="help_tool_area">Ketuk sudut-sudut suatu area, sebanyak yang diperlukan; Urungkan pada pesan menghapus titik terakhir. Luas dan keliling ditampilkan dalam m² dan hektare, atau ft² dan acre.</string>
     <string name="help_tool_angle">Ketuk ujung lengan pertama, lalu titik sudut, lalu ujung lengan kedua. Sudut pada titik sudut ditampilkan.</string>
     <string name="help_tool_id_point">Menampilkan lingkaran yang dapat diseret dan terhubung ke panah. Ujung panah membaca koordinatnya saat Anda menggerakkannya atau gambar, dan menempel ke titik sudut di dekatnya. Hanya lingkaran yang menerima sentuhan; bagian gambar lainnya tetap memakai gesturnya.</string>
-    <string name="help_tool_snaps">Memilih apa yang ditempel oleh Jarak, Luas, Sudut, dan ID Point: titik ujung, titik tengah, pusat, node, penyisipan, perpotongan, tegak lurus, dan terdekat. Tegak lurus jatuh dari titik terakhir yang diukur.</string>
+    <string name="help_tool_snaps">Memilih apa yang ditempel oleh Jarak, Luas, Sudut, dan Identifikasi titik: titik ujung, titik tengah, pusat, node, titik sisip, perpotongan, tegak lurus, dan terdekat. Tegak lurus jatuh dari titik terakhir yang diukur.</string>
     <string name="help_tool_coordinate_system">Menampilkan sistem koordinat yang dinyatakan gambar dan memungkinkan Anda menetapkan yang lain dengan kode EPSG atau nama, serta satuan gambar dan faktor skala gabungan. Disimpan per gambar. Peta, posisi Anda, dan lintang/bujur memerlukannya.</string>
     <string name="help_tool_position">Menampilkan di mana Anda berada pada gambar, dengan arah kompas jika perangkat memilikinya. Meminta izin lokasi, memerlukan gambar dengan sistem koordinat, dan bekerja pada denah model.</string>
     <string name="help_tool_follow">Menjaga tampilan tetap berpusat pada posisi Anda saat bergerak. Menyeret gambar dengan satu jari menghentikannya. Memerlukan Posisi saya.</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">Untuk gambar 3D. Mati menggambar permukaan berbayang; hidup menampilkan semua tepi, termasuk yang tersembunyi.</string>
     <string name="help_tool_deselect">Membatalkan pilihan objek.</string>
     <string name="help_tool_details">Menampilkan properti objek terpilih, termasuk panjang dan luasnya jika ada. Dari sana Anda dapat memperbesarnya, mengisolasinya, atau menyembunyikannya.</string>
+    <string name="help_tool_search">Mencari teks di gambar (label, nama, catatan) lalu memperbesarnya: ketik, lalu ketuk hasilnya.</string>
     <string name="help_tool_isolate">Hanya menampilkan objek terpilih dan menyembunyikan semua yang lain. Tampilkan semua mengembalikan sisanya.</string>
     <string name="help_tool_hide">Menyembunyikan objek terpilih. Tampilkan semua mengembalikannya.</string>
     <string name="help_tool_show_all">Mengembalikan semua yang disingkirkan oleh Isolasi atau Sembunyikan.</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">Bahasa</string>
     <string name="help_language_body">Pada Android 13 ke atas, Setelan → Bahasa menetapkan bahasa aplikasi atau mengikuti sistem. Aplikasi dimulai ulang untuk menerapkannya. Versi lebih lama memakai bahasa sistem.</string>
     <string name="help_coordinates_title">Tampilan koordinat</string>
-    <string name="help_coordinates_body">Setelan → Koordinat menetapkan urutan (N, E atau E, N), satuan, desimal, arah sebagai bearing atau azimut, dan apakah lintang dan bujur ditampilkan di bawah ID Point.</string>
+    <string name="help_coordinates_body">Setelan → Koordinat menetapkan urutan (N, E atau E, N), satuan, desimal, arah sebagai bearing atau azimut, dan apakah lintang dan bujur ditampilkan di bawah Identifikasi titik.</string>
     <string name="help_rendering_title">Gambar dengan GPU</string>
     <string name="help_rendering_body">Menggambar dengan chip grafis agar lebih cepat. Matikan di Setelan → Rendering, atau di menu, jika gambar tampak salah; perender perangkat lunak mengambil alih. Penampang memerlukan GPU.</string>
 </resources>

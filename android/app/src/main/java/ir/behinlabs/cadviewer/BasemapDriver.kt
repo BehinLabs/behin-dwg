@@ -23,7 +23,7 @@ class BasemapDriver(
     private val viewer: () -> Viewer,
 ) {
     private val handler = Handler(Looper.getMainLooper())
-    private val store = TileStore(File(context.cacheDir, "tiles"), userAgent(context))
+    private val store = TileStore(File(context.cacheDir, "tiles"), userAgent(context), File(context.filesDir, "mbtiles"))
     private val controller = BasemapController(store, { handler.post(it) }) { viewer().setBasemap(it) }
     private var seen: MapKey? = null
     private var applied: MapKey? = null
@@ -55,6 +55,12 @@ class BasemapDriver(
     fun prefsChanged() {
         applied = null
         seen = null
+    }
+
+    /** Clears cached tiles for a replaced MBTiles archive and triggers a rebuild. */
+    fun mbtilesReplaced(name: String) {
+        thread { runCatching { store.invalidateMbtiles(name) } }
+        prefsChanged()
     }
 
     /** The viewer was replaced (GPU or CPU): it shows the map again. */

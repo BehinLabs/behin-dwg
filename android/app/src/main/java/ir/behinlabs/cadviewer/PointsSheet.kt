@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -56,7 +58,8 @@ fun PointsSheet(state: AppState) {
     val hasSelection = state.selection != null
 
     LaunchedEffect(query) {
-        if (query.isBlank()) hits = emptyList() else state.actions.searchPoints(query) { hits = it }
+        val q = query
+        if (q.isBlank()) hits = emptyList() else state.actions.searchPoints(q) { if (query == q) hits = it }
     }
     ModalBottomSheet(
         onDismissRequest = { state.actions.dismissSheet() },
@@ -69,60 +72,86 @@ fun PointsSheet(state: AppState) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedTextField(
-                query, { query = it },
-                label = { Text(stringResource(R.string.points_search_hint)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (query.isNotBlank()) {
-                if (hits.isEmpty()) {
-                    Text(stringResource(R.string.points_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    LazyColumn(Modifier.heightIn(max = 240.dp)) {
-                        items(hits, key = { it.listKey() }) { p ->
-                            Column(Modifier.fillMaxWidth().clickable { state.actions.goToPoint(p.handle) }.padding(vertical = 8.dp)) {
-                                Text(ltr(p.summary()), style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    ltr(formatPoint(p.x, p.y, p.z, units, display, geographic = false)),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+            if (state.pointCount > 0u) {
+                OutlinedTextField(
+                    query, { query = it },
+                    label = { Text(stringResource(R.string.points_search_hint)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (query.isNotBlank()) {
+                    if (hits.isEmpty()) {
+                        Text(stringResource(R.string.points_none), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                            items(hits, key = { it.listKey() }) { p ->
+                                Column(Modifier.fillMaxWidth().clickable { state.actions.goToPoint(p.handle) }.padding(vertical = 8.dp)) {
+                                    Text(ltr(p.summary()), style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        ltr(formatPoint(p.x, p.y, p.z, units, display, geographic = false)),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            Text(stringResource(R.string.points_export), style = MaterialTheme.typography.titleMedium)
-            Chips(
-                PointsScope.entries.filter { it != PointsScope.Selected || hasSelection },
-                export.scope,
-                { when (it) {
-                    PointsScope.All -> stringResource(R.string.points_scope_all)
-                    PointsScope.VisibleLayers -> stringResource(R.string.points_scope_visible)
-                    PointsScope.Selected -> stringResource(R.string.points_scope_selected)
-                } },
-            ) { export = export.copy(scope = it) }
-            Chips(PointColumns.entries, export.columns, { columnsLabel(it) }) { export = export.copy(columns = it) }
-            Chips(
-                Delimiter.entries, export.delimiter,
-                { when (it) {
-                    Delimiter.Comma -> ","
-                    Delimiter.Semicolon -> ";"
-                    Delimiter.Tab -> stringResource(R.string.delimiter_tab)
-                } },
-            ) { export = export.copy(delimiter = it) }
-            FilterChip(
-                selected = export.header,
-                onClick = { export = export.copy(header = !export.header) },
-                label = { Text(stringResource(R.string.points_header)) },
-            )
-            Button(
-                onClick = { state.actions.exportPoints(export) },
-                modifier = Modifier.align(Alignment.End),
-            ) { Text(stringResource(R.string.points_save_csv)) }
+            Text(stringResource(R.string.points_import), style = MaterialTheme.typography.titleMedium)
+            if (state.imported.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.points_imported_count, state.imported.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+            ) {
+                if (state.imported.isNotEmpty()) {
+                    OutlinedButton(onClick = { state.actions.clearImported() }) {
+                        Text(stringResource(R.string.points_import_clear))
+                    }
+                }
+                Button(onClick = { state.actions.importPoints() }) {
+                    Text(stringResource(R.string.points_import_pick))
+                }
+            }
+
+            if (state.pointCount > 0u) {
+                Text(stringResource(R.string.points_export), style = MaterialTheme.typography.titleMedium)
+                Chips(
+                    PointsScope.entries.filter { it != PointsScope.Selected || hasSelection },
+                    export.scope,
+                    { when (it) {
+                        PointsScope.All -> stringResource(R.string.points_scope_all)
+                        PointsScope.VisibleLayers -> stringResource(R.string.points_scope_visible)
+                        PointsScope.Selected -> stringResource(R.string.points_scope_selected)
+                    } },
+                ) { export = export.copy(scope = it) }
+                Chips(PointColumns.entries, export.columns, { columnsLabel(it) }) { export = export.copy(columns = it) }
+                Chips(
+                    Delimiter.entries, export.delimiter,
+                    { when (it) {
+                        Delimiter.Comma -> ","
+                        Delimiter.Semicolon -> ";"
+                        Delimiter.Tab -> stringResource(R.string.delimiter_tab)
+                    } },
+                ) { export = export.copy(delimiter = it) }
+                FilterChip(
+                    selected = export.header,
+                    onClick = { export = export.copy(header = !export.header) },
+                    label = { Text(stringResource(R.string.points_header)) },
+                )
+                Button(
+                    onClick = { state.actions.exportPoints(export) },
+                    modifier = Modifier.align(Alignment.End),
+                ) { Text(stringResource(R.string.points_save_csv)) }
+            }
         }
         Spacer(Modifier.height(24.dp))
     }

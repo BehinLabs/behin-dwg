@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 internal fun basemapAttribution(prefs: BasemapPrefs): String = when (prefs.provider) {
     BasemapProvider.Osm -> stringResource(R.string.basemap_attribution_osm)
     BasemapProvider.GoogleSatellite, BasemapProvider.GoogleHybrid -> stringResource(R.string.basemap_attribution_google)
-    BasemapProvider.Custom -> stringResource(R.string.basemap_attribution_custom)
+    BasemapProvider.Mbtiles, BasemapProvider.Custom -> stringResource(R.string.basemap_attribution_custom)
 }
 
 /** A source's name as the sheet shows it (the brands' names are not translated). */
@@ -43,6 +43,7 @@ private fun basemapProviderName(p: BasemapProvider): String = when (p) {
     BasemapProvider.Osm -> stringResource(R.string.basemap_osm)
     BasemapProvider.GoogleSatellite -> stringResource(R.string.basemap_google_satellite)
     BasemapProvider.GoogleHybrid -> stringResource(R.string.basemap_google_hybrid)
+    BasemapProvider.Mbtiles -> stringResource(R.string.basemap_mbtiles)
     BasemapProvider.Custom -> stringResource(R.string.basemap_custom)
 }
 
@@ -99,6 +100,15 @@ fun BasemapSheet(state: AppState) {
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                    if (prefs.provider == BasemapProvider.Mbtiles) {
+                        Text(
+                            prefs.mbtilesName.ifEmpty { stringResource(R.string.basemap_mbtiles_none) },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        OutlinedButton(onClick = { state.actions.importMbtiles() }) {
+                            Text(stringResource(R.string.basemap_mbtiles_pick))
+                        }
+                    }
 
                     Text(stringResource(R.string.basemap_opacity), style = MaterialTheme.typography.titleMedium)
                     Slider(
@@ -107,11 +117,14 @@ fun BasemapSheet(state: AppState) {
                         valueRange = BasemapPrefs.MIN_OPACITY..1f,
                     )
 
-                    OutlinedButton(
-                        onClick = { state.actions.cacheBasemapArea() },
-                        enabled = state.basemapOn && prefs.template() != null,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.basemap_cache)) }
+                    // An archive is already offline: saving the area again adds nothing.
+                    if (prefs.provider != BasemapProvider.Mbtiles) {
+                        OutlinedButton(
+                            onClick = { state.actions.cacheBasemapArea() },
+                            enabled = state.basemapOn && prefs.template() != null,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.basemap_cache)) }
+                    }
                     Text(
                         stringResource(R.string.basemap_policy),
                         style = MaterialTheme.typography.bodySmall,

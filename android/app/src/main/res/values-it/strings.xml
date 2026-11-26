@@ -31,7 +31,7 @@
     <string name="zoom_to">Zoom su</string>
     <string name="deselect">Deseleziona</string>
     <string name="section">Sezione</string>
-    <string name="off">No</string>
+    <string name="off">Disattiva</string>
     <string name="keep_other_side">Mantieni l\'altro lato</string>
     <string name="no_3d_part">Questo disegno non ha parti 3D da tagliare.</string>
     <string name="pick_axis">Scegli un asse per tagliare il disegno con un piano.</string>
@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Disegna solo l\'oggetto selezionato, come appare ora.</string>
     <string name="selected_only">Solo l\'oggetto selezionato</string>
     <string name="save">Salva</string>
+    <string name="share">Condividi</string>
     <string name="layout">Layout</string>
     <string name="search_layers">Cerca livelli</string>
     <string name="clear_search">Cancella ricerca</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Agganciato a un vertice</string>
     <string name="id_point_snapped_plane">Agganciato · XY su Z=0</string>
     <string name="wireframe">Wireframe</string>
+    <string name="tool_search">Cerca</string>
+    <string name="find_hint">Cerca nei testi del disegno</string>
+    <string name="find_none">Niente corrisponde.</string>
 
     <string name="tools_measure">Misura</string>
     <string name="tools_survey">Rilievo</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Latitudine / longitudine</string>
     <string name="latlon_decimal">Gradi</string>
     <string name="show_latlon">Mostra latitudine / longitudine</string>
-    <string name="show_latlon_hint">Con ID Point, quando il sistema di coordinate del disegno è noto.</string>
+    <string name="show_latlon_hint">Sotto Identifica punto, quando il sistema di coordinate del disegno è noto.</string>
+    <string name="calc_title">Calcolatrice di coordinate</string>
+    <string name="calc_from">Da</string>
+    <string name="calc_to">A</string>
+    <string name="calc_swap">Inverti</string>
+    <string name="calc_longitude">Longitudine</string>
+    <string name="calc_latitude">Latitudine</string>
+    <string name="calc_easting">Est</string>
+    <string name="calc_northing">Nord</string>
+    <string name="calc_invalid">Il punto non si può trasformare.</string>
+    <string name="calc_copy">Copia</string>
+    <string name="calc_hint">Converti un punto tra sistemi di coordinate</string>
 
     <string name="tool_area">Area</string>
     <string name="tool_angle">Angolo</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">Tocca l’estremità del secondo lato</string>
     <string name="snaps">Snap</string>
     <string name="snaps_defaults">Predefiniti</string>
-    <string name="snaps_hint">Misura e il punto ID si agganciano a questi punti entro la portata del dito. La perpendicolare parte dall\'ultimo punto misurato.</string>
+    <string name="snaps_hint">Misura e Identifica punto si agganciano a questi punti entro la portata del dito. La perpendicolare parte dall\'ultimo punto misurato.</string>
     <string name="snap_end">Finale</string>
     <string name="snap_mid">Punto medio</string>
     <string name="snap_center">Centro</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">Agganciato a %1$s · XY su Z=0</string>
     <string name="measure_area_prompt">Tocca i vertici</string>
     <string name="undo">Annulla</string>
+    <string name="measure_keep">Conserva</string>
+    <string name="measure_clear_kept">Cancella conservate</string>
     <string name="perimeter">Perimetro %1$s</string>
     <string name="length">Lunghezza</string>
     <string name="area">Area</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">Sinistra %1$s</string>
     <string name="stake_cut">Sterro %1$s</string>
     <string name="stake_fill">Riporto %1$s</string>
+    <string name="gnss_title">Sorgente posizione</string>
+    <string name="gnss_device">GPS del dispositivo</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Scegli ricevitore</string>
+    <string name="gnss_none">Nessun ricevitore associato.</string>
+    <string name="gnss_hint">Un ricevitore esterno invia i suoi dati come NMEA via Bluetooth; la posizione e il picchettamento li usano.</string>
     <string name="point_number">Numero</string>
     <string name="point_code">Codice</string>
     <string name="point_file_hint">Salvato nella cartella dell\'app, in %1$s</string>
     <string name="record">Rileva</string>
     <string name="point_recorded">Punto %1$s salvato in %2$s</string>
     <string name="point_not_recorded">Punto non salvato: %1$s</string>
+    <string name="track_points">Traccia: %1$d punti</string>
+    <string name="track_recording">Registrazione traccia: %1$d punti</string>
+    <string name="track_record">Registra traccia</string>
+    <string name="track_stop">Ferma</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Cancella</string>
+    <string name="track_hint">Il percorso della posizione è conservato con il disegno ed esportato come GPX.</string>
     <string name="tool_points">Punti</string>
     <string name="point_elevation">Quota</string>
     <string name="point_description">Descrizione</string>
@@ -198,13 +228,21 @@
     <string name="points_none">Nessun punto corrisponde</string>
     <string name="points_export">Esporta in CSV</string>
     <string name="points_scope_all">Tutti</string>
-    <string name="points_scope_visible">Layer visibili</string>
+    <string name="points_scope_visible">Livelli visibili</string>
     <string name="points_scope_selected">Selezionato</string>
     <string name="points_header">Riga di intestazione</string>
     <string name="delimiter_tab">Tab</string>
     <string name="points_save_csv">Salva CSV</string>
     <string name="points_saved">Punti salvati: %1$d</string>
     <string name="points_not_saved">Punti non salvati: %1$s</string>
+    <string name="points_import">Importa punti</string>
+    <string name="points_import_pick">Scegli un file…</string>
+    <string name="points_import_clear">Rimuovi importati</string>
+    <string name="points_imported_count">Punti importati qui: %1$d</string>
+    <string name="points_imported">Importati %1$d punti</string>
+    <string name="points_skipped">%1$d righe non lette</string>
+    <string name="points_none_imported">Il file non ha punti.</string>
+    <string name="import_failed">Importazione non riuscita: %1$s</string>
     <string name="tool_basemap">Mappa</string>
     <string name="basemap_show">Mostra la mappa sotto il disegno</string>
     <string name="basemap_hint">Le tessere si scaricano mentre guardi e restano su questo dispositivo.</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">Fonte della mappa</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">URL personalizzato</string>
+    <string name="basemap_mbtiles">File MBTiles</string>
+    <string name="basemap_mbtiles_none">Nessun file scelto.</string>
+    <string name="basemap_mbtiles_pick">Scegli un file MBTiles…</string>
+    <string name="basemap_mbtiles_invalid">Non è un file MBTiles.</string>
+    <string name="basemap_mbtiles_set">Mappa: %1$s</string>
     <string name="basemap_url">URL delle tessere</string>
     <string name="basemap_url_hint">URL https con {z}, {x} e {y}</string>
     <string name="basemap_url_invalid">Servono https e {z}, {x} e {y}</string>

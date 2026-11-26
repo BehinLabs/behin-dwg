@@ -5,7 +5,7 @@
     <string name="about_free_title">Безкоштовно і з відкритим кодом</string>
     <string name="about_free">Behin CAD Viewer безкоштовний, без реклами й без стеження, і має відкритий код: його випущено за ліцензіями MIT і Apache 2.0, тож ви можете читати його, повторно використовувати та вдосконалювати.</string>
     <string name="about_more">Перегляньте наш WebGIS та інші наші застосунки на Web-GIS.ir.</string>
-    <string name="welcome_body">Відкрийте креслення DWG або DXF, щоб переглянути його.\nПеретягуйте для зсуву, зводьте пальці для масштабу, обертайте двома пальцями план; 3D-модель обертається одним пальцем.</string>
+    <string name="welcome_body">Відкрийте креслення DWG або DXF, щоб переглянути його.\nПеретягуйте для зсуву, щипком змінюйте масштаб, обертайте двома пальцями план; 3D-модель обертається одним пальцем.</string>
     <string name="choose_drawing">Вибрати креслення</string>
     <string name="fit_drawing">Вписати креслення</string>
     <string name="open">Відкрити</string>
@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Малює лише вибраний об\'єкт, як він видимий зараз.</string>
     <string name="selected_only">Лише вибраний об\'єкт</string>
     <string name="save">Зберегти</string>
+    <string name="share">Поділитися</string>
     <string name="layout">Аркуш</string>
     <string name="search_layers">Пошук шарів</string>
     <string name="clear_search">Очистити пошук</string>
@@ -61,7 +62,7 @@
     <string name="preparing">Підготовка…</string>
     <string name="recent_files">Нещодавні</string>
     <string name="favorite_files">Обране</string>
-    <string name="no_favorites">Поки що немає обраного. Торкніться зірочкі біля креслення, щоб зберегти його тут.</string>
+    <string name="no_favorites">Поки що немає обраного. Торкніться зірочки біля креслення, щоб зберегти його тут.</string>
     <string name="welcome_short">Відкрийте креслення DWG або DXF, щоб переглянути його.</string>
     <string name="recent_star">Додати до обраного</string>
     <string name="recent_unstar">Прибрати з обраного</string>
@@ -84,7 +85,7 @@
     <string name="theme_dark">Темна</string>
     <string name="colors">Кольори</string>
     <string name="color_dynamic">Шпалери</string>
-    <string name="color_dynamic_hint">Бере кольори зі ваших шпалер.</string>
+    <string name="color_dynamic_hint">Бере кольори з ваших шпалер.</string>
     <string name="color_presets">Готові</string>
     <string name="color_custom">Власний</string>
     <string name="hue">Відтінок</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Прив’язка до вершини</string>
     <string name="id_point_snapped_plane">Прив’язка · XY на Z=0</string>
     <string name="wireframe">Каркас</string>
+    <string name="tool_search">Пошук</string>
+    <string name="find_hint">Пошук у текстах креслення</string>
+    <string name="find_none">Збігів немає.</string>
 
     <string name="tools_measure">Виміряти</string>
     <string name="tools_survey">Зйомка</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Широта / довгота</string>
     <string name="latlon_decimal">Градуси</string>
     <string name="show_latlon">Показувати широту / довготу</string>
-    <string name="show_latlon_hint">У ID Point, коли система координат креслення відома.</string>
+    <string name="show_latlon_hint">Під «Визначенням точки», коли система координат креслення відома.</string>
+    <string name="calc_title">Перерахунок координат</string>
+    <string name="calc_from">З</string>
+    <string name="calc_to">У</string>
+    <string name="calc_swap">Поміняти</string>
+    <string name="calc_longitude">Довгота</string>
+    <string name="calc_latitude">Широта</string>
+    <string name="calc_easting">Схід</string>
+    <string name="calc_northing">Північ</string>
+    <string name="calc_invalid">Точку не вдається перерахувати.</string>
+    <string name="calc_copy">Копіювати</string>
+    <string name="calc_hint">Перерахунок точки між системами координат</string>
 
     <string name="tool_area">Площа</string>
     <string name="tool_angle">Кут</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">Торкніться кінця другої сторони</string>
     <string name="snaps">Прив’язки</string>
     <string name="snaps_defaults">Типові</string>
-    <string name="snaps_hint">Вимірювання й точка ID прив’язуються до цих точок у межах пальця. Перпендикуляр опускається з останньої виміряної точки.</string>
+    <string name="snaps_hint">Вимірювання й «Визначення точки» прив’язуються до цих точок у межах пальця. Перпендикуляр опускається з останньої виміряної точки.</string>
     <string name="snap_end">Кінцева точка</string>
     <string name="snap_mid">Середина</string>
     <string name="snap_center">Центр</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">Прив’язка: %1$s · XY на Z=0</string>
     <string name="measure_area_prompt">Торкніться вершин</string>
     <string name="undo">Скасувати</string>
+    <string name="measure_keep">Залишити</string>
+    <string name="measure_clear_kept">Прибрати залишені</string>
     <string name="perimeter">Периметр %1$s</string>
     <string name="length">Довжина</string>
     <string name="area">Площа</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">Ліворуч %1$s</string>
     <string name="stake_cut">Виїмка %1$s</string>
     <string name="stake_fill">Насип %1$s</string>
+    <string name="gnss_title">Джерело позиції</string>
+    <string name="gnss_device">GPS пристрою</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Вибрати приймач</string>
+    <string name="gnss_none">Немає спареного приймача.</string>
+    <string name="gnss_hint">Зовнішній приймач передає дані як NMEA через Bluetooth; позиція й винесення в натуру використовують їх.</string>
     <string name="point_number">Номер</string>
     <string name="point_code">Код</string>
     <string name="point_file_hint">Зберігається в папці застосунку, у %1$s</string>
     <string name="record">Записати</string>
     <string name="point_recorded">Точку %1$s збережено в %2$s</string>
     <string name="point_not_recorded">Точку не збережено: %1$s</string>
+    <string name="track_points">Трек: точок %1$d</string>
+    <string name="track_recording">Запис треку: точок %1$d</string>
+    <string name="track_record">Запис треку</string>
+    <string name="track_stop">Стоп</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Очистити</string>
+    <string name="track_hint">Шлях вашого положення зберігається з кресленням і експортується в GPX.</string>
     <string name="tool_points">Точки</string>
     <string name="point_elevation">Відмітка</string>
     <string name="point_description">Опис</string>
@@ -205,6 +235,14 @@
     <string name="points_save_csv">Зберегти CSV</string>
     <string name="points_saved">Точки збережено: %1$d</string>
     <string name="points_not_saved">Точки не збережено: %1$s</string>
+    <string name="points_import">Імпорт точок</string>
+    <string name="points_import_pick">Вибрати файл…</string>
+    <string name="points_import_clear">Прибрати імпортовані</string>
+    <string name="points_imported_count">Імпортованих точок тут: %1$d</string>
+    <string name="points_imported">Імпортовано точок: %1$d</string>
+    <string name="points_skipped">Рядків не прочитано: %1$d</string>
+    <string name="points_none_imported">У файлі немає точок.</string>
+    <string name="import_failed">Не вдалося імпортувати: %1$s</string>
     <string name="tool_basemap">Карта</string>
     <string name="basemap_show">Показувати карту під кресленням</string>
     <string name="basemap_hint">Плитки завантажуються під час перегляду й зберігаються на цьому пристрої.</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">Джерело карти</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">Власний URL</string>
+    <string name="basemap_mbtiles">Файл MBTiles</string>
+    <string name="basemap_mbtiles_none">Файл не вибрано.</string>
+    <string name="basemap_mbtiles_pick">Вибрати файл MBTiles…</string>
+    <string name="basemap_mbtiles_invalid">Це не файл MBTiles.</string>
+    <string name="basemap_mbtiles_set">Карта: %1$s</string>
     <string name="basemap_url">URL плиток</string>
     <string name="basemap_url_hint">URL https з {z}, {x} і {y}</string>
     <string name="basemap_url_invalid">Потрібні https і {z}, {x} і {y}</string>

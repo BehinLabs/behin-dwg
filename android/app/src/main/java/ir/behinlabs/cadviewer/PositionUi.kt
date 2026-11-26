@@ -61,10 +61,12 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** The position's colour (a map's blue), the stakeout target's, and recorded points'. */
+/** The position's colour (a map's blue), the stakeout target's, recorded points', imported points' and the track's. */
 private val PositionBlue = Color(0xFF1E88E5)
 private val StakeAccent = Color(0xFFE91E63)
 private val RecordedColor = Color(0xFF43A047)
+private val ImportedColor = Color(0xFFF57C00)
+private val TrackColor = Color(0xFF00897B)
 
 /** Whether the view is a plan (from the top), where positions are drawn. */
 private fun Viewer.isPlan() = abs(angle().elevation - 90.0) < 1e-6
@@ -83,8 +85,10 @@ fun PositionOverlay(state: AppState) {
     val p = state.position
     val target = state.stakeout?.target
     val recorded = state.recorded
+    val imported = state.imported
+    val track = state.track.points
     if (!state.hasDrawing || state.unloading || state.layout != 0u) return
-    if (!p.on && target == null && recorded.isEmpty()) return
+    if (!p.on && target == null && recorded.isEmpty() && imported.isEmpty() && track.isEmpty()) return
     val text = rememberTextMeasurer()
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
@@ -107,6 +111,37 @@ fun PositionOverlay(state: AppState) {
             if (labelled) {
                 drawText(text, r.number, Offset(o.x + s + 2.dp.toPx(), o.y - 16.dp.toPx()), TextStyle(color = RecordedColor, fontSize = 12.sp))
             }
+        }
+        // Imported points: an orange cross and its number or code.
+        val labelledImported = imported.size <= MAX_LABELS
+        for (r in imported) {
+            val o = v.pixelOf(screen, r.x, r.y) ?: continue
+            if (o.x < -50 || o.y < -50 || o.x > size.width + 50 || o.y > size.height + 50) continue
+            val s = 5.dp.toPx()
+            drawLine(ImportedColor, Offset(o.x - s, o.y - s), Offset(o.x + s, o.y + s), w)
+            drawLine(ImportedColor, Offset(o.x - s, o.y + s), Offset(o.x + s, o.y - s), w)
+            if (labelledImported) {
+                val label = r.number.ifEmpty { r.code }
+                if (label.isNotEmpty()) {
+                    drawText(text, label, Offset(o.x + s + 2.dp.toPx(), o.y + 4.dp.toPx()), TextStyle(color = ImportedColor, fontSize = 12.sp))
+                }
+            }
+        }
+        // The recorded track: a line through the fixes that sit on the drawing
+        // (an unplaced stretch leaves a gap rather than jumping across).
+        if (track.size >= 2) {
+            val path = Path()
+            var started = false
+            for (q in track) {
+                val o = if (q.x != null && q.y != null) v.pixelOf(screen, q.x!!, q.y!!) else null
+                if (o == null) {
+                    started = false
+                    continue
+                }
+                if (started) path.lineTo(o.x, o.y) else path.moveTo(o.x, o.y)
+                started = true
+            }
+            if (started) drawPath(path, TrackColor.copy(alpha = 0.9f), style = Stroke(2.dp.toPx()))
         }
         val here = p.here
         val at = here?.let { v.pixelOf(screen, it.point.x, it.point.y) }
@@ -168,6 +203,36 @@ fun SurveyCards(state: AppState, modifier: Modifier = Modifier) {
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) { PositionCard(state) }
+        AnimatedVisibility(
+            visible = show && (state.track.on || state.track.points.isNotEmpty()),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) { TrackCard(state) }
+    }
+}
+
+/** The recorded track: its count, recording on or off, the GPX export, and a clear. */
+@Composable
+private fun TrackCard(state: AppState) {
+    val t = state.track
+    SurveyCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(if (t.on) R.string.track_recording else R.string.track_points, t.points.size),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton({ state.actions.toggleTrack() }) {
+                Text(stringResource(if (t.on) R.string.track_stop else R.string.track_record))
+            }
+            TextButton({ state.actions.exportTrack() }, enabled = t.points.isNotEmpty()) {
+                Text(stringResource(R.string.track_export))
+            }
+            TextButton({ state.actions.clearTrack() }, enabled = t.points.isNotEmpty()) {
+                Text(stringResource(R.string.track_clear))
+            }
+        }
+        Hint(stringResource(R.string.track_hint))
     }
 }
 
@@ -215,20 +280,32 @@ private fun PositionCard(state: AppState) {
             }
             here == null -> {
                 Text(stringResource(R.string.position_not_placed), style = MaterialTheme.typography.bodyMedium)
-                TextButton({ state.actions.showGeo() }) { Text(stringResource(R.string.coordinate_system)) }
+                Row {
+                    TextButton({ state.actions.showGeo() }) { Text(stringResource(R.string.coordinate_system)) }
+                    if (!state.track.on && state.track.points.isEmpty()) {
+                        TextButton({ state.actions.toggleTrack() }) { Text(stringResource(R.string.track_record)) }
+                    }
+                }
             }
             else -> {
-                Text(
-                    ltr(formatPoint(here.point.x, here.point.y, here.point.z, units, d, geographic = true)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                )
-                val extra = buildList {
-                    add(ltr(fixQuality(fix)))
-                    if (fix.ellipsoidal && here.point.z != null) add(stringResource(R.string.height_ellipsoidal))
-                }.joinToString("  ·  ")
-                Hint(extra)
-                if (state.viewer?.isPlan() == false) Hint(stringResource(R.string.position_off_plan))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            ltr(formatPoint(here.point.x, here.point.y, here.point.z, units, d, geographic = true)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        val extra = buildList {
+                            add(ltr(fixQuality(fix)))
+                            if (fix.ellipsoidal && here.point.z != null) add(stringResource(R.string.height_ellipsoidal))
+                        }.joinToString("  ·  ")
+                        Hint(extra)
+                        if (state.viewer?.isPlan() == false) Hint(stringResource(R.string.position_off_plan))
+                    }
+                    if (!state.track.on && state.track.points.isEmpty()) {
+                        TextButton({ state.actions.toggleTrack() }) { Text(stringResource(R.string.track_record)) }
+                    }
+                }
             }
         }
     }

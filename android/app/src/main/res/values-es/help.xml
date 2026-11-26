@@ -15,19 +15,19 @@
     <string name="help_toolbar_title">La barra de herramientas</string>
     <string name="help_toolbar_body">Todas las herramientas están en la barra inferior, por categorías. Toque una categoría para abrir sus herramientas y luego una herramienta para ejecutarla. Un punto en una categoría indica que uno de sus modos está activo. Una herramienta atenuada necesita algo antes, como un objeto seleccionado.</string>
     <string name="help_3d_title">Modelos 3D</string>
-    <string name="help_3d_body">Un modelo 3D gira con un dedo y se amplía con dos. Wireframe muestra las aristas ocultas y Sección corta el modelo con un plano. Use una vista superior para distancias reales en planta.</string>
+    <string name="help_3d_body">Un modelo 3D gira con un dedo y se amplía con dos. Alámbrico muestra las aristas ocultas y Sección corta el modelo con un plano. Use una vista superior para distancias reales en planta.</string>
     <string name="help_select_title">Seleccionar objetos</string>
     <string name="help_select_body">Toque un objeto para seleccionarlo; un cuadro discontinuo lo marca. Toque un espacio vacío para quitar la selección. Una parte de un bloque selecciona todo el bloque. Luego use Detalles, Aislar, Ocultar o Deseleccionar en la categoría Selección.</string>
-    <string name="help_tool_distance">Toque dos puntos; cada uno se ajusta a la geometría cercana. En planta obtiene la distancia horizontal, ΔE y ΔN y el rumbo o acimut, en la cuadrícula que muestra ID Point. Si ambos extremos tienen cota, también ΔZ, distancia inclinada y pendiente.</string>
+    <string name="help_tool_distance">Toque dos puntos; cada uno se ajusta a la geometría cercana. En planta obtiene la distancia horizontal, ΔE y ΔN y el rumbo o acimut, en la cuadrícula que muestra Identificar punto. Si ambos extremos tienen cota, también ΔZ, distancia inclinada y pendiente.</string>
     <string name="help_tool_area">Toque las esquinas de una región, las que necesite; Deshacer en el aviso quita la última. Se muestran el área y el perímetro en m² y hectáreas, o en ft² y acres.</string>
     <string name="help_tool_angle">Toque el extremo del primer lado, después el vértice y luego el extremo del segundo lado. Se muestra el ángulo en el vértice.</string>
     <string name="help_tool_id_point">Muestra un círculo que se arrastra unido a una flecha. La punta de la flecha lee sus coordenadas mientras la mueve a ella o al dibujo, y se ajusta a vértices cercanos. Solo el círculo recibe toques; el resto del dibujo conserva sus gestos.</string>
-    <string name="help_tool_snaps">Elige a qué se ajustan Distancia, Área, Ángulo e ID Point: extremo, punto medio, centro, nodo, inserción, intersección, perpendicular y más cercano. La perpendicular cae desde el último punto medido.</string>
+    <string name="help_tool_snaps">Elige a qué se ajustan Distancia, Área, Ángulo e Identificar punto: punto final, punto medio, centro, nodo, inserción, intersección, perpendicular y cercano. La perpendicular cae desde el último punto medido.</string>
     <string name="help_tool_coordinate_system">Muestra el sistema de coordenadas que declara el dibujo y permite fijar otro por código EPSG o nombre, las unidades del dibujo y un factor de escala combinado. Se guarda para cada dibujo. El mapa, su posición y latitud/longitud lo necesitan.</string>
     <string name="help_tool_position">Muestra dónde está sobre el dibujo, con rumbo de brújula si el dispositivo la tiene. Pide el permiso de ubicación, necesita un dibujo con sistema de coordenadas y funciona en la planta del modelo.</string>
     <string name="help_tool_follow">Mantiene la vista centrada en su posición mientras se mueve. Arrastrar el dibujo con un dedo lo detiene. Necesita Mi posición.</string>
     <string name="help_tool_heading_up">Gira el plano para que hacia donde mira quede siempre arriba. Necesita Mi posición.</string>
-    <string name="help_tool_stakeout">Toque el punto a replantear. Una tarjeta muestra la distancia, ΔN y ΔE a recorrer y, con rumbo, cuánto avanzar o retroceder y a la derecha o izquierda. Se indica desmonte o terraplén si el punto tiene cota.</string>
+    <string name="help_tool_stakeout">Toque el punto a replantear. Una tarjeta muestra la distancia, ΔN y ΔE a recorrer y, con rumbo, cuánto avanzar o retroceder y a la derecha o izquierda. Se indica corte o relleno si el punto tiene cota.</string>
     <string name="help_tool_record_point">Guarda su posición actual como un punto en un archivo CSV de la carpeta de la app: número, norte, este, elevación y código, con latitud, longitud, precisión y hora. Necesita una posición sobre el dibujo.</string>
     <string name="help_tool_points">Lista los puntos topográficos de esta presentación (objetos POINT y bloques con atributos). Busque por número, código o texto, toque uno para ir a él y expórtelos a un archivo CSV.</string>
     <string name="help_tool_basemap">Muestra un mapa bajo el dibujo. Elija OpenStreetMap o su propia URL de teselas, ajuste la opacidad y guarde la zona que ve para usarla sin conexión. Necesita un sistema de coordenadas y la planta del modelo.</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">Para dibujos 3D. Desactivado dibuja superficies sombreadas; activado muestra todas las aristas, también las ocultas.</string>
     <string name="help_tool_deselect">Quita la selección del objeto.</string>
     <string name="help_tool_details">Muestra las propiedades del objeto seleccionado, con su longitud y área si las tiene. Desde ahí puede acercarse a él, aislarlo u ocultarlo.</string>
+    <string name="help_tool_search">Busca en el dibujo un texto (una etiqueta, un nombre, una nota) y va hasta él: escriba y toque un resultado.</string>
     <string name="help_tool_isolate">Muestra solo el objeto seleccionado y oculta todo lo demás. Mostrar todo devuelve el resto.</string>
     <string name="help_tool_hide">Oculta el objeto seleccionado. Mostrar todo lo devuelve.</string>
     <string name="help_tool_show_all">Devuelve todo lo que Aislar u Ocultar quitó.</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">Idioma</string>
     <string name="help_language_body">Desde Android 13, Ajustes → Idioma fija el idioma de la app o sigue al sistema. La app se reinicia para aplicarlo. Las versiones anteriores usan el idioma del sistema.</string>
     <string name="help_coordinates_title">Formato de coordenadas</string>
-    <string name="help_coordinates_body">Ajustes → Coordenadas fija el orden (N, E o E, N), las unidades, los decimales, la dirección como rumbo o acimut y si la latitud y longitud aparecen bajo ID Point.</string>
+    <string name="help_coordinates_body">Ajustes → Coordenadas fija el orden (N, E o E, N), las unidades, los decimales, la dirección como rumbo o acimut y si la latitud y longitud aparecen bajo Identificar punto.</string>
     <string name="help_rendering_title">Dibujo con GPU</string>
     <string name="help_rendering_body">Dibuja con el chip gráfico para ir más rápido. Desactívelo en Ajustes → Renderizado, o en el menú, si un dibujo se ve mal; entonces actúa el renderizador por software. Sección necesita la GPU.</string>
 </resources>

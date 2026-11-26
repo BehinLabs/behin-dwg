@@ -112,6 +112,7 @@ internal val ToolId.label: Int
         ToolId.Wireframe -> R.string.wireframe
         ToolId.Deselect -> R.string.deselect
         ToolId.SelectionInfo -> R.string.details
+        ToolId.Search -> R.string.tool_search
         ToolId.Isolate -> R.string.isolate
         ToolId.Hide -> R.string.hide
         ToolId.ShowAll -> R.string.show_all
@@ -142,6 +143,7 @@ internal val ToolId.icon: ImageVector
         ToolId.Wireframe -> AppIcons.Cube
         ToolId.Deselect -> AppIcons.Close
         ToolId.SelectionInfo -> AppIcons.Info
+        ToolId.Search -> AppIcons.Search
         ToolId.Isolate -> AppIcons.Isolate
         ToolId.Hide -> AppIcons.Hide
         ToolId.ShowAll -> AppIcons.ShowAll

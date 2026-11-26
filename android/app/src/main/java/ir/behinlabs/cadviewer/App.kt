@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -135,13 +136,14 @@ import uniffi.dwg_android.SnapKind
 import uniffi.dwg_android.GeoInfo
 import uniffi.dwg_android.Georef
 import uniffi.dwg_android.Layer
+import uniffi.dwg_android.TextInfo
 import uniffi.dwg_android.VersionName
 import uniffi.dwg_android.Window
 
 /** A line to show at the bottom: progress ("Opening x…") or an error. */
 data class Notice(val text: String, val busy: Boolean = false, val isError: Boolean = false)
 
-enum class Sheet { Layouts, Layers, Section, Details, Info, Export, Geo, Snaps, RecordPoint, Points, Basemap }
+enum class Sheet { Layouts, Layers, Section, Details, Info, Export, Geo, Snaps, RecordPoint, Points, Basemap, Find }
 
 /** What Measure measures: a distance between two points, an area of many, or the angle at a vertex between three. */
 enum class MeasureMode { Distance, Area, Angle }
@@ -242,6 +244,10 @@ interface AppActions {
     fun toggleAngle()
     /** Takes back the last measure point. */
     fun undoMeasure()
+    /** Keeps the finished measurement on the drawing (and in the drawing's file). */
+    fun keepMeasure()
+    /** Takes the kept measurements off the drawing. */
+    fun clearSavedMeasures()
     /** The snap modes (see [SnapMode]). */
     fun showSnaps()
     fun clearMeasure()
@@ -262,6 +268,9 @@ interface AppActions {
     /** Keeps the tiles of the screen (and a little deeper) for use offline. */
     fun cacheBasemapArea()
     /** Search the layout's survey points and export them to CSV. */
+    fun showFind()
+    /** The texts of the shown layout matching `query` (a worker: the view is walked). */
+    fun searchTexts(query: String, onResult: (List<TextInfo>) -> Unit)
     fun showPoints()
     /** Finds the points matching a search (off the main thread; the result comes to [onResult]). */
     fun searchPoints(query: String, onResult: (List<PointInfo>) -> Unit)
@@ -271,9 +280,23 @@ interface AppActions {
     fun exportPoints(spec: PointsExport)
     /** Records a point at the position to the drawing's points file. */
     fun recordPoint(number: String, code: String)
+    /** Asks for a points file (CSV, GPX or KML) and lays its points on the drawing. */
+    fun importPoints()
+    /** Takes the imported points off the drawing. */
+    fun clearImported()
+    /** Records the position's fixes as a track, or stops. */
+    fun toggleTrack()
+    /** Takes the recorded track off the drawing and out of its file. */
+    fun clearTrack()
+    /** Asks where to save the recorded track as GPX. */
+    fun exportTrack()
+    /** Asks for an MBTiles archive to use as the map's source. */
+    fun importMbtiles()
     fun viewBack()
     fun viewForward()
     fun export(spec: ExportSpec)
+    /** Builds a picture and hands it to the system's share sheet. */
+    fun share(spec: ExportSpec)
     fun chooseLayout(i: UInt)
     fun setLayer(i: UInt, visible: Boolean)
     fun setAllLayers(visible: Boolean)
@@ -346,6 +369,8 @@ class AppState {
     var measure by mutableStateOf<List<MeasurePoint>>(emptyList())
     var measureMode by mutableStateOf(MeasureMode.Distance)
     var measureAngle: Angle? = null
+    /** Measurements kept for this drawing (kept with the measure tool's Keep). */
+    var savedMeasures by mutableStateOf<List<SavedMeasure>>(emptyList())
     var canBack by mutableStateOf(false)
     var canForward by mutableStateOf(false)
     var versions by mutableStateOf<List<VersionName>>(emptyList())
@@ -371,6 +396,10 @@ class AppState {
     var stakeout by mutableStateOf<StakeState?>(null)
     /** The points recorded for this drawing (its points file). */
     var recorded by mutableStateOf<List<RecordedPoint>>(emptyList())
+    /** Points brought in from a CSV, GPX or KML file (per drawing). */
+    var imported by mutableStateOf<List<ImportedPoint>>(emptyList())
+    /** The track recorded for this drawing (its fixes), and whether recording is on. */
+    var track by mutableStateOf<TrackState>(TrackState())
     /** The survey points in the shown layout (0: the Points tool is left out). */
     var pointCount by mutableStateOf(0u)
     /** The map under the drawing is on. */
@@ -402,6 +431,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
     var helpOpen by rememberSaveable { mutableStateOf(false) }
+    var calcOpen by rememberSaveable { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = colors.background) {
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { state.host }, modifier = Modifier.fillMaxSize())
@@ -433,6 +463,8 @@ fun ViewerApp(state: AppState, dark: Boolean) {
             PositionOverlay(state)
 
             MeasureOverlay(state)
+
+            SavedMeasuresOverlay(state)
 
             if (state.identifying && state.hasDrawing && !state.unloading) {
                 // Settings and placement are read as the view draws; a change re-creates it.
@@ -515,7 +547,7 @@ fun ViewerApp(state: AppState, dark: Boolean) {
             // bottom left, above the tool bar, and dim. Only over a drawing, and
             // not under a full-screen page (the pages are drawn after it).
             if (state.hasDrawing && state.basemapOn && state.georef?.hasCrs() == true && state.layout == 0u &&
-                !settingsOpen && !aboutOpen && !helpOpen
+                !settingsOpen && !aboutOpen && !helpOpen && !calcOpen
             ) {
                 Text(
                     basemapAttribution(state.settings.basemap),
@@ -559,11 +591,12 @@ fun ViewerApp(state: AppState, dark: Boolean) {
                 Sheet.RecordPoint -> RecordPointSheet(state)
                 Sheet.Points -> PointsSheet(state)
                 Sheet.Basemap -> BasemapSheet(state)
+                Sheet.Find -> FindSheet(state)
                 null -> {}
             }
 
             SettingsPage(settingsOpen, onClose = { settingsOpen = false }) {
-                SettingsScreen(state, onBack = { settingsOpen = false }, onAbout = { aboutOpen = true })
+                SettingsScreen(state, onBack = { settingsOpen = false }, onAbout = { aboutOpen = true }, onCalc = { calcOpen = true })
             }
             // After the settings page: the later back handler is the one that runs first.
             SettingsPage(aboutOpen, onClose = { aboutOpen = false }) {
@@ -571,6 +604,10 @@ fun ViewerApp(state: AppState, dark: Boolean) {
             }
             SettingsPage(helpOpen, onClose = { helpOpen = false }) {
                 HelpScreen(onBack = { helpOpen = false })
+            }
+            // Over the settings: its Back returns to them (the later handler runs first).
+            SettingsPage(calcOpen, onClose = { calcOpen = false }) {
+                CalcScreen(state, onBack = { calcOpen = false })
             }
         }
     }
@@ -1139,14 +1176,38 @@ private fun ExportSheet(state: AppState) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(
-                onClick = { state.actions.export(ExportSpec(format, version, paper, width, crs, picked.takeIf { selecting })) },
-                enabled = !format.geo || crs.isNotEmpty(),
-                modifier = Modifier.align(Alignment.End),
-            ) {
-                Icon(AppIcons.Save, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.save))
+            if (format == ExportFormat.Png || format == ExportFormat.Pdf) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                ) {
+                    OutlinedButton(
+                        onClick = { state.actions.share(ExportSpec(format, version, paper, width, crs, picked.takeIf { selecting })) },
+                        enabled = !format.geo || crs.isNotEmpty(),
+                    ) {
+                        Icon(AppIcons.Share, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.share))
+                    }
+                    Button(
+                        onClick = { state.actions.export(ExportSpec(format, version, paper, width, crs, picked.takeIf { selecting })) },
+                        enabled = !format.geo || crs.isNotEmpty(),
+                    ) {
+                        Icon(AppIcons.Save, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.save))
+                    }
+                }
+            } else {
+                Button(
+                    onClick = { state.actions.export(ExportSpec(format, version, paper, width, crs, picked.takeIf { selecting })) },
+                    enabled = !format.geo || crs.isNotEmpty(),
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Icon(AppIcons.Save, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.save))
+                }
             }
         }
         Spacer(Modifier.height(24.dp))

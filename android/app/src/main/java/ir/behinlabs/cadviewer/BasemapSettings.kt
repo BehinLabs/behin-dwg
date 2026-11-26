@@ -1,13 +1,15 @@
 package ir.behinlabs.cadviewer
 
 /** Where the map under the drawing comes from. */
-enum class BasemapProvider { Osm, GoogleSatellite, GoogleHybrid, Custom }
+enum class BasemapProvider { Osm, GoogleSatellite, GoogleHybrid, Mbtiles, Custom }
 
 /** What the user chose for the map (kept in Settings; whether it is on is per session). */
 data class BasemapPrefs(
     val provider: BasemapProvider = BasemapProvider.Osm,
     /** The tile URL of [BasemapProvider.Custom]: `{z}`, `{x}`, `{y}` and optionally `{s}`. */
     val customTemplate: String = "",
+    /** The file name of [BasemapProvider.Mbtiles]'s archive, in the app's `mbtiles` folder. */
+    val mbtilesName: String = "",
     /** How opaque the map is (0.1..1). */
     val opacity: Float = DEFAULT_OPACITY,
 ) {
@@ -16,6 +18,9 @@ data class BasemapPrefs(
         const val MIN_OPACITY = 0.1f
     }
 }
+
+/** An MBTiles archive's key in the tile cache and as the map's source. */
+internal const val MBTILES_PREFIX = "mbtiles:"
 
 /** OpenStreetMap's standard tiles (its usage policy applies; see [TileStore]). */
 internal const val OSM_TEMPLATE = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -35,11 +40,12 @@ internal fun validTemplate(t: String): Boolean {
         listOf("{z}", "{x}", "{y}").all { it in s } && s.none { it.isWhitespace() }
 }
 
-/** The template in use, or null when a custom one is chosen but not usable. */
+/** The template in use, or null when a custom one is chosen but not usable, or an archive is missing. */
 internal fun BasemapPrefs.template(): String? = when (provider) {
     BasemapProvider.Osm -> OSM_TEMPLATE
     BasemapProvider.GoogleSatellite -> GOOGLE_SATELLITE_TEMPLATE
     BasemapProvider.GoogleHybrid -> GOOGLE_HYBRID_TEMPLATE
+    BasemapProvider.Mbtiles -> mbtilesName.takeIf { it.isNotBlank() }?.let { MBTILES_PREFIX + it }
     BasemapProvider.Custom -> customTemplate.trim().takeIf(::validTemplate)
 }
 

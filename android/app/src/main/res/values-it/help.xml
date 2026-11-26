@@ -18,11 +18,11 @@
     <string name="help_3d_body">Un modello 3D ruota con un dito e si ingrandisce con due. Wireframe mostra gli spigoli nascosti e Sezione taglia il modello con un piano. Usa una vista dall’alto per distanze vere in pianta.</string>
     <string name="help_select_title">Selezionare oggetti</string>
     <string name="help_select_body">Tocca un oggetto per selezionarlo; un riquadro tratteggiato lo segna. Tocca uno spazio vuoto per annullare la selezione. Una parte di un blocco seleziona l’intero blocco. Poi usa Dettagli, Isola, Nascondi o Deseleziona nella categoria Selezione.</string>
-    <string name="help_tool_distance">Tocca due punti; ognuno si aggancia alla geometria vicina. In pianta ottieni la distanza orizzontale, ΔE e ΔN e l’angolo di direzione o azimut, sulla griglia mostrata da ID Point. Se entrambe le estremità hanno quota, anche ΔZ, distanza in pendenza e pendenza.</string>
+    <string name="help_tool_distance">Tocca due punti; ognuno si aggancia alla geometria vicina. In pianta ottieni la distanza orizzontale, ΔE e ΔN e il rilevamento o azimut, sulla griglia mostrata da Identifica punto. Se entrambe le estremità hanno quota, anche ΔZ, distanza in pendenza e pendenza.</string>
     <string name="help_tool_area">Tocca gli angoli di una zona, quanti servono; Annulla nel messaggio toglie l’ultimo. Area e perimetro sono in m² ed ettari, oppure in ft² e acri.</string>
     <string name="help_tool_angle">Tocca l’estremità del primo lato, poi il vertice, poi l’estremità del secondo lato. Viene mostrato l’angolo al vertice.</string>
     <string name="help_tool_id_point">Mostra un cerchio trascinabile collegato a una freccia. La punta della freccia legge le coordinate mentre la muovi o muovi il disegno, e si aggancia ai vertici vicini. Solo il cerchio riceve i tocchi; il resto del disegno mantiene i suoi gesti.</string>
-    <string name="help_tool_snaps">Sceglie a cosa si agganciano Distanza, Area, Angolo e ID Point: estremità, punto medio, centro, nodo, inserimento, intersezione, perpendicolare e più vicino. La perpendicolare parte dall’ultimo punto misurato.</string>
+    <string name="help_tool_snaps">Sceglie a cosa si agganciano Distanza, Area, Angolo e Identifica punto: punto finale, punto medio, centro, nodo, inserimento, intersezione, perpendicolare e vicino. La perpendicolare parte dall’ultimo punto misurato.</string>
     <string name="help_tool_coordinate_system">Mostra il sistema di coordinate dichiarato dal disegno e permette di impostarne un altro con codice EPSG o nome, oltre alle unità del disegno e a un fattore di scala combinato. Viene conservato per ogni disegno. Mappa, tua posizione e latitudine/longitudine ne hanno bisogno.</string>
     <string name="help_tool_position">Mostra dove ti trovi sul disegno, con la direzione della bussola se il dispositivo ce l’ha. Chiede il permesso di posizione, richiede un disegno con sistema di coordinate e funziona sulla pianta del modello.</string>
     <string name="help_tool_follow">Mantiene la vista centrata sulla tua posizione mentre ti muovi. Trascinare il disegno con un dito la ferma. Richiede La mia posizione.</string>
@@ -31,12 +31,13 @@
     <string name="help_tool_record_point">Salva la tua posizione attuale come punto in un file CSV nella cartella dell’app: numero, nord, est, quota e codice, con latitudine, longitudine, precisione e ora. Richiede una posizione sul disegno.</string>
     <string name="help_tool_points">Elenca i punti di rilievo di questo layout (oggetti POINT e blocchi con attributi). Cerca per numero, codice o testo, tocca un punto per andarci ed esportali in un file CSV.</string>
     <string name="help_tool_basemap">Mostra una mappa sotto il disegno. Scegli OpenStreetMap o un tuo URL di tessere, imposta l’opacità e salva l’area visibile per l’uso offline. Richiede un sistema di coordinate e la pianta del modello.</string>
-    <string name="help_tool_layers">Elenca i livelli del disegno con i loro colori. Disattiva un livello per nasconderlo dalla vista e dalle esportazioni di immagini (PNG, SVG, PDF). I layer con lo stesso prefisso (TOPO-…, PNT-…) formano gruppi in alto: tocca un gruppo per attivarlo o disattivarlo tutto, tienilo premuto per mostrare solo quel gruppo. Salva i layer accesi come stato con un nome per tornarci con un tocco; tieni premuto uno stato per eliminarlo.</string>
+    <string name="help_tool_layers">Elenca i livelli del disegno con i loro colori. Disattiva un livello per nasconderlo dalla vista e dalle esportazioni di immagini (PNG, SVG, PDF). I livelli con lo stesso prefisso (TOPO-…, PNT-…) formano gruppi in alto: tocca un gruppo per attivarlo o disattivarlo tutto, tienilo premuto per mostrare solo quel gruppo. Salva i livelli accesi come stato con un nome per tornarci con un tocco; tieni premuto uno stato per eliminarlo.</string>
     <string name="help_tool_layouts">Passa dal modello ai layout di carta del disegno.</string>
     <string name="help_tool_section">Per disegni 3D. Taglia il modello con un piano lungo X, Y o Z; trascina il cursore per spostarlo e scegli il lato da tenere. Richiede Disegno con GPU.</string>
     <string name="help_tool_wireframe">Per disegni 3D. Disattivato disegna superfici ombreggiate; attivato mostra tutti gli spigoli, anche nascosti.</string>
     <string name="help_tool_deselect">Deseleziona l’oggetto.</string>
     <string name="help_tool_details">Mostra le proprietà dell’oggetto selezionato, con lunghezza e area se le ha. Da qui puoi ingrandirlo, isolarlo o nasconderlo.</string>
+    <string name="help_tool_search">Cerca nel disegno un testo (un\'etichetta, un nome, una nota) e ci zooma: scrivi, poi tocca un risultato.</string>
     <string name="help_tool_isolate">Mostra solo l’oggetto selezionato e nasconde tutto il resto. Mostra tutto riporta il resto.</string>
     <string name="help_tool_hide">Nasconde l’oggetto selezionato. Mostra tutto lo riporta.</string>
     <string name="help_tool_show_all">Riporta tutto ciò che Isola o Nascondi aveva tolto.</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">Lingua</string>
     <string name="help_language_body">Da Android 13, Impostazioni → Lingua imposta la lingua dell’app o segue il sistema. L’app si riavvia per applicarla. Le versioni precedenti usano la lingua del sistema.</string>
     <string name="help_coordinates_title">Visualizzazione coordinate</string>
-    <string name="help_coordinates_body">Impostazioni → Coordinate imposta l’ordine (N, E o E, N), le unità, i decimali, la direzione come angolo di direzione o azimut e se latitudine e longitudine compaiono sotto ID Point.</string>
+    <string name="help_coordinates_body">Impostazioni → Coordinate imposta l’ordine (N, E o E, N), le unità, i decimali, la direzione come rilevamento o azimut e se latitudine e longitudine compaiono sotto Identifica punto.</string>
     <string name="help_rendering_title">Disegno con GPU</string>
     <string name="help_rendering_body">Disegna con il chip grafico per essere più veloce. Disattivalo in Impostazioni → Rendering, o dal menu, se un disegno appare sbagliato; subentra il renderer software. Sezione richiede la GPU.</string>
 </resources>

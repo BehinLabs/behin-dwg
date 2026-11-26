@@ -16,7 +16,44 @@ import uniffi.dwg_android.basemapTileValid
  * identifying User-Agent, no bulk downloads), so a drawing seen once is seen
  * again offline.
  */
-class TileStore(private val root: File, private val userAgent: String) {
+class TileStore(private val root: File, private val userAgent: String, private val mbtilesDir: File? = null) {
+    /** The MBTiles archive the map reads from (an MBTiles source), opened when it changes. */
+    private val archiveLock = Any()
+    private var archive: MbtilesStore? = null
+    private var archiveName: String? = null
+    private var archiveStamp: Long = -1L
+
+    /** Points the store at the choice's archive, or none (call on a worker: a file is opened). */
+    fun setArchive(prefs: BasemapPrefs, dir: File? = mbtilesDir) {
+        val name = if (prefs.provider == BasemapProvider.Mbtiles) prefs.mbtilesName else null
+        val file = if (dir != null && !name.isNullOrBlank()) File(dir, name) else null
+        val stamp = file?.takeIf { it.isFile }?.lastModified() ?: -1L
+        synchronized(archiveLock) {
+            if (name == archiveName && stamp == archiveStamp) return
+            archive?.close()
+            archiveName = name
+            archiveStamp = stamp
+            archive = file?.let { f ->
+                MbtilesStore.open(f).also { if (it == null) Log.w(TAG, "${f.name} is not usable as a map") }
+            }
+        }
+    }
+
+    /** Drops any disk-cached tiles extracted from an MBTiles archive (e.g. after replacing it). */
+    fun invalidateMbtiles(name: String) {
+        synchronized(archiveLock) {
+            if (archiveName == name) {
+                archive?.close()
+                archive = null
+                archiveName = null
+                archiveStamp = -1L
+            }
+        }
+        val sample = path(MBTILES_PREFIX + name, Tile(0u, 0u, 0u)) ?: return
+        // path is <root>/<provider_key>/0/0/0.tile
+        File(sample).parentFile?.parentFile?.parentFile?.deleteRecursively()
+    }
+
     /** The cached file of a tile, or null when it is not there. */
     fun cached(template: String, tile: Tile): File? =
         path(template, tile)?.let(::File)?.takeIf { it.isFile && it.length() > 0 }
@@ -24,14 +61,30 @@ class TileStore(private val root: File, private val userAgent: String) {
     private fun path(template: String, tile: Tile): String? = basemapTilePath(root.path, template, tile)
 
     /**
-     * Downloads a tile into the cache and returns its file; null when it is
-     * not a tile (a provider's error page) or the network failed. Blocks:
-     * call it off the main thread.
+     * The tile's file: from the MBTiles archive when the source is one, else
+     * downloaded into the cache. Null when there is no tile (a provider's
+     * error page, or the network failed). Blocks: call it off the main thread.
      */
     fun fetch(template: String, tile: Tile): File? {
         cached(template, tile)?.let { return it }
-        val url = basemapTileUrl(template, tile) ?: return null
         val target = path(template, tile)?.let(::File) ?: return null
+        val bytes = if (template.startsWith(MBTILES_PREFIX)) {
+            synchronized(archiveLock) { archive?.tile(tile.z.toInt(), tile.x.toInt(), tile.y.toInt()) }
+        } else {
+            fetchHttp(template, tile)
+        }
+        if (bytes == null || !basemapTileValid(bytes)) {
+            Log.w(TAG, "tile ${tile.z}/${tile.x}/${tile.y} has no picture")
+            return null
+        }
+        target.parentFile?.mkdirs()
+        keep(target, bytes)
+        return target
+    }
+
+    /** One tile over the network ([TileStore.fetch]'s other half). */
+    private fun fetchHttp(template: String, tile: Tile): ByteArray? {
+        val url = basemapTileUrl(template, tile) ?: return null
         val c = (URL(url).openConnection() as HttpURLConnection)
         return try {
             c.connectTimeout = TIMEOUT_MS
@@ -41,14 +94,7 @@ class TileStore(private val root: File, private val userAgent: String) {
                 Log.w(TAG, "tile $url: HTTP ${c.responseCode}")
                 return null
             }
-            val bytes = c.inputStream.use { it.readBytes() }
-            if (!basemapTileValid(bytes)) {
-                Log.w(TAG, "tile $url is not an image")
-                return null
-            }
-            target.parentFile?.mkdirs()
-            keep(target, bytes)
-            target
+            c.inputStream.use { it.readBytes() }
         } catch (e: IOException) {
             Log.w(TAG, "tile $url not fetched: $e", e)
             null

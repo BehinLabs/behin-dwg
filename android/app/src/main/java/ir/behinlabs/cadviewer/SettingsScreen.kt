@@ -2,6 +2,11 @@
 
 package ir.behinlabs.cadviewer
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,7 +43,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 /**
@@ -46,7 +53,7 @@ import androidx.compose.ui.unit.dp
  * of its own over the viewer (see [ViewerApp] for how it comes and goes).
  */
 @Composable
-fun SettingsScreen(state: AppState, onBack: () -> Unit, onAbout: () -> Unit) {
+fun SettingsScreen(state: AppState, onBack: () -> Unit, onAbout: () -> Unit, onCalc: () -> Unit) {
     val settings = state.settings
     val actions = state.actions
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -89,6 +96,17 @@ fun SettingsScreen(state: AppState, onBack: () -> Unit, onAbout: () -> Unit) {
             SettingsHeader(stringResource(R.string.coordinates))
             SettingsCard {
                 CoordinateSettings(settings.coordinates) { actions.updateSettings(settings.copy(coordinates = it)) }
+            }
+            SettingsCard {
+                SettingsRow(
+                    AppIcons.Globe, stringResource(R.string.calc_title), stringResource(R.string.calc_hint),
+                    onClick = onCalc,
+                    trailing = { Icon(AppIcons.Chevron, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                )
+            }
+            SettingsHeader(stringResource(R.string.gnss_title))
+            SettingsCard {
+                GnssRow(settings) { actions.updateSettings(it) }
             }
             SettingsHeader(stringResource(R.string.rendering))
             SettingsCard {
@@ -173,5 +191,72 @@ private fun LanguageChoice(name: String, selected: Boolean, onClick: () -> Unit)
     ) {
         RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(end = 16.dp, start = 4.dp).size(24.dp))
         Text(name, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** Where the position's fixes come from: the device's own, or a receiver over Bluetooth. */
+@Composable
+private fun GnssRow(settings: AppSettings, onChange: (AppSettings) -> Unit) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    // Android 12+ asks for Bluetooth when the picker opens.
+    val bluetoothPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.any { it }) open = true
+    }
+    Column(Modifier.fillMaxWidth()) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            GnssSource.entries.forEachIndexed { i, g ->
+                SegmentedButton(
+                    selected = settings.gnss == g,
+                    onClick = { onChange(settings.copy(gnss = g)) },
+                    shape = SegmentedButtonDefaults.itemShape(i, GnssSource.entries.size),
+                ) {
+                    Text(stringResource(if (g == GnssSource.Device) R.string.gnss_device else R.string.gnss_bluetooth))
+                }
+            }
+        }
+        if (settings.gnss == GnssSource.Bluetooth) {
+            SettingsRow(
+                AppIcons.MyLocation, stringResource(R.string.gnss_pick),
+                settings.gnssName.ifEmpty { stringResource(R.string.gnss_none) },
+                onClick = {
+                    val needed = Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                    if (needed) bluetoothPermission.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)) else open = true
+                },
+                trailing = { Icon(AppIcons.Chevron, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            )
+            Text(
+                stringResource(R.string.gnss_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp),
+            )
+        }
+    }
+    if (open) {
+        val devices = remember(open) { bondedDevices(context) }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(stringResource(R.string.gnss_pick)) },
+            text = {
+                if (devices.isEmpty()) {
+                    Text(stringResource(R.string.gnss_none))
+                } else {
+                    Column {
+                        for (d in devices) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    onChange(settings.copy(gnssAddress = d.address, gnssName = d.name ?: d.address))
+                                    open = false
+                                }.padding(vertical = 8.dp),
+                            ) {
+                                Text(d.name ?: d.address)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.done)) } },
+        )
     }
 }

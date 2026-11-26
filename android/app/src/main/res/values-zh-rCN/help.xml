@@ -15,14 +15,14 @@
     <string name="help_toolbar_title">工具栏</string>
     <string name="help_toolbar_body">所有工具都在底部栏中，按类别分组。点按类别展开其工具，再点按工具运行。类别上的圆点表示其中某个模式已开启。灰色的工具需要先有某些前提，例如选中的对象。</string>
     <string name="help_3d_title">3D 模型</string>
-    <string name="help_3d_body">3D 模型单指旋转，双指缩放。Wireframe 显示隐藏的边，“剖切”用一个平面切开模型。要在平面图中得到真实距离，请使用俯视图。</string>
+    <string name="help_3d_body">3D 模型单指旋转，双指缩放。“线框”显示隐藏的边，“剖切”用一个平面切开模型。要在平面图中得到真实距离，请使用俯视图。</string>
     <string name="help_select_title">选择对象</string>
     <string name="help_select_body">点按对象即可选中，虚线框会标出它。点按空白处取消选择。点按块的一部分会选中整个块。然后在“选择”类别中使用“详情”“隔离”“隐藏”或“取消选择”。</string>
-    <string name="help_tool_distance">点按两个点；每个点都会捕捉附近的几何。在平面图中，会得到水平距离、ΔE 和 ΔN，以及 ID Point 所示网格上的方位角或方位。若两端都有高程，还会给出 ΔZ、斜距和坡度。</string>
+    <string name="help_tool_distance">点按两个点；每个点都会捕捉附近的几何。在平面图中，会得到水平距离、ΔE 和 ΔN，以及“点查询”所示网格上的象限角或方位角。若两端都有高程，还会给出 ΔZ、斜距和坡度。</string>
     <string name="help_tool_area">点按区域的各个角点，数量不限；提示中的“撤销”会移除最后一个点。面积和周长以 m² 与公顷，或 ft² 与英亩显示。</string>
     <string name="help_tool_angle">依次点按第一条边的端点、顶点和第二条边的端点。会显示顶点处的角度。</string>
     <string name="help_tool_id_point">显示一个与箭头相连的可拖动圆圈。移动它或图纸时，箭头尖端会读出坐标，并捕捉附近的顶点。只有圆圈接收触摸；图纸其余部分保持原有手势。</string>
-    <string name="help_tool_snaps">选择“距离”“面积”“角度”和 ID Point 捕捉的对象：端点、中点、圆心、节点、插入点、交点、垂足和最近点。垂足从您测量的上一个点落下。</string>
+    <string name="help_tool_snaps">选择“距离”“面积”“角度”和“点查询”捕捉的对象：端点、中点、圆心、节点、插入点、交点、垂足和最近点。垂足从您测量的上一个点落下。</string>
     <string name="help_tool_coordinate_system">显示图纸声明的坐标系，并可通过 EPSG 代码或名称设置其他坐标系，还可设置图纸单位和组合比例因子。按图纸分别保存。地图、您的位置和经纬度都需要它。</string>
     <string name="help_tool_position">在图纸上显示您所在的位置，设备有指南针时还显示朝向。会请求位置权限，需要带坐标系的图纸，并在模型的平面图上工作。</string>
     <string name="help_tool_follow">移动时让视图始终以您的位置为中心。单指拖动图纸会停止跟随。需要“我的位置”。</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">用于 3D 图纸。关闭时绘制着色曲面；开启时显示所有边，包括隐藏的边。</string>
     <string name="help_tool_deselect">取消对该对象的选择。</string>
     <string name="help_tool_details">显示选中对象的属性，若有长度和面积也会显示。从这里可以缩放到它、隔离或隐藏它。</string>
+    <string name="help_tool_search">在图纸中查找文字（标签、名称、注记）并缩放到那里：输入后点按一条结果。</string>
     <string name="help_tool_isolate">只显示选中的对象，隐藏其余所有对象。“全部显示”可恢复其余对象。</string>
     <string name="help_tool_hide">隐藏选中的对象。“全部显示”可将其恢复。</string>
     <string name="help_tool_show_all">恢复“隔离”或“隐藏”所移除的一切。</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">语言</string>
     <string name="help_language_body">在 Android 13 及更高版本，设置 → 语言可设定应用语言或跟随系统。应用会重新启动以生效。较早版本使用系统语言。</string>
     <string name="help_coordinates_title">坐标显示</string>
-    <string name="help_coordinates_body">设置 → 坐标可设定顺序（N, E 或 E, N）、单位、小数位数、方向采用方位角还是方位，以及是否在 ID Point 下显示经纬度。</string>
+    <string name="help_coordinates_body">设置 → 坐标可设定顺序（N, E 或 E, N）、单位、小数位数、方向采用象限角还是方位角，以及是否在“点查询”下显示经纬度。</string>
     <string name="help_rendering_title">GPU 绘制</string>
     <string name="help_rendering_body">用图形芯片绘制以提速。若图纸显示异常，请在设置 → 渲染或菜单中关闭；将改用软件渲染。“剖切”需要 GPU。</string>
 </resources>

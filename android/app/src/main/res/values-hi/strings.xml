@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">केवल चयनित ऑब्जेक्ट को, जैसा अभी दिखता है, बनाता है।</string>
     <string name="selected_only">केवल चयनित ऑब्जेक्ट</string>
     <string name="save">सहेजें</string>
+    <string name="share">साझा करें</string>
     <string name="layout">लेआउट</string>
     <string name="search_layers">लेयर खोजें</string>
     <string name="clear_search">खोज साफ़ करें</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">शिरोबिंदु पर स्नैप</string>
     <string name="id_point_snapped_plane">स्नैप · XY, Z=0 पर</string>
     <string name="wireframe">वायरफ़्रेम</string>
+    <string name="tool_search">खोजें</string>
+    <string name="find_hint">ड्रॉइंग के पाठ में खोजें</string>
+    <string name="find_none">कुछ मेल नहीं खाता।</string>
 
     <string name="tools_measure">मापें</string>
     <string name="tools_survey">सर्वेक्षण</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">अक्षांश / देशांतर</string>
     <string name="latlon_decimal">डिग्री</string>
     <string name="show_latlon">अक्षांश / देशांतर दिखाएँ</string>
-    <string name="show_latlon_hint">ID Point के नीचे, जब ड्रॉइंग की निर्देशांक प्रणाली ज्ञात हो।</string>
+    <string name="show_latlon_hint">बिंदु पहचानें के नीचे, जब ड्रॉइंग की निर्देशांक प्रणाली ज्ञात हो।</string>
+    <string name="calc_title">निर्देशांक कैलकुलेटर</string>
+    <string name="calc_from">से</string>
+    <string name="calc_to">में</string>
+    <string name="calc_swap">बदलें</string>
+    <string name="calc_longitude">देशांतर</string>
+    <string name="calc_latitude">अक्षांश</string>
+    <string name="calc_easting">पूर्व</string>
+    <string name="calc_northing">उत्तर</string>
+    <string name="calc_invalid">बिंदु बदल नहीं पाता।</string>
+    <string name="calc_copy">कॉपी करें</string>
+    <string name="calc_hint">निर्देशांक प्रणालियों के बीच बिंदु बदलें</string>
 
     <string name="tool_area">क्षेत्रफल</string>
     <string name="tool_angle">कोण</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">दूसरी भुजा का सिरा छुएँ</string>
     <string name="snaps">स्नैप</string>
     <string name="snaps_defaults">डिफ़ॉल्ट</string>
-    <string name="snaps_hint">माप और ID पॉइंट उँगली की पहुँच में इन पर स्नैप करते हैं। लंब अंतिम मापे गए बिंदु से गिरता है।</string>
+    <string name="snaps_hint">माप और बिंदु पहचानें उँगली की पहुँच में इन पर स्नैप करते हैं। लंब अंतिम मापे गए बिंदु से गिरता है।</string>
     <string name="snap_end">अंत बिंदु</string>
     <string name="snap_mid">मध्य बिंदु</string>
     <string name="snap_center">केंद्र</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">%1$s पर स्नैप · Z=0 पर XY</string>
     <string name="measure_area_prompt">कोनों पर टैप करें</string>
     <string name="undo">पूर्ववत करें</string>
+    <string name="measure_keep">रखें</string>
+    <string name="measure_clear_kept">रखे हटाएँ</string>
     <string name="perimeter">परिधि %1$s</string>
     <string name="length">लंबाई</string>
     <string name="area">क्षेत्रफल</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">बाएँ %1$s</string>
     <string name="stake_cut">कटान %1$s</string>
     <string name="stake_fill">भराव %1$s</string>
+    <string name="gnss_title">स्थिति स्रोत</string>
+    <string name="gnss_device">डिवाइस GPS</string>
+    <string name="gnss_bluetooth">ब्लूटूथ</string>
+    <string name="gnss_pick">रिसीवर चुनें</string>
+    <string name="gnss_none">कोई जोड़ा गया रिसीवर नहीं।</string>
+    <string name="gnss_hint">बाहरी रिसीवर अपने आँकड़े NMEA के रूप में ब्लूटूथ पर भेजता है; स्थिति और स्टेकआउट उन्हीं का उपयोग करते हैं।</string>
     <string name="point_number">संख्या</string>
     <string name="point_code">कोड</string>
     <string name="point_file_hint">ऐप के फ़ोल्डर में, %1$s में सहेजा जाता है</string>
     <string name="record">दर्ज करें</string>
     <string name="point_recorded">बिंदु %1$s को %2$s में सहेजा गया</string>
     <string name="point_not_recorded">बिंदु सहेजा नहीं गया: %1$s</string>
+    <string name="track_points">ट्रैक: %1$d बिंदु</string>
+    <string name="track_recording">ट्रैक रिकॉर्ड हो रहा है: %1$d बिंदु</string>
+    <string name="track_record">ट्रैक रिकॉर्ड करें</string>
+    <string name="track_stop">रोकें</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">साफ़ करें</string>
+    <string name="track_hint">आपकी स्थिति का रास्ता ड्रॉइंग के साथ रखा जाता है और GPX के रूप में निर्यात होता है।</string>
     <string name="tool_points">बिंदु</string>
     <string name="point_elevation">ऊँचाई</string>
     <string name="point_description">विवरण</string>
@@ -198,20 +228,33 @@
     <string name="points_none">कोई बिंदु मेल नहीं खाता</string>
     <string name="points_export">CSV में निर्यात करें</string>
     <string name="points_scope_all">सभी</string>
-    <string name="points_scope_visible">दृश्यमान परतें</string>
+    <string name="points_scope_visible">दिखने वाली लेयर</string>
     <string name="points_scope_selected">चयनित</string>
     <string name="points_header">शीर्षक पंक्ति</string>
     <string name="delimiter_tab">Tab</string>
     <string name="points_save_csv">CSV सहेजें</string>
     <string name="points_saved">बिंदु सहेजे गए: %1$d</string>
     <string name="points_not_saved">बिंदु सहेजे नहीं गए: %1$s</string>
+    <string name="points_import">बिंदु आयात करें</string>
+    <string name="points_import_pick">फ़ाइल चुनें…</string>
+    <string name="points_import_clear">आयातित हटाएँ</string>
+    <string name="points_imported_count">यहाँ आयातित बिंदु: %1$d</string>
+    <string name="points_imported">%1$d बिंदु आयात हुए</string>
+    <string name="points_skipped">%1$d पंक्तियाँ नहीं पढ़ी गईं</string>
+    <string name="points_none_imported">फ़ाइल में कोई बिंदु नहीं।</string>
+    <string name="import_failed">आयात विफल: %1$s</string>
     <string name="tool_basemap">नक्शा</string>
     <string name="basemap_show">ड्रॉइंग के नीचे नक्शा दिखाएँ</string>
     <string name="basemap_hint">टाइलें देखते समय लाई जाती हैं और इस डिवाइस पर रखी जाती हैं।</string>
-    <string name="basemap_needs_crs">पहले निर्देशांक प्रणाली चुनें (सर्वे, निर्देशांक प्रणाली)।</string>
+    <string name="basemap_needs_crs">पहले निर्देशांक प्रणाली चुनें (सर्वेक्षण, निर्देशांक प्रणाली)।</string>
     <string name="basemap_source">नक्शे का स्रोत</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">कस्टम URL</string>
+    <string name="basemap_mbtiles">MBTiles फ़ाइल</string>
+    <string name="basemap_mbtiles_none">कोई फ़ाइल चुनी नहीं।</string>
+    <string name="basemap_mbtiles_pick">MBTiles फ़ाइल चुनें…</string>
+    <string name="basemap_mbtiles_invalid">MBTiles फ़ाइल नहीं है।</string>
+    <string name="basemap_mbtiles_set">नक्शा: %1$s</string>
     <string name="basemap_url">टाइल URL</string>
     <string name="basemap_url_hint">{z}, {x} और {y} वाला https URL</string>
     <string name="basemap_url_invalid">https और {z}, {x}, {y} चाहिए</string>

@@ -15,14 +15,14 @@
     <string name="help_toolbar_title">De werkbalk</string>
     <string name="help_toolbar_body">Alle hulpmiddelen staan in de balk onderaan, in categorieën. Tik op een categorie om de hulpmiddelen te openen en dan op een hulpmiddel om het uit te voeren. Een stip op een categorie betekent dat een van de standen aan staat. Een gedimd hulpmiddel heeft eerst iets nodig, zoals een geselecteerd object.</string>
     <string name="help_3d_title">3D-modellen</string>
-    <string name="help_3d_body">Een 3D-model draait met één vinger en zoomt met twee. Wireframe toont verborgen randen en Doorsnede snijdt het model met een vlak. Gebruik een bovenaanzicht voor echte afstanden in plattegrond.</string>
+    <string name="help_3d_body">Een 3D-model draait met één vinger en zoomt met twee. Draadmodel toont verborgen randen en Doorsnede snijdt het model met een vlak. Gebruik een bovenaanzicht voor echte afstanden in plattegrond.</string>
     <string name="help_select_title">Objecten selecteren</string>
     <string name="help_select_body">Tik op een object om het te selecteren; een stippellijn markeert het. Tik op een lege plek om de selectie op te heffen. Een deel van een blok selecteert het hele blok. Gebruik daarna Details, Isoleren, Verbergen of Selectie opheffen in de categorie Selectie.</string>
-    <string name="help_tool_distance">Tik op twee punten; elk springt naar nabije geometrie. In plattegrond krijgt u de horizontale afstand, ΔE en ΔN en de koers of azimut, op het raster dat ID Point toont. Hebben beide uiteinden een hoogte, dan ook ΔZ, schuine afstand en helling.</string>
+    <string name="help_tool_distance">Tik op twee punten; elk springt naar nabije geometrie. In plattegrond krijgt u de horizontale afstand, ΔE en ΔN en de koershoek of azimut, op het raster dat Punt identificeren toont. Hebben beide uiteinden een hoogte, dan ook ΔZ, schuine afstand en helling.</string>
     <string name="help_tool_area">Tik op de hoeken van een gebied, zoveel als nodig; Ongedaan maken in de melding haalt de laatste weg. Oppervlakte en omtrek staan in m² en hectare, of ft² en acres.</string>
     <string name="help_tool_angle">Tik op het einde van het eerste been, dan op het hoekpunt en dan op het einde van het tweede been. De hoek bij het hoekpunt wordt getoond.</string>
     <string name="help_tool_id_point">Toont een versleepbare cirkel met een pijl. De pijlpunt leest zijn coördinaten af terwijl u hem of de tekening verplaatst en springt naar nabije hoekpunten. Alleen de cirkel neemt aanrakingen aan; de rest van de tekening houdt zijn gebaren.</string>
-    <string name="help_tool_snaps">Kiest waaraan Afstand, Oppervlakte, Hoek en ID Point vastklikken: eindpunt, middelpunt, centrum, knooppunt, invoegpunt, snijpunt, loodrecht en dichtstbijzijnde. Loodrecht valt vanaf het laatst gemeten punt.</string>
+    <string name="help_tool_snaps">Kiest waaraan Afstand, Oppervlakte, Hoek en Punt identificeren vastklikken: eindpunt, middelpunt, centrum, knooppunt, invoegpunt, snijpunt, loodrecht en dichtstbij. Loodrecht valt vanaf het laatst gemeten punt.</string>
     <string name="help_tool_coordinate_system">Toont het coördinatenstelsel dat de tekening opgeeft en laat u een ander instellen met EPSG-code of naam, plus de tekeneenheden en een gecombineerde schaalfactor. Het wordt per tekening bewaard. De kaart, uw positie en breedte/lengte hebben het nodig.</string>
     <string name="help_tool_position">Toont waar u op de tekening bent, met kompasrichting als het apparaat een kompas heeft. Vraagt om locatietoestemming, vereist een tekening met coördinatenstelsel en werkt op de plattegrond van het model.</string>
     <string name="help_tool_follow">Houdt de weergave op uw positie gecentreerd terwijl u beweegt. Met één vinger slepen stopt het. Vereist Mijn positie.</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">Voor 3D-tekeningen. Uit tekent gearceerde vlakken; aan toont alle randen, ook verborgen.</string>
     <string name="help_tool_deselect">Heft de selectie van het object op.</string>
     <string name="help_tool_details">Toont de eigenschappen van het geselecteerde object, ook lengte en oppervlakte als het die heeft. Van daaruit kunt u erop inzoomen, het isoleren of verbergen.</string>
+    <string name="help_tool_search">Zoekt de tekening door op een tekst (een label, een naam, een notitie) en zoomt erheen: typ, tik daarna een treffer.</string>
     <string name="help_tool_isolate">Toont alleen het geselecteerde object en verbergt de rest. Alles tonen brengt de rest terug.</string>
     <string name="help_tool_hide">Verbergt het geselecteerde object. Alles tonen brengt het terug.</string>
     <string name="help_tool_show_all">Brengt alles terug wat Isoleren of Verbergen weghaalde.</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">Taal</string>
     <string name="help_language_body">Vanaf Android 13 stelt Instellingen → Taal de taal van de app in of volgt het systeem. De app start opnieuw op om het toe te passen. Oudere versies gebruiken de systeemtaal.</string>
     <string name="help_coordinates_title">Coördinatenweergave</string>
-    <string name="help_coordinates_body">Instellingen → Coördinaten stelt de volgorde (N, E of E, N), de eenheden, de decimalen, de richting als koers of azimut en of breedte en lengte onder ID Point staan in.</string>
+    <string name="help_coordinates_body">Instellingen → Coördinaten stelt de volgorde (N, E of E, N), de eenheden, de decimalen, de richting als koershoek of azimut en of breedte en lengte onder Punt identificeren staan in.</string>
     <string name="help_rendering_title">Tekenen met GPU</string>
     <string name="help_rendering_body">Tekent met de grafische chip voor meer snelheid. Zet het uit in Instellingen → Rendering, of in het menu, als een tekening er verkeerd uitziet; de softwarerenderer neemt het over. Doorsnede heeft de GPU nodig.</string>
 </resources>

@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">選択したオブジェクトのみを、現在の表示のまま描画します。</string>
     <string name="selected_only">選択したオブジェクトのみ</string>
     <string name="save">保存</string>
+    <string name="share">共有</string>
     <string name="layout">レイアウト</string>
     <string name="search_layers">レイヤーを検索</string>
     <string name="clear_search">検索をクリア</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">頂点にスナップ</string>
     <string name="id_point_snapped_plane">スナップ · Z=0 平面上の XY</string>
     <string name="wireframe">ワイヤーフレーム</string>
+    <string name="tool_search">検索</string>
+    <string name="find_hint">図面の文字を検索</string>
+    <string name="find_none">一致するものがありません</string>
 
     <string name="tools_measure">計測</string>
     <string name="tools_survey">測量</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">緯度 / 経度</string>
     <string name="latlon_decimal">度</string>
     <string name="show_latlon">緯度 / 経度を表示</string>
-    <string name="show_latlon_hint">図面の座標系が分かる場合、ID Point の下に表示します。</string>
+    <string name="show_latlon_hint">図面の座標系が分かる場合、「点を識別」の下に表示します。</string>
+    <string name="calc_title">座標変換</string>
+    <string name="calc_from">変換元</string>
+    <string name="calc_to">変換先</string>
+    <string name="calc_swap">入れ替え</string>
+    <string name="calc_longitude">経度</string>
+    <string name="calc_latitude">緯度</string>
+    <string name="calc_easting">東座標</string>
+    <string name="calc_northing">北座標</string>
+    <string name="calc_invalid">この点は変換できません</string>
+    <string name="calc_copy">コピー</string>
+    <string name="calc_hint">座標系間で点を変換します</string>
 
     <string name="tool_area">面積</string>
     <string name="tool_angle">角度</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">2本目の辺の端をタップ</string>
     <string name="snaps">スナップ</string>
     <string name="snaps_defaults">既定</string>
-    <string name="snaps_hint">計測と ID ポイントは指の届く範囲でこれらにスナップします。垂線は最後に計測した点から下ろします。</string>
+    <string name="snaps_hint">計測と「点を識別」は指の届く範囲でこれらにスナップします。垂線は最後に計測した点から下ろします。</string>
     <string name="snap_end">端点</string>
     <string name="snap_mid">中点</string>
     <string name="snap_center">中心</string>
@@ -158,11 +173,13 @@
     <string name="snapped_to_plane">%1$s にスナップ · Z=0 上の XY</string>
     <string name="measure_area_prompt">頂点をタップ</string>
     <string name="undo">元に戻す</string>
+    <string name="measure_keep">残す</string>
+    <string name="measure_clear_kept">残したものを削除</string>
     <string name="perimeter">周長 %1$s</string>
     <string name="length">長さ</string>
     <string name="area">面積</string>
     <string name="direction_format">方向</string>
-    <string name="direction_bearing">方位角 (象限)</string>
+    <string name="direction_bearing">象限角</string>
     <string name="direction_azimuth">方位角</string>
 
     <string name="tool_position">現在地</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">左へ %1$s</string>
     <string name="stake_cut">切土 %1$s</string>
     <string name="stake_fill">盛土 %1$s</string>
+    <string name="gnss_title">位置情報のソース</string>
+    <string name="gnss_device">端末の GPS</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">受信機を選択</string>
+    <string name="gnss_none">ペアリングされた受信機がありません</string>
+    <string name="gnss_hint">外部受信機は測定値を NMEA として Bluetooth で送ります。現在地と杭打ちで使います。</string>
     <string name="point_number">番号</string>
     <string name="point_code">コード</string>
     <string name="point_file_hint">アプリのフォルダの %1$s に保存されます</string>
     <string name="record">記録</string>
     <string name="point_recorded">点 %1$s を %2$s に保存しました</string>
     <string name="point_not_recorded">点を保存できませんでした: %1$s</string>
+    <string name="track_points">軌跡: %1$d 点</string>
+    <string name="track_recording">軌跡を記録中: %1$d 点</string>
+    <string name="track_record">軌跡を記録</string>
+    <string name="track_stop">停止</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">削除</string>
+    <string name="track_hint">現在地の経路は図面とともに保存され、GPX として書き出せます。</string>
     <string name="tool_points">ポイント</string>
     <string name="point_elevation">標高</string>
     <string name="point_description">説明</string>
@@ -198,13 +228,21 @@
     <string name="points_none">一致するポイントがありません</string>
     <string name="points_export">CSV に書き出す</string>
     <string name="points_scope_all">すべて</string>
-    <string name="points_scope_visible">表示中の画層</string>
+    <string name="points_scope_visible">表示中のレイヤー</string>
     <string name="points_scope_selected">選択中</string>
     <string name="points_header">ヘッダー行</string>
     <string name="delimiter_tab">Tab</string>
     <string name="points_save_csv">CSV を保存</string>
     <string name="points_saved">ポイントを保存しました: %1$d</string>
     <string name="points_not_saved">ポイントを保存できませんでした: %1$s</string>
+    <string name="points_import">ポイントを取り込む</string>
+    <string name="points_import_pick">ファイルを選択…</string>
+    <string name="points_import_clear">取り込んだものを削除</string>
+    <string name="points_imported_count">取り込み済みのポイント数: %1$d</string>
+    <string name="points_imported">%1$d 個のポイントを取り込みました</string>
+    <string name="points_skipped">%1$d 行を読み込めませんでした</string>
+    <string name="points_none_imported">ファイルにポイントがありません</string>
+    <string name="import_failed">取り込みに失敗しました：%1$s</string>
     <string name="tool_basemap">地図</string>
     <string name="basemap_show">図面の下に地図を表示</string>
     <string name="basemap_hint">タイルは表示時に取得され、この端末に保存されます。</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">地図の提供元</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">カスタム URL</string>
+    <string name="basemap_mbtiles">MBTiles ファイル</string>
+    <string name="basemap_mbtiles_none">ファイル未選択</string>
+    <string name="basemap_mbtiles_pick">MBTiles ファイルを選択…</string>
+    <string name="basemap_mbtiles_invalid">MBTiles ファイルではありません</string>
+    <string name="basemap_mbtiles_set">地図: %1$s</string>
     <string name="basemap_url">タイル URL</string>
     <string name="basemap_url_hint">{z}、{x}、{y} を含む https URL</string>
     <string name="basemap_url_invalid">https と {z}、{x}、{y} が必要です</string>
@@ -220,7 +263,7 @@
     <string name="basemap_policy">公開タイルサーバーは大量利用を制限しています。作業範囲にとどめてください。</string>
     <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
     <string name="basemap_attribution_custom">地図: カスタム提供元</string>
-    <string name="basemap_unavailable">位置づけた図面のモデルの平面で地図を表示します。</string>
+    <string name="basemap_unavailable">先に、位置づけた図面のモデルの平面で地図を表示してください。</string>
     <string name="basemap_caching">タイルを保存中…</string>
     <string name="basemap_cached">%1$d 枚のタイルを保存しました</string>
     <string name="basemap_cache_partial">%2$d 枚中 %1$d 枚のタイルを保存しました</string>

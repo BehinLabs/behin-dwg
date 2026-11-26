@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">วาดเฉพาะวัตถุที่เลือก ตามที่เห็นอยู่ตอนนี้</string>
     <string name="selected_only">เฉพาะวัตถุที่เลือก</string>
     <string name="save">บันทึก</string>
+    <string name="share">แชร์</string>
     <string name="layout">เลย์เอาต์</string>
     <string name="search_layers">ค้นหาเลเยอร์</string>
     <string name="clear_search">ล้างการค้นหา</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">สแนปที่จุดยอด</string>
     <string name="id_point_snapped_plane">สแนป · XY บนระนาบ Z=0</string>
     <string name="wireframe">โครงลวด</string>
+    <string name="tool_search">ค้นหา</string>
+    <string name="find_hint">ค้นหาข้อความในแบบ</string>
+    <string name="find_none">ไม่มีรายการตรงกัน</string>
 
     <string name="tools_measure">วัด</string>
     <string name="tools_survey">สำรวจ</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">ละติจูด / ลองจิจูด</string>
     <string name="latlon_decimal">องศา</string>
     <string name="show_latlon">แสดงละติจูด / ลองจิจูด</string>
-    <string name="show_latlon_hint">ใต้ ID Point เมื่อทราบระบบพิกัดของแบบ</string>
+    <string name="show_latlon_hint">ใต้ ระบุจุด เมื่อทราบระบบพิกัดของแบบ</string>
+    <string name="calc_title">เครื่องแปลงพิกัด</string>
+    <string name="calc_from">จาก</string>
+    <string name="calc_to">เป็น</string>
+    <string name="calc_swap">สลับ</string>
+    <string name="calc_longitude">ลองจิจูด</string>
+    <string name="calc_latitude">ละติจูด</string>
+    <string name="calc_easting">E</string>
+    <string name="calc_northing">N</string>
+    <string name="calc_invalid">แปลงจุดไม่ได้</string>
+    <string name="calc_copy">คัดลอก</string>
+    <string name="calc_hint">แปลงจุดระหว่างระบบพิกัด</string>
 
     <string name="tool_area">พื้นที่</string>
     <string name="tool_angle">มุม</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">แตะปลายแขนที่สอง</string>
     <string name="snaps">สแนป</string>
     <string name="snaps_defaults">ค่าเริ่มต้น</string>
-    <string name="snaps_hint">การวัดและ ID Point จะสแนปไปยังจุดเหล่านี้ภายในระยะนิ้ว เส้นตั้งฉากลากจากจุดสุดท้ายที่วัด</string>
+    <string name="snaps_hint">การวัดและ ระบุจุด จะสแนปไปยังจุดเหล่านี้ภายในระยะนิ้ว เส้นตั้งฉากลากจากจุดสุดท้ายที่วัด</string>
     <string name="snap_end">จุดปลาย</string>
     <string name="snap_mid">จุดกึ่งกลาง</string>
     <string name="snap_center">จุดศูนย์กลาง</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">สแนปที่ %1$s · XY บน Z=0</string>
     <string name="measure_area_prompt">แตะที่มุม</string>
     <string name="undo">เลิกทำ</string>
+    <string name="measure_keep">เก็บไว้</string>
+    <string name="measure_clear_kept">ลบที่เก็บไว้</string>
     <string name="perimeter">เส้นรอบรูป %1$s</string>
     <string name="length">ความยาว</string>
     <string name="area">พื้นที่</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">ซ้าย %1$s</string>
     <string name="stake_cut">ขุด %1$s</string>
     <string name="stake_fill">ถม %1$s</string>
+    <string name="gnss_title">แหล่งตำแหน่ง</string>
+    <string name="gnss_device">GPS ของเครื่อง</string>
+    <string name="gnss_bluetooth">บลูทูธ</string>
+    <string name="gnss_pick">เลือกเครื่องรับ</string>
+    <string name="gnss_none">ไม่มีเครื่องรับที่จับคู่ไว้</string>
+    <string name="gnss_hint">เครื่องรับภายนอกส่งข้อมูลเป็น NMEA ผ่านบลูทูธ ตำแหน่งและการวางผังใช้ข้อมูลเหล่านั้น</string>
     <string name="point_number">หมายเลข</string>
     <string name="point_code">รหัส</string>
     <string name="point_file_hint">บันทึกในโฟลเดอร์ของแอป ที่ %1$s</string>
     <string name="record">บันทึก</string>
     <string name="point_recorded">บันทึกจุด %1$s ลงใน %2$s แล้ว</string>
     <string name="point_not_recorded">ไม่ได้บันทึกจุด: %1$s</string>
+    <string name="track_points">เส้นทาง: %1$d จุด</string>
+    <string name="track_recording">กำลังบันทึกเส้นทาง: %1$d จุด</string>
+    <string name="track_record">บันทึกเส้นทาง</string>
+    <string name="track_stop">หยุด</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">ล้าง</string>
+    <string name="track_hint">เส้นทางของตำแหน่งของคุณถูกเก็บไว้กับแบบและส่งออกเป็น GPX</string>
     <string name="tool_points">จุด</string>
     <string name="point_elevation">ระดับความสูง</string>
     <string name="point_description">คำอธิบาย</string>
@@ -205,6 +235,14 @@
     <string name="points_save_csv">บันทึก CSV</string>
     <string name="points_saved">บันทึกจุดแล้ว: %1$d</string>
     <string name="points_not_saved">บันทึกจุดไม่สำเร็จ: %1$s</string>
+    <string name="points_import">นำเข้าจุด</string>
+    <string name="points_import_pick">เลือกไฟล์…</string>
+    <string name="points_import_clear">นำที่นำเข้าออก</string>
+    <string name="points_imported_count">จุดที่นำเข้าที่นี่: %1$d</string>
+    <string name="points_imported">นำเข้า %1$d จุด</string>
+    <string name="points_skipped">อ่านไม่ได้ %1$d บรรทัด</string>
+    <string name="points_none_imported">ไฟล์ไม่มีจุด</string>
+    <string name="import_failed">นำเข้าไม่สำเร็จ: %1$s</string>
     <string name="tool_basemap">แผนที่</string>
     <string name="basemap_show">แสดงแผนที่ใต้แบบ</string>
     <string name="basemap_hint">กระเบื้องแผนที่ดึงมาเมื่อดูและเก็บไว้ในอุปกรณ์นี้</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">แหล่งแผนที่</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">URL กำหนดเอง</string>
+    <string name="basemap_mbtiles">ไฟล์ MBTiles</string>
+    <string name="basemap_mbtiles_none">ยังไม่เลือกไฟล์</string>
+    <string name="basemap_mbtiles_pick">เลือกไฟล์ MBTiles…</string>
+    <string name="basemap_mbtiles_invalid">ไม่ใช่ไฟล์ MBTiles</string>
+    <string name="basemap_mbtiles_set">แผนที่: %1$s</string>
     <string name="basemap_url">URL กระเบื้อง</string>
     <string name="basemap_url_hint">URL https ที่มี {z}, {x} และ {y}</string>
     <string name="basemap_url_invalid">ต้องมี https และ {z}, {x} และ {y}</string>

@@ -15,14 +15,14 @@
     <string name="help_toolbar_title">La barre d’outils</string>
     <string name="help_toolbar_body">Tous les outils sont dans la barre du bas, par catégories. Touchez une catégorie pour ouvrir ses outils, puis un outil pour l’exécuter. Un point sur une catégorie signale qu’un de ses modes est actif. Un outil grisé a besoin de quelque chose, comme un objet sélectionné.</string>
     <string name="help_3d_title">Modèles 3D</string>
-    <string name="help_3d_body">Un modèle 3D tourne avec un doigt et se zoome en pinçant. Wireframe montre les arêtes cachées et Coupe tranche le modèle par un plan. Utilisez une vue de dessus pour des distances vraies en plan.</string>
+    <string name="help_3d_body">Un modèle 3D tourne avec un doigt et se zoome en pinçant. Fil de fer montre les arêtes cachées et Coupe tranche le modèle par un plan. Utilisez une vue de dessus pour des distances vraies en plan.</string>
     <string name="help_select_title">Sélectionner des objets</string>
     <string name="help_select_body">Touchez un objet pour le sélectionner ; un cadre en pointillés le marque. Touchez une zone vide pour désélectionner. Une partie d’un bloc sélectionne tout le bloc. Utilisez ensuite Détails, Isoler, Masquer ou Désélectionner dans la catégorie Sélection.</string>
-    <string name="help_tool_distance">Touchez deux points ; chacun s’accroche à la géométrie proche. En plan, vous obtenez la distance horizontale, ΔE et ΔN et le gisement ou l’azimut, sur la grille que montre ID Point. Si les deux extrémités ont une cote, s’ajoutent ΔZ, la distance suivant la pente et la pente.</string>
+    <string name="help_tool_distance">Touchez deux points ; chacun s’accroche à la géométrie proche. En plan, vous obtenez la distance horizontale, ΔE et ΔN et le gisement ou l’azimut, sur la grille que montre Identifier un point. Si les deux extrémités ont une cote, s’ajoutent ΔZ, la distance suivant la pente et la pente.</string>
     <string name="help_tool_area">Touchez les coins d’une zone, autant que nécessaire ; Annuler dans le message retire le dernier. L’aire et le périmètre s’affichent en m² et hectares, ou en ft² et acres.</string>
     <string name="help_tool_angle">Touchez l’extrémité du premier côté, puis le sommet, puis l’extrémité du second côté. L’angle au sommet s’affiche.</string>
     <string name="help_tool_id_point">Affiche un cercle déplaçable relié à une flèche. La pointe lit ses coordonnées pendant que vous la déplacez ou déplacez le dessin, et s’accroche aux sommets proches. Seul le cercle reçoit les touches ; le reste du dessin garde ses gestes.</string>
-    <string name="help_tool_snaps">Choisit ce à quoi s’accrochent Distance, Aire, Angle et ID Point : extrémité, milieu, centre, nœud, insertion, intersection, perpendiculaire et plus proche. La perpendiculaire part du dernier point mesuré.</string>
+    <string name="help_tool_snaps">Choisit ce à quoi s’accrochent Distance, Aire, Angle et Identifier un point : extrémité, milieu, centre, nodal, insertion, intersection, perpendiculaire et proche. La perpendiculaire part du dernier point mesuré.</string>
     <string name="help_tool_coordinate_system">Montre le système de coordonnées déclaré par le dessin et permet d’en fixer un autre par code EPSG ou nom, ainsi que les unités du dessin et un facteur d’échelle combiné. Il est conservé pour chaque dessin. La carte, votre position et latitude/longitude en ont besoin.</string>
     <string name="help_tool_position">Montre où vous êtes sur le dessin, avec le cap de la boussole si l’appareil en a une. Demande l’autorisation de localisation, exige un dessin avec système de coordonnées et fonctionne sur le plan du modèle.</string>
     <string name="help_tool_follow">Garde la vue centrée sur votre position pendant que vous avancez. Faire glisser le dessin d’un doigt l’arrête. Nécessite Ma position.</string>
@@ -37,6 +37,7 @@
     <string name="help_tool_wireframe">Pour les dessins 3D. Désactivé, dessine des surfaces ombrées ; activé, montre toutes les arêtes, y compris cachées.</string>
     <string name="help_tool_deselect">Désélectionne l’objet.</string>
     <string name="help_tool_details">Montre les propriétés de l’objet sélectionné, dont sa longueur et son aire s’il en a. De là, vous pouvez zoomer dessus, l’isoler ou le masquer.</string>
+    <string name="help_tool_search">Cherche un texte dans le dessin (une étiquette, un nom, une note) et zoome dessus : tapez, puis touchez un résultat.</string>
     <string name="help_tool_isolate">Montre seulement l’objet sélectionné et masque tout le reste. Tout afficher ramène le reste.</string>
     <string name="help_tool_hide">Masque l’objet sélectionné. Tout afficher le ramène.</string>
     <string name="help_tool_show_all">Ramène tout ce qu’Isoler ou Masquer a retiré.</string>
@@ -49,7 +50,7 @@
     <string name="help_language_title">Langue</string>
     <string name="help_language_body">À partir d’Android 13, Paramètres → Langue fixe la langue de l’app ou suit le système. L’app redémarre pour l’appliquer. Les versions antérieures utilisent la langue du système.</string>
     <string name="help_coordinates_title">Affichage des coordonnées</string>
-    <string name="help_coordinates_body">Paramètres → Coordonnées règle l’ordre (N, E ou E, N), les unités, les décimales, la direction en gisement ou azimut et l’affichage de la latitude et de la longitude sous ID Point.</string>
+    <string name="help_coordinates_body">Paramètres → Coordonnées règle l’ordre (N, E ou E, N), les unités, les décimales, la direction en gisement ou azimut et l’affichage de la latitude et de la longitude sous Identifier un point.</string>
     <string name="help_rendering_title">Rendu GPU</string>
     <string name="help_rendering_body">Dessine avec la puce graphique pour aller plus vite. Désactivez-le dans Paramètres → Rendu, ou dans le menu, si un dessin paraît faux ; le rendu logiciel prend le relais. Coupe nécessite le GPU.</string>
 </resources>

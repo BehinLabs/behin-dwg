@@ -508,15 +508,17 @@ class GlDrawingView(context: Context, private val onFailed: () -> Unit) : GLSurf
         return viewXY(x, y, azimuth, elevation)?.let { (vx, vy) -> (vx - offset.x) to (vy - offset.y) }
     }
 
-    override fun lookAt(x: Double, y: Double, rotation: Double?) = nav.lookAt(x, y, rotation)
-
-    override fun coordinateAt(x: Float, y: Float): Pair<Double, Double>? {
+    override fun drawingPointOf(vx: Double, vy: Double): Pair<Double, Double>? {
         if (drawing == null) return null
-        val p = nav.toWorld(x, y)
         // The 3D part is drawn at the live angle's offset, also mid-turn.
         val offset = scene?.offsetAt(azimuth, elevation) ?: return null
-        return drawingXY(p.first + offset.x, p.second + offset.y, azimuth, elevation)
+        return drawingXY(vx + offset.x, vy + offset.y, azimuth, elevation)
     }
+
+    override fun lookAt(x: Double, y: Double, rotation: Double?) = nav.lookAt(x, y, rotation)
+
+    override fun coordinateAt(x: Float, y: Float): Pair<Double, Double>? =
+        nav.toWorld(x, y).let { drawingPointOf(it.first, it.second) }
 
     override fun snapPoint(x: Float, y: Float, result: (IdPointSnap?) -> Unit) {
         val s = scene

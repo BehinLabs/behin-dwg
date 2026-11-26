@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Zeichnet nur das ausgewählte Objekt, wie es jetzt zu sehen ist.</string>
     <string name="selected_only">Nur das ausgewählte Objekt</string>
     <string name="save">Speichern</string>
+    <string name="share">Teilen</string>
     <string name="layout">Layout</string>
     <string name="search_layers">Layer suchen</string>
     <string name="clear_search">Suche löschen</string>
@@ -84,7 +85,7 @@
     <string name="theme_dark">Dunkel</string>
     <string name="colors">Farben</string>
     <string name="color_dynamic">Hintergrundbild</string>
-    <string name="color_dynamic_hint">Übernimmt die Farben deines Hintergrundbilds.</string>
+    <string name="color_dynamic_hint">Übernimmt die Farben Ihres Hintergrundbilds.</string>
     <string name="color_presets">Vorgaben</string>
     <string name="color_custom">Eigene</string>
     <string name="hue">Farbton</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Am Eckpunkt gefangen</string>
     <string name="id_point_snapped_plane">Gefangen · XY auf Z=0</string>
     <string name="wireframe">Drahtmodell</string>
+    <string name="tool_search">Suchen</string>
+    <string name="find_hint">Texte der Zeichnung durchsuchen</string>
+    <string name="find_none">Nichts passt.</string>
 
     <string name="tools_measure">Messen</string>
     <string name="tools_survey">Vermessung</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Breite / Länge</string>
     <string name="latlon_decimal">Grad</string>
     <string name="show_latlon">Breite / Länge anzeigen</string>
-    <string name="show_latlon_hint">Beim ID Point, wenn das Koordinatensystem der Zeichnung bekannt ist.</string>
+    <string name="show_latlon_hint">Bei „Punkt identifizieren“, wenn das Koordinatensystem der Zeichnung bekannt ist.</string>
+    <string name="calc_title">Koordinatenrechner</string>
+    <string name="calc_from">Von</string>
+    <string name="calc_to">Nach</string>
+    <string name="calc_swap">Tauschen</string>
+    <string name="calc_longitude">Länge</string>
+    <string name="calc_latitude">Breite</string>
+    <string name="calc_easting">Ostwert</string>
+    <string name="calc_northing">Nordwert</string>
+    <string name="calc_invalid">Der Punkt lässt sich nicht umrechnen.</string>
+    <string name="calc_copy">Kopieren</string>
+    <string name="calc_hint">Einen Punkt zwischen Koordinatensystemen umrechnen</string>
 
     <string name="tool_area">Fläche</string>
     <string name="tool_angle">Winkel</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">Ende des zweiten Schenkels antippen</string>
     <string name="snaps">Fang</string>
     <string name="snaps_defaults">Standard</string>
-    <string name="snaps_hint">Messen und der ID-Punkt fangen diese Punkte in Fingerreichweite. Lotrecht fällt vom zuletzt gemessenen Punkt.</string>
+    <string name="snaps_hint">Messen und „Punkt identifizieren“ fangen diese Punkte in Fingerreichweite. Lotrecht fällt vom zuletzt gemessenen Punkt.</string>
     <string name="snap_end">Endpunkt</string>
     <string name="snap_mid">Mittelpunkt</string>
     <string name="snap_center">Zentrum</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">Gefangen: %1$s · XY auf Z=0</string>
     <string name="measure_area_prompt">Ecken antippen</string>
     <string name="undo">Rückgängig</string>
+    <string name="measure_keep">Behalten</string>
+    <string name="measure_clear_kept">Behaltene löschen</string>
     <string name="perimeter">Umfang %1$s</string>
     <string name="length">Länge</string>
     <string name="area">Fläche</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">Links %1$s</string>
     <string name="stake_cut">Abtrag %1$s</string>
     <string name="stake_fill">Auftrag %1$s</string>
+    <string name="gnss_title">Positionsquelle</string>
+    <string name="gnss_device">Geräte-GPS</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Empfänger wählen</string>
+    <string name="gnss_none">Kein gekoppeltes Gerät.</string>
+    <string name="gnss_hint">Ein externer Empfänger sendet seine Messwerte als NMEA über Bluetooth; Position und Absteckung nutzen sie.</string>
     <string name="point_number">Nummer</string>
     <string name="point_code">Code</string>
     <string name="point_file_hint">Gespeichert im App-Ordner, in %1$s</string>
     <string name="record">Aufnehmen</string>
     <string name="point_recorded">Punkt %1$s in %2$s gespeichert</string>
     <string name="point_not_recorded">Punkt nicht gespeichert: %1$s</string>
+    <string name="track_points">Track: %1$d Punkte</string>
+    <string name="track_recording">Track wird aufgenommen: %1$d Punkte</string>
+    <string name="track_record">Track aufnehmen</string>
+    <string name="track_stop">Stopp</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Löschen</string>
+    <string name="track_hint">Der Weg Ihrer Position wird mit der Zeichnung gespeichert und als GPX exportiert.</string>
     <string name="tool_points">Punkte</string>
     <string name="point_elevation">Höhe</string>
     <string name="point_description">Beschreibung</string>
@@ -205,6 +235,14 @@
     <string name="points_save_csv">CSV speichern</string>
     <string name="points_saved">Punkte gespeichert: %1$d</string>
     <string name="points_not_saved">Punkte nicht gespeichert: %1$s</string>
+    <string name="points_import">Punkte importieren</string>
+    <string name="points_import_pick">Datei wählen…</string>
+    <string name="points_import_clear">Importierte entfernen</string>
+    <string name="points_imported_count">Importierte Punkte hier: %1$d</string>
+    <string name="points_imported">%1$d Punkte importiert</string>
+    <string name="points_skipped">%1$d Zeilen nicht gelesen</string>
+    <string name="points_none_imported">Die Datei hat keine Punkte.</string>
+    <string name="import_failed">Import fehlgeschlagen: %1$s</string>
     <string name="tool_basemap">Karte</string>
     <string name="basemap_show">Karte unter der Zeichnung zeigen</string>
     <string name="basemap_hint">Kacheln werden beim Ansehen geladen und auf diesem Gerät behalten.</string>
@@ -212,12 +250,17 @@
     <string name="basemap_source">Kartenquelle</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">Eigene URL</string>
+    <string name="basemap_mbtiles">MBTiles-Datei</string>
+    <string name="basemap_mbtiles_none">Keine Datei gewählt.</string>
+    <string name="basemap_mbtiles_pick">MBTiles-Datei wählen…</string>
+    <string name="basemap_mbtiles_invalid">Keine MBTiles-Datei.</string>
+    <string name="basemap_mbtiles_set">Karte: %1$s</string>
     <string name="basemap_url">Kachel-URL</string>
     <string name="basemap_url_hint">https-URL mit {z}, {x} und {y}</string>
     <string name="basemap_url_invalid">Braucht https sowie {z}, {x} und {y}</string>
     <string name="basemap_opacity">Deckkraft</string>
     <string name="basemap_cache">Diesen Bereich offline speichern</string>
-    <string name="basemap_policy">Öffentliche Kachelserver begrenzen starke Nutzung: bleib in deinem Arbeitsgebiet.</string>
+    <string name="basemap_policy">Öffentliche Kachelserver begrenzen starke Nutzung: Bleiben Sie in Ihrem Arbeitsgebiet.</string>
     <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
     <string name="basemap_attribution_custom">Karte: eigene Quelle</string>
     <string name="basemap_unavailable">Karte zuerst in der Draufsicht des Modells einer verorteten Zeichnung zeigen.</string>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the share sheet may read: the exported pictures. -->
+<paths>
+    <cache-path name="shared" path="shared/" />
+</paths>

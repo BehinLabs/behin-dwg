@@ -40,6 +40,7 @@
     <string name="help_tool_wireframe">For 3D drawings. Off draws shaded surfaces; on shows every edge, including hidden ones.</string>
     <string name="help_tool_deselect">Clears the selected object.</string>
     <string name="help_tool_details">Shows the selected object\'s properties, including its length and area when it has them. From there you can zoom to it, isolate it or hide it.</string>
+    <string name="help_tool_search">Search the drawing for a text (a label, a room\'s name, a note) and zoom to it: type, then tap a hit.</string>
     <string name="help_tool_isolate">Shows only the selected object and hides everything else. Show all brings the rest back.</string>
     <string name="help_tool_hide">Hides the selected object. Show all brings it back.</string>
     <string name="help_tool_show_all">Brings back everything that Isolate or Hide took away.</string>

@@ -58,6 +58,7 @@ private val ToolId.helpBody: Int
         ToolId.Wireframe -> R.string.help_tool_wireframe
         ToolId.Deselect -> R.string.help_tool_deselect
         ToolId.SelectionInfo -> R.string.help_tool_details
+        ToolId.Search -> R.string.help_tool_search
         ToolId.Isolate -> R.string.help_tool_isolate
         ToolId.Hide -> R.string.help_tool_hide
         ToolId.ShowAll -> R.string.help_tool_show_all

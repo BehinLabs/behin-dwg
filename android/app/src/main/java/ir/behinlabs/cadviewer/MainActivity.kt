@@ -18,6 +18,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,11 +27,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import java.io.File
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+import kotlin.math.abs
 import uniffi.dwg_android.Drawing
 import uniffi.dwg_android.EntityField
 import uniffi.dwg_android.PointInfo
 import uniffi.dwg_android.PointScope
+import uniffi.dwg_android.TextInfo
 import uniffi.dwg_android.GeoInfo
 import uniffi.dwg_android.Georef
 import uniffi.dwg_android.Window
@@ -48,6 +52,8 @@ class MainActivity : ComponentActivity(), AppActions {
     private lateinit var projectFoldersStore: ProjectFoldersStore
     private lateinit var layerStateStore: LayerStateStore
     private val position = PositionController(this, state) { viewer }
+    private val measureStore by lazy { MeasureStore(File(filesDir, "measures")) }
+    private val fileWorker = Executors.newSingleThreadExecutor()
     private val basemap by lazy { BasemapDriver(this, state) { viewer } }
 
     private val picker =
@@ -81,6 +87,28 @@ class MainActivity : ComponentActivity(), AppActions {
             val spec = pendingPoints
             pendingPoints = null
             if (uri != null && spec != null) writePoints(uri, spec)
+        }
+
+    /** Asks for a points file (CSV, GPX or KML) to lay on the drawing. */
+    private val importedPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let(::importPointsFile)
+        }
+
+    /** Asks for an MBTiles archive to use as the map's source. */
+    private val mbtilesPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            uri?.let(::importMbtilesFile)
+        }
+
+    /** The GPX text and point count waiting for the track's save dialog. */
+    private var pendingTrackGpx: Pair<String, Int>? = null
+
+    private val trackSaver =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/gpx+xml")) { uri ->
+            val pending = pendingTrackGpx
+            pendingTrackGpx = null
+            if (uri != null && pending != null) writeTrack(uri, pending.first, pending.second)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -296,6 +324,9 @@ class MainActivity : ComponentActivity(), AppActions {
         state.layers = emptyList()
         state.layerStates = emptyList()
         state.recorded = emptyList()
+        state.imported = emptyList()
+        state.track = TrackState()
+        state.savedMeasures = emptyList()
         state.name = null
         state.drawingKey = null
         releaseDrawing()
@@ -403,6 +434,9 @@ class MainActivity : ComponentActivity(), AppActions {
                     .getOrNull()
             }
             val recorded = if (d.isSuccess) position.loadRecorded(key) else emptyList()
+            val imported = if (d.isSuccess) position.loadImported(key) else emptyList()
+            val track = if (d.isSuccess) position.loadTrack(key) else emptyList()
+            val measures = if (d.isSuccess) measureStore.load(key) else emptyList()
             val layerStates = if (d.isSuccess) layerStateStore.load(key) else emptyList()
             runOnUiThread {
             d.onSuccess {
@@ -432,6 +466,9 @@ class MainActivity : ComponentActivity(), AppActions {
                 viewBeforeIsolate = null
                 state.measure = emptyList()
                 state.recorded = recorded
+                state.imported = imported
+                state.track = TrackState(points = track)
+                state.savedMeasures = measures
                 // A target of the last drawing means nothing in this one.
                 if (state.stakeout != null) state.stakeout = StakeState()
                 state.versions = it.versions()
@@ -513,11 +550,13 @@ class MainActivity : ComponentActivity(), AppActions {
 
     /** Keeps [settings] and applies what is not drawn from them by the composition (the renderer). */
     override fun updateSettings(settings: AppSettings) {
+        val old = state.settings
         state.settings = settings
         runCatching { settingsStore.save(settings) }
             .onFailure { Log.w(TAG, "settings not saved", it) }
         if (settings.gpu != state.gpu) use(settings.gpu)
         viewer.snapModes = settings.snapModes
+        position.onGnssSettingsChanged(old, settings)
     }
 
     override fun chooseLanguage(tag: String?) {
@@ -605,6 +644,38 @@ class MainActivity : ComponentActivity(), AppActions {
         viewer.measureFrom = null
     }
 
+    override fun keepMeasure() {
+        if (state.layout != 0u) return
+        val angle = state.measureAngle ?: viewer.angle()
+        if (abs(angle.elevation - 90.0) >= 1e-6) return
+        val pts = state.measure
+        val complete = when (state.measureMode) {
+            MeasureMode.Distance -> pts.size == 2
+            MeasureMode.Area -> pts.size >= 3
+            MeasureMode.Angle -> pts.size == 3
+        }
+        if (!complete) return
+        // Store drawing coordinates (not GPU-offset navigated coordinates) so kept measurements survive CPU/GPU switches and Isolate/Hide.
+        val drawingPts = pts.map { p ->
+            val (dx, dy) = viewer.drawingPointOf(p.x, p.y) ?: return
+            p.copy(x = dx, y = dy)
+        }
+        state.savedMeasures = state.savedMeasures + SavedMeasure(state.measureMode, drawingPts)
+        saveMeasures()
+    }
+
+    override fun clearSavedMeasures() {
+        state.savedMeasures = emptyList()
+        saveMeasures()
+    }
+
+    /** Writes the kept measurements (serialized off the main thread). */
+    private fun saveMeasures() {
+        val key = state.drawingKey ?: return
+        val measures = state.savedMeasures
+        fileWorker.execute { runCatching { measureStore.save(key, measures) } }
+    }
+
     override fun undoMeasure() {
         state.measure = state.measure.dropLast(1)
         viewer.measureFrom = measureFrom()
@@ -666,6 +737,21 @@ class MainActivity : ComponentActivity(), AppActions {
         viewer.selectionWindow(handle)
     }
 
+    override fun showFind() {
+        if (drawing == null) return
+        state.sheet = Sheet.Find
+    }
+
+    override fun searchTexts(query: String, onResult: (List<TextInfo>) -> Unit) {
+        val d = drawing ?: return onResult(emptyList())
+        val layout = state.layout
+        thread {
+            val hits = runCatching { d.searchTexts(layout, query, TEXT_HITS) }
+                .onFailure { Log.w(TAG, "text search failed", it) }.getOrDefault(emptyList())
+            runOnUiThread { if (drawing === d && state.layout == layout) onResult(hits) }
+        }
+    }
+
     override fun exportPoints(spec: PointsExport) {
         pendingPoints = spec
         state.sheet = null
@@ -703,6 +789,25 @@ class MainActivity : ComponentActivity(), AppActions {
         }
     }
 
+    /** Writes the recorded track as GPX (see [PositionController.trackGpx]). */
+    private fun writeTrack(uri: Uri, gpx: String, count: Int) {
+        thread {
+            val result = runCatching {
+                val out = contentResolver.openOutputStream(uri, "wt") ?: error(getString(R.string.cannot_write))
+                out.use { it.write(gpx.toByteArray(Charsets.UTF_8)) }
+                count
+            }
+            runOnUiThread {
+                result.onSuccess { n ->
+                    Toast.makeText(this, getString(R.string.points_saved, n), Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Log.w(TAG, "track export failed", it)
+                    state.notice = Notice(getString(R.string.points_not_saved, it.message ?: getString(R.string.unknown_error)), isError = true)
+                }
+            }
+        }
+    }
+
     /** Counts the layout's survey points (the Points tool is shown when there are some). */
     private fun countPoints() {
         val d = drawing ?: return
@@ -721,6 +826,87 @@ class MainActivity : ComponentActivity(), AppActions {
     }
 
     override fun recordPoint(number: String, code: String) = position.record(number, code)
+
+    override fun importPoints() {
+        importedPicker.launch(arrayOf("*/*"))
+    }
+
+    override fun clearImported() = position.clearImported()
+
+    override fun toggleTrack() = position.toggleTrack()
+
+    override fun clearTrack() = position.clearTrack()
+
+    override fun importMbtiles() {
+        mbtilesPicker.launch(arrayOf("*/*"))
+    }
+
+    /** Copies an MBTiles archive into the app's folder and makes it the map's source. */
+    private fun importMbtilesFile(uri: Uri) {
+        thread {
+            val result = runCatching {
+                val rawName = contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (i >= 0 && c.moveToFirst()) c.getString(i) else null
+                } ?: uri.lastPathSegment ?: "map.mbtiles"
+                val name = File(rawName).name.takeIf { it.isNotBlank() } ?: "map.mbtiles"
+                if (!name.endsWith(".mbtiles", ignoreCase = true)) error(getString(R.string.basemap_mbtiles_invalid))
+                val dir = File(filesDir, "mbtiles").apply { mkdirs() }
+                val tmp = File.createTempFile("import-", ".mbtiles.part", dir)
+                try {
+                    contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                        ?: error(getString(R.string.cannot_write))
+                    // Validate before replacing any existing archive of the same name.
+                    MbtilesStore.open(tmp)?.close() ?: error(getString(R.string.basemap_mbtiles_invalid))
+                    val f = File(dir, name)
+                    if (!tmp.renameTo(f)) {
+                        tmp.copyTo(f, overwrite = true)
+                        tmp.delete()
+                    }
+                } catch (e: Throwable) {
+                    tmp.delete()
+                    throw e
+                }
+                name
+            }
+            runOnUiThread {
+                result.onSuccess { name ->
+                    basemap.mbtilesReplaced(name)
+                    val p = state.settings.basemap
+                    state.actions.updateSettings(state.settings.copy(basemap = p.copy(provider = BasemapProvider.Mbtiles, mbtilesName = name)))
+                    Toast.makeText(this, getString(R.string.basemap_mbtiles_set, name), Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Log.w(TAG, "MBTiles not read", it)
+                    state.notice = Notice(getString(R.string.import_failed, it.message ?: getString(R.string.unknown_error)), isError = true)
+                }
+            }
+        }
+    }
+
+    override fun exportTrack() {
+        val gpx = position.trackGpx() ?: return
+        pendingTrackGpx = gpx to state.track.points.size
+        state.sheet = null
+        trackSaver.launch(safeBaseName(state.name ?: "drawing") + "-track.gpx")
+    }
+
+    /** Reads an imported points file and lays it on the drawing (see [PositionController.importPoints]). */
+    private fun importPointsFile(uri: Uri) {
+        keepAccess(uri)
+        thread {
+            val result = runCatching {
+                contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+                    ?: error(getString(R.string.cannot_write))
+            }.mapCatching { parseImportedPoints(it) ?: error(getString(R.string.points_none_imported)) }
+            runOnUiThread {
+                result.onSuccess { position.importPoints(it) }
+                    .onFailure {
+                        Log.w(TAG, "points file not read", it)
+                        state.notice = Notice(getString(R.string.import_failed, it.message ?: getString(R.string.unknown_error)), isError = true)
+                    }
+            }
+        }
+    }
 
     /** The point a perpendicular is dropped from: the last one set. */
     private fun measureFrom(): Pair<Double, Double>? {
@@ -827,6 +1013,43 @@ class MainActivity : ComponentActivity(), AppActions {
                     Toast.makeText(this, getString(R.string.saved, spec.format.label, it / 1024), Toast.LENGTH_SHORT).show()
                 }.onFailure {
                     Log.w(TAG, "export failed", it)
+                    state.notice = Notice(getString(R.string.saving_failed, it.message ?: getString(R.string.unknown_error)), isError = true)
+                }
+            }
+        }
+    }
+
+    /** Builds the picture in the cache and hands it to the system's share sheet. */
+    override fun share(spec: ExportSpec) {
+        val d = drawing ?: return
+        val (layout, angle, dark) = Triple(state.layout, viewer.angle(), viewer.dark)
+        val name = safeBaseName(state.name ?: "drawing")
+        val suffix = if (spec.selection != null) "-selection" else ""
+        state.sheet = null
+        state.notice = Notice(getString(R.string.saving, spec.format.label), busy = true)
+        thread {
+            val result = runCatching {
+                val bytes = d.export(
+                    layout, spec.format.key, spec.version, dark, spec.paper,
+                    spec.width, angle, spec.crs, name, spec.selection,
+                )
+                val dir = File(cacheDir, "shared").apply { mkdirs() }
+                val f = File(dir, "$name$suffix.${spec.format.extension}")
+                f.writeBytes(bytes)
+                f
+            }
+            runOnUiThread {
+                result.onSuccess { f ->
+                    state.notice = null
+                    val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = spec.format.mime
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(send, getString(R.string.share)))
+                }.onFailure {
+                    Log.w(TAG, "share export failed", it)
                     state.notice = Notice(getString(R.string.saving_failed, it.message ?: getString(R.string.unknown_error)), isError = true)
                 }
             }
@@ -1041,5 +1264,6 @@ class MainActivity : ComponentActivity(), AppActions {
         const val TAG = "DwgViewer"
         /** Most search results listed. */
         const val POINT_HITS = 200u
+        const val TEXT_HITS = 200u
     }
 }

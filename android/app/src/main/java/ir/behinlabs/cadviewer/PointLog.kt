@@ -67,7 +67,7 @@ internal fun csvRow(p: RecordedPoint): String {
 }
 
 /** The fields of a CSV line (quotes undone); a line break inside quotes is not supported. */
-internal fun csvFields(line: String): List<String> {
+internal fun csvFields(line: String, delimiter: Char = ','): List<String> {
     val out = mutableListOf<String>()
     val f = StringBuilder()
     var quoted = false
@@ -77,7 +77,7 @@ internal fun csvFields(line: String): List<String> {
         when {
             quoted && c == '"' && line.getOrNull(i + 1) == '"' -> { f.append('"'); i++ }
             c == '"' -> quoted = !quoted
-            c == ',' && !quoted -> { out += f.toString(); f.clear() }
+            c == delimiter && !quoted -> { out += f.toString(); f.clear() }
             else -> f.append(c)
         }
         i++

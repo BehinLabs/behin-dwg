@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">صرف منتخب شے کو، جیسی اب نظر آتی ہے، بناتا ہے۔</string>
     <string name="selected_only">صرف منتخب شے</string>
     <string name="save">محفوظ کریں</string>
+    <string name="share">شیئر کریں</string>
     <string name="layout">لے آؤٹ</string>
     <string name="search_layers">پرتیں تلاش کریں</string>
     <string name="clear_search">تلاش صاف کریں</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">راس پر اسنیپ</string>
     <string name="id_point_snapped_plane">اسنیپ · XY، Z=0 پر</string>
     <string name="wireframe">وائر فریم</string>
+    <string name="tool_search">تلاش</string>
+    <string name="find_hint">ڈرائنگ کے متن میں تلاش کریں</string>
+    <string name="find_none">کوئی مطابقت نہیں۔</string>
 
     <string name="tools_measure">پیمائش</string>
     <string name="tools_survey">سروے</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">عرض بلد / طول بلد</string>
     <string name="latlon_decimal">ڈگری</string>
     <string name="show_latlon">عرض بلد / طول بلد دکھائیں</string>
-    <string name="show_latlon_hint">ID Point کے نیچے، جب ڈرائنگ کا کوآرڈینیٹ سسٹم معلوم ہو۔</string>
+    <string name="show_latlon_hint">نقطے کی نشاندہی کے نیچے، جب ڈرائنگ کا کوآرڈینیٹ سسٹم معلوم ہو۔</string>
+    <string name="calc_title">کوآرڈینیٹ کیلکولیٹر</string>
+    <string name="calc_from">سے</string>
+    <string name="calc_to">میں</string>
+    <string name="calc_swap">تبدیلی</string>
+    <string name="calc_longitude">طول بلد</string>
+    <string name="calc_latitude">عرض بلد</string>
+    <string name="calc_easting">مشرقی</string>
+    <string name="calc_northing">شمالی</string>
+    <string name="calc_invalid">نقطہ تبدیل نہیں ہوتا۔</string>
+    <string name="calc_copy">نقل کریں</string>
+    <string name="calc_hint">کوآرڈینیٹ نظاموں کے درمیان نقطہ تبدیل کریں</string>
 
     <string name="tool_area">رقبہ</string>
     <string name="tool_angle">زاویہ</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">دوسرے بازو کے سرے کو چھوئیں</string>
     <string name="snaps">اسنیپ</string>
     <string name="snaps_defaults">طے شدہ</string>
-    <string name="snaps_hint">پیمائش اور ID پوائنٹ انگلی کی پہنچ میں ان پر اسنیپ ہوتے ہیں۔ عمود آخری ناپے گئے نقطے سے گرتا ہے۔</string>
+    <string name="snaps_hint">پیمائش اور نقطے کی نشاندہی انگلی کی پہنچ میں ان پر اسنیپ ہوتے ہیں۔ عمود آخری ناپے گئے نقطے سے گرتا ہے۔</string>
     <string name="snap_end">اختتامی نقطہ</string>
     <string name="snap_mid">درمیانی نقطہ</string>
     <string name="snap_center">مرکز</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">%1$s پر اسنیپ · Z=0 پر XY</string>
     <string name="measure_area_prompt">کونوں کو تھپتھپائیں</string>
     <string name="undo">واپس کریں</string>
+    <string name="measure_keep">رکھیں</string>
+    <string name="measure_clear_kept">محفوظ شدہ ہٹائیں</string>
     <string name="perimeter">محیط %1$s</string>
     <string name="length">لمبائی</string>
     <string name="area">رقبہ</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">بائیں %1$s</string>
     <string name="stake_cut">کٹائی %1$s</string>
     <string name="stake_fill">بھرائی %1$s</string>
+    <string name="gnss_title">مقام کا ذریعہ</string>
+    <string name="gnss_device">ڈیوائس GPS</string>
+    <string name="gnss_bluetooth">بلوٹوتھ</string>
+    <string name="gnss_pick">ریسیور منتخب کریں</string>
+    <string name="gnss_none">کوئی جوڑا گیا ریسیور نہیں۔</string>
+    <string name="gnss_hint">بیرونی ریسیور اپنے ڈیٹا NMEA کے طور پر بلوٹوتھ پر بھیجتا ہے؛ مقام اور اسٹیک آؤٹ انہی استعمال کرتے ہیں۔</string>
     <string name="point_number">نمبر</string>
     <string name="point_code">کوڈ</string>
     <string name="point_file_hint">ایپ کے فولڈر میں، %1$s میں محفوظ ہوتا ہے</string>
     <string name="record">درج کریں</string>
     <string name="point_recorded">نقطہ %1$s، %2$s میں محفوظ ہو گیا</string>
     <string name="point_not_recorded">نقطہ محفوظ نہیں ہوا: %1$s</string>
+    <string name="track_points">ٹریک: %1$d نقاط</string>
+    <string name="track_recording">ٹریک ریکارڈ ہو رہا ہے: %1$d نقاط</string>
+    <string name="track_record">ٹریک ریکارڈ کریں</string>
+    <string name="track_stop">روکیں</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">صاف کریں</string>
+    <string name="track_hint">آپ کے مقام کا راستہ ڈرائنگ کے ساتھ محفوظ ہوتا ہے اور GPX کے طور پر برآمد ہوتا ہے۔</string>
     <string name="tool_points">نقاط</string>
     <string name="point_elevation">بلندی</string>
     <string name="point_description">تفصیل</string>
@@ -198,13 +228,21 @@
     <string name="points_none">کوئی نقطہ مطابقت نہیں رکھتا</string>
     <string name="points_export">CSV میں برآمد کریں</string>
     <string name="points_scope_all">سب</string>
-    <string name="points_scope_visible">نظر آنے والی تہیں</string>
+    <string name="points_scope_visible">نظر آنے والی پرتیں</string>
     <string name="points_scope_selected">منتخب</string>
     <string name="points_header">عنوان کی قطار</string>
     <string name="delimiter_tab">Tab</string>
     <string name="points_save_csv">CSV محفوظ کریں</string>
     <string name="points_saved">نقاط محفوظ ہو گئے: %1$d</string>
     <string name="points_not_saved">نقاط محفوظ نہیں ہوئے: %1$s</string>
+    <string name="points_import">نقاط درآمد کریں</string>
+    <string name="points_import_pick">فائل منتخب کریں…</string>
+    <string name="points_import_clear">درآمد شدہ ہٹائیں</string>
+    <string name="points_imported_count">یہاں درآمد شدہ نقاط: %1$d</string>
+    <string name="points_imported">%1$d نقاط درآمد ہوئے</string>
+    <string name="points_skipped">%1$d سطریں نہیں پڑھی گئیں</string>
+    <string name="points_none_imported">فائل میں کوئی نقطہ نہیں۔</string>
+    <string name="import_failed">درآمد ناکام: %1$s</string>
     <string name="tool_basemap">نقشہ</string>
     <string name="basemap_show">ڈرائنگ کے نیچے نقشہ دکھائیں</string>
     <string name="basemap_hint">ٹائلیں دیکھتے وقت لائی جاتی ہیں اور اس آلے پر رکھی جاتی ہیں۔</string>
@@ -212,6 +250,11 @@
     <string name="basemap_source">نقشے کا ذریعہ</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">اپنا URL</string>
+    <string name="basemap_mbtiles">MBTiles فائل</string>
+    <string name="basemap_mbtiles_none">کوئی فائل منتخب نہیں۔</string>
+    <string name="basemap_mbtiles_pick">MBTiles فائل منتخب کریں…</string>
+    <string name="basemap_mbtiles_invalid">MBTiles فائل نہیں ہے۔</string>
+    <string name="basemap_mbtiles_set">نقشہ: %1$s</string>
     <string name="basemap_url">ٹائل URL</string>
     <string name="basemap_url_hint">{z}، {x} اور {y} والا https URL</string>
     <string name="basemap_url_invalid">https اور {z}، {x}، {y} درکار ہیں</string>
@@ -240,7 +283,7 @@
     <string name="delete">حذف کریں</string>
     <string name="layer_groups">گروپس</string>
     <string name="layer_groups_hint">آن آف کے لیے تھپتھپائیں، صرف دکھانے کے لیے دبائے رکھیں</string>
-    <string name="layer_group_state">%1$s: %2$d از %3$d پرتیں روشن</string>
+    <string name="layer_group_state">%1$s: %3$d میں سے %2$d پرتیں آن</string>
     <string name="layer_states">حالتیں</string>
     <string name="layer_state_save">حالت محفوظ کریں</string>
     <string name="layer_state_name">نام</string>

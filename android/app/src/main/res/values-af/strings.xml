@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Teken net die gekose voorwerp, soos nou gesien.</string>
     <string name="selected_only">Net die gekose voorwerp</string>
     <string name="save">Stoor</string>
+    <string name="share">Deel</string>
     <string name="layout">Uitleg</string>
     <string name="search_layers">Soek lae</string>
     <string name="clear_search">Maak soektog skoon</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Vasgeklik op hoekpunt</string>
     <string name="id_point_snapped_plane">Vasgeklik · XY op Z=0</string>
     <string name="wireframe">Draadmodel</string>
+    <string name="tool_search">Soek</string>
+    <string name="find_hint">Soek in die tekening se tekste</string>
+    <string name="find_none">Niks stem ooreen nie.</string>
 
     <string name="tools_measure">Meet</string>
     <string name="tools_survey">Opmeting</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Breedte- / lengtegraad</string>
     <string name="latlon_decimal">Grade</string>
     <string name="show_latlon">Wys breedte- / lengtegraad</string>
-    <string name="show_latlon_hint">Onder die ID Point, as die tekening se koördinaatstelsel bekend is.</string>
+    <string name="show_latlon_hint">Onder Identifiseer punt, as die tekening se koördinaatstelsel bekend is.</string>
+    <string name="calc_title">Koördinaatrekenaar</string>
+    <string name="calc_from">Van</string>
+    <string name="calc_to">Na</string>
+    <string name="calc_swap">Ruil</string>
+    <string name="calc_longitude">Lengtegraad</string>
+    <string name="calc_latitude">Breedtegraad</string>
+    <string name="calc_easting">Ooswaarde</string>
+    <string name="calc_northing">Noordwaarde</string>
+    <string name="calc_invalid">Die punt kan nie omgeskakel word nie.</string>
+    <string name="calc_copy">Kopieer</string>
+    <string name="calc_hint">Skakel \'n punt tussen koördinaatstelsels om</string>
 
     <string name="tool_area">Oppervlakte</string>
     <string name="tool_angle">Hoek</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">Tik die einde van die tweede arm</string>
     <string name="snaps">Kliks</string>
     <string name="snaps_defaults">Verstek</string>
-    <string name="snaps_hint">Meet en die ID-punt klik binne vingerbereik hierop vas. Loodreg val vanaf die laaste gemete punt.</string>
+    <string name="snaps_hint">Meet en Identifiseer punt klik binne vingerbereik hierop vas. Loodreg val vanaf die laaste gemete punt.</string>
     <string name="snap_end">Eindpunt</string>
     <string name="snap_mid">Middelpunt</string>
     <string name="snap_center">Middel</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">Vasgeklik op %1$s · XY op Z=0</string>
     <string name="measure_area_prompt">Tik die hoeke</string>
     <string name="undo">Ontdoen</string>
+    <string name="measure_keep">Hou</string>
+    <string name="measure_clear_kept">Skrap gehoudes</string>
     <string name="perimeter">Omtrek %1$s</string>
     <string name="length">Lengte</string>
     <string name="area">Oppervlakte</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">Links %1$s</string>
     <string name="stake_cut">Sny %1$s</string>
     <string name="stake_fill">Vul %1$s</string>
+    <string name="gnss_title">Posisiebron</string>
+    <string name="gnss_device">Toestel-GPS</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Kies ontvanger</string>
+    <string name="gnss_none">Geen gepaarde ontvanger nie.</string>
+    <string name="gnss_hint">\'n Eksterne ontvanger stuur sy metings as NMEA oor Bluetooth; die posisie en die uitsit gebruik dit.</string>
     <string name="point_number">Nommer</string>
     <string name="point_code">Kode</string>
     <string name="point_file_hint">Gestoor in die toep se vouer, in %1$s</string>
     <string name="record">Teken aan</string>
     <string name="point_recorded">Punt %1$s gestoor in %2$s</string>
     <string name="point_not_recorded">Punt nie gestoor nie: %1$s</string>
+    <string name="track_points">Roete: %1$d punte</string>
+    <string name="track_recording">Neem roete op: %1$d punte</string>
+    <string name="track_record">Neem roete op</string>
+    <string name="track_stop">Stop</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Skrap</string>
+    <string name="track_hint">Jou posisie se pad word met die tekening gehou en as GPX uitgevoer.</string>
     <string name="tool_points">Punte</string>
     <string name="point_elevation">Hoogte</string>
     <string name="point_description">Beskrywing</string>
@@ -205,6 +235,14 @@
     <string name="points_save_csv">Stoor CSV</string>
     <string name="points_saved">Punte gestoor: %1$d</string>
     <string name="points_not_saved">Punte nie gestoor nie: %1$s</string>
+    <string name="points_import">Voer punte in</string>
+    <string name="points_import_pick">Kies \'n lêer…</string>
+    <string name="points_import_clear">Verwyder ingevoerde</string>
+    <string name="points_imported_count">Ingevoerde punte hier: %1$d</string>
+    <string name="points_imported">%1$d punte ingevoer</string>
+    <string name="points_skipped">%1$d reëls nie gelees nie</string>
+    <string name="points_none_imported">Die lêer het geen punte nie.</string>
+    <string name="import_failed">Invoer het misluk: %1$s</string>
     <string name="tool_basemap">Kaart</string>
     <string name="basemap_show">Wys kaart onder die tekening</string>
     <string name="basemap_hint">Teëls word gelaai soos jy kyk en op hierdie toestel gehou.</string>
@@ -212,12 +250,17 @@
     <string name="basemap_source">Kaartbron</string>
     <string name="basemap_osm">OpenStreetMap</string>
     <string name="basemap_custom">Eie URL</string>
+    <string name="basemap_mbtiles">MBTiles-lêer</string>
+    <string name="basemap_mbtiles_none">Geen lêer gekies nie.</string>
+    <string name="basemap_mbtiles_pick">Kies \'n MBTiles-lêer…</string>
+    <string name="basemap_mbtiles_invalid">Nie \'n MBTiles-lêer nie.</string>
+    <string name="basemap_mbtiles_set">Kaart: %1$s</string>
     <string name="basemap_url">Teël-URL</string>
     <string name="basemap_url_hint">https-URL met {z}, {x} en {y}</string>
     <string name="basemap_url_invalid">Vereis https en {z}, {x} en {y}</string>
     <string name="basemap_opacity">Deursigtigheid</string>
-    <string name="basemap_cache">Stoor hierdie area vir vraag-af gebruik</string>
-    <string name="basemap_policy">Openbare teelbedieners beperk swaar gebruik: bly by jou werkarea.</string>
+    <string name="basemap_cache">Stoor hierdie area vir vanlyn gebruik</string>
+    <string name="basemap_policy">Openbare teëlbedieners beperk swaar gebruik: bly by jou werkarea.</string>
     <string name="basemap_attribution_osm">© OpenStreetMap contributors</string>
     <string name="basemap_attribution_custom">Kaart: eie bron</string>
     <string name="basemap_unavailable">Wys die kaart eers op \'n plan van die model van \'n geplaasde tekening.</string>
@@ -245,5 +288,5 @@
     <string name="layer_state_save">Stoor toestand</string>
     <string name="layer_state_name">Naam</string>
     <string name="layer_state_replaces">Vervang die toestand met hierdie naam</string>
-    <string name="layer_state_delete">Vee die latoestand “%1$s” uit?</string>
+    <string name="layer_state_delete">Vee die laagtoestand “%1$s” uit?</string>
 </resources>

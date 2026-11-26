@@ -113,6 +113,9 @@ interface Viewer {
      */
     fun viewPointOf(x: Double, y: Double): Pair<Double, Double>?
 
+    /** Drawing XY on the Z=0 plane of a navigated-view point (`vx`, `vy`), the inverse of [viewPointOf]. */
+    fun drawingPointOf(vx: Double, vy: Double): Pair<Double, Double>?
+
     /**
      * Centres the view on navigated point (`x`, `y`) at the same scale, turned
      * to `rotation` (radians, as [ScreenView.rotation]) when given and the

@@ -5,7 +5,7 @@
     <string name="about_free_title">Gratuito e de código aberto</string>
     <string name="about_free">O Behin CAD Viewer é gratuito, sem anúncios e sem rastreamento, e é de código aberto: o código é publicado sob as licenças MIT e Apache 2.0, para que você possa lê-lo, reutilizá-lo e melhorá-lo.</string>
     <string name="about_more">Conheça nosso WebGIS e nossos outros apps em Web-GIS.ir.</string>
-    <string name="welcome_body">Abra um desenho DWG ou DXF para visualizá-lo.\nArraste para mover, junte os dedos para ampliar, gire dois dedos para girar uma planta; um modelo 3D gira com um dedo.</string>
+    <string name="welcome_body">Abra um desenho DWG ou DXF para visualizá-lo.\nArraste para mover, faça pinça para ampliar, gire dois dedos para girar uma planta; um modelo 3D gira com um dedo.</string>
     <string name="choose_drawing">Escolher desenho</string>
     <string name="fit_drawing">Ajustar desenho</string>
     <string name="open">Abrir</string>
@@ -49,6 +49,7 @@
     <string name="export_hint_view_selected">Desenha apenas o objeto selecionado, como é visto agora.</string>
     <string name="selected_only">Apenas o objeto selecionado</string>
     <string name="save">Salvar</string>
+    <string name="share">Compartilhar</string>
     <string name="layout">Layout</string>
     <string name="search_layers">Pesquisar camadas</string>
     <string name="clear_search">Limpar pesquisa</string>
@@ -101,6 +102,9 @@
     <string name="id_point_snapped">Ajustado a um vértice</string>
     <string name="id_point_snapped_plane">Ajustado · XY em Z=0</string>
     <string name="wireframe">Wireframe</string>
+    <string name="tool_search">Pesquisar</string>
+    <string name="find_hint">Pesquisar nos textos do desenho</string>
+    <string name="find_none">Nada corresponde.</string>
 
     <string name="tools_measure">Medir</string>
     <string name="tools_survey">Levantamento</string>
@@ -136,7 +140,18 @@
     <string name="latlon_format">Latitude / longitude</string>
     <string name="latlon_decimal">Graus</string>
     <string name="show_latlon">Mostrar latitude / longitude</string>
-    <string name="show_latlon_hint">No ID Point, quando o sistema de coordenadas do desenho é conhecido.</string>
+    <string name="show_latlon_hint">Em Identificar ponto, quando o sistema de coordenadas do desenho é conhecido.</string>
+    <string name="calc_title">Calculadora de coordenadas</string>
+    <string name="calc_from">De</string>
+    <string name="calc_to">Para</string>
+    <string name="calc_swap">Inverter</string>
+    <string name="calc_longitude">Longitude</string>
+    <string name="calc_latitude">Latitude</string>
+    <string name="calc_easting">Este</string>
+    <string name="calc_northing">Norte</string>
+    <string name="calc_invalid">O ponto não pode ser transformado.</string>
+    <string name="calc_copy">Copiar</string>
+    <string name="calc_hint">Converter um ponto entre sistemas de coordenadas</string>
 
     <string name="tool_area">Área</string>
     <string name="tool_angle">Ângulo</string>
@@ -145,7 +160,7 @@
     <string name="measure_angle_second">Toque na extremidade do segundo lado</string>
     <string name="snaps">Snaps</string>
     <string name="snaps_defaults">Padrão</string>
-    <string name="snaps_hint">Medir e o ponto ID se ajustam a estes pontos ao alcance do dedo. A perpendicular parte do último ponto medido.</string>
+    <string name="snaps_hint">Medir e Identificar ponto se ajustam a estes pontos ao alcance do dedo. A perpendicular parte do último ponto medido.</string>
     <string name="snap_end">Extremidade</string>
     <string name="snap_mid">Ponto médio</string>
     <string name="snap_center">Centro</string>
@@ -158,6 +173,8 @@
     <string name="snapped_to_plane">Ajustado a %1$s · XY em Z=0</string>
     <string name="measure_area_prompt">Toque nos vértices</string>
     <string name="undo">Desfazer</string>
+    <string name="measure_keep">Manter</string>
+    <string name="measure_clear_kept">Excluir mantidas</string>
     <string name="perimeter">Perímetro %1$s</string>
     <string name="length">Comprimento</string>
     <string name="area">Área</string>
@@ -184,12 +201,25 @@
     <string name="stake_left">Esquerda %1$s</string>
     <string name="stake_cut">Corte %1$s</string>
     <string name="stake_fill">Aterro %1$s</string>
+    <string name="gnss_title">Fonte de posição</string>
+    <string name="gnss_device">GPS do aparelho</string>
+    <string name="gnss_bluetooth">Bluetooth</string>
+    <string name="gnss_pick">Escolher receptor</string>
+    <string name="gnss_none">Nenhum receptor pareado.</string>
+    <string name="gnss_hint">Um receptor externo envia seus dados como NMEA por Bluetooth; a posição e a locação os usam.</string>
     <string name="point_number">Número</string>
     <string name="point_code">Código</string>
     <string name="point_file_hint">Salvo na pasta do app, em %1$s</string>
     <string name="record">Registrar</string>
     <string name="point_recorded">Ponto %1$s salvo em %2$s</string>
     <string name="point_not_recorded">Ponto não salvo: %1$s</string>
+    <string name="track_points">Trilha: %1$d pontos</string>
+    <string name="track_recording">Gravando trilha: %1$d pontos</string>
+    <string name="track_record">Gravar trilha</string>
+    <string name="track_stop">Parar</string>
+    <string name="track_export">GPX</string>
+    <string name="track_clear">Limpar</string>
+    <string name="track_hint">O caminho da sua posição é mantido com o desenho e exportado como GPX.</string>
     <string name="tool_points">Pontos</string>
     <string name="point_elevation">Cota</string>
     <string name="point_description">Descrição</string>
@@ -205,13 +235,26 @@
     <string name="points_save_csv">Salvar CSV</string>
     <string name="points_saved">Pontos salvos: %1$d</string>
     <string name="points_not_saved">Pontos não salvos: %1$s</string>
+    <string name="points_import">Importar pontos</string>
+    <string name="points_import_pick">Escolher um arquivo…</string>
+    <string name="points_import_clear">Remover importados</string>
+    <string name="points_imported_count">Pontos importados aqui: %1$d</string>
+    <string name="points_imported">Importados %1$d pontos</string>
+    <string name="points_skipped">%1$d linhas não lidas</string>
+    <string name="points_none_imported">O arquivo não tem pontos.</string>
+    <string name="import_failed">Falha ao importar: %1$s</string>
     <string name="tool_basemap">Mapa</string>
     <string name="basemap_show">Mostrar mapa sob o desenho</string>
     <string name="basemap_hint">Os mosaicos são baixados ao ver e guardados neste dispositivo.</string>
     <string name="basemap_needs_crs">Defina primeiro um sistema de coordenadas (Levantamento, Sistema de coordenadas).</string>
     <string name="basemap_source">Fonte do mapa</string>
     <string name="basemap_osm">OpenStreetMap</string>
-    <string name="basemap_custom">URL personalizado</string>
+    <string name="basemap_custom">URL personalizada</string>
+    <string name="basemap_mbtiles">Arquivo MBTiles</string>
+    <string name="basemap_mbtiles_none">Nenhum arquivo escolhido.</string>
+    <string name="basemap_mbtiles_pick">Escolher um arquivo MBTiles…</string>
+    <string name="basemap_mbtiles_invalid">Não é um arquivo MBTiles.</string>
+    <string name="basemap_mbtiles_set">Mapa: %1$s</string>
     <string name="basemap_url">URL dos mosaicos</string>
     <string name="basemap_url_hint">URL https com {z}, {x} e {y}</string>
     <string name="basemap_url_invalid">Exige https e {z}, {x} e {y}</string>
