@@ -8,6 +8,7 @@ mod basemap;
 mod gl;
 mod points;
 mod snaps;
+mod texts;
 mod survey;
 
 pub use gl::ScreenView;

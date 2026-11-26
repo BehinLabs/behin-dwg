@@ -207,6 +207,37 @@ pub fn resolve_crs(text: &str) -> Option<String> {
     found.filter(|s| crate::geojson::parse_crs(s).is_ok())
 }
 
+/// Transforms a point between two coordinate systems (names [`resolve_crs`]
+/// understands). The axes are each system's own: easting, northing for a
+/// projected system; longitude, latitude (degrees) for a geographic one.
+/// `None` when a system is unknown or the point does not transform.
+pub fn transform_point(crs_from: &str, crs_to: &str, x: f64, y: f64) -> Option<[f64; 2]> {
+    let src = crate::geojson::parse_crs(&resolve_crs(crs_from)?).ok()?;
+    let dst = crate::geojson::parse_crs(&resolve_crs(crs_to)?).ok()?;
+    let mut q = if src.is_latlong() {
+        (x.to_radians(), y.to_radians())
+    } else {
+        (x, y)
+    };
+    proj4rs::transform::transform(&src, &dst, &mut q).ok()?;
+    let out = if dst.is_latlong() {
+        [q.0.to_degrees(), q.1.to_degrees()]
+    } else {
+        [q.0, q.1]
+    };
+    // A geographic target's latitude must be one: beyond the poles the
+    // inverse projection still yields numbers (as `drawing_at` rejects).
+    (out[0].is_finite() && out[1].is_finite() && (!dst.is_latlong() || out[1].abs() <= 90.0))
+        .then_some(out)
+}
+
+/// Whether a coordinate system (a name [`resolve_crs`] understands) is
+/// geographic: its axes are longitude / latitude, not easting / northing.
+/// `None` when it is not recognised.
+pub fn crs_geographic(crs: &str) -> Option<bool> {
+    Some(crate::geojson::parse_crs(&resolve_crs(crs)?).ok()?.is_latlong())
+}
+
 /// `32639` or `EPSG:32639` (any case).
 fn epsg_code(t: &str) -> Option<u32> {
     let digits = match t.split_once(':') {
@@ -758,6 +789,26 @@ mod tests {
         // A quoted bracket in a name does not change the depth.
         let quoted = r#"PROJCS["Grid [v2]",GEOGCS["WGS 84",AUTHORITY["EPSG","4326"]],AUTHORITY["EPSG","32639"]]"#;
         assert_eq!(resolve_crs(quoted).as_deref(), Some("EPSG:32639"));
+    }
+
+    #[test]
+    fn transform_point_roundtrips_through_a_grid() {
+        let p = transform_point("EPSG:4326", "32639", 51.0, 35.5).unwrap();
+        assert!(p[0] > 100_000.0 && p[0] < 900_000.0, "east {p:?}");
+        assert!(p[1] > 3_000_000.0 && p[1] < 4_500_000.0, "north {p:?}");
+        let back = transform_point("32639", "EPSG:4326", p[0], p[1]).unwrap();
+        assert!((back[0] - 51.0).abs() < 1e-6 && (back[1] - 35.5).abs() < 1e-6);
+        // The projected side takes easting / northing; the geographic one
+        // longitude / latitude. An unknown system does not transform.
+        assert!(transform_point("nope", "32639", 0.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn crs_geographic_says_which_axes() {
+        assert_eq!(crs_geographic("4326"), Some(true));
+        assert_eq!(crs_geographic("UTM84-39N"), Some(false));
+        assert_eq!(crs_geographic("+proj=utm +zone=39 +datum=WGS84"), Some(false));
+        assert_eq!(crs_geographic("nope"), None);
     }
 
     #[test]

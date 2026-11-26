@@ -100,6 +100,14 @@ impl Georef {
         self.0.drawing_at([lon, lat]).map(|[x, y]| Point { x, y })
     }
 
+    /// The drawing point at grid coordinates (the system's units); `None`
+    /// when it does not land (and on an unplaced drawing, where grid
+    /// coordinates are the drawing's own).
+    pub fn drawing_grid(&self, x: f64, y: f64) -> Option<Point> {
+        let p = self.0.drawing([x, y]);
+        (p[0].is_finite() && p[1].is_finite()).then_some(Point { x: p[0], y: p[1] })
+    }
+
     /// A GPS position (WGS 84 degrees) on the drawing: its point, the way to
     /// true north and the drawing's scale there; `None` when the drawing is
     /// not placed. One call per fix.
@@ -118,6 +126,30 @@ impl Georef {
 #[uniffi::export]
 pub fn resolve_crs(text: String) -> Option<String> {
     sv::resolve_crs(&text)
+}
+
+/// A point transformed between two coordinate systems (see
+/// `dwg_render::survey::transform_point`).
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct Transformed {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Transforms a point from one coordinate system to another (names
+/// [`resolve_crs`] understands): easting / northing on a projected side,
+/// longitude / latitude (degrees) on a geographic one; `None` when a system
+/// is unknown or the point does not transform.
+#[uniffi::export]
+pub fn transform_point(crs_from: String, crs_to: String, x: f64, y: f64) -> Option<Transformed> {
+    sv::transform_point(&crs_from, &crs_to, x, y).map(|[x, y]| Transformed { x, y })
+}
+
+/// Whether a coordinate system is geographic (longitude / latitude axes);
+/// `None` when it is not recognised.
+#[uniffi::export]
+pub fn crs_geographic(crs: String) -> Option<bool> {
+    sv::crs_geographic(&crs)
 }
 
 #[uniffi::export]
@@ -184,5 +216,37 @@ mod tests {
         assert_eq!((l.x, l.y), (p.x, p.y));
         assert!((l.north - std::f64::consts::FRAC_PI_2).abs() < 1e-7);
         assert!(g.locate(51.0, 95.0).is_none());
+    }
+
+    #[test]
+    fn drawing_grid_inverts_grid() {
+        let g = Georef(
+            sv::Georef::new(&sv::GeorefOptions {
+                crs: Some("32639".into()),
+                unit_metres: Some(0.001),
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+        let p = g.drawing_at(51.0, 35.5).unwrap();
+        let grid = g.grid(p.x, p.y);
+        let back = g.drawing_grid(grid.x, grid.y).unwrap();
+        assert!((back.x - p.x).abs() < 1e-9 && (back.y - p.y).abs() < 1e-9);
+        // Grid coordinates far outside the zone land somewhere finite (the
+        // transverse Mercator is defined everywhere), so only nonsense is
+        // rejected.
+        assert!(g.drawing_grid(f64::NAN, 0.0).is_none());
+    }
+
+    #[test]
+    fn transform_point_wraps_the_survey_one() {
+        assert_eq!(
+            transform_point("4326".into(), "UTM84-39N".into(), 51.0, 35.5),
+            transform_point("EPSG:4326".into(), "EPSG:32639".into(), 51.0, 35.5)
+        );
+        assert!(transform_point("nope".into(), "32639".into(), 0.0, 0.0).is_none());
+        assert_eq!(crs_geographic("4326".into()), Some(true));
+        assert_eq!(crs_geographic("32639".into()), Some(false));
+        assert_eq!(crs_geographic("nope".into()), None);
     }
 }
