@@ -211,6 +211,7 @@
     <string name="position_not_placed">Set the drawing\'s coordinate system to show your position on it.</string>
     <string name="position_permission_denied">Location permission is needed to show your position.</string>
     <string name="position_unavailable">Location unavailable: %1$s</string>
+    <string name="gnss_reconnecting">Reconnecting to GNSS receiver (attempt %1$d)…</string>
     <string name="position_off_plan">Your position shows on a top view.</string>
     <string name="height_ellipsoidal">Height above the ellipsoid</string>
     <string name="stake_pick">Tap the point to stake out</string>

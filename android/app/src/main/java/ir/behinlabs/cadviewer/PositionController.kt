@@ -142,7 +142,13 @@ class PositionController(
                 if (device == null) {
                     state.position = state.position.copy(error = activity.getString(R.string.gnss_none))
                 }
-                NmeaFixSource(device ?: return)
+                NmeaFixSource(device ?: return).also { nmea ->
+                    nmea.onReconnecting = { attempt ->
+                        state.position = state.position.copy(
+                            error = activity.getString(R.string.gnss_reconnecting, attempt),
+                        )
+                    }
+                }
             }
             else -> SystemFixSource(activity)
         }

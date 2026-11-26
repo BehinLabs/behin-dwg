@@ -132,10 +132,19 @@ private fun parseRmc(f: List<String>, nowMillis: Long): Fix? {
     )
 }
 
+/** Back-off delays for NMEA reconnect attempts (ms): 1 s, 2 s, 4 s … capped at 30 s. */
+internal val NMEA_BACKOFF_MS = longArrayOf(1_000, 2_000, 4_000, 8_000, 16_000, 30_000)
+
 /**
  * The position from an external GNSS receiver over Bluetooth: it speaks NMEA
  * (the Serial Port Profile), and each position sentence becomes a fix. The
  * device is one the user paired and picked in Settings.
+ *
+ * When the connection drops (the receiver goes out of range, turns off, etc.)
+ * the reader thread automatically retries with exponential back-off
+ * (1 s → 2 s → 4 s → … → 30 s) until [stop] is called.  The caller is
+ * notified of each attempt via [onReconnecting] so the UI can show a
+ * "reconnecting (attempt N)…" status instead of a terminal error.
  */
 class NmeaFixSource(private val device: BluetoothDevice) : FixSource {
     private val main = Handler(Looper.getMainLooper())
@@ -143,49 +152,101 @@ class NmeaFixSource(private val device: BluetoothDevice) : FixSource {
     @Volatile private var socket: BluetoothSocket? = null
     @Volatile private var cancelled: AtomicBoolean = AtomicBoolean(false)
 
+    /** Called on the main thread just before each reconnect attempt (attempt ≥ 1). */
+    var onReconnecting: ((attempt: Int) -> Unit)? = null
+
     @SuppressLint("MissingPermission")
     override fun start(onFix: (Fix) -> Unit, onError: (Throwable) -> Unit) {
         stop()
         val sessionStop = AtomicBoolean(false)
         cancelled = sessionStop
-        val s = try {
-            device.createRfcommSocketToServiceRecord(SPP_UUID)
-        } catch (e: SecurityException) {
-            Log.w(MainActivity.TAG, "bluetooth permission missing", e)
-            main.post { if (!sessionStop.get()) onError(e) }
-            return
-        } catch (e: IOException) {
-            main.post { if (!sessionStop.get()) onError(e) }
-            return
-        }
-        // Keep the socket before connect() so stop() can unblock a pending connection.
-        socket = s
         val combiner = NmeaCombiner()
         val t = Thread {
-            try {
-                s.connect()
-                if (sessionStop.get()) return@Thread
-                Log.i(MainActivity.TAG, "GNSS receiver ${device.address} connected")
-                BufferedReader(InputStreamReader(s.inputStream)).use { r ->
-                    while (!sessionStop.get() && !Thread.currentThread().isInterrupted) {
-                        val line = r.readLine() ?: break
-                        val fix = combiner.accept(line, System.currentTimeMillis()) ?: continue
-                        main.post { if (!sessionStop.get()) onFix(fix) }
-                    }
-                }
-                if (!sessionStop.get()) {
-                    main.post { if (!sessionStop.get()) onError(IOException("receiver disconnected")) }
-                }
-            } catch (e: Exception) {
-                if (!sessionStop.get() && !Thread.currentThread().isInterrupted) {
+            var attempt = 0
+            while (!sessionStop.get() && !Thread.currentThread().isInterrupted) {
+                // --- open socket ---
+                val s = try {
+                    device.createRfcommSocketToServiceRecord(SPP_UUID)
+                } catch (e: SecurityException) {
+                    Log.w(MainActivity.TAG, "bluetooth permission missing", e)
                     main.post { if (!sessionStop.get()) onError(e) }
+                    return@Thread
+                } catch (e: IOException) {
+                    Log.w(MainActivity.TAG, "GNSS socket create failed", e)
+                    if (!scheduleRetry(sessionStop, ++attempt, e, onError)) return@Thread
+                    continue
                 }
-            } finally {
-                runCatching { s.close() }
+                socket = s
+
+                // --- connect ---
+                try {
+                    s.connect()
+                } catch (e: Exception) {
+                    runCatching { s.close() }
+                    socket = null
+                    if (sessionStop.get() || Thread.currentThread().isInterrupted) return@Thread
+                    Log.w(MainActivity.TAG, "GNSS connect failed (attempt $attempt)", e)
+                    if (!scheduleRetry(sessionStop, ++attempt, e, onError)) return@Thread
+                    continue
+                }
+
+                if (sessionStop.get()) { runCatching { s.close() }; return@Thread }
+                Log.i(MainActivity.TAG, "GNSS receiver ${device.address} connected (attempt $attempt)")
+                attempt = 0   // reset back-off on a successful connect
+
+                // --- read loop ---
+                var readError: Exception? = null
+                try {
+                    BufferedReader(InputStreamReader(s.inputStream)).use { r ->
+                        while (!sessionStop.get() && !Thread.currentThread().isInterrupted) {
+                            val line = r.readLine() ?: break
+                            val fix = combiner.accept(line, System.currentTimeMillis()) ?: continue
+                            main.post { if (!sessionStop.get()) onFix(fix) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    readError = e
+                } finally {
+                    runCatching { s.close() }
+                    socket = null
+                }
+
+                if (sessionStop.get() || Thread.currentThread().isInterrupted) return@Thread
+
+                // Connection was lost (EOF or IO error) — try again.
+                val cause = readError ?: IOException("receiver disconnected")
+                Log.w(MainActivity.TAG, "GNSS connection lost", cause)
+                if (!scheduleRetry(sessionStop, ++attempt, cause, onError)) return@Thread
             }
         }
         reader = t
         t.start()
+    }
+
+    /**
+     * Waits the back-off delay for [attempt], notifying [onReconnecting] first.
+     * Returns `true` when the caller should retry, `false` when [sessionStop] fired
+     * or the thread was interrupted (meaning [onError] should *not* be called again).
+     */
+    @SuppressLint("MissingPermission")
+    private fun scheduleRetry(
+        sessionStop: AtomicBoolean,
+        attempt: Int,
+        cause: Exception,
+        onError: (Throwable) -> Unit,
+    ): Boolean {
+        val delayMs = NMEA_BACKOFF_MS.getOrElse(attempt - 1) { NMEA_BACKOFF_MS.last() }
+        main.post {
+            if (!sessionStop.get()) onReconnecting?.invoke(attempt)
+        }
+        Log.i(MainActivity.TAG, "GNSS reconnect attempt $attempt in ${delayMs}ms")
+        return try {
+            Thread.sleep(delayMs)
+            !sessionStop.get() && !Thread.currentThread().isInterrupted
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
     }
 
     override fun stop() {
