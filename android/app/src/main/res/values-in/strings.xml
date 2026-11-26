@@ -191,6 +191,7 @@
     <string name="position_not_placed">Atur sistem koordinat gambar untuk menampilkan posisi Anda di atasnya.</string>
     <string name="position_permission_denied">Izin lokasi diperlukan untuk menampilkan posisi Anda.</string>
     <string name="position_unavailable">Lokasi tidak tersedia: %1$s</string>
+    <string name="gnss_reconnecting">Menyambungkan ulang ke penerima GNSS (percobaan %1$d)…</string>
     <string name="position_off_plan">Posisi Anda tampil pada tampak atas.</string>
     <string name="height_ellipsoidal">Tinggi di atas elipsoid</string>
     <string name="stake_pick">Ketuk titik yang akan di-stakeout</string>

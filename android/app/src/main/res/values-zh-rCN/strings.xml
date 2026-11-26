@@ -191,6 +191,7 @@
     <string name="position_not_placed">设置图纸的坐标系后，即可在图上显示您的位置。</string>
     <string name="position_permission_denied">需要位置权限才能显示您的位置。</string>
     <string name="position_unavailable">位置不可用：%1$s</string>
+    <string name="gnss_reconnecting">正在重新连接到 GNSS 接收机（第 %1$d 次尝试）…</string>
     <string name="position_off_plan">您的位置显示在俯视图中。</string>
     <string name="height_ellipsoidal">椭球高</string>
     <string name="stake_pick">点按要放样的点</string>

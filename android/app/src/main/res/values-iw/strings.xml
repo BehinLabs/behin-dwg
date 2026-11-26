@@ -191,6 +191,7 @@
     <string name="position_not_placed">הגדירו את מערכת הקואורדינטות של השרטוט כדי להציג עליו את מיקומכם.</string>
     <string name="position_permission_denied">נדרשת הרשאת מיקום כדי להציג את מיקומכם.</string>
     <string name="position_unavailable">המיקום אינו זמין: %1$s</string>
+    <string name="gnss_reconnecting">מתחבר מחדש למקלט GNSS (ניסיון %1$d)…</string>
     <string name="position_off_plan">המיקום שלכם מוצג במבט על.</string>
     <string name="height_ellipsoidal">גובה מעל האליפסואיד</string>
     <string name="stake_pick">הקישו על הנקודה לסימון</string>

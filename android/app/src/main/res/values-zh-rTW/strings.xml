@@ -191,6 +191,7 @@
     <string name="position_not_placed">設定圖面的座標系統後，即可在圖上顯示您的位置。</string>
     <string name="position_permission_denied">需要位置權限才能顯示您的位置。</string>
     <string name="position_unavailable">無法取得位置：%1$s</string>
+    <string name="gnss_reconnecting">正在重新連線至 GNSS 接收器（第 %1$d 次嘗試）…</string>
     <string name="position_off_plan">您的位置會顯示在俯視圖中。</string>
     <string name="height_ellipsoidal">橢球高</string>
     <string name="stake_pick">輕觸要放樣的點</string>

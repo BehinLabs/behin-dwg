@@ -191,6 +191,7 @@
     <string name="position_not_placed">Définissez le système de coordonnées du dessin pour y afficher votre position.</string>
     <string name="position_permission_denied">L\'autorisation de localisation est nécessaire pour afficher votre position.</string>
     <string name="position_unavailable">Localisation indisponible : %1$s</string>
+    <string name="gnss_reconnecting">Reconnexion au récepteur GNSS (tentative %1$d)…</string>
     <string name="position_off_plan">Votre position s\'affiche en vue de dessus.</string>
     <string name="height_ellipsoidal">Hauteur ellipsoïdale</string>
     <string name="stake_pick">Touchez le point à implanter</string>

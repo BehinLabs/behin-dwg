@@ -191,6 +191,7 @@
     <string name="position_not_placed">اضبط نظام إحداثيات الرسم لعرض موقعك عليه.</string>
     <string name="position_permission_denied">يلزم إذن الموقع لعرض موقعك.</string>
     <string name="position_unavailable">الموقع غير متاح: %1$s</string>
+    <string name="gnss_reconnecting">جارٍ إعادة الاتصال بمستقبل GNSS (المحاولة %1$d)…</string>
     <string name="position_off_plan">يظهر موقعك في المنظر العلوي.</string>
     <string name="height_ellipsoidal">الارتفاع فوق الإهليلج</string>
     <string name="stake_pick">انقر على النقطة المراد توقيعها</string>

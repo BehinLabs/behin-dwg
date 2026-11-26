@@ -191,6 +191,7 @@
     <string name="position_not_placed">Đặt hệ tọa độ của bản vẽ để hiển thị vị trí của bạn trên đó.</string>
     <string name="position_permission_denied">Cần quyền vị trí để hiển thị vị trí của bạn.</string>
     <string name="position_unavailable">Không có vị trí: %1$s</string>
+    <string name="gnss_reconnecting">Đang kết nối lại với máy thu GNSS (lần thử %1$d)…</string>
     <string name="position_off_plan">Vị trí của bạn hiển thị ở hình chiếu bằng.</string>
     <string name="height_ellipsoidal">Độ cao trên ellipsoid</string>
     <string name="stake_pick">Chạm vào điểm cần cắm mốc</string>

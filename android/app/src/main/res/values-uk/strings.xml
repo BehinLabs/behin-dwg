@@ -191,6 +191,7 @@
     <string name="position_not_placed">Задайте систему координат креслення, щоб показати на ньому ваше положення.</string>
     <string name="position_permission_denied">Щоб показати ваше положення, потрібен дозвіл на геолокацію.</string>
     <string name="position_unavailable">Геолокація недоступна: %1$s</string>
+    <string name="gnss_reconnecting">Повторне підключення до приймача GNSS (спроба %1$d)…</string>
     <string name="position_off_plan">Ваше положення показується на виді згори.</string>
     <string name="height_ellipsoidal">Еліпсоїдна висота</string>
     <string name="stake_pick">Торкніться точки для винесення</string>

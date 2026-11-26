@@ -191,6 +191,7 @@
     <string name="position_not_placed">図面の座標系を設定すると、現在地を図面上に表示できます。</string>
     <string name="position_permission_denied">現在地を表示するには位置情報の許可が必要です。</string>
     <string name="position_unavailable">位置情報を利用できません: %1$s</string>
+    <string name="gnss_reconnecting">GNSS 受信機に再接続中 (試行 %1$d)…</string>
     <string name="position_off_plan">現在地は平面図に表示されます。</string>
     <string name="height_ellipsoidal">楕円体高</string>
     <string name="stake_pick">杭打ちする点をタップ</string>

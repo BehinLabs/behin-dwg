@@ -191,6 +191,7 @@
     <string name="position_not_placed">Konumunuzu çizimde göstermek için çizimin koordinat sistemini ayarlayın.</string>
     <string name="position_permission_denied">Konumunuzu göstermek için konum izni gerekir.</string>
     <string name="position_unavailable">Konum kullanılamıyor: %1$s</string>
+    <string name="gnss_reconnecting">GNSS alıcısına yeniden bağlanılıyor (deneme %1$d)…</string>
     <string name="position_off_plan">Konumunuz üstten görünümde gösterilir.</string>
     <string name="height_ellipsoidal">Elipsoit yüksekliği</string>
     <string name="stake_pick">Aplike edilecek noktaya dokunun</string>

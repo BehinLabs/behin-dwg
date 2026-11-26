@@ -184,6 +184,7 @@
     <string name="position_not_placed">برای نمایش موقعیتتان، سیستم مختصات نقشه را تعیین کنید.</string>
     <string name="position_permission_denied">برای نمایش موقعیتتان، مجوز مکان لازم است.</string>
     <string name="position_unavailable">مکان در دسترس نیست: %1$s</string>
+    <string name="gnss_reconnecting">در حال اتصال مجدد به گیرندهٔ GNSS (تلاش %1$d)…</string>
     <string name="position_off_plan">موقعیت شما در نمای بالا نمایش داده می‌شود.</string>
     <string name="height_ellipsoidal">ارتفاع بیضوی</string>
     <string name="stake_pick">نقطهٔ پیاده‌سازی را لمس کنید</string>

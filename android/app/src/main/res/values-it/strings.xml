@@ -191,6 +191,7 @@
     <string name="position_not_placed">Imposta il sistema di coordinate del disegno per mostrarvi la tua posizione.</string>
     <string name="position_permission_denied">Serve l\'autorizzazione alla posizione per mostrare dove sei.</string>
     <string name="position_unavailable">Posizione non disponibile: %1$s</string>
+    <string name="gnss_reconnecting">Riconnessione al ricevitore GNSS (tentativo %1$d)…</string>
     <string name="position_off_plan">La tua posizione appare nella vista dall\'alto.</string>
     <string name="height_ellipsoidal">Altezza ellissoidica</string>
     <string name="stake_pick">Tocca il punto da picchettare</string>

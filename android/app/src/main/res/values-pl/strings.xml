@@ -191,6 +191,7 @@
     <string name="position_not_placed">Ustaw układ współrzędnych rysunku, aby pokazać na nim swoją pozycję.</string>
     <string name="position_permission_denied">Do pokazania pozycji potrzebne jest uprawnienie do lokalizacji.</string>
     <string name="position_unavailable">Lokalizacja niedostępna: %1$s</string>
+    <string name="gnss_reconnecting">Ponowne łączenie z odbiornikiem GNSS (próba %1$d)…</string>
     <string name="position_off_plan">Twoja pozycja jest pokazywana w widoku z góry.</string>
     <string name="height_ellipsoidal">Wysokość elipsoidalna</string>
     <string name="stake_pick">Dotknij punktu do wytyczenia</string>

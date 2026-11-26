@@ -191,6 +191,7 @@
     <string name="position_not_placed">Defina el sistema de coordenadas del dibujo para ver su posición en él.</string>
     <string name="position_permission_denied">Se necesita el permiso de ubicación para mostrar su posición.</string>
     <string name="position_unavailable">Ubicación no disponible: %1$s</string>
+    <string name="gnss_reconnecting">Reconectando con el receptor GNSS (intento %1$d)…</string>
     <string name="position_off_plan">Su posición se muestra en una vista en planta.</string>
     <string name="height_ellipsoidal">Altura elipsoidal</string>
     <string name="stake_pick">Toque el punto a replantear</string>

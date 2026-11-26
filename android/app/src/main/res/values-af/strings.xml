@@ -191,6 +191,7 @@
     <string name="position_not_placed">Stel die tekening se koördinaatstelsel om jou posisie daarop te wys.</string>
     <string name="position_permission_denied">Liggingtoestemming is nodig om jou posisie te wys.</string>
     <string name="position_unavailable">Ligging nie beskikbaar nie: %1$s</string>
+    <string name="gnss_reconnecting">Herkoppel aan GNSS-ontvanger (poging %1$d)…</string>
     <string name="position_off_plan">Jou posisie wys op \'n bo-aansig.</string>
     <string name="height_ellipsoidal">Hoogte bo die ellipsoïde</string>
     <string name="stake_pick">Tik die punt om uit te sit</string>

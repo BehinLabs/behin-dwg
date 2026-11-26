@@ -191,6 +191,7 @@
     <string name="position_not_placed">اپنا مقام دکھانے کے لیے ڈرائنگ کا کوآرڈینیٹ نظام مقرر کریں۔</string>
     <string name="position_permission_denied">آپ کا مقام دکھانے کے لیے مقام کی اجازت درکار ہے۔</string>
     <string name="position_unavailable">مقام دستیاب نہیں: %1$s</string>
+    <string name="gnss_reconnecting">GNSS ریسیور سے دوبارہ منسلک ہو رہا ہے (کوشش %1$d)…</string>
     <string name="position_off_plan">آپ کا مقام اوپری منظر میں دکھائی دیتا ہے۔</string>
     <string name="height_ellipsoidal">بیضوی سطح سے بلندی</string>
     <string name="stake_pick">اسٹیک آؤٹ کے لیے نقطے کو تھپتھپائیں</string>

@@ -191,6 +191,7 @@
     <string name="position_not_placed">ตั้งระบบพิกัดของแบบเพื่อแสดงตำแหน่งของคุณบนแบบ</string>
     <string name="position_permission_denied">ต้องได้รับสิทธิ์เข้าถึงตำแหน่งเพื่อแสดงตำแหน่งของคุณ</string>
     <string name="position_unavailable">ไม่สามารถใช้ตำแหน่งได้: %1$s</string>
+    <string name="gnss_reconnecting">กำลังเชื่อมต่อกับเครื่องรับ GNSS อีกครั้ง (ครั้งที่ %1$d)…</string>
     <string name="position_off_plan">ตำแหน่งของคุณแสดงในมุมมองด้านบน</string>
     <string name="height_ellipsoidal">ความสูงเหนือทรงรี</string>
     <string name="stake_pick">แตะจุดที่จะวางผัง</string>

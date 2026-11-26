@@ -191,6 +191,7 @@
     <string name="position_not_placed">Ange ritningens koordinatsystem för att visa din position på den.</string>
     <string name="position_permission_denied">Platsbehörighet krävs för att visa din position.</string>
     <string name="position_unavailable">Platsen är inte tillgänglig: %1$s</string>
+    <string name="gnss_reconnecting">Återansluter till GNSS-mottagare (försök %1$d)…</string>
     <string name="position_off_plan">Din position visas i en vy ovanifrån.</string>
     <string name="height_ellipsoidal">Höjd över ellipsoiden</string>
     <string name="stake_pick">Tryck på punkten som ska sättas ut</string>

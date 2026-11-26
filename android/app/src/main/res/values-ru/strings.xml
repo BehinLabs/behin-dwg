@@ -191,6 +191,7 @@
     <string name="position_not_placed">Задайте систему координат чертежа, чтобы показать на нём ваше положение.</string>
     <string name="position_permission_denied">Чтобы показать ваше положение, нужно разрешение на геолокацию.</string>
     <string name="position_unavailable">Геолокация недоступна: %1$s</string>
+    <string name="gnss_reconnecting">Повторное подключение к приёмнику GNSS (попытка %1$d)…</string>
     <string name="position_off_plan">Ваше положение показывается на виде сверху.</string>
     <string name="height_ellipsoidal">Эллипсоидальная высота</string>
     <string name="stake_pick">Коснитесь точки для выноса</string>

@@ -191,6 +191,7 @@
     <string name="position_not_placed">Legen Sie das Koordinatensystem der Zeichnung fest, um Ihre Position darauf zu zeigen.</string>
     <string name="position_permission_denied">Zum Anzeigen Ihrer Position wird die Standortberechtigung benötigt.</string>
     <string name="position_unavailable">Standort nicht verfügbar: %1$s</string>
+    <string name="gnss_reconnecting">Verbindung zum GNSS-Empfänger wird wiederhergestellt (Versuch %1$d)…</string>
     <string name="position_off_plan">Ihre Position erscheint in der Draufsicht.</string>
     <string name="height_ellipsoidal">Ellipsoidische Höhe</string>
     <string name="stake_pick">Tippen Sie auf den abzusteckenden Punkt</string>

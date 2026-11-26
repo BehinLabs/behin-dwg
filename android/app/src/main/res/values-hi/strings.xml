@@ -191,6 +191,7 @@
     <string name="position_not_placed">अपनी स्थिति दिखाने के लिए ड्रॉइंग की निर्देशांक प्रणाली सेट करें।</string>
     <string name="position_permission_denied">आपकी स्थिति दिखाने के लिए स्थान अनुमति चाहिए।</string>
     <string name="position_unavailable">स्थान उपलब्ध नहीं: %1$s</string>
+    <string name="gnss_reconnecting">GNSS रिसीवर से फिर से कनेक्ट हो रहा है (प्रयास %1$d)…</string>
     <string name="position_off_plan">आपकी स्थिति ऊपरी दृश्य में दिखती है।</string>
     <string name="height_ellipsoidal">दीर्घवृत्तज से ऊँचाई</string>
     <string name="stake_pick">स्टेकआउट के लिए बिंदु पर टैप करें</string>

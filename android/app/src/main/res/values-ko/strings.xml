@@ -191,6 +191,7 @@
     <string name="position_not_placed">도면의 좌표계를 설정하면 도면 위에 내 위치가 표시됩니다.</string>
     <string name="position_permission_denied">내 위치를 표시하려면 위치 권한이 필요합니다.</string>
     <string name="position_unavailable">위치를 사용할 수 없음: %1$s</string>
+    <string name="gnss_reconnecting">GNSS 수신기에 다시 연결하는 중 (시도 %1$d)…</string>
     <string name="position_off_plan">내 위치는 평면도에 표시됩니다.</string>
     <string name="height_ellipsoidal">타원체고</string>
     <string name="stake_pick">측설할 점을 탭하세요</string>
