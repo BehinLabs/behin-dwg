@@ -9677,19 +9677,15 @@ mod tests {
 mod hatch_azimuth_tests {
     use super::*;
 
-    /// The gores of `issues/GLOBO AEROSTATICO.dwg` are faces of analytic
-    /// spheres, cones and tori. Kept with the seam walked out and back in
-    /// their boundary, the fill spilled across the neighbouring gore (blue
-    /// showing through the yellow, 355,068 triangles); with only the cycle
-    /// the shaded model has 331,979.
+    /// The gores of `balloon_gores.dwg` are faces of analytic spheres, cones
+    /// and tori. Kept with the seam walked out and back in their boundary, the
+    /// fill spilled across the neighbouring gore; with only the cycle the
+    /// shaded model stays under 340,000 triangles.
     #[test]
     fn the_balloon_gores_of_an_analytic_surface_keep_only_their_cycle() {
-        let path = std::path::Path::new(
-            "~/Downloads/DWG_Files/New3D/issues/GLOBO AEROSTATICO.dwg",
-        );
-        let Ok(doc) = Document::open(path, &[], None) else {
-            return;
-        };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/balloon_gores.dwg");
+        let doc = Document::open(&path, &[], None).unwrap();
         let g = doc.build_view(0, &Affine::view(-35.0, 25.0), true, false, true);
         let Some(world) = g.world else {
             panic!("a shaded view has no world scene");
@@ -9701,17 +9697,14 @@ mod hatch_azimuth_tests {
         );
     }
 
-    /// The spoiler of `New3D/FERRARI BLACK.dwg` is on a red layer and its solid
-    /// has a black material, but each of its faces has the Global material,
-    /// which has no colour. The faces keep the layer's red, as the model's
-    /// preview draws them, instead of the solid's black.
+    /// The solids of `global_material_solid.dwg` are on a red layer and use a
+    /// black material, while each face has the Global material (no colour). The
+    /// faces keep the layer's red instead of the solid's black.
     #[test]
     fn a_face_with_the_global_material_keeps_the_entity_colour() {
-        let path =
-            std::path::Path::new("~/Downloads/DWG_Files/New3D/FERRARI BLACK.dwg");
-        let Ok(doc) = Document::open(path, &[], None) else {
-            return;
-        };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/global_material_solid.dwg");
+        let doc = Document::open(&path, &[], None).unwrap();
         let g = doc.build_view(0, &Affine::view(-35.0, 25.0), true, false, true);
         let Some(world) = g.world else {
             panic!("a shaded view has no world scene");
@@ -9734,16 +9727,14 @@ mod hatch_azimuth_tests {
         }
     }
 
-    /// The materials of `issues/estudio.dwg` have grey diffuse colours and
+    /// The materials of `textured_materials.dwg` have grey diffuse colours and
     /// texture maps from the AutoCAD library. Each takes its texture's family
     /// colour (tile for the floor, wood for the shelves), not the grey.
     #[test]
     fn a_textured_material_takes_its_texture_family_colour() {
-        let path =
-            std::path::Path::new("~/Downloads/DWG_Files/More3D/issues/estudio.dwg");
-        let Ok(doc) = Document::open(path, &[], None) else {
-            return;
-        };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/textured_materials.dwg");
+        let doc = Document::open(&path, &[], None).unwrap();
         assert_eq!(doc.materials.get(&0x7E1), Some(&0xB0704F), "piso: tile");
         assert_eq!(
             doc.materials.get(&0x893),
@@ -9762,14 +9753,13 @@ mod hatch_azimuth_tests {
         );
     }
 
-    /// A hatch of overlapping loops (the roll bar of `issues/2740.dwg`) fills
-    /// the same area at every azimuth of a plan view.
+    /// A hatch of overlapping loops (`overlapping_hatch.dwg`) fills the same
+    /// area at every azimuth of a plan view.
     #[test]
     fn a_hatch_fills_the_same_whatever_the_azimuth() {
-        let path = std::path::Path::new("~/Downloads/DWG_Files/New3D/issues/2740.dwg");
-        let Ok(doc) = Document::open(path, &[], None) else {
-            return;
-        };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/overlapping_hatch.dwg");
+        let doc = Document::open(&path, &[], None).unwrap();
         let mut areas = Vec::new();
         for az in (0..180).step_by(5) {
             let g = doc.build_view(0, &Affine::view(az as f64, 90.0), false, false, false);

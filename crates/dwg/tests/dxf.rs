@@ -516,13 +516,9 @@ fn entity_groups_after_the_subclass_marker_are_read() {
 #[test]
 fn keeping_one_entity_makes_a_drawing_with_that_entity() {
     use dwg::dxf::{read, subset, write};
-    let Ok(d) = dwg::Drawing::open(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../Downloads/DWG_Files/HIDROLOGICO.dwg"),
-    )
-    .or_else(|_| dwg::Drawing::open("~/Downloads/DWG_Files/HIDROLOGICO.dwg")) else {
-        return;
-    };
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/subset_entities.dwg");
+    let d = dwg::Drawing::open(&path).unwrap();
     let (tags, _) = write::write_tags(&d).unwrap();
     // The handle of the first entity of ENTITIES.
     let mut it = tags.iter().skip_while(|t| !t.is(2, "ENTITIES"));

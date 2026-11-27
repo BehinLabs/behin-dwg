@@ -29,25 +29,16 @@ fn the_format_comes_from_the_magic_bytes() {
     assert_eq!(ImageFormat::detect(b""), None);
 }
 
-fn path() -> Option<std::path::PathBuf> {
-    [
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../Downloads/DWG_Files/flores de kathia.dwg"),
-        std::path::PathBuf::from("~/Downloads/DWG_Files/flores de kathia.dwg"),
-    ]
-    .into_iter()
-    .find(|p| p.exists())
+fn path() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/ole_pictures.dwg")
 }
 
-/// `flores de kathia.dwg` has eleven photos, each an OLE2FRAME whose data is
-/// a compound file with a BMP. Each frame's corners give the picture's aspect
-/// ratio, which must match the BMP's own width and height.
+/// `ole_pictures.dwg` has eleven OLE2FRAME objects, each a compound file with
+/// a BMP. Each frame's corners give the picture's aspect ratio, which must
+/// match the BMP's own width and height.
 #[test]
 fn the_photos_of_a_drawing_decode_with_their_frames() {
-    let Some(path) = path() else {
-        return;
-    };
-    let d = dwg::Drawing::open(path).unwrap();
+    let d = dwg::Drawing::open(path()).unwrap();
     let pictures: Vec<OlePicture> = d
         .entities()
         .filter_map(|o| match &o.data {
