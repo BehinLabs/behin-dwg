@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=behin-dwg-thumbnailer
+Exec=behin-dwg-thumbnailer -s %s %i %o
+MimeType=image/vnd.dwg;image/x-dwg;application/acad;

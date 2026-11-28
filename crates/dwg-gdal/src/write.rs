@@ -7,9 +7,9 @@
 //! features TEXT at their point. Everything else in a collection is split
 //! into those.
 
-use dwg::Version;
-use dwg::dxf::read::ReadOptions;
-use dwg::dxf::tags::{Tag, TextEncoding, Value, write_ascii};
+use behin_dwg::Version;
+use behin_dwg::dxf::read::ReadOptions;
+use behin_dwg::dxf::tags::{Tag, TextEncoding, Value, write_ascii};
 use std::collections::BTreeSet;
 
 type Pt = [f64; 3];
@@ -159,7 +159,7 @@ fn wkb_geom(b: &[u8], at: &mut usize, out: &mut Vec<Geom>, depth: u8) -> Result<
 
 /// A tag; an integer takes the type its group code carries.
 fn t(code: i16, v: Value) -> Tag {
-    use dwg::dxf::tags::{Kind, kind};
+    use behin_dwg::dxf::tags::{Kind, kind};
     let v = match (v, kind(code)) {
         (Value::LongLong(n), Kind::Short) => {
             Value::Short(n.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
@@ -191,7 +191,7 @@ pub fn nearest_aci(rgb: u32) -> u8 {
             .sum::<i32>()
     };
     (1..=255u8)
-        .min_by_key(|&i| d(rgb, dwg::dxf::aci::rgb(i)))
+        .min_by_key(|&i| d(rgb, behin_dwg::dxf::aci::rgb(i)))
         .unwrap_or(7)
 }
 
@@ -537,7 +537,7 @@ pub fn build(
     match format {
         Format::Dxf => Ok(write_ascii(&tags, TextEncoding::Utf8)),
         Format::Dwg => {
-            let (drawing, _) = dwg::dxf::read::read_tags(
+            let (drawing, _) = behin_dwg::dxf::read::read_tags(
                 &tags,
                 &ReadOptions {
                     version: Some(version),

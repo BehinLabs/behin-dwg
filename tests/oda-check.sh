@@ -7,14 +7,14 @@
 #   tests/oda-check.sh                 # every corpus drawing, several versions
 #   tests/oda-check.sh a.dxf b.dwg     # given files
 #
-# Each input is converted to every version in VERSIONS with `dwgdump
+# Each input is converted to every version in VERSIONS with `behin-dwg
 # convert`; the ODA then converts the results to DXF. A `.err` file next to
 # the output means it could not read the drawing; its text names the object.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSIONS=${VERSIONS:-"R2000 R2004 R2007 R2010 R2018"}
-dwgdump=${DWGDUMP:-target/release/dwgdump}
-[ -x "$dwgdump" ] || cargo build -q --release -p dwg-cli
+dwgdump=${DWGDUMP:-target/release/behin-dwg}
+[ -x "$dwgdump" ] || cargo build -q --release -p behin-dwg-cli
 work=$(mktemp -d)
 mkdir -p "$work/in" "$work/out"
 inputs=("$@")

@@ -65,7 +65,7 @@ class InverseTest {
     }
 
     @Test fun snapModeBitsFollowTheCore() {
-        // dwg_render::snap::modes: END 1, MID 2, CENTER 4, NODE 8, INSERT 16,
+        // behin_dwg_render::snap::modes: END 1, MID 2, CENTER 4, NODE 8, INSERT 16,
         // INTERSECTION 32, PERPENDICULAR 64, NEAREST 128; DEFAULT = 63.
         assertEquals(listOf(1, 2, 4, 8, 16, 32, 64, 128), SnapMode.entries.map { it.bit })
         assertEquals(63, SnapMode.defaults)

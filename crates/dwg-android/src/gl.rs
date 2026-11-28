@@ -19,14 +19,14 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use dwg_gl::glow::{self, HasContext as _};
-use dwg_gl::{
+use behin_dwg_gl::glow::{self, HasContext as _};
+use behin_dwg_gl::{
     GlShared, GpuData, GpuIndex, GpuSelection, Pass, ViewParams, Viewport, WorldDraw, WorldGpu,
     build_selection,
 };
-use dwg_render::export::screen_rgb;
-use dwg_render::raster::{RasterOptions, render_overlay_selected};
-use dwg_render::scene::{Affine, Geometry, WorldScene, WorldView};
+use behin_dwg_render::export::screen_rgb;
+use behin_dwg_render::raster::{RasterOptions, render_overlay_selected};
+use behin_dwg_render::scene::{Affine, Geometry, WorldScene, WorldView};
 
 use crate::{
     Drawing, DwgError, Point, Window, background, background_pool, nearest_vertex, screen_point,
@@ -503,7 +503,7 @@ impl Drawing {
                     .insert(layout, has_surfaces);
             }
             lean = w.scene.tris.len() > LEAN_TRIS;
-            let data = dwg_gl::build_world(
+            let data = behin_dwg_gl::build_world(
                 &w.scene,
                 self.doc.layers.len(),
                 version * 2 + dark as u64,
@@ -529,7 +529,7 @@ impl Drawing {
         let g = Arc::new(g);
         let start = g.tri_start.min(g.prims.len());
         let extent = g.bounds.map(|b| (b[2] - b[0]).max(b[3] - b[1]));
-        let (index, data) = dwg_gl::build_with(
+        let (index, data) = behin_dwg_gl::build_with(
             &g.prims,
             self.doc.layers.len(),
             version,
@@ -1409,7 +1409,7 @@ mod tests {
         assert!((old.x - s.x).abs() < 1e-12 && (old.y - s.y).abs() < 1e-12);
     }
 
-    use dwg_render::scene::Shape;
+    use behin_dwg_render::scene::Shape;
 
     /// Isolating a text: the scene fits the text (not the origin as well),
     /// and its overlay (text is drawn there, not by the GPU buffers) has

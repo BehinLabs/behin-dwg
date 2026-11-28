@@ -5,11 +5,11 @@
 #   tests/viewer-shot.sh out.png file.dwg [VAR=value ...]
 #
 # The VAR=value pairs are DWGVIEW_* debug settings (see docs/debugging-tools.md).
-# Uses target/release/dwgview, or $BIN. An existing out.png is replaced.
+# Uses target/release/behin-dwg-view, or $BIN. An existing out.png is replaced.
 out=$1; file=$2; shift 2
 root=$(cd "$(dirname "$0")/.." && pwd)
 rm -f "$out"
-env -u WAYLAND_DISPLAY DISPLAY=${XDISPLAY:-:100} "$@" DWGVIEW_SHOT="$out" "${BIN:-$root/target/release/dwgview}" "$file" >/dev/null 2>&1 &
+env -u WAYLAND_DISPLAY DISPLAY=${XDISPLAY:-:100} "$@" DWGVIEW_SHOT="$out" "${BIN:-$root/target/release/behin-dwg-view}" "$file" >/dev/null 2>&1 &
 pid=$!
 for _ in $(seq 1 240); do [ -s "$out" ] && break; sleep 1; done
 sleep 1; kill $pid 2>/dev/null; wait $pid 2>/dev/null

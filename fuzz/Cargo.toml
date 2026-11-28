@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-dwg = { path = "../crates/dwg" }
+behin-dwg = { path = "../crates/behin-dwg" }
 
 # Not part of the main workspace (it needs nightly and libFuzzer).
 [workspace]

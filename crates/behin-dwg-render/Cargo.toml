@@ -1,0 +1,29 @@
+[package]
+name = "behin-dwg-render"
+version = "0.1.0"
+description = "Scene building, shading and vector export (SVG, PDF, GeoJSON, KML) for .dwg and .dxf drawings"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["dwg","dxf","svg","pdf","cad"]
+categories = ["rendering","graphics"]
+
+[dependencies]
+ar-reshaper = "1.5.0"
+bytemuck = { version = "1", features = ["derive"] }
+behin-dwg.workspace = true
+earcutr = "0.5"
+encoding_rs = "0.8"
+fontdb = "0.24.0"
+image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg", "gif"] }
+miniz_oxide = "0.8"
+proj4rs = { version = "0.2.1", features = ["crs-definitions"] }
+rayon = "1"
+ttf-parser = "0.25.1"
+unicode-bidi = "0.3.18"
+
+[lints]
+workspace = true

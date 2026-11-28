@@ -1,4 +1,4 @@
-//! The map under the drawing (see `dwg_render::basemap`): which tiles the
+//! The map under the drawing (see `behin_dwg_render::basemap`): which tiles the
 //! view needs, their URLs and cache files, and the [`Basemap`] the viewers
 //! draw from the tiles the app has fetched.
 
@@ -7,8 +7,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use dwg_render::basemap as bm;
-use dwg_render::picture::{Picture, Raster};
+use behin_dwg_render::basemap as bm;
+use behin_dwg_render::picture::{Picture, Raster};
 
 use crate::survey::Georef;
 use crate::{Drawing, Window};
@@ -277,7 +277,7 @@ mod tests {
     }
 
     fn tile_files(g: &Georef, dir: &std::path::Path, rgba: [u8; 4]) -> Vec<TileFile> {
-        let png = dwg_render::picture::png(&Raster {
+        let png = behin_dwg_render::picture::png(&Raster {
             width: 2,
             height: 2,
             rgba: rgba.repeat(4),

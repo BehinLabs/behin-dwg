@@ -1,18 +1,18 @@
 //! Object snaps and curve sizes for the survey tools (see
-//! `dwg_render::snap` and `dwg_render::measure`): on the CPU path
+//! `behin_dwg_render::snap` and `behin_dwg_render::measure`): on the CPU path
 //! ([`Drawing::snap_with`]) and the GPU path ([`GpuScene::snap_with`]), which
 //! also snaps to the ends of the 3D lines drawn at the live angle.
 
 use std::sync::Arc;
 
-use dwg_render::measure;
-use dwg_render::scene::{Affine, WorldView};
-use dwg_render::snap::{self as sn, Piece, PieceShape, SnapQuery, geometry_pieces};
+use behin_dwg_render::measure;
+use behin_dwg_render::scene::{Affine, WorldView};
+use behin_dwg_render::snap::{self as sn, Piece, PieceShape, SnapQuery, geometry_pieces};
 
 use crate::gl::{GpuScene, Point3};
 use crate::{Angle, Drawing, Point, SNAP_REACH_PX, ScreenView, screen_point};
 
-/// What a snap landed on (as `dwg_render::snap::SnapKind`).
+/// What a snap landed on (as `behin_dwg_render::snap::SnapKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum SnapKind {
     End,

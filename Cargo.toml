@@ -1,17 +1,19 @@
 [workspace]
 resolver = "3"
-members = ["crates/dwg", "crates/dwg-cli", "crates/dwg-render", "crates/dwg-gl", "crates/dwg-viewer", "crates/dwg-gdal", "crates/dwg-android"]
+members = ["crates/behin-dwg", "crates/behin-dwg-cli", "crates/behin-dwg-render", "crates/behin-dwg-gl", "crates/behin-dwg-viewer", "crates/dwg-gdal", "crates/dwg-android"]
 
 [workspace.package]
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.88"
+repository = "https://github.com/BehinLabs/behin-dwg"
+homepage = "https://github.com/BehinLabs/behin-dwg"
 
 # Internal crates, with the version crates.io needs next to the path.
 [workspace.dependencies]
-dwg = { path = "crates/dwg", version = "0.1.0" }
-dwg-render = { path = "crates/dwg-render", version = "0.1.0" }
-dwg-gl = { path = "crates/dwg-gl", version = "0.1.0" }
+behin-dwg = { path = "crates/behin-dwg", version = "0.1.0" }
+behin-dwg-render = { path = "crates/behin-dwg-render", version = "0.1.0" }
+behin-dwg-gl = { path = "crates/behin-dwg-gl", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

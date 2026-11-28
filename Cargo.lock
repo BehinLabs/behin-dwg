@@ -193,6 +193,76 @@ dependencies = [
 ]
 
 [[package]]
+name = "behin-dwg"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "proptest",
+ "rayon",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "behin-dwg-cli"
+version = "0.1.0"
+dependencies = [
+ "behin-dwg",
+ "behin-dwg-render",
+ "image",
+]
+
+[[package]]
+name = "behin-dwg-gl"
+version = "0.1.0"
+dependencies = [
+ "behin-dwg-render",
+ "bytemuck",
+ "glow",
+ "rayon",
+]
+
+[[package]]
+name = "behin-dwg-render"
+version = "0.1.0"
+dependencies = [
+ "ar-reshaper",
+ "behin-dwg",
+ "bytemuck",
+ "earcutr",
+ "encoding_rs",
+ "fontdb",
+ "image",
+ "miniz_oxide 0.8.9",
+ "proj4rs",
+ "rayon",
+ "ttf-parser",
+ "unicode-bidi",
+]
+
+[[package]]
+name = "behin-dwg-viewer"
+version = "0.1.0"
+dependencies = [
+ "ar-reshaper",
+ "behin-dwg",
+ "behin-dwg-gl",
+ "behin-dwg-render",
+ "bytemuck",
+ "earcutr",
+ "eframe",
+ "encoding_rs",
+ "fontdb",
+ "image",
+ "miniz_oxide 0.8.9",
+ "proj4rs",
+ "rayon",
+ "rfd",
+ "ttf-parser",
+ "unicode-bidi",
+ "winit",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -635,93 +705,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
-name = "dwg"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
- "proptest",
- "rayon",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "dwg-android"
 version = "0.1.0"
 dependencies = [
- "dwg",
- "dwg-gl",
- "dwg-render",
+ "behin-dwg",
+ "behin-dwg-gl",
+ "behin-dwg-render",
  "libc",
  "thiserror 2.0.21",
  "uniffi",
 ]
 
 [[package]]
-name = "dwg-cli"
-version = "0.1.0"
-dependencies = [
- "dwg",
- "dwg-render",
- "image",
-]
-
-[[package]]
 name = "dwg-gdal"
 version = "0.1.0"
 dependencies = [
- "dwg",
- "dwg-render",
-]
-
-[[package]]
-name = "dwg-gl"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "dwg-render",
- "glow",
- "rayon",
-]
-
-[[package]]
-name = "dwg-render"
-version = "0.1.0"
-dependencies = [
- "ar-reshaper",
- "bytemuck",
- "dwg",
- "earcutr",
- "encoding_rs",
- "fontdb",
- "image",
- "miniz_oxide 0.8.9",
- "proj4rs",
- "rayon",
- "ttf-parser",
- "unicode-bidi",
-]
-
-[[package]]
-name = "dwg-viewer"
-version = "0.1.0"
-dependencies = [
- "ar-reshaper",
- "bytemuck",
- "dwg",
- "dwg-gl",
- "dwg-render",
- "earcutr",
- "eframe",
- "encoding_rs",
- "fontdb",
- "image",
- "miniz_oxide 0.8.9",
- "proj4rs",
- "rayon",
- "rfd",
- "ttf-parser",
- "unicode-bidi",
- "winit",
+ "behin-dwg",
+ "behin-dwg-render",
 ]
 
 [[package]]

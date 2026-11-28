@@ -1,11 +1,11 @@
 //! Where the drawing sits on the Earth, for the survey tools: its
 //! geolocation and units ([`Drawing::geo_info`]), and a [`Georef`] that turns
 //! drawing points into grid coordinates and longitude / latitude (see
-//! `dwg_render::survey`).
+//! `behin_dwg_render::survey`).
 
 use std::sync::Arc;
 
-use dwg_render::survey as sv;
+use behin_dwg_render::survey as sv;
 
 use crate::{Drawing, DwgError, Point};
 
@@ -129,7 +129,7 @@ pub fn resolve_crs(text: String) -> Option<String> {
 }
 
 /// A point transformed between two coordinate systems (see
-/// `dwg_render::survey::transform_point`).
+/// `behin_dwg_render::survey::transform_point`).
 #[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
 pub struct Transformed {
     pub x: f64,

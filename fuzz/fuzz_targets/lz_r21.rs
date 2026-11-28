@@ -1,6 +1,6 @@
 //! R21 LZ77: decompression never panics, compression round-trips.
 #![no_main]
-use dwg::compress::lz_r21;
+use behin_dwg::compress::lz_r21;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {

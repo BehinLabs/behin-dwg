@@ -1,8 +1,8 @@
 //! Finding texts in the drawing: the find tool searches the plan view's
-//! text shapes by their string (see `dwg_render::scene::TextShape`; the
+//! text shapes by their string (see `behin_dwg_render::scene::TextShape`; the
 //! view's strings are already stripped of MTEXT formatting codes).
 
-use dwg_render::scene::Shape;
+use behin_dwg_render::scene::Shape;
 
 use crate::Drawing;
 

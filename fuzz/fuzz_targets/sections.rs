@@ -1,9 +1,9 @@
 //! The byte-level section parsers, EED and proxy graphics. The first byte picks
 //! the parser and the version.
 #![no_main]
-use dwg::Version;
-use dwg::sections::{datastorage, info, preview};
-use dwg::text::Codepage;
+use behin_dwg::Version;
+use behin_dwg::sections::{datastorage, info, preview};
+use behin_dwg::text::Codepage;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|input: &[u8]| {
@@ -28,14 +28,14 @@ fuzz_target!(|input: &[u8]| {
         7 => drop(datastorage::DataStorage::read(data)),
         8 => drop(preview::base_of(data).map(|b| preview::read(data, b))),
         9 => {
-            if let Ok(items) = dwg::eed::decode(data, v, cp) {
-                drop(dwg::eed::encode(&items, v, cp));
+            if let Ok(items) = behin_dwg::eed::decode(data, v, cp) {
+                drop(behin_dwg::eed::encode(&items, v, cp));
             }
         }
         _ => {
-            if let Ok(g) = dwg::graphics::decode(data, cp) {
+            if let Ok(g) = behin_dwg::graphics::decode(data, cp) {
                 assert_eq!(
-                    dwg::graphics::encode(&g, cp),
+                    behin_dwg::graphics::encode(&g, cp),
                     data,
                     "graphics re-encode differs"
                 );

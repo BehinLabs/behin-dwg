@@ -11,8 +11,8 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-dwg.workspace = true
-dwg-render.workspace = true
+behin-dwg.workspace = true
+behin-dwg-render.workspace = true
 
 # The C interface needs `unsafe`; the workspace lint that forbids it is not
 # inherited here.

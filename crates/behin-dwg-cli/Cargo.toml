@@ -1,0 +1,28 @@
+[package]
+name = "behin-dwg-cli"
+version = "0.1.0"
+description = "Inspect .dwg files"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["dwg","dxf","cad","converter","cli"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "behin-dwg"
+path = "src/main.rs"
+
+[[bin]]
+name = "behin-dwg-thumbnailer"
+path = "src/thumbnailer.rs"
+
+[dependencies]
+behin-dwg.workspace = true
+behin-dwg-render.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,9 @@
+  behin-dwg find <file.dwg> [--type T] [--layer L] [--text S] [--near X,Y,R]
+      Handles of the objects that match all the given filters: entity type
+      (LINE, HATCH, ...), layer name, text anywhere in the object's fields,
+      and objects whose box in the model's plan view is within R of (X, Y).
+  behin-dwg refs <file.dwg> <handle-hex>
+      What an object points to (owner, layer, linetype, ...), its chain of
+      owners, and every object that points to it.
+  behin-dwg hatch <file.dwg> <handle-hex>
+      A HATCH's style, fill, pattern and boundary paths (kinds, area, winding).

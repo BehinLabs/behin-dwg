@@ -1,0 +1,6 @@
+  behin-dwg face <files or folders...> [--handle H] [--unsupported] [--dump]
+      The faces of 3DSOLID/REGION/BODY objects by surface type, per file and
+      in total (folders are searched for .dwg files). A flat patch is a face
+      the viewer cannot build the surface of. --handle lists one solid's
+      faces (index, surface, loops); --unsupported keeps only flat patches.
+      --dump (with --handle) prints the raw surface and curve records.

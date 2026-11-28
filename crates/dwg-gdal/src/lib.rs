@@ -10,8 +10,8 @@
 
 pub mod write;
 
-use dwg_render::export::background_pool;
-use dwg_render::scene::{Document, P, Shape};
+use behin_dwg_render::export::background_pool;
+use behin_dwg_render::scene::{Document, P, Shape};
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
@@ -179,7 +179,7 @@ fn read(path: &Path) -> Result<DwgDs, String> {
         };
         features.push(Feature {
             handle,
-            color: if p.color == dwg_render::scene::FOREGROUND {
+            color: if p.color == behin_dwg_render::scene::FOREGROUND {
                 u32::MAX
             } else {
                 p.color & 0xFF_FFFF
@@ -206,7 +206,9 @@ fn read(path: &Path) -> Result<DwgDs, String> {
         .objects
         .iter()
         .find_map(|o| match &o.data {
-            dwg::objects::ObjectData::GeoData(g) => Some(write::epsg_of(&g.coordinate_system)),
+            behin_dwg::objects::ObjectData::GeoData(g) => {
+                Some(write::epsg_of(&g.coordinate_system))
+            }
             _ => None,
         })
         .unwrap_or(0);
@@ -453,14 +455,14 @@ pub unsafe extern "C" fn dwg_wr_finish(
         .into_owned();
     let v = if version.is_null() {
         Ok(if w.crs.is_some() {
-            dwg::Version::R2010
+            behin_dwg::Version::R2010
         } else {
-            dwg::Version::R2000
+            behin_dwg::Version::R2000
         })
     } else {
         // SAFETY: NUL-terminated.
         let name = unsafe { CStr::from_ptr(version) }.to_string_lossy();
-        dwg::Version::parse(&name).ok_or_else(|| format!("unknown version {name:?}"))
+        behin_dwg::Version::parse(&name).ok_or_else(|| format!("unknown version {name:?}"))
     };
     let result = v.and_then(|v| {
         let format = if Path::new(&p)
@@ -475,7 +477,7 @@ pub unsafe extern "C" fn dwg_wr_finish(
             std::panic::catch_unwind(|| write::build(&w.features, format, v, w.crs.as_ref()))
                 .map_err(|_| "the writer failed on these features".to_string())??;
         std::fs::write(&p, bytes).map_err(|e| format!("{p}: {e}"))?;
-        Ok(if w.crs.is_some() && v < dwg::Version::R2010 {
+        Ok(if w.crs.is_some() && v < behin_dwg::Version::R2010 {
             2
         } else {
             1
@@ -573,7 +575,7 @@ mod tests {
         ]
     }
 
-    fn round_trip(ext: &str, version: dwg::Version) -> DwgDs {
+    fn round_trip(ext: &str, version: behin_dwg::Version) -> DwgDs {
         let dir =
             std::env::temp_dir().join(format!("dwg-gdal-{}-{ext}-{version:?}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -593,7 +595,7 @@ mod tests {
         ds
     }
 
-    fn check(ds: &DwgDs, version: dwg::Version) {
+    fn check(ds: &DwgDs, version: behin_dwg::Version) {
         let kinds: Vec<(String, u32)> = ds
             .features
             .iter()
@@ -619,11 +621,14 @@ mod tests {
             Some("Hello")
         );
         assert_eq!(text.height, 2.5);
-        if version >= dwg::Version::R2004 {
+        if version >= behin_dwg::Version::R2004 {
             assert_eq!(text.color, 0xFF8000);
         } else {
             // No true colour before R2004: the nearest index (orange, 30).
-            assert_eq!(text.color, dwg::dxf::aci::rgb(write::nearest_aci(0xFF8000)));
+            assert_eq!(
+                text.color,
+                behin_dwg::dxf::aci::rgb(write::nearest_aci(0xFF8000))
+            );
         }
         // The 3D line keeps its heights.
         let c = ds
@@ -637,18 +642,24 @@ mod tests {
 
     #[test]
     fn written_dxf_reads_back() {
-        check(&round_trip("dxf", dwg::Version::R2000), dwg::Version::R2000);
-        check(&round_trip("dxf", dwg::Version::R2018), dwg::Version::R2018);
+        check(
+            &round_trip("dxf", behin_dwg::Version::R2000),
+            behin_dwg::Version::R2000,
+        );
+        check(
+            &round_trip("dxf", behin_dwg::Version::R2018),
+            behin_dwg::Version::R2018,
+        );
     }
 
     #[test]
     fn written_dwg_reads_back_in_every_version() {
         for v in [
-            dwg::Version::R2000,
-            dwg::Version::R2004,
-            dwg::Version::R2007,
-            dwg::Version::R2010,
-            dwg::Version::R2018,
+            behin_dwg::Version::R2000,
+            behin_dwg::Version::R2004,
+            behin_dwg::Version::R2007,
+            behin_dwg::Version::R2010,
+            behin_dwg::Version::R2018,
         ] {
             check(&round_trip("dwg", v), v);
         }
@@ -663,7 +674,7 @@ mod tests {
         }
     }
 
-    fn with_crs(ext: &str, version: dwg::Version, crs: Option<&write::Crs>) -> DwgDs {
+    fn with_crs(ext: &str, version: behin_dwg::Version, crs: Option<&write::Crs>) -> DwgDs {
         let dir = scratch(ext);
         let path = dir.join(format!("out.{ext}"));
         let format = if ext == "dxf" {
@@ -685,9 +696,9 @@ mod tests {
     fn the_crs_survives_a_dwg_and_a_dxf() {
         let c = utm39();
         for v in [
-            dwg::Version::R2010,
-            dwg::Version::R2013,
-            dwg::Version::R2018,
+            behin_dwg::Version::R2010,
+            behin_dwg::Version::R2013,
+            behin_dwg::Version::R2018,
         ] {
             for ext in ["dwg", "dxf"] {
                 let ds = with_crs(ext, v, Some(&c));
@@ -700,9 +711,12 @@ mod tests {
 
     #[test]
     fn no_crs_reads_as_none_and_old_versions_drop_it() {
-        assert_eq!(with_crs("dwg", dwg::Version::R2018, None).epsg, 0);
+        assert_eq!(with_crs("dwg", behin_dwg::Version::R2018, None).epsg, 0);
         // GEODATA starts with R2010: the file is written, without it.
-        assert_eq!(with_crs("dwg", dwg::Version::R2007, Some(&utm39())).epsg, 0);
+        assert_eq!(
+            with_crs("dwg", behin_dwg::Version::R2007, Some(&utm39())).epsg,
+            0
+        );
     }
 
     #[test]
@@ -711,8 +725,14 @@ mod tests {
             name: "N".repeat(700),
             ..utm39()
         };
-        assert_eq!(with_crs("dwg", dwg::Version::R2018, Some(&c)).epsg, 32639);
-        assert_eq!(with_crs("dxf", dwg::Version::R2018, Some(&c)).epsg, 32639);
+        assert_eq!(
+            with_crs("dwg", behin_dwg::Version::R2018, Some(&c)).epsg,
+            32639
+        );
+        assert_eq!(
+            with_crs("dxf", behin_dwg::Version::R2018, Some(&c)).epsg,
+            32639
+        );
     }
 
     #[test]
@@ -720,12 +740,12 @@ mod tests {
         let bytes = write::build(
             &sample(),
             write::Format::Dwg,
-            dwg::Version::R2018,
+            behin_dwg::Version::R2018,
             Some(&utm39()),
         )
         .unwrap();
-        let drawing = dwg::Drawing::from_bytes(&bytes).unwrap();
-        let (dxf, report) = dwg::dxf::write::write(&drawing, &Default::default()).unwrap();
+        let drawing = behin_dwg::Drawing::from_bytes(&bytes).unwrap();
+        let (dxf, report) = behin_dwg::dxf::write::write(&drawing, &Default::default()).unwrap();
         assert!(
             report.skipped.iter().all(|(n, _)| n != "GEODATA"),
             "{:?}",

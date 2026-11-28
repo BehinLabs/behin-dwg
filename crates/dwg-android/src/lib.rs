@@ -8,8 +8,8 @@ mod basemap;
 mod gl;
 mod points;
 mod snaps;
-mod texts;
 mod survey;
+mod texts;
 
 pub use gl::ScreenView;
 
@@ -18,12 +18,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use dwg_render::export::{
+use behin_dwg_render::export::{
     background_pool, geojson_text, kml_text, png_export, screen_rgb, vector_export,
 };
-use dwg_render::geojson::GeoOptions;
-use dwg_render::raster::{OverlayFonts, RasterOptions, render};
-use dwg_render::scene::{Affine, Document, Geometry, Shape};
+use behin_dwg_render::geojson::GeoOptions;
+use behin_dwg_render::raster::{OverlayFonts, RasterOptions, render};
+use behin_dwg_render::scene::{Affine, Document, Geometry, Shape};
 
 uniffi::setup_scaffolding!();
 
@@ -219,9 +219,9 @@ impl Drawing {
     #[uniffi::constructor]
     pub fn open_with_fonts(path: String, font_dirs: Vec<String>) -> Result<Arc<Drawing>, DwgError> {
         let dirs: Vec<std::path::PathBuf> = font_dirs.into_iter().map(Into::into).collect();
-        dwg_render::fonts::add_dirs(&dirs);
+        behin_dwg_render::fonts::add_dirs(&dirs);
         // Text is drawn as glyph outlines, so the fonts are needed.
-        dwg_render::fonts::load_now();
+        behin_dwg_render::fonts::load_now();
         let doc = Document::open(Path::new(&path), &dirs, None).map_err(DwgError::Open)?;
         // A phone cannot hold the millions of tiny surfaces of a big model.
         doc.set_detail_floor(DETAIL_FLOOR);
@@ -484,7 +484,7 @@ impl Drawing {
 
     /// The AutoCAD versions a DWG or DXF can be written at, oldest first.
     pub fn versions(&self) -> Vec<VersionName> {
-        use dwg::Version;
+        use behin_dwg::Version;
         Version::ALL
             .iter()
             .map(|&v| {
@@ -515,7 +515,7 @@ impl Drawing {
             .collect()
     }
 
-    /// Writes the drawing (as the desktop's Export dialog and `dwgdump
+    /// Writes the drawing (as the desktop's Export dialog and `behin-dwg
     /// export` do). `format`: "dwg", "dxf", "dxf binary", "svg", "pdf",
     /// "png", "geojson", "kml" or "kmz". `version` ("R2018") is a DWG/DXF
     /// version, `paper` ("A3", or "Fit to drawing") the PDF's page, `dark`
@@ -540,17 +540,17 @@ impl Drawing {
         name: String,
         selection: Option<u64>,
     ) -> Result<Vec<u8>, DwgError> {
-        let e = |e: dwg::Error| DwgError::Open(e.to_string());
+        let e = |e: behin_dwg::Error| DwgError::Open(e.to_string());
         let group: Option<std::collections::HashSet<u64>> = selection.map(|h| [h].into());
         match format.as_str() {
             "dwg" | "dxf" | "dxf binary" => {
                 let v = version
                     .as_deref()
-                    .and_then(dwg::Version::parse)
-                    .unwrap_or(dwg::Version::R2018);
+                    .and_then(behin_dwg::Version::parse)
+                    .unwrap_or(behin_dwg::Version::R2018);
                 let drawing = &self.doc.drawing;
                 // A DWG written at another version goes through the DXF
-                // model, as `dwgdump convert` does.
+                // model, as `behin-dwg convert` does.
                 if format == "dwg"
                     && group.is_none()
                     && v == drawing.version
@@ -558,14 +558,14 @@ impl Drawing {
                 {
                     return drawing.to_bytes().map_err(e);
                 }
-                let (mut tags, _) = dwg::dxf::write::write_tags_as(drawing, v).map_err(e)?;
+                let (mut tags, _) = behin_dwg::dxf::write::write_tags_as(drawing, v).map_err(e)?;
                 if let Some(g) = &group {
-                    tags = dwg::dxf::subset::keep_entities(&tags, g);
+                    tags = behin_dwg::dxf::subset::keep_entities(&tags, g);
                 }
                 if format == "dwg" {
-                    let (d, _) = dwg::dxf::read::read_tags(
+                    let (d, _) = behin_dwg::dxf::read::read_tags(
                         &tags,
-                        &dwg::dxf::read::ReadOptions {
+                        &behin_dwg::dxf::read::ReadOptions {
                             version: Some(v),
                             dwg_out: true,
                         },
@@ -573,17 +573,17 @@ impl Drawing {
                     .map_err(e)?;
                     d.to_bytes().map_err(e)
                 } else {
-                    let enc = if v >= dwg::Version::R2007 {
-                        dwg::dxf::tags::TextEncoding::Utf8
+                    let enc = if v >= behin_dwg::Version::R2007 {
+                        behin_dwg::dxf::tags::TextEncoding::Utf8
                     } else {
-                        dwg::dxf::tags::TextEncoding::Codepage(dwg::text::Codepage(
+                        behin_dwg::dxf::tags::TextEncoding::Codepage(behin_dwg::text::Codepage(
                             drawing.info.codepage,
                         ))
                     };
                     Ok(if format == "dxf binary" {
-                        dwg::dxf::tags::write_binary(&tags, enc)
+                        behin_dwg::dxf::tags::write_binary(&tags, enc)
                     } else {
-                        dwg::dxf::tags::write_ascii(&tags, enc)
+                        behin_dwg::dxf::tags::write_ascii(&tags, enc)
                     })
                 }
             }
@@ -635,7 +635,7 @@ impl Drawing {
                     kml_text(&self.doc, group.as_ref(), &opts, &name).map_err(DwgError::Open)?
                 };
                 if format == "kmz" {
-                    Ok(dwg_render::kml::kmz(text.as_bytes()))
+                    Ok(behin_dwg_render::kml::kmz(text.as_bytes()))
                 } else {
                     Ok(text.into_bytes())
                 }
@@ -846,9 +846,9 @@ pub(crate) fn nearest_vertex(
 }
 
 /// The version's name as [`Drawing::export`] takes it (what
-/// `dwg::Version::parse` reads).
-fn version_key(v: dwg::Version) -> String {
-    use dwg::Version;
+/// `behin_dwg::Version::parse` reads).
+fn version_key(v: behin_dwg::Version) -> String {
+    use behin_dwg::Version;
     match v {
         Version::R13 => "R13",
         Version::R14 => "R14",

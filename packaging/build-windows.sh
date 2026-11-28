@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the portable Windows GUI (dwgview.exe): static, no DLLs to ship.
+# Build the portable Windows GUI (behin-dwg-view.exe): static, no DLLs to ship.
 #
 #   packaging/build-windows.sh [--cli]
 #
-# --cli also builds dwgdump.exe. The result is copied to dist/.
+# --cli also builds behin-dwg.exe. The result is copied to dist/.
 # Needs: the x86_64-pc-windows-gnullvm Rust target and llvm-mingw
 # (default /opt/llvm-mingw; override with LLVM_MINGW=/path).
 set -euo pipefail
@@ -13,11 +13,11 @@ cd "$root"
 
 target=x86_64-pc-windows-gnullvm
 llvm_mingw="${LLVM_MINGW:-/opt/llvm-mingw}"
-packages=(-p dwg-viewer)
-bins=(dwgview)
+packages=(-p behin-dwg-viewer)
+bins=(behin-dwg-view)
 if [[ "${1:-}" == "--cli" ]]; then
-  packages+=(-p dwg-cli)
-  bins+=(dwgdump)
+  packages+=(-p behin-dwg-cli)
+  bins+=(behin-dwg)
 fi
 
 if [[ ! -x "$llvm_mingw/bin/x86_64-w64-mingw32-clang" ]]; then
@@ -40,7 +40,7 @@ mkdir -p dist
 for b in "${bins[@]}"; do
   src="target/$target/release/$b.exe"
   case "$b" in
-    dwgview) dst="dist/dwgview-x86_64-windows.exe" ;;
+    behin-dwg-view) dst="dist/behin-dwg-view-x86_64-windows.exe" ;;
     *) dst="dist/$b-x86_64-windows.exe" ;;
   esac
   cp -f "$src" "$dst"
@@ -49,5 +49,5 @@ done
 
 # Only Windows system DLLs should be imported.
 echo "imports:"
-x86_64-w64-mingw32-objdump -p "target/$target/release/dwgview.exe" \
+x86_64-w64-mingw32-objdump -p "target/$target/release/behin-dwg-view.exe" \
   | awk '/DLL Name/ {print "  " $3}' | sort -u

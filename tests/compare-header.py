@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare `dwgdump header` output with LibreDWG's `dwgread -O JSON` HEADER block.
+"""Compare `behin-dwg header` output with LibreDWG's `dwgread -O JSON` HEADER block.
 
 usage: compare-header.py OURS.txt LIBREDWG.json
 Only variables whose names match are compared; prints mismatches and a summary.

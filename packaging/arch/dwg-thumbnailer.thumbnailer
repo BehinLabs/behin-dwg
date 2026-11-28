@@ -1,4 +1,0 @@
-[Thumbnailer Entry]
-TryExec=dwg-thumbnailer
-Exec=dwg-thumbnailer -s %s %i %o
-MimeType=image/vnd.dwg;image/x-dwg;application/acad;

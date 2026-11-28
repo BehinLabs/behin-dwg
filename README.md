@@ -9,28 +9,28 @@ in [ERRATA.md](ERRATA.md).
 ## Command line
 
 ```sh
-cargo build --release -p dwg-cli          # → target/release/dwgdump
+cargo build --release -p behin-dwg-cli          # → target/release/behin-dwg
 
-dwgdump convert drawing.dwg drawing.dxf                  # DWG → DXF (same version)
-dwgdump convert drawing.dxf drawing.dwg                  # DXF → DWG
-dwgdump convert drawing.dwg old.dwg --version R2000      # DWG version conversion
-dwgdump convert drawing.dxf out.dwg --version 2018       # DXF → DWG of another version
-dwgdump convert drawing.dwg out.dxf --binary             # binary DXF
+behin-dwg convert drawing.dwg drawing.dxf                  # DWG → DXF (same version)
+behin-dwg convert drawing.dxf drawing.dwg                  # DXF → DWG
+behin-dwg convert drawing.dwg old.dwg --version R2000      # DWG version conversion
+behin-dwg convert drawing.dxf out.dwg --version 2018       # DXF → DWG of another version
+behin-dwg convert drawing.dwg out.dxf --binary             # binary DXF
 
-dwgdump info|header|objects|errors drawing.dwg           # inspection
-dwgdump trace drawing.dwg 1F                             # every field read for one object
+behin-dwg info|header|objects|errors drawing.dwg           # inspection
+behin-dwg trace drawing.dwg 1F                             # every field read for one object
 
-dwgdump export drawing.dwg out.svg                       # also .pdf, .png (software renderer), .geojson, .kml, .kmz
-dwgdump export drawing.dwg out.pdf --paper A3 --dark --layers 0,WALLS
-dwgdump export drawing.dwg out.geojson --crs EPSG:32639  # reprojected to WGS 84 (--to-crs, --keep-crs)
-dwgdump export model.dwg view.png --angle 35,25 --width 1600
-dwgdump render model.dwg                                 # shorthand: model.png next to it
-dwgdump face solids.dwg --unsupported                    # ACIS faces drawn as flat patches, by surface type
-dwgdump find drawing.dwg --type HATCH --layer WALLS      # handles by type, layer, text or position (--near X,Y,R)
-dwgdump refs drawing.dwg 7B5A                            # what an object points to, and what points to it
-dwgdump hatch drawing.dwg 7B5A                           # a HATCH's style, pattern and boundary paths
-dwgdump stats drawing.dwg                                # time per stage, triangle counts, heaviest solids
-dwgdump roundtrip drawing.dwg --list                     # write every version and DXF, read back, compare
+behin-dwg export drawing.dwg out.svg                       # also .pdf, .png (software renderer), .geojson, .kml, .kmz
+behin-dwg export drawing.dwg out.pdf --paper A3 --dark --layers 0,WALLS
+behin-dwg export drawing.dwg out.geojson --crs EPSG:32639  # reprojected to WGS 84 (--to-crs, --keep-crs)
+behin-dwg export model.dwg view.png --angle 35,25 --width 1600
+behin-dwg render model.dwg                                 # shorthand: model.png next to it
+behin-dwg face solids.dwg --unsupported                    # ACIS faces drawn as flat patches, by surface type
+behin-dwg find drawing.dwg --type HATCH --layer WALLS      # handles by type, layer, text or position (--near X,Y,R)
+behin-dwg refs drawing.dwg 7B5A                            # what an object points to, and what points to it
+behin-dwg hatch drawing.dwg 7B5A                           # a HATCH's style, pattern and boundary paths
+behin-dwg stats drawing.dwg                                # time per stage, triangle counts, heaviest solids
+behin-dwg roundtrip drawing.dwg --list                     # write every version and DXF, read back, compare
 ```
 
 Versions can be given as `R13`, `R14`, `R2000`, `R2004`, `R2007`, `R2010`,
@@ -41,7 +41,7 @@ a warning for any object it could not convert.
 ## Viewer
 
 ```sh
-cargo run --release -p dwg-viewer -- drawing.dwg     # or .dxf; or open one from the window
+cargo run --release -p behin-dwg-viewer -- drawing.dwg     # or .dxf; or open one from the window
 ```
 
 A desktop viewer built on [egui/eframe](https://github.com/emilk/egui)
@@ -100,7 +100,7 @@ SHX stroke fonts are drawn from their own glyph data (`shapes 1.0` and
 legacy Persian/Arabic SHX fonts whose text is stored as font-specific
 character codes. They are looked up by name in the drawing's folder (top
 level, and a `fonts` subfolder), in the folders of `DWGVIEW_SHX_PATH`, in
-`~/.local/share/dwgview/shx` (or the platform's equivalent), and in folders
+`~/.local/share/behin-dwg-view/shx` (or the platform's equivalent), and in folders
 added with File ▸ Add SHX font folder…, which are remembered; the Android app
 also searches the SHX fonts it ships. The exact name is tried first, then one
 that differs only in case, `_`, `-` and the like (`Naskh_D` finds
@@ -128,9 +128,9 @@ scale and PSLTSCALE; patterns too fine to resolve at the current zoom are
 drawn solid.
 The view is a plan view; Z is ignored.
 
-The geometry code is in `crates/dwg-render/src/scene.rs` and does not depend
-on the GUI (the `dwg-render` crate also holds the SVG/PDF/GeoJSON/KML/PNG
-writers); `crates/dwg-viewer/src/app.rs` is the egui front end.
+The geometry code is in `crates/behin-dwg-render/src/scene.rs` and does not depend
+on the GUI (the `behin-dwg-render` crate also holds the SVG/PDF/GeoJSON/KML/PNG
+writers); `crates/behin-dwg-viewer/src/app.rs` is the egui front end.
 
 A progress bar shows the stages of loading (reading, decoding objects with
 counts, indexing, building the first layout) while the file loads in the
@@ -146,12 +146,12 @@ Esc deselect, F11 full screen, F1 or ? the list.
 ## Library
 
 ```rust
-let d = dwg::Drawing::open("drawing.dwg")?;
+let d = behin_dwg::Drawing::open("drawing.dwg")?;
 for e in d.entities() { /* e.type_name, e.common, e.data */ }
 d.save("copy.dwg")?;                            // unedited objects stay byte-identical
 
 let dxf = d.to_dxf()?;                          // ASCII DXF bytes
-let d2 = dwg::Drawing::from_dxf(&dxf)?;         // DXF → drawing (new containers)
+let d2 = behin_dwg::Drawing::from_dxf(&dxf)?;         // DXF → drawing (new containers)
 std::fs::write("from_dxf.dwg", d2.to_bytes()?)?;
 ```
 
@@ -213,7 +213,7 @@ formats this software reads and writes.
 LibreDWG and this crate's own reader accept more than AutoCAD and the ODA do,
 so a file that reads back here may still be rejected. `tests/oda-check.sh`
 converts the corpus (or given files) to several DWG versions with
-`dwgdump convert` and has the ODA File Converter read every result. Most of the
+`behin-dwg convert` and has the ODA File Converter read every result. Most of the
 writer fixes in `ERRATA.md` were found that way: bisect by swapping single
 objects into a file the ODA wrote itself, then compare the decoded fields.
 

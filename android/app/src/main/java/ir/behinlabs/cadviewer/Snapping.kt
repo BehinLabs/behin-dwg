@@ -7,7 +7,7 @@ import uniffi.dwg_android.SnapKind
 
 /**
  * The snap modes the user turns on and off, in the bit order of
- * `dwg_render::snap::modes` (checked by `snaps::tests::bits_match_the_core`
+ * `behin_dwg_render::snap::modes` (checked by `snaps::tests::bits_match_the_core`
  * on the Rust side and [SnapModeTest] here).
  */
 enum class SnapMode(val kind: SnapKind) {

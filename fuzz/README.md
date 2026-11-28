@@ -49,6 +49,6 @@ git.
 | `drawing` | R21 back-reference with offset 0 indexed past the output | rejected as invalid |
 | `sections` | negative DataStorage segment offset overflowed an addition | unsigned, saturating offsets |
 
-A stable-toolchain mutation test (`crates/dwg/tests/robustness.rs`) also runs
+A stable-toolchain mutation test (`crates/behin-dwg/tests/robustness.rs`) also runs
 with `cargo test`; it mutates and truncates the corpus files and fails on any
 panic.

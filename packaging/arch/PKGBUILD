@@ -2,12 +2,12 @@
 #
 # Builds the working tree this file lives in (packaging/arch/ of the
 # repository), not a release tarball:  cd packaging/arch && makepkg -f
-pkgname=dwg-tools
+pkgname=behin-dwg-tools
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='DWG/DXF reader and writer library, dwgdump CLI and dwgview desktop viewer'
+pkgdesc='DWG/DXF reader and writer library, behin-dwg CLI and behin-dwg-view desktop viewer'
 arch=('x86_64')
-url='https://github.com/alireza/dwg'
+url='https://github.com/BehinLabs/behin-dwg'
 license=('GPL-3.0-or-later')
 # eframe/winit load these at runtime with dlopen; fontdb scans system fonts.
 depends=('gcc-libs' 'libxkbcommon' 'libglvnd' 'wayland' 'libx11' 'libxcursor'
@@ -30,24 +30,24 @@ build() {
   cd "$srcdir/$pkgname"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   export RUSTFLAGS="${RUSTFLAGS} --remap-path-prefix=$PWD=/build"
-  cargo build --frozen --release -p dwg-viewer -p dwg-cli
+  cargo build --frozen --release -p behin-dwg-viewer -p behin-dwg-cli
 }
 
 check() {
   cd "$srcdir/$pkgname"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  cargo test --frozen --release -p dwg-viewer
+  cargo test --frozen --release -p behin-dwg-viewer
 }
 
 package() {
   cd "$srcdir/$pkgname"
-  install -Dm755 target/release/dwgview "$pkgdir/usr/bin/dwgview"
-  install -Dm755 target/release/dwgdump "$pkgdir/usr/bin/dwgdump"
-  install -Dm755 target/release/dwg-thumbnailer "$pkgdir/usr/bin/dwg-thumbnailer"
-  install -Dm644 "$startdir/dwg-thumbnailer.thumbnailer" \
-    "$pkgdir/usr/share/thumbnailers/dwg-thumbnailer.thumbnailer"
-  install -Dm644 "$startdir/dwgview.desktop" \
-    "$pkgdir/usr/share/applications/dwgview.desktop"
+  install -Dm755 target/release/behin-dwg-view "$pkgdir/usr/bin/behin-dwg-view"
+  install -Dm755 target/release/behin-dwg "$pkgdir/usr/bin/behin-dwg"
+  install -Dm755 target/release/behin-dwg-thumbnailer "$pkgdir/usr/bin/behin-dwg-thumbnailer"
+  install -Dm644 "$startdir/behin-dwg-thumbnailer.thumbnailer" \
+    "$pkgdir/usr/share/thumbnailers/behin-dwg-thumbnailer.thumbnailer"
+  install -Dm644 "$startdir/behin-dwg-view.desktop" \
+    "$pkgdir/usr/share/applications/behin-dwg-view.desktop"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

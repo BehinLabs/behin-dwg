@@ -1,4 +1,0 @@
-  dwgdump stats <file.dwg> [--top N]
-      Time per stage (decode, building the view, the shaded view of a 3D
-      drawing), primitive and triangle counts, the heaviest solids by
-      triangles and the object counts by type.

@@ -1,7 +1,7 @@
 //! Survey points for the app: attributes of a tapped point or block, search
-//! by number, code or text, and the CSV export (see `dwg_render::points`).
+//! by number, code or text, and the CSV export (see `behin_dwg_render::points`).
 
-use dwg_render::points::{self as pt, ColumnOrder, CsvOptions, SurveyPoint};
+use behin_dwg_render::points::{self as pt, ColumnOrder, CsvOptions, SurveyPoint};
 
 use std::sync::Arc;
 
@@ -151,7 +151,7 @@ impl Drawing {
         hits.iter().map(PointInfo::from).collect()
     }
 
-    /// The CSV text of the points in `scope` (see `dwg_render::points`):
+    /// The CSV text of the points in `scope` (see `behin_dwg_render::points`):
     /// on `georef`'s grid when it places the drawing (then `options_.scale`
     /// is display units per grid unit), else in drawing coordinates.
     pub fn points_csv(

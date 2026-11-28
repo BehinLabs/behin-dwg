@@ -1,0 +1,19 @@
+  behin-dwg export <input.dwg|dxf> <output.svg|pdf|png|geojson|kml|kmz> [options]
+      The format follows the output's extension. Options:
+        --layout N|NAME   the layout to draw (default: Model)
+        --angle AZ,EL     view angle in degrees for a 3D model (default 0,90: plan)
+        --view saved|all  area shown: the drawing's saved plan view (default, if it has one) or everything
+        --dark            dark background and colours (SVG/PDF; default light)
+        --width PX        PNG width in pixels (default 1600; software renderer, no window)
+        --wireframe       PNG: no shaded surfaces
+        --paper SIZE      PDF page: A4, A3, A2, A1, A0, Letter or Fit (default A3)
+        --layers A,B      only these layers
+        --select H,H      only these objects (hex handles)
+        --crs CODE        GeoJSON/KML: the drawing's system (EPSG:32639 or PROJ string)
+        --to-crs CODE     GeoJSON: reproject to this system (default EPSG:4326)
+        --keep-crs        GeoJSON: no reprojection; coordinates stay as drawn
+        --scale K         GeoJSON/KML: drawing units to the system's units (default 1)
+        --no-polygons     GeoJSON/KML: closed polylines stay lines
+  behin-dwg render <input.dwg|dxf> [output.png] [options]
+      Shorthand for export to a PNG (output defaults to the input's name with
+      .png); takes the same options (--angle, --width, --wireframe, --dark, ...).

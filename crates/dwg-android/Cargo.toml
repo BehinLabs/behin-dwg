@@ -20,9 +20,9 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-dwg.workspace = true
-dwg-gl.workspace = true
-dwg-render.workspace = true
+behin-dwg.workspace = true
+behin-dwg-gl.workspace = true
+behin-dwg-render.workspace = true
 thiserror = "2"
 uniffi = "0.32"
 

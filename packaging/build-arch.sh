@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Arch Linux package (dwg-tools: dwgview + dwgdump) from this tree.
+# Build the Arch Linux package (behin-dwg-tools: behin-dwg-view + behin-dwg) from this tree.
 #
 #   packaging/build-arch.sh [--nocheck] [--install]
 #
