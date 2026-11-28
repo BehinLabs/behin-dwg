@@ -507,12 +507,18 @@ mod tests {
     use super::super::DataStorage;
     use super::*;
 
-    fn corpus(name: &str) -> crate::Drawing {
+    /// A sample from `tests/fetch-corpus.sh`; `None` (the test is skipped)
+    /// where it was not fetched, as in a packaged crate.
+    fn corpus(name: &str) -> Option<crate::Drawing> {
         let p = format!(
             "{}/../../corpus/libredwg/{name}",
             env!("CARGO_MANIFEST_DIR")
         );
-        crate::Drawing::open(p).expect("corpus drawing")
+        if !std::path::Path::new(&p).exists() {
+            eprintln!("skipped: {p} not fetched");
+            return None;
+        }
+        Some(crate::Drawing::open(p).expect("corpus drawing"))
     }
 
     fn segment<'a>(section: &'a [u8], ds: &DataStorage, i: usize) -> &'a [u8] {
@@ -534,7 +540,9 @@ mod tests {
     /// R2013 sample, which has both schemas).
     #[test]
     fn schema_segments_are_autocads() {
-        let d = corpus("example_2013.dwg");
+        let Some(d) = corpus("example_2013.dwg") else {
+            return;
+        };
         let section = d.section("AcDb:AcDsPrototype_1b").unwrap();
         let ds = DataStorage::read(section).unwrap();
         let (idx, dat) = schema_segments().unwrap();
@@ -597,7 +605,9 @@ mod tests {
     /// handles in ascending order, as in AutoCAD's file.
     #[test]
     fn search_segment_matches_autocads() {
-        let d = corpus("example_2013.dwg");
+        let Some(d) = corpus("example_2013.dwg") else {
+            return;
+        };
         let section = d.section("AcDb:AcDsPrototype_1b").unwrap();
         let ds = DataStorage::read(section).unwrap();
         // AutoCAD's data index starts with an unused entry; ours does not,

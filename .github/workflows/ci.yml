@@ -1,27 +1,78 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 env:
   CARGO_TERM_COLOR: always
+  RUSTDOCFLAGS: -D warnings
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "clippy, rustfmt" }
-      - run: tests/fetch-corpus.sh
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The libraries: the CLI binary shares its name with `behin-dwg`, and the
+      # Android crate is documented for its Kotlin side.
+      - run: cargo doc -p behin-dwg -p behin-dwg-render -p behin-dwg-gl --no-deps --locked
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The sample drawings are public downloads, not part of the repository;
+      # the tests that need them are skipped where they are absent.
+      - if: runner.os == 'Linux'
+        run: tests/fetch-corpus.sh
+      - run: cargo test --workspace --locked
+
   msrv:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Keep in step with `rust-version` in Cargo.toml.
       - uses: dtolnay/rust-toolchain@1.88
-      - run: cargo build --workspace
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets --locked
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with: { command: check }
+
+  package:
+    # What crates.io would receive: every publishable crate packaged and built
+    # from its own tarball.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo publish --workspace --exclude dwg-android --exclude dwg-gdal --dry-run --locked
+
   fuzz-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: fuzz }
       - run: cd fuzz && cargo build

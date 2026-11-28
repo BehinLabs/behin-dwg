@@ -4,6 +4,16 @@ use std::path::PathBuf;
 
 use behin_dwg::dxf::tags;
 
+/// The samples come from `tests/fetch-corpus.sh`; without them (a packaged
+/// crate, a fresh clone) the tests that need them are skipped.
+fn skip_without_corpus() -> bool {
+    let missing = samples().is_empty();
+    if missing {
+        eprintln!("skipped: corpus/libredwg not fetched");
+    }
+    missing
+}
+
 fn samples() -> Vec<(String, Vec<u8>)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/libredwg");
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -215,6 +225,9 @@ fn modeller_data(d: &behin_dwg::Drawing) -> Vec<(u64, Vec<u8>)> {
 /// DWG that ACAD wrote holds the same.
 #[test]
 fn r2013_solids_survive_dxf_to_dwg() {
+    if skip_without_corpus() {
+        return;
+    }
     let mut checked = 0;
     for (name, data) in samples() {
         let opts = behin_dwg::dxf::read::ReadOptions {
@@ -255,6 +268,9 @@ fn r2013_solids_survive_dxf_to_dwg() {
 /// with the body's SAB, and keeps the other solids and the layout thumbnail.
 #[test]
 fn rebuilt_data_storage_keeps_the_other_records() {
+    if skip_without_corpus() {
+        return;
+    }
     let (_, mut d) = dwg_samples()
         .into_iter()
         .find(|(n, _)| n == "example_2013.dwg")
@@ -330,6 +346,9 @@ fn version_conversion() {
 /// same version as SAT text (no solid is left out).
 #[test]
 fn binary_solids_become_sat() {
+    if skip_without_corpus() {
+        return;
+    }
     let mut checked = 0;
     for (name, d) in dwg_samples() {
         if d.version < behin_dwg::Version::R2004 || d.version >= behin_dwg::Version::R2013 {
@@ -366,6 +385,9 @@ fn binary_solids_become_sat() {
 /// The binary solids of the samples survive SAB → SAT → SAB byte for byte.
 #[test]
 fn sab_sat_roundtrip() {
+    if skip_without_corpus() {
+        return;
+    }
     let mut checked = 0;
     for (name, d) in dwg_samples() {
         for o in &d.objects {
@@ -397,6 +419,9 @@ fn sab_sat_roundtrip() {
 /// repairs that, so they land in model space.
 #[test]
 fn entity_owner_naming_the_block_entity_is_repaired() {
+    if skip_without_corpus() {
+        return;
+    }
     use behin_dwg::dxf::tags::{Tag, Value};
     let mut tested = 0;
     for (name, data) in samples() {
@@ -467,6 +492,9 @@ fn entity_owner_naming_the_block_entity_is_repaired() {
 /// read; they used to fall back to layer "0".
 #[test]
 fn entity_groups_after_the_subclass_marker_are_read() {
+    if skip_without_corpus() {
+        return;
+    }
     use behin_dwg::dxf::tags::Tag;
     let mut tested = 0;
     for (name, data) in samples() {

@@ -577,6 +577,16 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../android/app/fonts-free")
     }
 
+    /// The shipped fonts are outside this crate: a packaged crate has none,
+    /// and the tests that need them are skipped.
+    fn shipped_missing() -> bool {
+        let missing = !shipped().is_dir();
+        if missing {
+            eprintln!("skipped: {} not found", shipped().display());
+        }
+        missing
+    }
+
     fn spec(name: &str) -> FontSpec {
         FontSpec {
             name: name.into(),
@@ -589,6 +599,9 @@ mod tests {
     /// the file name implies; a font with no twin gets its class look-alike.
     #[test]
     fn metric_twins_stand_in_for_windows_fonts() {
+        if shipped_missing() {
+            return;
+        }
         let mut db = Database::new();
         db.load_fonts_dir(shipped());
         let picked = |name: &str| {
@@ -631,6 +644,9 @@ mod tests {
     /// their metric twins. Adding it again loads nothing.
     #[test]
     fn added_folders_are_searched() {
+        if shipped_missing() {
+            return;
+        }
         // A copy under a name no installed font has.
         let dir = std::env::temp_dir().join(format!("behin-dwg-render-ttf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
