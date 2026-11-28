@@ -639,7 +639,6 @@ type FxBuild = std::hash::BuildHasherDefault<Fx>;
 
 fn spline_param(nb: &std::sync::Arc<behin_dwg::acis::NurbsSurface>) -> Option<Param> {
     use std::cell::RefCell;
-    use std::collections::HashMap;
     let (u0, u1) = nb.range(0);
     let (v0, v1) = nb.range(1);
     if !(u1 > u0 && v1 > v0) {
@@ -766,8 +765,7 @@ fn spline_param(nb: &std::sync::Arc<behin_dwg::acis::NurbsSurface>) -> Option<Pa
     };
     // Points the grid made keep their parameters, so a corner's normal
     // does not need the search.
-    let made: std::rc::Rc<RefCell<HashMap<[u64; 3], ([f64; 2], Option<V3>), FxBuild>>> =
-        Default::default();
+    let made: std::rc::Rc<RefCell<MadePoints>> = Default::default();
     let key = |p: V3| [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
     Some(Param {
         uv: Box::new(closest.clone()),
@@ -818,8 +816,12 @@ fn unwrap_loop(uv: &mut [[f64; 2]], dim: usize) {
     }
 }
 
+/// Grid points already made, by coordinate bits: parameters and normal.
+type MadePoints = std::collections::HashMap<[u64; 3], ([f64; 2], Option<V3>), FxBuild>;
+
 /// A grid of `nu` x `nv` cells over `[u0, u0 + du] x [v0, v0 + dv]` (the
 /// extents may be negative), cells collapsed to a point left out.
+#[allow(clippy::too_many_arguments)] // a grid's origin, extents and counts read best flat
 fn grid_patch(
     prm: &Param,
     u0: f64,
@@ -1842,8 +1844,8 @@ fn thin_loop(l: &[V3], rel_tol: f64) -> Vec<V3> {
         let ab = sub(b, a);
         let len2 = dot(ab, ab);
         let mut worst = (0.0, i);
-        for k in i + 1..j {
-            let ap = sub(l[k], a);
+        for (k, &lk) in l.iter().enumerate().take(j).skip(i + 1) {
+            let ap = sub(lk, a);
             let t = if len2 > 0.0 {
                 (dot(ap, ab) / len2).clamp(0.0, 1.0)
             } else {

@@ -408,7 +408,7 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
                     .dashing
                     .as_ref()
                     .and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * f.s));
-                let _ = write!(c, "q {} RG\n", rgb(stroke));
+                let _ = writeln!(c, "q {} RG", rgb(stroke));
                 if let Some(v) = dash {
                     let _ = writeln!(
                         c,
@@ -435,9 +435,9 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
             }
             Shape::Point(q) => {
                 let (x, y) = (f.x(*q), f.y(*q));
-                let _ = write!(
+                let _ = writeln!(
                     c,
-                    "{} RG {:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} m {:.2} {:.2} l S\n",
+                    "{} RG {:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} m {:.2} {:.2} l S",
                     rgb(stroke),
                     x - 2.0,
                     y,
@@ -457,9 +457,9 @@ pub fn write(prims: &[Prim], bounds: [f64; 4], o: &PdfOptions) -> Vec<u8> {
                     *origin
                 };
                 let b = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
-                let _ = write!(
+                let _ = writeln!(
                     c,
-                    "{} RG {:.2} {:.2} m {:.2} {:.2} l S\n",
+                    "{} RG {:.2} {:.2} m {:.2} {:.2} l S",
                     rgb(stroke),
                     f.x(a),
                     f.y(a),

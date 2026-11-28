@@ -32,3 +32,5 @@ libc = "0.2"
 
 # No `[lints] workspace = true`: the code UniFFI generates is `unsafe`, which
 # the workspace forbids. This crate's own code has none.
+[lints.rust]
+unsafe_code = "allow"

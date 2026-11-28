@@ -49,15 +49,18 @@ fn records(tags: &[dxf::tags::Tag]) -> HashMap<(String, String), Record> {
     out
 }
 
+type ChangedPairs = HashMap<(String, String), (Record, Record)>;
+
 /// What differs between two tag streams of the same version: records added,
 /// removed or changed, as (type, handle).
-fn diff_tags(
-    a: &[dxf::tags::Tag],
-    b: &[dxf::tags::Tag],
-) -> (Diff, HashMap<(String, String), (Record, Record)>) {
+fn diff_tags(a: &[dxf::tags::Tag], b: &[dxf::tags::Tag]) -> (Diff, ChangedPairs) {
     let (ra, rb) = (records(a), records(b));
     let entry = |k: &(String, String)| Entry {
-        handle: u64::from_str_radix(k.1.trim_start_matches("Handle(").trim_end_matches(')'), 10)
+        handle: k
+            .1
+            .trim_start_matches("Handle(")
+            .trim_end_matches(')')
+            .parse::<u64>()
             .unwrap_or(0),
         type_name: k.0.clone(),
     };

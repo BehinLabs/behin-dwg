@@ -277,6 +277,7 @@ impl GpuScene {
     /// of a `width` x `height` view at the angle the scene is drawn: the
     /// nearest surface or 3D line, else the nearest flat shape (text and the
     /// like). An INSERT's parts give the INSERT. Off the GL thread.
+    #[allow(clippy::too_many_arguments)] // exported to Kotlin: the arguments are the app's calling convention
     pub fn pick(
         &self,
         view: ScreenView,
@@ -317,6 +318,7 @@ impl GpuScene {
     ///
     /// Deprecated: use [`snap_vertex`](Self::snap_vertex), which also gives
     /// a 3D end's own coordinates.
+    #[allow(clippy::too_many_arguments)] // exported to Kotlin: the arguments are the app's calling convention
     pub fn snap(
         &self,
         view: ScreenView,
@@ -336,6 +338,7 @@ impl GpuScene {
     /// the 3D lines at the angle shown (their own XYZ), and, at the angle
     /// the scene was built for, the flat shapes' vertices (no depth: `world`
     /// is `None`). Off the GL thread.
+    #[allow(clippy::too_many_arguments)] // exported to Kotlin: the arguments are the app's calling convention
     pub fn snap_vertex(
         &self,
         view: ScreenView,
@@ -1471,7 +1474,7 @@ mod tests {
                 1.0,
                 None,
             );
-            if !img.rgba.chunks_exact(4).any(|p| p[3] != 0) {
+            if !img.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0) {
                 failed.push((handle, "empty overlay"));
             }
         }

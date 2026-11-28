@@ -7,7 +7,6 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.88"
 repository = "https://github.com/BehinLabs/behin-dwg"
-homepage = "https://github.com/BehinLabs/behin-dwg"
 
 # Internal crates, with the version crates.io needs next to the path.
 [workspace.dependencies]

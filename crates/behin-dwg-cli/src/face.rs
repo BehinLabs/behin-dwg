@@ -47,7 +47,9 @@ fn dwg_files(arg: &str, out: &mut Vec<PathBuf>) -> Result<(), String> {
 }
 
 /// One solid's faces: (object handle, type, faces with their surface names).
-fn solids(d: &behin_dwg::Drawing) -> Vec<(u64, String, Vec<(behin_dwg::acis::Face, String)>)> {
+type SolidFaces = (u64, String, Vec<(behin_dwg::acis::Face, String)>);
+
+fn solids(d: &behin_dwg::Drawing) -> Vec<SolidFaces> {
     let ds = d.data_storage().and_then(|r| r.ok());
     let mut out = Vec::new();
     for o in &d.objects {

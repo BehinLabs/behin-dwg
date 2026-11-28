@@ -163,8 +163,11 @@ impl Names {
     }
 }
 
+/// The header tags, the table tags, the names the entities use and six counts.
+type HeaderTables = (Vec<Tag>, Vec<Tag>, Names, [usize; 6]);
+
 /// The header fields and tables as DXF tags, plus the names the entities use.
-fn header_and_tables(file: &[u8]) -> Result<(Vec<Tag>, Vec<Tag>, Names, [usize; 6])> {
+fn header_and_tables(file: &[u8]) -> Result<HeaderTables> {
     if file.len() < 0x6cf {
         return Err(bad("file too short"));
     }
@@ -715,10 +718,10 @@ impl Emit<'_> {
                         self.out.push(short(code, v as i64));
                     }
                 }
-                if let Some(e) = ext {
-                    if e != [0.0, 0.0, 1.0] {
-                        point(&mut self.out, 210, e);
-                    }
+                if let Some(e) = ext
+                    && e != [0.0, 0.0, 1.0]
+                {
+                    point(&mut self.out, 210, e);
                 }
             }
             20 => {

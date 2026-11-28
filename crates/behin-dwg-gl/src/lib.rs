@@ -44,6 +44,9 @@ use behin_dwg_render::picture::{self, Picture};
 use behin_dwg_render::scene::{NO_LAYER, Prim, Shape, WorldLine, WorldScene};
 use behin_dwg_render::turn::{Lift, Template};
 
+/// A list of block or tile boxes, borrowed or computed.
+type BoxList<'a> = std::borrow::Cow<'a, [[f64; 4]]>;
+
 /// A vertex of the fill pass, and a point of a polyline in the line pass.
 /// 20 bytes: position relative to the scene origin, premultiplied colour,
 /// layer, the corner offset (in dot half-sizes) of a dot quad, and the clip
@@ -256,8 +259,8 @@ impl GpuIndex {
         if from >= to {
             return runs;
         }
-        for b in from / BLOCK..=(to - 1) / BLOCK {
-            let bb = blocks[b];
+        let last = (to - 1) / BLOCK;
+        for (b, bb) in blocks.iter().enumerate().take(last + 1).skip(from / BLOCK) {
             if bb[2] < view[0] || bb[0] > view[2] || bb[3] < view[1] || bb[1] > view[3] {
                 continue;
             }
@@ -286,13 +289,7 @@ impl GpuIndex {
     /// The boxes of the blocks and of the tiles in the view: lifted, the 3D
     /// ones seen through `rot` with the scene's centre at `k` (see
     /// `WorldView`); otherwise as they are.
-    pub fn boxes(
-        &self,
-        view: Option<(&[[f64; 3]; 3], [f64; 3])>,
-    ) -> (
-        std::borrow::Cow<'_, [[f64; 4]]>,
-        std::borrow::Cow<'_, [[f64; 4]]>,
-    ) {
+    pub fn boxes(&self, view: Option<(&[[f64; 3]; 3], [f64; 3])>) -> (BoxList<'_>, BoxList<'_>) {
         use std::borrow::Cow;
         match view {
             Some((rot, k)) if self.lifted => (

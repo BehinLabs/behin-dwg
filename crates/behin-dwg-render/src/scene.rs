@@ -808,6 +808,19 @@ impl Tree {
 /// model gives it.
 type Wires = Vec<(Vec<[f64; 3]>, Option<u32>)>;
 
+/// A layout (block handle) and whether it is seen from the paper side.
+type LayoutKey = (u64, bool);
+
+/// Two sets of handles (see the fields using it).
+type HandleSetPair = (HashSet<u64>, HashSet<u64>);
+
+/// The model space's primitives, diagnostics and pictures.
+type ModelBuild = (
+    Arc<Vec<Prim>>,
+    Vec<Diagnostic>,
+    Arc<Vec<crate::picture::Picture>>,
+);
+
 /// Everything about a loaded file that does not depend on the chosen layout.
 pub struct Document {
     pub drawing: Arc<Drawing>,
@@ -838,27 +851,23 @@ pub struct Document {
     lazy_shx: std::sync::atomic::AtomicBool,
     /// The surfaces of each layout (by block handle) in drawing
     /// coordinates, which turning the view does not change.
-    world_cache: std::sync::Mutex<HashMap<(u64, bool), Arc<WorldScene>>>,
+    world_cache: std::sync::Mutex<HashMap<LayoutKey, Arc<WorldScene>>>,
     /// The flat shapes of each layout seen from a fixed angle, from which any
     /// angle is made without walking the entities again (see `turn`). `None`:
     /// the layout cannot be turned that way.
-    turn_cache: std::sync::Mutex<HashMap<(u64, bool), Option<Arc<crate::turn::Template>>>>,
+    turn_cache: std::sync::Mutex<HashMap<LayoutKey, Option<Arc<crate::turn::Template>>>>,
     /// The top-level entities to draw, when isolating (`None`: all of them).
     only: std::sync::Mutex<Option<Arc<HashSet<u64>>>>,
     /// When isolating parts of INSERTs: (the entities of a block definition to
     /// draw, the top-level entities drawn whole). Inside an INSERT that is not
     /// drawn whole, only those parts are walked.
-    only_parts: std::sync::Mutex<Option<Arc<(HashSet<u64>, HashSet<u64>)>>>,
+    only_parts: std::sync::Mutex<Option<Arc<HandleSetPair>>>,
     /// When hiding parts of INSERTs: (the entities of a block definition not
     /// to draw, the top-level INSERTs they are left out of).
-    hidden_parts: std::sync::Mutex<Option<Arc<(HashSet<u64>, HashSet<u64>)>>>,
+    hidden_parts: std::sync::Mutex<Option<Arc<HandleSetPair>>>,
     /// The model space's primitives (and their diagnostics), built once for
     /// every paper layout's viewports.
-    model_cache: std::sync::OnceLock<(
-        Arc<Vec<Prim>>,
-        Vec<Diagnostic>,
-        Arc<Vec<crate::picture::Picture>>,
-    )>,
+    model_cache: std::sync::OnceLock<ModelBuild>,
     /// The edges of each solid (by handle).
     wire_cache: std::sync::Mutex<HashMap<u64, Arc<Wires>>>,
     layer_by_handle: HashMap<u64, usize>,
@@ -2485,10 +2494,9 @@ impl Document {
         use std::sync::atomic::Ordering::Relaxed;
         if self.tess_tris.load(Relaxed) < TESS_CACHE_TRIS
             && let Ok(mut m) = self.tess_cache.lock()
+            && m.insert(o.handle.value, t.clone()).is_none()
         {
-            if m.insert(o.handle.value, t.clone()).is_none() {
-                self.tess_tris.fetch_add(t.len(), Relaxed);
-            }
+            self.tess_tris.fetch_add(t.len(), Relaxed);
         }
         t
     }
@@ -2965,15 +2973,18 @@ impl Document {
             .layouts
             .first()
             .is_some_and(|l| l.block == block && l.name == "Model");
-        if gpu && (!viewports || is_model) && !keep_z && progress.is_none() {
-            if let Some(t) = self.turn_template(block, shaded) {
-                let scene = self.world_scene(block, viewports, shaded);
-                let mut g = t.project(scene, view);
-                if self.lazy_shx() {
-                    self.fit_shx_boxes(&mut g);
-                }
-                return g;
+        if gpu
+            && (!viewports || is_model)
+            && !keep_z
+            && progress.is_none()
+            && let Some(t) = self.turn_template(block, shaded)
+        {
+            let scene = self.world_scene(block, viewports, shaded);
+            let mut g = t.project(scene, view);
+            if self.lazy_shx() {
+                self.fit_shx_boxes(&mut g);
             }
+            return g;
         }
         self.build_block_walk(
             block, viewports, progress, view, shaded, fast, gpu, keep_z, false,
@@ -2997,11 +3008,11 @@ impl Document {
             let v = Affine::view(view0.0, view0.1);
             let (g, rec) =
                 self.build_block_walk(block, false, None, &v, shaded, false, true, false, true);
-            if let Some(rec) = rec {
-                if let Some(t) = crate::turn::Template::new(g, rec, &v) {
-                    made = Some(Arc::new(t));
-                    break;
-                }
+            if let Some(rec) = rec
+                && let Some(t) = crate::turn::Template::new(g, rec, &v)
+            {
+                made = Some(Arc::new(t));
+                break;
             }
         }
         if let Ok(mut m) = self.turn_cache.lock() {
@@ -3586,6 +3597,7 @@ impl WorldView {
     /// The surface triangles that can be under `p`.
     fn tris_near(&self, p: P) -> impl Iterator<Item = &WorldTri> + '_ {
         let all = &self.scene.tris;
+        #[allow(clippy::single_range_in_vec_init)] // one range over everything is intended
         let ranges = if self.scene.tri_chunks.len() * PICK_CHUNK >= all.len()
             && !self.scene.tri_chunks.is_empty()
         {
@@ -3601,6 +3613,7 @@ impl WorldView {
     /// The 3D line segments that can be within `reach` of `p`.
     pub fn lines_near(&self, p: P, reach: f64) -> impl Iterator<Item = &WorldLine> + '_ {
         let all = &self.scene.lines;
+        #[allow(clippy::single_range_in_vec_init)] // one range over everything is intended
         let ranges = if self.scene.line_chunks.len() * PICK_CHUNK >= all.len()
             && !self.scene.line_chunks.is_empty()
         {
@@ -7831,7 +7844,10 @@ fn thin_samples(pts: &[P], tol: f64) -> Vec<P> {
             })
         })
     };
-    let Some(m) = (2..=segs / 2).rev().find(|&m| segs % m == 0 && fits(m)) else {
+    let Some(m) = (2..=segs / 2)
+        .rev()
+        .find(|&m| segs.is_multiple_of(m) && fits(m))
+    else {
         return pts.to_vec();
     };
     pts.iter().step_by(m).copied().collect()

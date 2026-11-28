@@ -47,6 +47,9 @@ Debugging commands (for finding out why a drawing decodes, draws or converts wro
     include_str!("roundtrip_help.txt")
 );
 
+/// A subcommand entry point taking the arguments after its name.
+type InspectFn = fn(&[String]) -> Result<(), String>;
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "batch") {
@@ -76,16 +79,15 @@ fn main() -> ExitCode {
             }
         };
     }
-    let inspect: Option<fn(&[String]) -> Result<(), String>> =
-        match args.first().map(|s| s.as_str()) {
-            Some("find") => Some(inspect::find),
-            Some("refs") => Some(inspect::refs),
-            Some("hatch") => Some(inspect::hatch),
-            Some("stats") => Some(stats::run),
-            Some("render") => Some(export::render),
-            Some("roundtrip") => Some(roundtrip::run),
-            _ => None,
-        };
+    let inspect: Option<InspectFn> = match args.first().map(|s| s.as_str()) {
+        Some("find") => Some(inspect::find),
+        Some("refs") => Some(inspect::refs),
+        Some("hatch") => Some(inspect::hatch),
+        Some("stats") => Some(stats::run),
+        Some("render") => Some(export::render),
+        Some("roundtrip") => Some(roundtrip::run),
+        _ => None,
+    };
     if let Some(f) = inspect {
         return match f(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,

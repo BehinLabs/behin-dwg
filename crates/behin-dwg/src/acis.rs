@@ -398,10 +398,8 @@ fn find_nurbs(r: &Rec) -> Option<Nurbs> {
         match t {
             Tok::SubStart => depth += 1,
             Tok::SubEnd => depth -= 1,
-            Tok::Str(s) if s == "nurbs" || s == "nubs" => {
-                if best.is_none_or(|(d, _)| depth < d) {
-                    best = Some((depth, i));
-                }
+            Tok::Str(s) if (s == "nurbs" || s == "nubs") && best.is_none_or(|(d, _)| depth < d) => {
+                best = Some((depth, i));
             }
             _ => {}
         }
@@ -561,7 +559,7 @@ fn find_sweep_surface(r: &Rec) -> Option<NurbsSurface> {
         (1.0, 0.0, 1.0),
     ];
     let mut ctrl: Vec<[f64; 4]> = Vec::with_capacity(9 * n);
-    for k in 0..n {
+    for (k, &pk) in path.ctrl.iter().enumerate().take(n) {
         let t = tangent(greville(k));
         if k > 0 {
             frame = (
@@ -571,7 +569,6 @@ fn find_sweep_surface(r: &Rec) -> Option<NurbsSurface> {
             );
             prev = t;
         }
-        let pk = path.ctrl[k];
         for &(a, b, wr) in &ring {
             ctrl.push([
                 pk[0] + frame.2[0] + a * frame.0[0] + b * frame.1[0],
@@ -1093,10 +1090,8 @@ fn find_spline_surface(r: &Rec) -> Option<NurbsSurface> {
         match t {
             Tok::SubStart => depth += 1,
             Tok::SubEnd => depth -= 1,
-            Tok::Str(s) if s == "nurbs" || s == "nubs" => {
-                if best.is_none_or(|(d, _)| depth < d) {
-                    best = Some((depth, i));
-                }
+            Tok::Str(s) if (s == "nurbs" || s == "nubs") && best.is_none_or(|(d, _)| depth < d) => {
+                best = Some((depth, i));
             }
             _ => {}
         }
@@ -1879,10 +1874,10 @@ fn resolve_refs(recs: &[Rec]) -> std::borrow::Cow<'_, [Rec]> {
                         match d {
                             Some(d) => defs[d].2 = k,
                             None => {
-                                if let Some(Tok::Int(n)) = r.toks.get(start + 2) {
-                                    if stack.is_empty() {
-                                        refs.push((ri, start, k, *n as usize));
-                                    }
+                                if let Some(Tok::Int(n)) = r.toks.get(start + 2)
+                                    && stack.is_empty()
+                                {
+                                    refs.push((ri, start, k, *n as usize));
                                 }
                             }
                         }
@@ -2528,8 +2523,6 @@ mod tests {
         assert!(text(&out[3]).contains("Int(7)"), "{}", text(&out[3]));
         assert!(!text(&out[3]).contains("ref"));
     }
-
-    use super::*;
 
     /// A unit square edge pair and a full circle, as SAT text.
     const SAT: &str = "700 0 1 0\n@8 Acme CAD @8 ACIS 7.0 @24 Mon Jan 01 00:00:00 2024\n\

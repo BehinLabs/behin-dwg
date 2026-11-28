@@ -663,254 +663,6 @@ pub fn png(img: &Image) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::scene::{HatchData, HatchLines, HatchPoly};
-
-    /// A pattern hatch (which only the overlay draws) turns to the
-    /// selection's colour when its entity is selected.
-    #[test]
-    fn a_selected_pattern_hatch_is_drawn_in_the_selection_colour() {
-        let ring = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
-        let prims = vec![Prim {
-            shape: Shape::Hatch(std::sync::Arc::new(HatchData {
-                polys: vec![HatchPoly {
-                    outer: ring,
-                    holes: Vec::new(),
-                }],
-                tris: Vec::new(),
-                solid: false,
-                lines: vec![HatchLines {
-                    origin: [0.0, 0.0],
-                    dir: [1.0, 0.0],
-                    step: [0.0, 1.0],
-                    dashes: Vec::new(),
-                }],
-                gradient: None,
-                source: 7,
-                clip: None,
-            })),
-            layer: 0,
-            color: 0x0000ff,
-            entity: 7,
-            source: 7,
-            bbox: [0.0, 0.0, 10.0, 10.0],
-            dashing: None,
-            alpha: 255,
-        }];
-        let o = RasterOptions {
-            width: 40,
-            margin: 0,
-            dark: false,
-            layer_visible: vec![true],
-            fonts: Vec::new(),
-            color: |_, rgb, _| rgb,
-            pictures: Vec::new(),
-            underlay: Vec::new(),
-            underlay_alpha: 255,
-        };
-        let draw = |selected| {
-            render_overlay_selected(
-                &prims,
-                &[0],
-                [5.0, 5.0],
-                0.25,
-                0.0,
-                40,
-                40,
-                &o,
-                1.0,
-                &mut OverlayFonts::new(),
-                selected,
-            )
-        };
-        // Premultiplied and anti-aliased: judged by the dominant channel.
-        let blue = |img: &Overlay| img.rgba.chunks_exact(4).any(|p| p[3] > 0 && p[2] > p[0]);
-        let orange = |img: &Overlay| img.rgba.chunks_exact(4).any(|p| p[3] > 0 && p[0] > p[2]);
-        let (plain, sel, other) = (draw(None), draw(Some(7)), draw(Some(8)));
-        assert!(
-            blue(&plain) && !orange(&plain),
-            "the hatch is drawn in its colour"
-        );
-        assert!(
-            orange(&sel) && !blue(&sel),
-            "selected: in the selection colour"
-        );
-        assert!(
-            blue(&other) && !orange(&other),
-            "another entity selected: unchanged"
-        );
-    }
-
-    #[test]
-    fn a_line_and_a_filled_square_are_drawn() {
-        let g = Geometry {
-            heights: Vec::new(),
-            z_range: None,
-            pictures: Vec::new(),
-            prims: vec![
-                Prim {
-                    shape: Shape::Poly {
-                        pts: vec![[0.0, 0.0], [10.0, 10.0]],
-                        closed: false,
-                    },
-                    layer: 0,
-                    color: 0xff0000,
-                    entity: 1,
-                    source: 1,
-                    bbox: [0.0, 0.0, 10.0, 10.0],
-                    dashing: None,
-                    alpha: 255,
-                },
-                Prim {
-                    shape: Shape::Fill(vec![[0.0, 8.0], [2.0, 8.0], [2.0, 10.0], [0.0, 10.0]]),
-                    layer: 0,
-                    color: 0x0000ff,
-                    entity: 2,
-                    source: 2,
-                    bbox: [0.0, 8.0, 2.0, 10.0],
-                    dashing: None,
-                    alpha: 255,
-                },
-            ],
-            bounds: Some([0.0, 0.0, 10.0, 10.0]),
-            depth: None,
-            tri_start: 2,
-            tri_z: Vec::new(),
-            world: None,
-            turn: None,
-            layer_counts: Vec::new(),
-            diagnostics: Vec::new(),
-            shx: Default::default(),
-        };
-        let o = RasterOptions {
-            width: 100,
-            margin: 12,
-            dark: false,
-            layer_visible: vec![true],
-            fonts: Vec::new(),
-            color: |_, c, _| c,
-            pictures: Vec::new(),
-            underlay: Vec::new(),
-            underlay_alpha: 255,
-        };
-        let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
-        assert_eq!((img.width, img.height), (100, 100));
-        let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
-        // The white background, the red diagonal's middle, the blue corner (top left).
-        assert_eq!(at(90, 10), [255, 255, 255]);
-        // A hairline is partly covering the pixels it crosses: the reddest
-        // of the ones around the middle of the diagonal.
-        let reddest = (49..=51)
-            .flat_map(|y| (49..=51).map(move |x| (x, y)))
-            .map(|(x, y)| at(x, y)[1])
-            .min()
-            .unwrap();
-        assert!(reddest < 150, "{reddest}");
-        assert_eq!(at(18, 18), [0, 0, 255]);
-    }
-
-    /// A 2 x 2 picture (red, green on top; blue, white below) over the square
-    /// of the drawing is drawn with its top row at the top and its left
-    /// column at the left: each quarter of the image shows its own colour.
-    #[test]
-    fn a_picture_keeps_its_rows_and_columns() {
-        use crate::picture::tests::test_picture;
-        let rgba = vec![
-            255, 0, 0, 255, 0, 255, 0, 255, // red, green
-            0, 0, 255, 255, 255, 255, 255, 255, // blue, white
-        ];
-        let o = RasterOptions {
-            width: 100,
-            margin: 12,
-            dark: false,
-            layer_visible: vec![],
-            fonts: Vec::new(),
-            color: |_, c, _| c,
-            pictures: vec![test_picture(2, 2, rgba)],
-            underlay: Vec::new(),
-            underlay_alpha: 255,
-        };
-        let g = Geometry::default();
-        let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
-        let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
-        assert_eq!(at(25, 25), [255, 0, 0]);
-        assert_eq!(at(75, 25), [0, 255, 0]);
-        assert_eq!(at(25, 75), [0, 0, 255]);
-        assert_eq!(at(75, 75), [255, 255, 255]);
-    }
-
-    /// A picture that shows part of its raster (a cell of a map tile) fills its
-    /// corners with that part alone.
-    #[test]
-    fn a_picture_shows_only_its_part_of_the_raster() {
-        use crate::picture::tests::test_picture;
-        let rgba = vec![
-            255, 0, 0, 255, 0, 255, 0, 255, // red, green
-            0, 0, 255, 255, 255, 255, 255, 255, // blue, white
-        ];
-        let mut pic = test_picture(2, 2, rgba);
-        // The right column only: green over white.
-        pic.uv = [0.5, 0.0, 1.0, 1.0];
-        let o = RasterOptions {
-            width: 100,
-            margin: 12,
-            dark: false,
-            layer_visible: vec![],
-            fonts: Vec::new(),
-            color: |_, c, _| c,
-            pictures: vec![pic],
-            underlay: Vec::new(),
-            underlay_alpha: 255,
-        };
-        let img = render(&Geometry::default(), [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
-        let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
-        assert_eq!(at(25, 25), [0, 255, 0]);
-        assert_eq!(at(75, 25), [0, 255, 0]);
-        assert_eq!(at(25, 75), [255, 255, 255]);
-        assert_eq!(at(75, 75), [255, 255, 255]);
-    }
-
-    #[test]
-    fn a_see_through_fill_is_blended_with_what_is_under_it() {
-        let mut cv = Canvas::new(4, 4, [0, 0, 0]);
-        cv.alpha = 128;
-        cv.fill(
-            &[vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]],
-            [255, 255, 255],
-        );
-        let p = cv.px[5];
-        assert!(
-            (126..=130).contains(&p[0]) && p[0] == p[1] && p[1] == p[2],
-            "{p:?}"
-        );
-    }
-
-    #[test]
-    fn glyphs_fill_by_nonzero_winding() {
-        let sq = |x: f64, y: f64, s: f64| vec![[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
-        let mut cv = Canvas::new(40, 20, [255; 3]);
-        // An "o" (its counter wound the other way) and two squares that
-        // overlap, wound the same way (a variable font's stem and arch).
-        let mut counter = sq(4.0, 4.0, 8.0);
-        counter.reverse();
-        cv.fill_nonzero(
-            &[
-                sq(0.0, 0.0, 16.0),
-                counter,
-                sq(20.0, 2.0, 10.0),
-                sq(25.0, 2.0, 10.0),
-            ],
-            [0; 3],
-        );
-        let at = |x: usize, y: usize| cv.px[y * cv.w + x];
-        assert_eq!(at(2, 8), [0; 3]);
-        assert_eq!(at(8, 8), [255; 3], "the counter stays open");
-        assert_eq!(at(27, 8), [0; 3], "the overlap stays filled");
-    }
-}
-
 /// Glyph outlines kept between overlays.
 pub struct OverlayFonts(Fonts);
 
@@ -1099,5 +851,265 @@ pub fn render_overlay_selected(
         width,
         height,
         rgba,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{HatchData, HatchLines, HatchPoly};
+
+    /// A pattern hatch (which only the overlay draws) turns to the
+    /// selection's colour when its entity is selected.
+    #[test]
+    fn a_selected_pattern_hatch_is_drawn_in_the_selection_colour() {
+        let ring = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let prims = vec![Prim {
+            shape: Shape::Hatch(std::sync::Arc::new(HatchData {
+                polys: vec![HatchPoly {
+                    outer: ring,
+                    holes: Vec::new(),
+                }],
+                tris: Vec::new(),
+                solid: false,
+                lines: vec![HatchLines {
+                    origin: [0.0, 0.0],
+                    dir: [1.0, 0.0],
+                    step: [0.0, 1.0],
+                    dashes: Vec::new(),
+                }],
+                gradient: None,
+                source: 7,
+                clip: None,
+            })),
+            layer: 0,
+            color: 0x0000ff,
+            entity: 7,
+            source: 7,
+            bbox: [0.0, 0.0, 10.0, 10.0],
+            dashing: None,
+            alpha: 255,
+        }];
+        let o = RasterOptions {
+            width: 40,
+            margin: 0,
+            dark: false,
+            layer_visible: vec![true],
+            fonts: Vec::new(),
+            color: |_, rgb, _| rgb,
+            pictures: Vec::new(),
+            underlay: Vec::new(),
+            underlay_alpha: 255,
+        };
+        let draw = |selected| {
+            render_overlay_selected(
+                &prims,
+                &[0],
+                [5.0, 5.0],
+                0.25,
+                0.0,
+                40,
+                40,
+                &o,
+                1.0,
+                &mut OverlayFonts::new(),
+                selected,
+            )
+        };
+        // Premultiplied and anti-aliased: judged by the dominant channel.
+        let blue = |img: &Overlay| {
+            img.rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 0 && p[2] > p[0])
+        };
+        let orange = |img: &Overlay| {
+            img.rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 0 && p[0] > p[2])
+        };
+        let (plain, sel, other) = (draw(None), draw(Some(7)), draw(Some(8)));
+        assert!(
+            blue(&plain) && !orange(&plain),
+            "the hatch is drawn in its colour"
+        );
+        assert!(
+            orange(&sel) && !blue(&sel),
+            "selected: in the selection colour"
+        );
+        assert!(
+            blue(&other) && !orange(&other),
+            "another entity selected: unchanged"
+        );
+    }
+
+    #[test]
+    fn a_line_and_a_filled_square_are_drawn() {
+        let g = Geometry {
+            heights: Vec::new(),
+            z_range: None,
+            pictures: Vec::new(),
+            prims: vec![
+                Prim {
+                    shape: Shape::Poly {
+                        pts: vec![[0.0, 0.0], [10.0, 10.0]],
+                        closed: false,
+                    },
+                    layer: 0,
+                    color: 0xff0000,
+                    entity: 1,
+                    source: 1,
+                    bbox: [0.0, 0.0, 10.0, 10.0],
+                    dashing: None,
+                    alpha: 255,
+                },
+                Prim {
+                    shape: Shape::Fill(vec![[0.0, 8.0], [2.0, 8.0], [2.0, 10.0], [0.0, 10.0]]),
+                    layer: 0,
+                    color: 0x0000ff,
+                    entity: 2,
+                    source: 2,
+                    bbox: [0.0, 8.0, 2.0, 10.0],
+                    dashing: None,
+                    alpha: 255,
+                },
+            ],
+            bounds: Some([0.0, 0.0, 10.0, 10.0]),
+            depth: None,
+            tri_start: 2,
+            tri_z: Vec::new(),
+            world: None,
+            turn: None,
+            layer_counts: Vec::new(),
+            diagnostics: Vec::new(),
+            shx: Default::default(),
+        };
+        let o = RasterOptions {
+            width: 100,
+            margin: 12,
+            dark: false,
+            layer_visible: vec![true],
+            fonts: Vec::new(),
+            color: |_, c, _| c,
+            pictures: Vec::new(),
+            underlay: Vec::new(),
+            underlay_alpha: 255,
+        };
+        let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
+        assert_eq!((img.width, img.height), (100, 100));
+        let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
+        // The white background, the red diagonal's middle, the blue corner (top left).
+        assert_eq!(at(90, 10), [255, 255, 255]);
+        // A hairline is partly covering the pixels it crosses: the reddest
+        // of the ones around the middle of the diagonal.
+        let reddest = (49..=51)
+            .flat_map(|y| (49..=51).map(move |x| (x, y)))
+            .map(|(x, y)| at(x, y)[1])
+            .min()
+            .unwrap();
+        assert!(reddest < 150, "{reddest}");
+        assert_eq!(at(18, 18), [0, 0, 255]);
+    }
+
+    /// A 2 x 2 picture (red, green on top; blue, white below) over the square
+    /// of the drawing is drawn with its top row at the top and its left
+    /// column at the left: each quarter of the image shows its own colour.
+    #[test]
+    fn a_picture_keeps_its_rows_and_columns() {
+        use crate::picture::tests::test_picture;
+        let rgba = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, // red, green
+            0, 0, 255, 255, 255, 255, 255, 255, // blue, white
+        ];
+        let o = RasterOptions {
+            width: 100,
+            margin: 12,
+            dark: false,
+            layer_visible: vec![],
+            fonts: Vec::new(),
+            color: |_, c, _| c,
+            pictures: vec![test_picture(2, 2, rgba)],
+            underlay: Vec::new(),
+            underlay_alpha: 255,
+        };
+        let g = Geometry::default();
+        let img = render(&g, [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
+        let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
+        assert_eq!(at(25, 25), [255, 0, 0]);
+        assert_eq!(at(75, 25), [0, 255, 0]);
+        assert_eq!(at(25, 75), [0, 0, 255]);
+        assert_eq!(at(75, 75), [255, 255, 255]);
+    }
+
+    /// A picture that shows part of its raster (a cell of a map tile) fills its
+    /// corners with that part alone.
+    #[test]
+    fn a_picture_shows_only_its_part_of_the_raster() {
+        use crate::picture::tests::test_picture;
+        let rgba = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, // red, green
+            0, 0, 255, 255, 255, 255, 255, 255, // blue, white
+        ];
+        let mut pic = test_picture(2, 2, rgba);
+        // The right column only: green over white.
+        pic.uv = [0.5, 0.0, 1.0, 1.0];
+        let o = RasterOptions {
+            width: 100,
+            margin: 12,
+            dark: false,
+            layer_visible: vec![],
+            fonts: Vec::new(),
+            color: |_, c, _| c,
+            pictures: vec![pic],
+            underlay: Vec::new(),
+            underlay_alpha: 255,
+        };
+        let img = render(&Geometry::default(), [0.0, 0.0, 10.0, 10.0], &o, &|_| true);
+        let at = |x: usize, y: usize| &img.rgb[(y * img.width + x) * 3..][..3];
+        assert_eq!(at(25, 25), [0, 255, 0]);
+        assert_eq!(at(75, 25), [0, 255, 0]);
+        assert_eq!(at(25, 75), [255, 255, 255]);
+        assert_eq!(at(75, 75), [255, 255, 255]);
+    }
+
+    #[test]
+    fn a_see_through_fill_is_blended_with_what_is_under_it() {
+        let mut cv = Canvas::new(4, 4, [0, 0, 0]);
+        cv.alpha = 128;
+        cv.fill(
+            &[vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]],
+            [255, 255, 255],
+        );
+        let p = cv.px[5];
+        assert!(
+            (126..=130).contains(&p[0]) && p[0] == p[1] && p[1] == p[2],
+            "{p:?}"
+        );
+    }
+
+    #[test]
+    fn glyphs_fill_by_nonzero_winding() {
+        let sq = |x: f64, y: f64, s: f64| vec![[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
+        let mut cv = Canvas::new(40, 20, [255; 3]);
+        // An "o" (its counter wound the other way) and two squares that
+        // overlap, wound the same way (a variable font's stem and arch).
+        let mut counter = sq(4.0, 4.0, 8.0);
+        counter.reverse();
+        cv.fill_nonzero(
+            &[
+                sq(0.0, 0.0, 16.0),
+                counter,
+                sq(20.0, 2.0, 10.0),
+                sq(25.0, 2.0, 10.0),
+            ],
+            [0; 3],
+        );
+        let at = |x: usize, y: usize| cv.px[y * cv.w + x];
+        assert_eq!(at(2, 8), [0; 3]);
+        assert_eq!(at(8, 8), [255; 3], "the counter stays open");
+        assert_eq!(at(27, 8), [0; 3], "the overlap stays filled");
     }
 }

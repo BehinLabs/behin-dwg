@@ -265,34 +265,34 @@ impl Table {
             if f & 0x0010 != 0 {
                 s.bd(&mut o.vertical_margin)?;
             }
-            for i in 0..3 {
+            for (i, v) in o.row_colors.iter_mut().enumerate() {
                 if f & (0x0020 << i) != 0 {
-                    s.cmc(&mut o.row_colors[i])?;
+                    s.cmc(v)?;
                 }
             }
-            for i in 0..3 {
+            for (i, v) in o.row_fill_none.iter_mut().enumerate() {
                 if f & (0x0100 << i) != 0 {
-                    s.b(&mut o.row_fill_none[i])?;
+                    s.b(v)?;
                 }
             }
-            for i in 0..3 {
+            for (i, v) in o.row_fill_colors.iter_mut().enumerate() {
                 if f & (0x0800 << i) != 0 {
-                    s.cmc(&mut o.row_fill_colors[i])?;
+                    s.cmc(v)?;
                 }
             }
-            for i in 0..3 {
+            for (i, v) in o.row_alignments.iter_mut().enumerate() {
                 if f & (0x4000 << i) != 0 {
-                    s.bs(&mut o.row_alignments[i])?;
+                    s.bs(v)?;
                 }
             }
-            for i in 0..3 {
+            for (i, v) in o.row_text_styles.iter_mut().enumerate() {
                 if f & (0x20000 << i) != 0 {
-                    s.handle(&mut o.row_text_styles[i])?;
+                    s.handle(v)?;
                 }
             }
-            for i in 0..3 {
+            for (i, v) in o.row_heights.iter_mut().enumerate() {
                 if f & (0x100000 << i) != 0 {
-                    s.bd(&mut o.row_heights[i])?;
+                    s.bd(v)?;
                 }
             }
         } else {

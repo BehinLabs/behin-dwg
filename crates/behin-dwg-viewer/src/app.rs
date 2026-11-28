@@ -16,6 +16,25 @@ use crate::scene::{
     Severity, Shape, TextShape, pattern_segments, ring_edges,
 };
 
+/// The selection flags of the shaded view, and what they were made for.
+type WorldSel = (Option<u64>, Option<u64>, u64, u64, u64);
+
+/// The isolation a shown set was made for: the selected block and the
+/// (entity, count) keys of the view.
+type ShownKey = (Option<u64>, Vec<(u64, u64)>);
+
+/// Cached bounds per handle: a generation and the box, if any.
+type BoundsCache = std::cell::RefCell<std::collections::HashMap<u64, (u64, Option<[f64; 4]>)>>;
+
+/// A cube turn in progress: from, to (both angle pairs) and its start time.
+type CubeAnim = ((f64, f64), (f64, f64), std::time::Instant);
+
+/// The view before an isolate: layout, centre, pan and scale.
+type PreIsolate = (usize, (f64, f64), [f64; 2], f64);
+
+/// A cube label: its text and the triangles.
+type CubeGlyph = (&'static str, crate::label::Label);
+
 /// A file as the worker hands it over.
 struct Loaded {
     doc: Document,
@@ -772,7 +791,7 @@ struct GpuState {
     /// The shaded view's buffers: what they were built for (scene and dark mode).
     world_for: Option<(u64, bool)>,
     /// The selection flags of the shaded view, and what they were made for.
-    world_sel: Option<(Option<u64>, Option<u64>, u64, u64, u64)>,
+    world_sel: Option<WorldSel>,
     world_sel_gen: u64,
 }
 
@@ -1006,7 +1025,7 @@ pub struct App {
     /// The scene and the (entity, source) of every shape `top_entities`,
     /// `shown` and the scripts were worked out from: a turn of the view
     /// makes the same shapes again, and those are not worked out again.
-    shown_key: Option<(Option<u64>, Vec<(u64, u64)>)>,
+    shown_key: Option<ShownKey>,
     shown: std::collections::HashSet<u64>,
     /// For a selected block: the top-level entities that draw it. Kept for
     /// one selection and view.
@@ -1029,7 +1048,7 @@ pub struct App {
     /// geometry's version, bounds). Asked for every frame (the buttons, the
     /// details), and a pass over every triangle of a heavy drawing is not
     /// something to repeat.
-    bounds_cache: std::cell::RefCell<std::collections::HashMap<u64, (u64, Option<[f64; 4]>)>>,
+    bounds_cache: BoundsCache,
     /// A click waiting for the CPU build: where, and whether it picks inside.
     pick_waiting: Option<([f64; 2], bool)>,
     /// The object tree (built when first shown), which rows are open, and
@@ -1127,10 +1146,10 @@ pub struct App {
     cube_drag_face: Option<&'static str>,
     /// A click on a cube face: the cube turns from the first angle to the
     /// second over a moment (the drawing itself goes to the view at once).
-    cube_anim: Option<((f64, f64), (f64, f64), std::time::Instant)>,
+    cube_anim: Option<CubeAnim>,
     /// The cube's labels as triangles (empty until the font is known, or if
     /// there is none: the labels are then drawn as text).
-    cube_glyphs: Vec<(&'static str, crate::label::Label)>,
+    cube_glyphs: Vec<CubeGlyph>,
     cube_glyphs_done: bool,
     /// Panes collapsed to a thin strip with a restore button.
     min_layers: bool,
@@ -1164,7 +1183,7 @@ pub struct App {
     themed: Option<(crate::theme::ThemeKind, bool)>,
     /// The view (layout, angle, centre, scale) before an isolate or hide:
     /// showing everything again returns to it.
-    pre_isolate: Option<(usize, (f64, f64), [f64; 2], f64)>,
+    pre_isolate: Option<PreIsolate>,
     /// Where the view centre goes once the build of a turned view arrives:
     /// until then the old angle is still drawn, and moving the centre now
     /// would make it jump.
@@ -4652,11 +4671,11 @@ impl App {
                                     pieces.push((format!("+{start}"), false, true));
                                     pieces.push(("  ".to_string(), false, false));
                                 }
-                                for i in start..end {
+                                for (i, name) in names.iter().enumerate().take(end).skip(start) {
                                     if i > start {
                                         pieces.push(("  ".to_string(), false, false));
                                     }
-                                    pieces.push((names[i].to_string(), pick == Some(i), false));
+                                    pieces.push((name.to_string(), pick == Some(i), false));
                                 }
                                 if end < n {
                                     pieces.push(("  ".to_string(), false, false));

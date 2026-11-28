@@ -479,7 +479,7 @@ mod tests {
         let lits: Vec<u8> = (0..32_768u32).map(|i| (i * 7 + 3) as u8).collect();
         // Literal run: 0x00, 128 zero bytes (+255 each), then 110: 15 + 32640 + 110 + 3.
         let mut src = vec![0x00];
-        src.extend(std::iter::repeat(0u8).take(128));
+        src.extend(std::iter::repeat_n(0u8, 128));
         src.push(110);
         src.extend_from_slice(&lits);
         // Copy 1 + 9 bytes from 0x8000 back; no literals follow; then terminate.

@@ -43,6 +43,9 @@ pub enum DwgError {
     Empty,
 }
 
+/// The angle (as bits) a geometry was built for, and the geometry.
+type TurnedGeometry = ((u64, u64), Arc<Geometry>);
+
 #[derive(uniffi::Record)]
 pub struct Layer {
     pub name: String,
@@ -125,7 +128,7 @@ pub struct Drawing {
     /// The CPU path's view of a layout turned off the plan, per style: the
     /// angle (degrees, as bits) it was built for, and the last one only, as
     /// a turn builds a new one at every step.
-    turned: Mutex<HashMap<(u32, bool), ((u64, u64), Arc<Geometry>)>>,
+    turned: Mutex<HashMap<(u32, bool), TurnedGeometry>>,
     /// Per layout, whether its surfaces rise ([`Drawing::is_3d`]).
     solid: Mutex<HashMap<u32, bool>>,
     layer_visible: Mutex<Vec<bool>>,
@@ -399,6 +402,7 @@ impl Drawing {
     }
 
     /// [`Drawing::pick`] in the layout seen from `angle`.
+    #[allow(clippy::too_many_arguments)] // exported to Kotlin: the arguments are the app's calling convention
     pub fn pick_at(
         &self,
         layout: u32,
@@ -449,6 +453,7 @@ impl Drawing {
     /// The vertex or endpoint of a shape nearest a tap, for the measure
     /// tool (a finger's reach, as a point of the view): the polylines'
     /// vertices and the points. Of the layout seen from `angle`.
+    #[allow(clippy::too_many_arguments)] // exported to Kotlin: the arguments are the app's calling convention
     pub fn snap_at(
         &self,
         layout: u32,
@@ -527,6 +532,7 @@ impl Drawing {
     /// `selection` (a picked entity's handle) only that entity is written;
     /// a picture (png) is of the view, so it ignores it. Slow for a large
     /// drawing: off the main thread.
+    #[allow(clippy::too_many_arguments)] // exported to Kotlin: the arguments are the app's calling convention
     pub fn export(
         &self,
         layout: u32,

@@ -18,7 +18,13 @@ fn open_and_render() {
     assert_eq!(f.width, 800);
     assert_eq!(f.rgba.len(), (f.width * f.height * 4) as usize);
     // Something besides the white background was drawn.
-    assert!(f.rgba.chunks_exact(4).any(|p| p[..3] != [255, 255, 255]));
+    assert!(
+        f.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[..3] != [255, 255, 255])
+    );
     // The GPU buffers build without a GL context.
     let t = std::time::Instant::now();
     d.gpu_scene(0, false, 0.0, 90.0).unwrap();
@@ -142,7 +148,9 @@ fn pictures_are_drawn() {
     // Photos are not flat colour: many distinct pixels.
     let distinct: std::collections::HashSet<[u8; 4]> = f
         .rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|p| [p[0], p[1], p[2], p[3]])
         .collect();
     assert!(distinct.len() > 500, "{} colours", distinct.len());

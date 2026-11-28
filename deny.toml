@@ -1,0 +1,50 @@
+# cargo-deny policy: `cargo deny check`.
+
+[graph]
+# Android and the GDAL plugin ship separately, but their dependencies are still
+# ours to vet; check every target.
+all-features = true
+
+[licenses]
+# The project is GPL-3.0-or-later; every license below is compatible with it.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "0BSD",
+    "CC0-1.0",
+    "Unlicense",
+    "BSL-1.0",
+    "MPL-2.0",
+    # Fonts bundled by egui's default font crate (the viewer).
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "GPL-3.0-or-later",
+    "LGPL-2.1-or-later",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# Path dependencies inside the workspace carry a version, so this holds for
+# crates.io packages only.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[advisories]
+# ttf-parser has no fix yet (unmaintained); clipboard-win is yanked only;
+# revisit on every release. Vulnerabilities and unsound advisories
+# are not ignored.
+ignore = [
+    "RUSTSEC-2026-0192",
+]

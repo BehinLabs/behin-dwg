@@ -98,7 +98,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
         }
         heavy.retain(|h| h.0 > 0);
-        heavy.sort_by(|a, b| b.0.cmp(&a.0));
+        heavy.sort_by_key(|h| std::cmp::Reverse(h.0));
         if !heavy.is_empty() {
             println!("\nheaviest solids (triangles, cached after the build above):");
             for (n, h, ty) in heavy.iter().take(top) {

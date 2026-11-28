@@ -9,10 +9,10 @@
 //! - 88: diffuse map block: blend `BD` (ODA group 42), three `RC`s, and a
 //!   16-`BD` transform (the identity is 32 bits)
 //! - 146: an `RC`, the diffuse map flag (ODA group 72)
-//! - the specular colour (`RC` method, `BD` factor, `BL` when the method is
-//!   1) and its map block, an `RC`, a `BD` (the shininess), the reflection
-//!   map block, an `RC`, then the opacity `BD` (ODA group 140) and the
-//!   opacity map block
+//! - the specular colour (`RC` method, `BD` factor, `BL` when the method
+//!   is 1) and its map block, an `RC`, a `BD` (the shininess), the
+//!   reflection map block, an `RC`, then the opacity `BD` (ODA group 140)
+//!   and the opacity map block
 //! - seven bits after that block: the group-175 flag
 //!
 //! A `BD` is two bits when it is 0 or 1 and 66 when it is anything else (a

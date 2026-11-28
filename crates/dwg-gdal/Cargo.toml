@@ -15,4 +15,6 @@ behin-dwg.workspace = true
 behin-dwg-render.workspace = true
 
 # The C interface needs `unsafe`; the workspace lint that forbids it is not
-# inherited here.
+# inherited here (unsafe is allowed instead of forbidden).
+[lints.rust]
+unsafe_code = "allow"
