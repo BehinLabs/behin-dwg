@@ -5,10 +5,13 @@ description = "Retained OpenGL 3.3 / ES 3.0 drawing of .dwg and .dxf scenes, wit
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+readme = "README.md"
+keywords = ["opengl","dwg","dxf","cad","rendering"]
+categories = ["rendering","graphics"]
 
 [dependencies]
 bytemuck = { version = "1", features = ["derive"] }
-dwg-render = { path = "../dwg-render" }
+dwg-render.workspace = true
 # The version egui_glow uses, so the viewer hands over its own context.
 glow = "0.16"
 rayon = "1"

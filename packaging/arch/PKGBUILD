@@ -8,7 +8,7 @@ pkgrel=1
 pkgdesc='DWG/DXF reader and writer library, dwgdump CLI and dwgview desktop viewer'
 arch=('x86_64')
 url='https://github.com/alireza/dwg'
-license=('MIT' 'Apache-2.0')
+license=('GPL-3.0-or-later')
 # eframe/winit load these at runtime with dlopen; fontdb scans system fonts.
 depends=('gcc-libs' 'libxkbcommon' 'libglvnd' 'wayland' 'libx11' 'libxcursor'
          'libxi' 'libxrandr' 'fontconfig' 'xdg-desktop-portal')
@@ -49,4 +49,5 @@ package() {
   install -Dm644 "$startdir/dwgview.desktop" \
     "$pkgdir/usr/share/applications/dwgview.desktop"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

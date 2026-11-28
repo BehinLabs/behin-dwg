@@ -5,6 +5,9 @@ description = "Desktop viewer for .dwg and .dxf files"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+readme = "README.md"
+keywords = ["dwg","dxf","viewer","cad","egui"]
+categories = ["visualization","graphics"]
 
 [[bin]]
 name = "dwgview"
@@ -13,9 +16,9 @@ path = "src/main.rs"
 [dependencies]
 ar-reshaper = "1.5.0"
 bytemuck = { version = "1", features = ["derive"] }
-dwg = { path = "../dwg" }
-dwg-gl = { path = "../dwg-gl" }
-dwg-render = { path = "../dwg-render" }
+dwg.workspace = true
+dwg-gl.workspace = true
+dwg-render.workspace = true
 earcutr = "0.5"
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 # eframe's own `winit/default` went with its default features; these two keep

@@ -5,6 +5,7 @@ description = "Android bindings (UniFFI, Kotlin) for opening and drawing .dwg an
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+publish = false
 
 [lib]
 # cdylib: the libdwg_android.so the app loads; lib: for the bindgen binary.
@@ -19,9 +20,9 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-dwg = { path = "../dwg" }
-dwg-gl = { path = "../dwg-gl" }
-dwg-render = { path = "../dwg-render" }
+dwg.workspace = true
+dwg-gl.workspace = true
+dwg-render.workspace = true
 thiserror = "2"
 uniffi = "0.32"
 

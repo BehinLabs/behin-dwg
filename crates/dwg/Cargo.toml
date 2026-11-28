@@ -5,6 +5,9 @@ description = "Read and write AutoCAD .dwg files (R13–R2018), based on the Ope
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+readme = "README.md"
+keywords = ["dwg","dxf","autocad","cad","parser"]
+categories = ["parser-implementations","encoding"]
 
 [dependencies]
 thiserror = "2"

@@ -5,6 +5,9 @@ description = "Inspect .dwg files"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+readme = "README.md"
+keywords = ["dwg","dxf","cad","converter","cli"]
+categories = ["command-line-utilities"]
 
 [[bin]]
 name = "dwgdump"
@@ -15,8 +18,8 @@ name = "dwg-thumbnailer"
 path = "src/thumbnailer.rs"
 
 [dependencies]
-dwg = { path = "../dwg" }
-dwg-render = { path = "../dwg-render" }
+dwg.workspace = true
+dwg-render.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
 
 [lints]

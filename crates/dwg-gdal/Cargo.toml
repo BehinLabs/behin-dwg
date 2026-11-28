@@ -5,13 +5,14 @@ description = "C interface to the DWG/DXF reader and writer, for the GDAL/OGR dr
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+publish = false
 
 [lib]
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-dwg = { path = "../dwg" }
-dwg-render = { path = "../dwg-render" }
+dwg.workspace = true
+dwg-render.workspace = true
 
 # The C interface needs `unsafe`; the workspace lint that forbids it is not
 # inherited here.

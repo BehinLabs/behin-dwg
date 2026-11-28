@@ -5,11 +5,14 @@ description = "Scene building, shading and vector export (SVG, PDF, GeoJSON, KML
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+readme = "README.md"
+keywords = ["dwg","dxf","svg","pdf","cad"]
+categories = ["rendering","graphics"]
 
 [dependencies]
 ar-reshaper = "1.5.0"
 bytemuck = { version = "1", features = ["derive"] }
-dwg = { path = "../dwg" }
+dwg.workspace = true
 earcutr = "0.5"
 encoding_rs = "0.8"
 fontdb = "0.24.0"

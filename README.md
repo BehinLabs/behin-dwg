@@ -200,7 +200,12 @@ The written files have also been checked with LibreDWG (`dwgread`) and
 
 ## License
 
-MIT OR Apache-2.0
+GPL-3.0-or-later; see [LICENSE](LICENSE).
+
+This is an independent project. It is not affiliated with, endorsed by or
+sponsored by Autodesk, Inc. or the Open Design Alliance. "AutoCAD" and "DWG"
+are trademarks of Autodesk, Inc.; they are used here only to name the file
+formats this software reads and writes.
 
 
 ## Checking the writers against the ODA File Converter

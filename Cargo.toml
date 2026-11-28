@@ -4,8 +4,14 @@ members = ["crates/dwg", "crates/dwg-cli", "crates/dwg-render", "crates/dwg-gl",
 
 [workspace.package]
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "GPL-3.0-or-later"
 rust-version = "1.88"
+
+# Internal crates, with the version crates.io needs next to the path.
+[workspace.dependencies]
+dwg = { path = "crates/dwg", version = "0.1.0" }
+dwg-render = { path = "crates/dwg-render", version = "0.1.0" }
+dwg-gl = { path = "crates/dwg-gl", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
