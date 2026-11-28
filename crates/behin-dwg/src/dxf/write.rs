@@ -13,7 +13,7 @@ use crate::objects::{Common, EntityCommon, Object, ObjectData};
 use crate::sections::Value as HeaderValue;
 use crate::version::Version;
 
-/// Options for [`write`].
+/// Options for [`write()`].
 #[derive(Debug, Clone, Default)]
 pub struct WriteOptions {
     /// Binary DXF instead of ASCII.
@@ -22,7 +22,7 @@ pub struct WriteOptions {
     pub version: Option<Version>,
 }
 
-/// What [`write`] could not convert.
+/// What [`write()`] could not convert.
 #[derive(Debug, Clone, Default)]
 pub struct WriteReport {
     /// Objects skipped because their type has no DXF mapping, by type name.

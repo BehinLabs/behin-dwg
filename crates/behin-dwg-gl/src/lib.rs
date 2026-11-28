@@ -64,7 +64,7 @@ pub struct Vtx {
 }
 
 /// Line detail levels: 0 is the drawing's own polylines, level k is
-/// simplified with a tolerance of [`tolerance`]`(k)`.
+/// simplified with a tolerance of `tolerance``(k)`.
 pub const LEVELS: usize = 8;
 
 /// The simplification tolerance of level `k` (>= 1), in drawing units, for a

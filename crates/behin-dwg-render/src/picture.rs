@@ -27,7 +27,7 @@ pub struct Picture {
     pub corners: [[f64; 2]; 4],
     /// The layer the frame is on (as the entity has it: see `Look::layer`).
     pub layer: u32,
-    /// The top-level entity and the source entity (as for a [`Prim`]), so a
+    /// The top-level entity and the source entity (as for a `Prim`), so a
     /// selection can keep or leave out the picture.
     pub entity: u64,
     pub source: u64,

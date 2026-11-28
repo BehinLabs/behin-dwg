@@ -1,6 +1,6 @@
 //! DXF → Drawing.
 //!
-//! Objects are built from their tags with the same [`DxfBody`] descriptions
+//! Objects are built from their tags with the same `DxfBody` descriptions
 //! the writer uses. The structure DXF leaves implicit is then derived: table
 //! control objects and their entry lists, block headers' entity lists, the
 //! owners of attributes and vertices, R13–R2000 entity links, entity modes,

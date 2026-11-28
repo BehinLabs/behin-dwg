@@ -223,7 +223,7 @@ thread_local! {
 const REPAIRS_KEPT: usize = 50;
 
 /// The repairs of the last [`read`] on this thread: the total, and the first
-/// [`REPAIRS_KEPT`].
+/// `REPAIRS_KEPT`.
 pub fn repairs() -> (usize, Vec<Repair>) {
     REPAIRS.with(|r| r.borrow().clone())
 }

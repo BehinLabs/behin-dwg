@@ -2,7 +2,11 @@ use thiserror::Error;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Everything that can go wrong reading, converting or writing a drawing.
+///
+/// New variants may be added in a minor release: match with a wildcard arm.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum Error {
     /// A read ran past the end of the available data (or past an imposed bit limit).
     #[error("unexpected end of data at bit {bit} (needed {needed} more bits)")]

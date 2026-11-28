@@ -553,31 +553,35 @@ fn draw_prim(
             let b = [origin[0] + dir[0] * reach, origin[1] + dir[1] * reach];
             cv.line(pt(a), pt(b), hair, stroke, None, 0.0);
         }
-        Shape::Text(t)
-            if !fonts.shx.is_empty()
-                && let Some(strokes) = fonts.shx.strokes(t) =>
-        {
-            // An SHX text kept whole: its strokes, drawn as the polylines
-            // an eagerly built view has for it.
-            let dash = p
-                .dashing
-                .as_ref()
-                .and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * s));
-            for pts in &strokes {
-                let mut phase = 0.0;
-                for w in pts.windows(2) {
-                    let (pa, pb) = (pt(w[0]), pt(w[1]));
-                    cv.line(pa, pb, hair, stroke, dash.as_deref(), phase);
-                    phase += (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
-                }
-            }
-        }
         Shape::Text(t) => {
-            let polys: Vec<Vec<[f64; 2]>> = text_polygons(t, &o.fonts, fonts)
-                .iter()
-                .map(|poly| poly.iter().map(|&q| pt(q)).collect())
-                .collect();
-            cv.fill_nonzero(&polys, stroke);
+            // `if let` guards need Rust 1.95+; the MSRV is 1.88.
+            let shx = if fonts.shx.is_empty() {
+                None
+            } else {
+                fonts.shx.strokes(t)
+            };
+            if let Some(strokes) = shx {
+                // An SHX text kept whole: its strokes, drawn as the polylines
+                // an eagerly built view has for it.
+                let dash = p
+                    .dashing
+                    .as_ref()
+                    .and_then(|(pat, k)| crate::svg::dash_lengths(&pat.dashes, k * s));
+                for pts in &strokes {
+                    let mut phase = 0.0;
+                    for w in pts.windows(2) {
+                        let (pa, pb) = (pt(w[0]), pt(w[1]));
+                        cv.line(pa, pb, hair, stroke, dash.as_deref(), phase);
+                        phase += (pb[0] - pa[0]).hypot(pb[1] - pa[1]);
+                    }
+                }
+            } else {
+                let polys: Vec<Vec<[f64; 2]>> = text_polygons(t, &o.fonts, fonts)
+                    .iter()
+                    .map(|poly| poly.iter().map(|&q| pt(q)).collect())
+                    .collect();
+                cv.fill_nonzero(&polys, stroke);
+            }
         }
         Shape::Hatch(hd) => {
             let rings: Vec<Vec<[f64; 2]>> = hd

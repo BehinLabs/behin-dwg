@@ -18,6 +18,7 @@ const OBJECT_BATCH: usize = 2048;
 /// The stages of loading a drawing, reported by
 /// [`Drawing::from_bytes_with_progress`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LoadStage {
     /// Reading the container: decompressing and checking the sections.
     Container,

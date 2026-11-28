@@ -219,6 +219,8 @@ fn convert_file(
                 behin_dwg::LoadStage::Container => 0.02,
                 behin_dwg::LoadStage::Sections => 0.08,
                 behin_dwg::LoadStage::Objects => 0.10 + 0.78 * done as f64 / total.max(1) as f64,
+                // A stage added later: report the end of decoding.
+                _ => 0.88,
             };
             bar.set(at(local), &format!("decoding {name_in}"));
         };

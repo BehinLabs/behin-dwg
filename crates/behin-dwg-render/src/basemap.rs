@@ -184,7 +184,7 @@ fn bend(c: &[[f64; 2]; 4], centre: [f64; 2]) -> f64 {
 
 /// A tile as pictures of the drawing (under its shapes: they have no layer):
 /// the whole tile when a parallelogram draws it faithfully, else split into
-/// cells (four, then four each, down to [`MAX_SPLIT`]) until each is flat
+/// cells (four, then four each, down to `MAX_SPLIT`) until each is flat
 /// enough, so a tile bends with the projection instead of being drawn as one
 /// quad. All cells share the raster. A part the drawing cannot place at all
 /// is left out.

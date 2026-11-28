@@ -1995,7 +1995,7 @@ fn entity_materials(recs: &[Rec]) -> std::collections::HashMap<i64, u64> {
 }
 
 /// [`faces`], each with the name of its surface in the file (see
-/// [`surface_name`]), `none` for a face that has no surface record.
+/// `surface_name`), `none` for a face that has no surface record.
 pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
     let recs = &*resolve_refs(recs);
     let xf = body_transform(recs);

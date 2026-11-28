@@ -182,7 +182,7 @@ impl Template {
         self.id
     }
 
-    /// The shapes as recorded (in the order of every [`Template::project`]).
+    /// The shapes as recorded (in the order of every `Template::project`).
     pub fn prims(&self) -> &[Prim] {
         &self.prims
     }

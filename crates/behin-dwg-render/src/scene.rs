@@ -432,6 +432,7 @@ pub struct LoadProgress {
 
 /// The steps of loading, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum LoadStep {
     Reading,
     /// Reading a DXF's tags and converting (no finer progress is known).
@@ -1032,6 +1033,8 @@ impl Document {
                         behin_dwg::LoadStage::Container => LoadStep::Container,
                         behin_dwg::LoadStage::Sections => LoadStep::Sections,
                         behin_dwg::LoadStage::Objects => LoadStep::Objects,
+                        // A stage this renderer does not know yet: show the last step.
+                        _ => LoadStep::Objects,
                     };
                     p.set(step, done, total);
                 }

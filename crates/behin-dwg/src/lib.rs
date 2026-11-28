@@ -2,6 +2,32 @@
 //! following the *Open Design Specification for .dwg files*.
 //!
 //! Section numbers in comments (e.g. "§2.13") refer to that specification.
+//!
+//! "AutoCAD", "DWG" and "DXF" are trademarks of their owners; this crate is not
+//! affiliated with or endorsed by Autodesk or the Open Design Alliance.
+//!
+//! # Example
+//!
+//! Open a drawing, count its entities, convert it to DXF and read that back:
+//!
+//! ```
+//! use behin_dwg::Drawing;
+//!
+//! # fn main() -> behin_dwg::Result<()> {
+//! let drawing = Drawing::open("tests/data/subset_entities.dwg")?;
+//! let entities = drawing.entities().count();
+//! assert!(entities > 0);
+//!
+//! let dxf = drawing.to_dxf()?;
+//! let again = Drawing::from_dxf(&dxf)?;
+//! assert!(again.entities().count() > 0);
+//!
+//! // Writing back keeps unedited objects byte-identical.
+//! let bytes = drawing.to_bytes()?;
+//! assert_eq!(Drawing::from_bytes(&bytes)?.entities().count(), entities);
+//! # Ok(())
+//! # }
+//! ```
 
 #![allow(clippy::chunks_exact_to_as_chunks)] // `chunks_exact` reads as well and predates `as_chunks`
 

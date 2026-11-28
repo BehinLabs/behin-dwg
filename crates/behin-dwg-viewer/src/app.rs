@@ -2214,29 +2214,37 @@ impl App {
         let centre = self.turn_center.unwrap_or(self.view.center);
         let world = match self.orbit_pivot {
             Some(p) => p,
-            // Looking along the plane the line of sight never meets it (or
-            // meets it far away): use the middle depth of the drawing instead.
             // Zoomed in on part of the drawing: turn about what is shown
             // there, at the depth of the geometry near the screen centre.
-            None if let Some(d) = self
-                .orbiting
-                .then(|| self.depth_near(&old, centre))
-                .flatten() =>
-            {
-                old.unproject(centre, d)
-            }
-            None if old.k.abs() > 0.2 => old
-                .unproject_at_height(centre, 0.5 * (zlo + zhi))
-                .unwrap_or_else(|| old.unproject(centre, mid)),
+            // (A `match` guard with `if let` needs Rust 1.95+; the MSRV is 1.88.)
             None => {
-                let depth = match &self.geom.world {
-                    Some(w) => {
-                        let b = w.scene.bbox;
-                        old.apply3([(b[0] + b[3]) / 2.0, (b[1] + b[4]) / 2.0, 0.5 * (zlo + zhi)])[2]
-                    }
-                    None => mid,
+                let near = if self.orbiting {
+                    self.depth_near(&old, centre)
+                } else {
+                    None
                 };
-                old.unproject(centre, depth)
+                if let Some(d) = near {
+                    old.unproject(centre, d)
+                } else if old.k.abs() > 0.2 {
+                    // Looking along the plane the line of sight never meets it
+                    // (or meets it far away): use the middle depth of the
+                    // drawing instead.
+                    old.unproject_at_height(centre, 0.5 * (zlo + zhi))
+                        .unwrap_or_else(|| old.unproject(centre, mid))
+                } else {
+                    let depth = match &self.geom.world {
+                        Some(w) => {
+                            let b = w.scene.bbox;
+                            old.apply3([
+                                (b[0] + b[3]) / 2.0,
+                                (b[1] + b[4]) / 2.0,
+                                0.5 * (zlo + zhi),
+                            ])[2]
+                        }
+                        None => mid,
+                    };
+                    old.unproject(centre, depth)
+                }
             }
         };
         if self.orbiting {
