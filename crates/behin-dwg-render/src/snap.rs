@@ -20,33 +20,51 @@ use crate::scene::{Affine, Document, Geometry, P, Shape, is_z_axis, ocs_axes};
 
 /// Snap modes: a bit set of [`SnapKind::bit`]s.
 pub mod modes {
+    /// Snap to ends.
     pub const END: u32 = 1;
+    /// Snap to midpoints.
     pub const MID: u32 = 1 << 1;
+    /// Snap to centres.
     pub const CENTER: u32 = 1 << 2;
+    /// Snap to nodes (POINT entities).
     pub const NODE: u32 = 1 << 3;
+    /// Snap to insertion points.
     pub const INSERT: u32 = 1 << 4;
+    /// Snap to intersections.
     pub const INTERSECTION: u32 = 1 << 5;
+    /// Snap to the foot of a perpendicular.
     pub const PERPENDICULAR: u32 = 1 << 6;
+    /// Snap to the nearest point on a line.
     pub const NEAREST: u32 = 1 << 7;
     /// What a surveyor wants on by default (the point-like snaps).
     pub const DEFAULT: u32 = END | MID | CENTER | NODE | INSERT | INTERSECTION;
+    /// Every mode.
     pub const ALL: u32 = DEFAULT | PERPENDICULAR | NEAREST;
 }
 
 /// What a snap landed on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapKind {
+    /// The end of a line, arc or polyline.
     End,
+    /// The midpoint of a segment.
     Mid,
+    /// The centre of a circle or arc.
     Center,
+    /// A POINT entity.
     Node,
+    /// The insertion point of a block.
     Insert,
+    /// The crossing of two drawn segments.
     Intersection,
+    /// The foot of the perpendicular from the query's `from` point.
     Perpendicular,
+    /// The nearest point on a drawn line.
     Nearest,
 }
 
 impl SnapKind {
+    /// This kind's bit in a [`modes`] set.
     pub fn bit(self) -> u32 {
         match self {
             SnapKind::End => modes::END,
@@ -75,8 +93,11 @@ impl SnapKind {
 /// when the entity said so (its own XYZ).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SnapHit {
+    /// What the snap landed on.
     pub kind: SnapKind,
+    /// The snapped point, in the geometry's space.
     pub p: P,
+    /// The point's drawing coordinates, when the entity gave its own XYZ.
     pub world: Option<[f64; 3]>,
 }
 
@@ -90,6 +111,7 @@ pub struct SnapQuery<'a> {
     pub modes: u32,
     /// The point measured from, for [`SnapKind::Perpendicular`].
     pub from: Option<P>,
+    /// Whether the layer with this index is visible (hidden layers are not snapped to).
     pub visible: &'a dyn Fn(u32) -> bool,
     /// For [`snap`]: the transform taking model-space drawing coordinates
     /// into the geometry's space (the view's [`Affine`]), when the geometry
@@ -350,16 +372,19 @@ pub enum PieceShape<'a> {
     Poly(&'a [P], bool),
     /// One segment of a 3D line, projected.
     Segment([P; 2]),
+    /// A point.
     Point(P),
 }
 
 /// A drawn piece of an entity, in the tap's space.
 pub struct Piece<'a> {
+    /// Layer index, as `Prim::layer`.
     pub layer: u32,
     /// The top-level entity (an INSERT for what its block draws).
     pub entity: u64,
     /// The object it is drawn from.
     pub source: u64,
+    /// The drawn shape.
     pub shape: PieceShape<'a>,
 }
 

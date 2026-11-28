@@ -13,22 +13,30 @@ use crate::error::{Error, Result};
 /// One value of a record.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tok {
+    /// Integer.
     Int(i64),
+    /// Floating-point number.
     Real(f64),
+    /// String.
     Str(String),
+    /// Boolean.
     Bool(bool),
     /// A reference to another record by index (-1: none).
     Ptr(i64),
     /// A position or direction (SAB keeps these together).
     Vec3([f64; 3]),
+    /// Start of a nested sub-type block (SAB).
     SubStart,
+    /// End of a nested sub-type block (SAB).
     SubEnd,
 }
 
+/// One record of the model: a name and its values.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rec {
     /// For example `edge`, `ellipse-curve`.
     pub name: String,
+    /// The record's values in file order.
     pub toks: Vec<Tok>,
 }
 
@@ -1374,6 +1382,7 @@ impl NurbsSurface {
         cross(su, sv)
     }
 
+    /// The point on the surface at parameters (`u`, `v`).
     pub fn eval(&self, u: f64, v: f64) -> V3 {
         // The usual degrees (up to 7) use small arrays.
         if self.degree[0] < 8 && self.degree[1] < 8 {
@@ -1782,32 +1791,52 @@ pub fn wires(recs: &[Rec]) -> Vec<(Vec<V3>, Option<u32>)> {
 /// The geometry a face lies on, in world coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Surface {
+    /// A plane.
     Plane {
+        /// A point on the plane.
         origin: V3,
+        /// Unit normal.
         normal: V3,
     },
     /// A cylinder (`sin` 0) or a cone: `major` runs from the axis to the
     /// surface at u = 0 (its length is the radius); `ratio` is the ellipse
     /// ratio of the section.
     Cone {
+        /// A point on the axis.
         center: V3,
+        /// Unit direction of the axis.
         axis: V3,
+        /// Vector from the axis to the surface at u = 0.
         major: V3,
+        /// Ellipse ratio of the section.
         ratio: f64,
+        /// Sine of the half angle of the cone (0 for a cylinder).
         sin: f64,
+        /// Cosine of the half angle of the cone.
         cos: f64,
     },
+    /// A sphere.
     Sphere {
+        /// Center of the sphere.
         center: V3,
+        /// Radius.
         radius: f64,
+        /// Unit direction at u = 0, perpendicular to the pole direction.
         uvec: V3,
+        /// Unit direction of the pole.
         pole: V3,
     },
+    /// A torus.
     Torus {
+        /// Center of the torus.
         center: V3,
+        /// Unit direction of the axis.
         axis: V3,
+        /// Major radius (signed; negative for the lemon form when the tube is wider than the ring).
         major: f64,
+        /// Minor (tube) radius; negative when the tube angle is shifted by a half turn.
         minor: f64,
+        /// Unit direction at u = 0, perpendicular to the axis.
         uvec: V3,
     },
     /// A spline surface (a loft, a blend, ...): its approximating NURBS.
@@ -1821,8 +1850,11 @@ pub enum Surface {
 /// surface's reversed, and the colour the model gives the face.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Face {
+    /// Boundary loops: closed polylines of world-coordinate points, the first point not repeated.
     pub loops: Vec<Vec<V3>>,
+    /// The surface the face lies on.
     pub surface: Surface,
+    /// Whether the face normal is the reverse of the surface normal.
     pub reversed: bool,
     /// The face's own colour: an ACIS colour index (0 to 255, 256 for
     /// "by layer", 257 for "by block"), or a true colour (see

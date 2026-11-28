@@ -16,7 +16,9 @@ use crate::version::Version;
 /// What a stream needs to know to interpret version-dependent codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ctx {
+    /// DWG version the stream belongs to.
     pub version: Version,
+    /// Codepage used for `T` (pre-R2007 text) strings.
     pub codepage: Codepage,
     /// Whether `T`/`TU` strings carry a NUL terminator (counted in their length). This
     /// depends on the application that wrote the file and on the section. Readers
@@ -25,6 +27,7 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// A context for `version` with the default codepage and NUL-terminated `T` strings.
     pub fn new(version: Version) -> Self {
         Ctx {
             version,
@@ -33,10 +36,12 @@ impl Ctx {
         }
     }
 
+    /// This context with `codepage` replaced.
     pub fn with_codepage(self, codepage: Codepage) -> Self {
         Ctx { codepage, ..self }
     }
 
+    /// This context with `t_nul` replaced.
     pub fn with_t_nul(self, t_nul: bool) -> Self {
         Ctx { t_nul, ..self }
     }
@@ -45,21 +50,29 @@ impl Ctx {
 /// The unparsed remainder of each stream of an object, kept verbatim.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rest {
+    /// Unparsed remainder of the main data stream.
     pub data: BitWriter,
+    /// Unparsed remainder of the string stream (R2007+).
     pub strings: BitWriter,
+    /// Unparsed remainder of the handle stream.
     pub handles: BitWriter,
 }
 
 impl Rest {
+    /// True when all three remainders are empty.
     pub fn is_empty(&self) -> bool {
         self.data.bit_len() == 0 && self.strings.bit_len() == 0 && self.handles.bit_len() == 0
     }
 }
 
+/// One description of a binary layout that both a [`Decoder`] and an [`Encoder`] implement. Method names are the spec's bit-code names (§2).
 pub trait BitIo {
+    /// The version, codepage and string conventions of this stream.
     fn ctx(&self) -> Ctx;
+    /// True for a [`Decoder`] (values are overwritten), false for an [`Encoder`] (values are written).
     fn is_reading(&self) -> bool;
 
+    /// Shorthand for `self.ctx().version`.
     fn version(&self) -> Version {
         self.ctx().version
     }
@@ -69,22 +82,39 @@ pub trait BitIo {
         (0, 0)
     }
 
+    /// `B`: a single bit.
     fn b(&mut self, v: &mut bool) -> Result<()>;
+    /// `BB`: two bits.
     fn bb(&mut self, v: &mut u8) -> Result<()>;
+    /// `3B`: 1 to 3 bits, yielding 0, 2, 6 or 7.
     fn b3(&mut self, v: &mut u8) -> Result<()>;
+    /// `BS`: bit short (signed 16-bit).
     fn bs(&mut self, v: &mut i16) -> Result<()>;
+    /// `BL`: bit long (signed 32-bit).
     fn bl(&mut self, v: &mut i32) -> Result<()>;
+    /// `BLL`: bit long long (unsigned 64-bit).
     fn bll(&mut self, v: &mut u64) -> Result<()>;
+    /// `BD`: bit double.
     fn bd(&mut self, v: &mut f64) -> Result<()>;
+    /// `DD`: bit double with default; when the code says "same as default" the value is `default`.
     fn dd(&mut self, v: &mut f64, default: f64) -> Result<()>;
+    /// `RC`: raw byte.
     fn rc(&mut self, v: &mut u8) -> Result<()>;
+    /// `RS`: raw little-endian 16-bit integer.
     fn rs(&mut self, v: &mut i16) -> Result<()>;
+    /// `RL`: raw little-endian 32-bit integer.
     fn rl(&mut self, v: &mut i32) -> Result<()>;
+    /// `RLL`: raw little-endian 64-bit integer.
     fn rll(&mut self, v: &mut u64) -> Result<()>;
+    /// `RD`: raw little-endian IEEE double.
     fn rd(&mut self, v: &mut f64) -> Result<()>;
+    /// `MC`: signed modular char (variable-length, 7 bits per byte).
     fn mc(&mut self, v: &mut i64) -> Result<()>;
+    /// `MC`, unsigned form.
     fn umc(&mut self, v: &mut u64) -> Result<()>;
+    /// `MS`: modular short (unsigned; used for object sizes).
     fn ms(&mut self, v: &mut u32) -> Result<()>;
+    /// `OT`: object type code.
     fn ot(&mut self, v: &mut u16) -> Result<()>;
     /// Raw bytes; when reading, `v` is replaced by `n` bytes from the stream.
     fn bytes(&mut self, v: &mut Vec<u8>, n: usize) -> Result<()>;
@@ -96,6 +126,7 @@ pub trait BitIo {
     fn t(&mut self, v: &mut String) -> Result<()>;
     /// `TU`: UTF-16 text, routed to the string stream when there is one.
     fn tu(&mut self, v: &mut String) -> Result<()>;
+    /// A 16-byte section sentinel; `what` names it for errors.
     fn sentinel(&mut self, s: &[u8; 16], what: &'static str) -> Result<()>;
     /// Reading: take everything left in each stream. Writing: append it back.
     fn rest(&mut self, r: &mut Rest) -> Result<()>;
@@ -113,22 +144,26 @@ pub trait BitIo {
         }
     }
 
+    /// `2BD`: two bit doubles.
     fn bd2(&mut self, p: &mut Point2) -> Result<()> {
         self.bd(&mut p.x)?;
         self.bd(&mut p.y)
     }
 
+    /// `3BD`: three bit doubles.
     fn bd3(&mut self, p: &mut Point3) -> Result<()> {
         self.bd(&mut p.x)?;
         self.bd(&mut p.y)?;
         self.bd(&mut p.z)
     }
 
+    /// `2RD`: two raw doubles.
     fn rd2(&mut self, p: &mut Point2) -> Result<()> {
         self.rd(&mut p.x)?;
         self.rd(&mut p.y)
     }
 
+    /// `3RD`: three raw doubles.
     fn rd3(&mut self, p: &mut Point3) -> Result<()> {
         self.rd(&mut p.x)?;
         self.rd(&mut p.y)?;
@@ -204,9 +239,13 @@ pub trait BitIo {
 /// Reads values from up to three streams: main data, strings (R2007+) and handles.
 /// A missing string or handle stream means those values are inline in `data`.
 pub struct Decoder<'a> {
+    /// The main data stream.
     pub data: BitReader<'a>,
+    /// The string stream (R2007+), if the object has one.
     pub strings: Option<BitReader<'a>>,
+    /// The handle stream, if the object has one.
     pub handles: Option<BitReader<'a>>,
+    /// Version, codepage and string conventions.
     pub ctx: Ctx,
     /// Whether the first non-empty `T` string read was NUL-terminated.
     pub t_nul_seen: Option<bool>,
@@ -355,9 +394,13 @@ impl BitIo for Decoder<'_> {
 
 /// Writes values to up to three streams, mirroring [`Decoder`].
 pub struct Encoder {
+    /// The main data stream.
     pub data: BitWriter,
+    /// The string stream (R2007+), if written.
     pub strings: Option<BitWriter>,
+    /// The handle stream, if written.
     pub handles: Option<BitWriter>,
+    /// Version, codepage and string conventions.
     pub ctx: Ctx,
     /// Per-string stored forms to reproduce, in order (from [`Decoder::t_styles`]).
     /// Strings beyond the plan use `ctx.t_nul`.
@@ -383,8 +426,11 @@ impl Encoder {
 /// NUL counted in the length (possibly a lone NUL for an empty string).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StrStyle {
+    /// Length 0: no characters and no terminator.
     Empty,
+    /// Characters without a terminator.
     Bare,
+    /// Characters followed by a NUL counted in the length (a lone NUL for an empty string).
     Nul,
 }
 

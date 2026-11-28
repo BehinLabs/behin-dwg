@@ -20,9 +20,13 @@ use crate::version::Version;
 /// What the generated sections are made from.
 #[derive(Debug, Clone, Default)]
 pub struct NewFile<'a> {
+    /// Header variables by name (without `$`); missing ones read as zero or empty.
     pub vars: Option<&'a BTreeMap<&'static str, Value>>,
+    /// Number of objects in the drawing, for the object free-space section.
     pub num_objects: usize,
+    /// `MEASUREMENT` value (0 imperial, 1 metric).
     pub measurement: u16,
+    /// Name written as the last user to save the file.
     pub last_saved_by: String,
 }
 

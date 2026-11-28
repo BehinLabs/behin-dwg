@@ -5,6 +5,7 @@ use crate::objects::Body;
 /// §20.4.6 BLOCK (4).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Block {
+    /// Block name (DXF group 2).
     pub name: String,
 }
 

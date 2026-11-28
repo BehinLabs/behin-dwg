@@ -116,6 +116,7 @@ fn database() -> Option<Arc<Database>> {
     fonts().db.clone()
 }
 
+/// Whether the installed-font scan has finished.
 pub fn ready() -> bool {
     fonts().db.is_some()
 }
@@ -123,7 +124,9 @@ pub fn ready() -> bool {
 /// A font ready to be handed to egui.
 #[derive(Clone)]
 pub struct Found {
+    /// The font file's bytes.
     pub data: Vec<u8>,
+    /// The face's index within the font file (for font collections).
     pub index: u32,
     /// Italic was asked for but the face found is upright: shear it.
     pub synth_italic: bool,
@@ -364,15 +367,22 @@ fn pick(db: &Database, spec: &FontSpec) -> Option<(fontdb::ID, String, bool, boo
 /// is looked up.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Script {
+    /// Arabic script.
     Arabic,
+    /// Hebrew script.
     Hebrew,
+    /// Chinese and Japanese ideographs and kana.
     Cjk,
+    /// Korean Hangul.
     Hangul,
+    /// Thai script.
     Thai,
+    /// Devanagari script.
     Devanagari,
 }
 
 impl Script {
+    /// The script `c` belongs to, or `None` when the default fonts cover it.
     pub fn of(c: char) -> Option<Script> {
         Some(match c as u32 {
             0x0600..=0x06FF
@@ -443,7 +453,9 @@ pub fn scripts_in(text: &str, out: &mut HashSet<Script>) {
 
 /// Where a script's fallback font search stands.
 pub enum Lookup {
+    /// The search has not finished (or has not started); ask again later.
     Pending,
+    /// The search is done: the font found, or `None` when no installed font covers the script.
     Ready(Option<Found>),
 }
 

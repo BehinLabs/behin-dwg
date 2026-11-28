@@ -12,6 +12,7 @@ pub struct Dictionary {
     pub r14_unknown: u8,
     /// R2000+.
     pub cloning_flag: i16,
+    /// Hard-owner flag (DXF 280): non-zero when the entries are hard-owned by the dictionary.
     pub hard_owner: u8,
     /// (name, item handle) pairs.
     pub entries: Vec<(String, HandleRef)>,
@@ -21,6 +22,7 @@ pub struct Dictionary {
 }
 
 impl Dictionary {
+    /// An empty DICTIONARYWDFLT (dictionary with a default entry).
     pub fn with_default() -> Self {
         Dictionary {
             with_default: true,

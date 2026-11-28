@@ -29,9 +29,13 @@ use crate::version::Version;
 /// Values the HEADER section holds that are not DWG header variables.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HeaderExtras {
+    /// Maintenance version (`$ACADMAINTVER`); 0 when absent.
     pub maint_version: i32,
+    /// DWG codepage number (from `$DWGCODEPAGE`); the default codepage when absent.
     pub codepage: u16,
+    /// `$LASTSAVEDBY` (R2004+), when present.
     pub last_saved_by: Option<String>,
+    /// `$MEASUREMENT` (0 imperial, 1 metric), when present.
     pub measurement: Option<u16>,
 }
 
@@ -42,6 +46,7 @@ pub const LINEWEIGHTS: [i16; 24] = [
     211,
 ];
 
+/// The lineweight in 1/100 mm for a DWG lineweight index; 29, 30 and 31 give -1 (BYLAYER), -2 (BYBLOCK) and -3 (DEFAULT), and an unknown index gives -3.
 pub fn lineweight_from_index(i: u8) -> i16 {
     match i {
         29 => -1,
@@ -51,6 +56,7 @@ pub fn lineweight_from_index(i: u8) -> i16 {
     }
 }
 
+/// The DWG lineweight index for a lineweight in 1/100 mm (the first index at least that wide, else the widest); -1, -2 and -3 give 29, 30 and 31.
 pub fn lineweight_to_index(w: i16) -> u8 {
     match w {
         -1 => 29,
@@ -105,6 +111,7 @@ pub fn acadver(v: Version) -> &'static str {
     std::str::from_utf8(v.magic()).unwrap_or("AC1015")
 }
 
+/// The version for an `$ACADVER` string such as `AC1015`; `None` if unknown.
 pub fn version_from_acadver(s: &str) -> Option<Version> {
     Version::from_magic(s.trim().as_bytes()).ok()
 }
@@ -253,10 +260,12 @@ fn value_tags(_name: &str, v: &Value, codes: &[i16], names: &dyn Names) -> Optio
 /// The `$NAME` groups of a HEADER section.
 #[derive(Debug, Clone, Default)]
 pub struct HeaderTags {
+    /// The tags after each group code 9 marker, keyed by variable name without `$`.
     pub groups: BTreeMap<String, Vec<Tag>>,
 }
 
 impl HeaderTags {
+    /// Splits the tags of a HEADER section into groups at each group code 9 (`$NAME`) tag.
     pub fn parse(section: &[Tag]) -> HeaderTags {
         let mut groups: BTreeMap<String, Vec<Tag>> = BTreeMap::new();
         let mut cur: Option<String> = None;
@@ -281,10 +290,12 @@ impl HeaderTags {
         self.groups.get(name)?.first().map(|t| &t.value)
     }
 
+    /// The version given by `$ACADVER`, if present and known.
     pub fn version(&self) -> Option<Version> {
         version_from_acadver(self.first("ACADVER")?.as_str()?)
     }
 
+    /// The values read from `$ACADMAINTVER`, `$DWGCODEPAGE`, `$LASTSAVEDBY` and `$MEASUREMENT`, with defaults for missing ones.
     pub fn extras(&self) -> HeaderExtras {
         HeaderExtras {
             maint_version: self

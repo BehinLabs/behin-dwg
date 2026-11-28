@@ -7,56 +7,92 @@ use crate::version::Version;
 /// One gradient colour (R2004+).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GradientColor {
+    /// Position of the colour along the gradient, 0 to 1 (DXF group 463).
     pub value: f64,
+    /// A short of unknown meaning, kept for round trips.
     pub unknown: i16,
+    /// Colour as stored (DXF group 421, packed RGB).
     pub rgb: i32,
+    /// Byte read and written unchanged.
     pub ignored: u8,
 }
 
 /// R2004+ gradient fill data.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Gradient {
+    /// Non-zero when the hatch is a gradient fill (DXF group 450).
     pub is_gradient: i32,
+    /// Reserved value (DXF group 451).
     pub reserved: i32,
+    /// Gradient angle in radians (DXF group 460 holds degrees).
     pub angle: f64,
+    /// Gradient shift (DXF group 461).
     pub shift: f64,
+    /// Non-zero for a one-colour gradient (DXF group 452).
     pub single_color: i32,
+    /// Tint of a one-colour gradient (DXF group 462).
     pub tint: f64,
+    /// Colour stops of the gradient.
     pub colors: Vec<GradientColor>,
+    /// Gradient name, e.g. `LINEAR` (DXF group 470).
     pub name: String,
 }
 
 /// A boundary path segment.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Segment {
+    /// A straight edge.
     Line {
+        /// Start point in the hatch's OCS (DXF group 10).
         start: Point2,
+        /// End point in the hatch's OCS (DXF group 11).
         end: Point2,
     },
+    /// A circular arc edge.
     Arc {
+        /// Centre point (DXF group 10).
         center: Point2,
+        /// Radius (DXF group 40).
         radius: f64,
+        /// Start angle in radians (DXF group 50 holds degrees).
         start_angle: f64,
+        /// End angle in radians (DXF group 51 holds degrees).
         end_angle: f64,
+        /// The arc runs counter-clockwise (DXF group 73).
         ccw: bool,
     },
+    /// An elliptical arc edge.
     Ellipse {
+        /// Centre point (DXF group 10).
         center: Point2,
+        /// Endpoint of the major axis relative to the centre (DXF group 11).
         major_end: Point2,
+        /// Ratio of the minor axis length to the major axis length (DXF group 40).
         ratio: f64,
+        /// Start angle in radians (DXF group 50 holds degrees).
         start_angle: f64,
+        /// End angle in radians (DXF group 51 holds degrees).
         end_angle: f64,
+        /// The arc runs counter-clockwise (DXF group 73).
         ccw: bool,
     },
+    /// A spline edge.
     Spline {
+        /// Degree of the spline (DXF group 94).
         degree: i32,
+        /// The spline is rational, so control points carry weights (DXF group 73).
         rational: bool,
+        /// The spline is periodic (DXF group 74).
         periodic: bool,
+        /// Knot vector (DXF group 40).
         knots: Vec<f64>,
+        /// Control points with their weights (DXF groups 10 and 42).
         control_points: Vec<(Point2, f64)>,
         /// R2010+.
         fit_points: Vec<Point2>,
+        /// Tangent at the start, stored only with fit points (DXF group 12).
         start_tangent: Point2,
+        /// Tangent at the end, stored only with fit points (DXF group 13).
         end_tangent: Point2,
     },
     /// An unknown segment type code; the rest of the hatch is not decoded.
@@ -184,13 +220,19 @@ impl Segment {
 /// A boundary path.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BoundaryPath {
+    /// Boundary path type flags (DXF group 92): 1 external, 2 polyline, 4 derived, 8 textbox, 16
+    /// outermost.
     pub flags: i32,
     /// Edge paths (flag bit 2 clear).
     pub segments: Vec<Segment>,
     /// Polyline paths (flag bit 2 set): (point, bulge).
     pub has_bulges: bool,
+    /// Polyline paths: the polyline is closed (DXF group 73).
     pub closed: bool,
+    /// Polyline paths: (vertex, bulge) pairs (DXF groups 10 and 42); the bulge is stored only when
+    /// `has_bulges` is set.
     pub polyline: Vec<(Point2, f64)>,
+    /// Number of source boundary objects this path references (DXF group 97).
     pub num_boundary_handles: usize,
 }
 
@@ -240,9 +282,13 @@ impl BoundaryPath {
 /// A pattern definition line.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PatternLine {
+    /// Line angle in radians (DXF group 53 holds degrees).
     pub angle: f64,
+    /// Base point of the line (DXF groups 43 and 44).
     pub base: Point2,
+    /// Offset between successive lines (DXF groups 45 and 46).
     pub offset: Point2,
+    /// Dash lengths: positive dash, negative gap, zero dot (DXF group 49).
     pub dashes: Vec<f64>,
 }
 
@@ -251,20 +297,35 @@ pub struct PatternLine {
 pub struct Hatch {
     /// R2004+.
     pub gradient: Gradient,
+    /// OCS Z of the hatch (DXF group 30).
     pub elevation: f64,
+    /// Extrusion direction (the hatch plane's normal, DXF group 210).
     pub extrusion: Point3,
+    /// Hatch pattern name (DXF group 2), e.g. `SOLID`.
     pub name: String,
+    /// Solid fill rather than a pattern (DXF group 70).
     pub solid_fill: bool,
+    /// The hatch is associative with its boundary (DXF group 71).
     pub associative: bool,
+    /// Boundary paths.
     pub paths: Vec<BoundaryPath>,
+    /// Hatch style (DXF group 75): 0 normal, 1 outer, 2 ignore.
     pub style: i16,
+    /// Pattern type (DXF group 76): 0 user-defined, 1 predefined, 2 custom.
     pub pattern_type: i16,
+    /// Pattern angle in radians (DXF group 52 holds degrees); stored for pattern fills only.
     pub angle: f64,
+    /// Pattern scale, or line spacing for a user-defined pattern (DXF group 41).
     pub scale_or_spacing: f64,
+    /// User-defined pattern: a second set of lines at 90 degrees (DXF group 77).
     pub double_hatch: bool,
+    /// Pattern definition lines (DXF group 78 counts them).
     pub pattern_lines: Vec<PatternLine>,
+    /// Pixel size used for associative hatches (DXF group 47); stored when a path has flag 4.
     pub pixel_size: f64,
+    /// Seed points in the OCS (DXF group 10 after group 98).
     pub seed_points: Vec<Point2>,
+    /// Handles of the source boundary objects of all paths, in path order (DXF group 330).
     pub boundary_handles: Vec<HandleRef>,
     /// An unknown boundary segment type was found; the rest is in `rest`.
     pub truncated: bool,

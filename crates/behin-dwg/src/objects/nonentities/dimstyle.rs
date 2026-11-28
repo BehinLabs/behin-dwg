@@ -11,6 +11,7 @@ use crate::sections::header::io_table;
 use crate::sections::header_vars::Var;
 use crate::version::Version;
 
+/// The DIMSTYLE variables, in stored order per version range; same descriptor format as the header variables.
 pub static DIMSTYLE_VARS: &[Var] = crate::vars! {
     [R13, R14]
         B "DIMTOL", B "DIMLIM", B "DIMTIH", B "DIMTOH", B "DIMSE1", B "DIMSE2", B "DIMALT",
@@ -45,19 +46,28 @@ pub static DIMSTYLE_VARS: &[Var] = crate::vars! {
     [R13, R2018] B "FLAG0";
 };
 
+/// A DIMSTYLE table entry: the dimension variables plus the handles they reference.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DimStyle {
+    /// Common table entry data (name, flags, xref block handle).
     pub entry: TableEntry,
+    /// Dimension variable values keyed by variable name (`DIMSCALE`, `DIMTXT`, ...).
     pub vars: BTreeMap<&'static str, Value>,
+    /// Text style handle (DIMTXSTY, DXF 340).
     pub dimtxsty: HandleRef,
     /// R2000+.
     pub dimldrblk: HandleRef,
+    /// Arrow block handle (DIMBLK, DXF 342).
     pub dimblk: HandleRef,
+    /// First arrow block handle (DIMBLK1, DXF 343).
     pub dimblk1: HandleRef,
+    /// Second arrow block handle (DIMBLK2, DXF 344).
     pub dimblk2: HandleRef,
     /// R2007+.
     pub dimltype: HandleRef,
+    /// First extension line linetype handle (DIMLTEX1, DXF 346).
     pub dimltex1: HandleRef,
+    /// Second extension line linetype handle (DIMLTEX2, DXF 347).
     pub dimltex2: HandleRef,
 }
 

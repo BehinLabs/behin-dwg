@@ -43,6 +43,7 @@ impl GeoKind {
         }
     }
 
+    /// A short lowercase name, for display.
     pub fn name(self) -> &'static str {
         match self {
             GeoKind::Unknown => "unknown",
@@ -56,6 +57,7 @@ impl GeoKind {
 /// A drawing's geolocation, from its GEODATA object.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeoLocation {
+    /// What `reference` is: a local grid, a projected grid or longitude / latitude.
     pub kind: GeoKind,
     /// The coordinate system as written (a name, WKT or Autodesk's XML).
     pub cs_text: String,
@@ -73,6 +75,8 @@ pub struct GeoLocation {
 }
 
 impl GeoLocation {
+    /// Reads the location from a GEODATA object: the north direction, the unit scale (metres per
+    /// drawing unit) and the coordinate system.
     pub fn from_geodata(g: &GeoData) -> GeoLocation {
         let north = if g.object_version >= 2 {
             [g.north_direction.x, g.north_direction.y]
@@ -422,7 +426,9 @@ fn autodesk_name(name: &str) -> Option<u32> {
 /// coordinates): grid = base + (p − base) × factor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GroundScale {
+    /// The base point, in drawing coordinates.
     pub base: [f64; 2],
+    /// The factor applied to the distance from the base point; above zero.
     pub factor: f64,
 }
 
@@ -435,7 +441,9 @@ pub struct GeorefOptions {
     /// Metres per drawing unit, where no geolocation says (from `INSUNITS`
     /// or the user). `None`: drawing units are the system's units.
     pub unit_metres: Option<f64>,
+    /// The scale about a base point that turns ground distances into grid ones.
     pub ground: Option<GroundScale>,
+    /// The drawing's own geolocation (from its GEODATA), if any.
     pub location: Option<GeoLocation>,
 }
 
@@ -499,6 +507,8 @@ fn proj(text: &str) -> Result<Proj, String> {
 }
 
 impl Georef {
+    /// Builds the placement; `Err` with a message when the coordinate system cannot be resolved or
+    /// the ground scale factor is not above zero.
     pub fn new(o: &GeorefOptions) -> Result<Georef, String> {
         let wgs84 = proj("EPSG:4326")?;
         if let Some(g) = &o.ground

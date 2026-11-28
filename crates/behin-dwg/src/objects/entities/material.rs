@@ -36,12 +36,15 @@
 
 use crate::bits::{BitIo, BitReader, Ctx, Decoder, Encoder, Rest};
 
+/// A MATERIAL object's decoded data: name, ambient and diffuse colours, diffuse map, opacity and
+/// shininess.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Material {
     /// The material's name (from the strings stream), if it reads.
     pub name: String,
     /// 0xRRGGBB, when the material sets it.
     pub ambient: Option<u32>,
+    /// Diffuse colour as 0xRRGGBB, when the material overrides it.
     pub diffuse: Option<u32>,
     /// The colour methods' factors (ambient, diffuse), as stored.
     pub factors: [f64; 2],
@@ -128,6 +131,8 @@ fn tail_of(name: &str) -> (usize, &'static [u8]) {
 }
 
 impl Material {
+    /// Decodes a material from the unparsed body of a MATERIAL object; `None` when the data does
+    /// not have the known layout.
     pub fn from_rest(rest: &Rest, ctx: Ctx) -> Option<Material> {
         let bits = rest.data.bit_len();
         if bits < 16 {

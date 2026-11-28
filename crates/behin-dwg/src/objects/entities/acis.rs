@@ -19,6 +19,7 @@ const SAT_END_ASM: &[u8] = b"End-of-ASM-data";
 /// The modeller data in one of its two encodings.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AcisData {
+    /// A bit of unknown meaning, kept for round trips.
     pub unknown: bool,
     /// 1: counted blocks; 2: an ACIS file.
     pub version: i16,
@@ -96,25 +97,41 @@ impl AcisData {
     }
 }
 
+/// A 3D transform stored with a wire: three axis vectors, a translation and a uniform scale.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Transform {
+    /// Image of the X axis (first column of the rotation part).
     pub x_axis: Point3,
+    /// Image of the Y axis.
     pub y_axis: Point3,
+    /// Image of the Z axis.
     pub z_axis: Point3,
+    /// Translation applied after the rotation and scale.
     pub translation: Point3,
+    /// Uniform scale factor.
     pub scale: f64,
+    /// The transform includes a rotation.
     pub has_rotation: bool,
+    /// The transform includes a reflection.
     pub has_reflection: bool,
+    /// The transform includes a shear.
     pub has_shear: bool,
 }
 
+/// One wireframe polyline of a body (an isoline or a silhouette edge).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Wire {
+    /// Wire type byte as stored.
     pub wire_type: u8,
+    /// Selection marker of the wire, tying it to a face or edge of the body.
     pub selection_marker: i32,
+    /// Colour index of the wire.
     pub color: i16,
+    /// Index of the wire's source in the modeller data.
     pub acis_index: i32,
+    /// Vertices of the wire polyline.
     pub points: Vec<Point3>,
+    /// Transform of the wire, when stored.
     pub transform: Option<Transform>,
 }
 
@@ -145,23 +162,35 @@ impl Wire {
     }
 }
 
+/// The silhouette wires of a body as seen from one viewport.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Silhouette {
+    /// Identifier of the viewport the silhouette belongs to.
     pub viewport_id: i32,
+    /// Target point of the view.
     pub target: Point3,
+    /// View direction.
     pub direction: Point3,
+    /// Up vector of the view.
     pub up: Point3,
+    /// The view is a perspective projection.
     pub perspective: bool,
+    /// Silhouette wires.
     pub wires: Vec<Wire>,
 }
 
 /// Wireframe data that accompanies the modeller data.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Wireframe {
+    /// Reference point of the wireframe, when stored.
     pub point: Option<Point3>,
+    /// Number of isolines (the ISOLINES setting at creation).
     pub num_isolines: i32,
+    /// The isoline wires are stored in `wires`.
     pub isolines_present: bool,
+    /// Isoline wires of the body.
     pub wires: Vec<Wire>,
+    /// Per-viewport silhouette wires.
     pub silhouettes: Vec<Silhouette>,
 }
 
@@ -244,9 +273,13 @@ impl Wireframe {
 /// zeros.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RevisionGuid {
+    /// First 32 bits of the GUID.
     pub data1: i32,
+    /// Next 16 bits of the GUID.
     pub data2: i16,
+    /// Next 16 bits of the GUID.
     pub data3: i16,
+    /// Last 8 bytes of the GUID.
     pub data4: [u8; 8],
 }
 
@@ -258,11 +291,15 @@ pub struct RevisionGuid {
 /// are also decoded into the fields below (see [`Acis::decode_r2013`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Acis {
+    /// R2013+: the raw in-stream data, written back as it was when set.
     pub r2013_data: crate::bits::BitWriter,
+    /// R2013+: the raw in-stream handles (face materials, then the history), written back as they
+    /// were when set.
     pub r2013_handles: Vec<HandleRef>,
     /// `None` when the "ACIS empty" bit is set (e.g. data moved to the
     /// AcDsPrototype_1b section in R2013+).
     pub data: Option<AcisData>,
+    /// Wireframe (isolines and silhouettes) stored with the body; `None` when absent.
     pub wireframe: Option<Wireframe>,
     /// A second block of modeller data (normally absent).
     pub data2: Option<AcisData>,
@@ -277,6 +314,7 @@ pub struct Acis {
     pub materials: Vec<(i32, i32)>,
     /// R2013+.
     pub revision_flag: bool,
+    /// R2013+: the body's revision GUID (zeros when `revision_flag` is clear).
     pub revision: RevisionGuid,
     /// R2013+: a BL after the revision GUID (0 in every sample).
     pub r2013_end: i32,
@@ -289,6 +327,7 @@ pub struct Acis {
 }
 
 impl Acis {
+    /// An empty REGION body.
     pub fn region() -> Self {
         Acis {
             is_region: true,
@@ -323,6 +362,7 @@ pub(super) fn io_opt_acis<S: BitIo>(s: &mut S, d: &mut Option<AcisData>) -> Resu
 }
 
 impl Acis {
+    /// Whether this body is a REGION (which has no history handle).
     pub fn is_region(&self) -> bool {
         self.is_region
     }
@@ -510,10 +550,15 @@ impl Body for Acis {
 /// the known layout, stay in `extra`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Surface {
+    /// The modeller body, laid out as for 3DSOLID but without a history handle.
     pub body: Acis,
+    /// Number of isolines in the U direction.
     pub u_isolines: i16,
+    /// Number of isolines in the V direction.
     pub v_isolines: i16,
+    /// The undecoded rest of a procedural surface's data.
     pub extra: crate::bits::BitWriter,
+    /// The decoded procedural data of an extruded or revolved surface.
     pub procedural: Option<super::Procedural>,
     kind: super::ProceduralKind,
 }
@@ -698,7 +743,7 @@ mod tests {
     }
 
     /// Some R2013+ surfaces keep an inline SAB in the second block (121
-    /// SURFACEs of `full purgado.dwg`); written from the fields, it stays.
+    /// SURFACEs of one sample drawing); written from the fields, it stays.
     #[test]
     fn r2013_second_block_is_written_from_the_fields() {
         use crate::bits::{Ctx, Encoder};

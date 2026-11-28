@@ -30,6 +30,8 @@
 //! [`GlShared::capture_snapshot`] and [`GlShared::paint_snapshot`].
 //!
 //! The GL calls are `unsafe`; nothing else here is.
+
+#![warn(missing_docs)]
 #![allow(unsafe_code)]
 
 use std::collections::HashMap;
@@ -82,6 +84,7 @@ const MAX_LAYER: u16 = 0xFFFE;
 pub struct GpuIndex {
     /// Identifies the buffers this goes with.
     pub version: u64,
+    /// The drawing point the buffers' coordinates are relative to.
     pub origin: [f64; 2],
     /// Per primitive (and one more): start in the fill index buffer.
     pub fill_off: Vec<u32>,
@@ -110,6 +113,7 @@ pub struct GpuIndex {
     /// Lifted: the 3D boxes (min xyz, max xyz, relative to the scene's
     /// centre) of the blocks and the tiles.
     pub block_box3: Vec<[f64; 6]>,
+    /// The 3D boxes (min xyz, max xyz, relative to the scene's centre) of each tile.
     pub tile_box3: Vec<[f64; 6]>,
     /// How much longer than in the buffers a length can be on screen (the
     /// lifted shapes were simplified in the recorded view), for the level.
@@ -122,7 +126,9 @@ pub struct GpuIndex {
 /// Flat shapes to upload lifted to the drawing: those of `template`, around
 /// the 3D scene's `centre`.
 pub struct Lifted<'a> {
+    /// The recorded flat shapes.
     pub template: &'a Template,
+    /// The 3D scene's centre, in drawing coordinates.
     pub centre: [f64; 3],
 }
 
@@ -894,6 +900,7 @@ pub struct GpuSelection {
     /// Fill buffer ranges of the selected polygons (opaque) and solid
     /// hatches (half covering), adjacent ones joined.
     pub fills: Vec<Range<u32>>,
+    /// Fill buffer ranges of the selected solid hatches.
     pub hatches: Vec<Range<u32>>,
 }
 
@@ -2036,9 +2043,13 @@ pub struct ViewParams {
 /// (GL's convention). The caller has set the GL viewport to it.
 #[derive(Clone, Copy, Debug)]
 pub struct Viewport {
+    /// Left edge, in pixels.
     pub left: i32,
+    /// Bottom edge, in pixels.
     pub bottom: i32,
+    /// Width, in pixels.
     pub width: i32,
+    /// Height, in pixels.
     pub height: i32,
 }
 

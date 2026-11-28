@@ -34,6 +34,8 @@ pub const CAPTURE_VIEWS: [(f64, f64); 4] =
 /// area its own axes span.
 const EDGE_ON: f64 = 0.05;
 
+/// A layout's flat shapes recorded from one fixed angle, from which the shapes seen from any angle
+/// are made without walking the entities again.
 pub struct Template {
     /// Identifies this recording (for the GPU's buffers).
     id: u64,
@@ -60,10 +62,12 @@ pub struct Template {
 pub struct Lift {
     /// Columns: what one unit along the recorded x and y moves in the drawing.
     pub m: [[f64; 2]; 3],
+    /// What the recorded origin moves to in the drawing.
     pub t: [f64; 3],
 }
 
 impl Lift {
+    /// The drawing point of the recorded point `p`.
     pub fn at(&self, p: P) -> [f64; 3] {
         std::array::from_fn(|r| self.m[r][0] * p[0] + self.m[r][1] * p[1] + self.t[r])
     }
@@ -178,6 +182,7 @@ impl Template {
         })
     }
 
+    /// Identifies this recording (for the GPU's buffers).
     pub fn id(&self) -> u64 {
         self.id
     }

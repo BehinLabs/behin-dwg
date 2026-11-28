@@ -22,18 +22,30 @@ const SENTINELS: Sentinels = Sentinels {
     what: "header section",
 };
 
+/// The value of one header variable; which variant is used follows from the variable's [`Ty`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
+    /// `B`.
     Bool(bool),
+    /// `RC`: one raw byte.
     Byte(u8),
+    /// `BS`.
     Short(i16),
+    /// `BL`.
     Long(i32),
+    /// `BLL`.
     LongLong(u64),
+    /// `BD`.
     Double(f64),
+    /// `2RD` point.
     Point2(Point2),
+    /// `3BD` point.
     Point3(Point3),
+    /// `TV` text.
     Text(String),
+    /// Handle reference, as stored.
     Handle(HandleRef),
+    /// `CMC` color.
     Color(CmColor),
 }
 
@@ -136,7 +148,9 @@ fn io_value<S: BitIo>(s: &mut S, ty: Ty, v: &mut Value) -> Result<()> {
 /// Header variables, keyed by name (see [`super::header_vars::VARS`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Header {
+    /// The variables stored for the file's version, by name.
     pub vars: BTreeMap<&'static str, Value>,
+    /// Framing values kept for writing the section back.
     pub frame: Frame,
     /// Bits left in each stream after the last known variable, kept verbatim so
     /// the section can be written back unchanged.
@@ -146,10 +160,12 @@ pub struct Header {
 }
 
 impl Header {
+    /// The value of variable `name`, if present.
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.vars.get(name)
     }
 
+    /// The handle reference of variable `name`; `None` if absent or not a handle.
     pub fn handle(&self, name: &str) -> Option<HandleRef> {
         match self.vars.get(name)? {
             Value::Handle(h) => Some(*h),
@@ -157,6 +173,7 @@ impl Header {
         }
     }
 
+    /// The double value of variable `name`; `None` if absent or not a double.
     pub fn f64(&self, name: &str) -> Option<f64> {
         match self.vars.get(name)? {
             Value::Double(d) => Some(*d),
@@ -164,10 +181,12 @@ impl Header {
         }
     }
 
+    /// The integer value of variable `name` (see [`Value::as_i64`]); `None` if absent or not an integer.
     pub fn int(&self, name: &str) -> Option<i64> {
         self.vars.get(name)?.as_i64()
     }
 
+    /// The text of variable `name`; `None` if absent or not text.
     pub fn text(&self, name: &str) -> Option<&str> {
         match self.vars.get(name)? {
             Value::Text(t) => Some(t),

@@ -9,19 +9,34 @@ use crate::version::Version;
 pub struct Text {
     /// R2000+: which optional fields were omitted (kept for round trips).
     pub data_flags: u8,
+    /// OCS Z of the text (DXF group 30); 0 when omitted.
     pub elevation: f64,
+    /// Insertion point in the OCS (DXF group 10).
     pub insertion: Point2,
+    /// Second alignment point in the OCS (DXF group 11); used by non-default justifications.
     pub alignment: Point2,
+    /// Extrusion direction (the OCS normal, DXF group 210).
     pub extrusion: Point3,
+    /// Extrusion thickness along the extrusion direction (DXF group 39); 0 for none.
     pub thickness: f64,
+    /// Oblique angle in radians (DXF group 51 holds degrees).
     pub oblique_angle: f64,
+    /// Rotation in radians (DXF group 50 holds degrees).
     pub rotation: f64,
+    /// Text height in drawing units (DXF group 40).
     pub height: f64,
+    /// Relative X scale factor, 1 for none (DXF group 41).
     pub width_factor: f64,
+    /// The text string (DXF group 1).
     pub value: String,
+    /// Text generation flags (DXF group 71): 2 mirrored in X, 4 mirrored in Y.
     pub generation: i16,
+    /// Horizontal justification (DXF group 72): 0 left, 1 centre, 2 right, 3 aligned, 4 middle, 5
+    /// fit.
     pub horizontal_alignment: i16,
+    /// Vertical justification (DXF group 73): 0 baseline, 1 bottom, 2 middle, 3 top.
     pub vertical_alignment: i16,
+    /// Handle of the text style (STYLE table entry, DXF group 7).
     pub style: HandleRef,
 }
 
@@ -122,13 +137,17 @@ impl Body for Text {
 /// §20.4.4 ATTRIB (2).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Attrib {
+    /// The common TEXT data shared with plain text entities.
     pub text: Text,
     /// R2010+.
     pub version: u8,
     /// R2018+: 1 single line, 2 multi-line ATTRIB, 4 multi-line ATTDEF.
     pub attribute_type: u8,
+    /// Attribute tag (DXF group 2).
     pub tag: String,
+    /// Field length (DXF group 73); 0 is the default.
     pub field_length: i16,
+    /// Attribute flags (DXF group 70): 1 invisible, 2 constant, 4 verify, 8 preset.
     pub flags: u8,
     /// R2007+.
     pub lock_position: bool,
@@ -170,9 +189,11 @@ impl Body for Attrib {
 /// §20.4.5 ATTDEF (3).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Attdef {
+    /// The attribute data shared with ATTRIB (text, tag and flags).
     pub attrib: Attrib,
     /// R2010+: a second version byte.
     pub version: u8,
+    /// Prompt string shown when the attribute is entered (DXF group 3).
     pub prompt: String,
 }
 

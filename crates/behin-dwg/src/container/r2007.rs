@@ -31,6 +31,7 @@ fn get<'a>(file: &'a [u8], at: u64, len: u64, what: &'static str) -> Result<&'a 
 /// The decoded R21 file header (§5.2), 0x110 bytes of u64 fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHeader {
+    /// Maintenance versions, application version and codepage from the first 0x80 bytes.
     pub info: FileInfo,
     /// The plain first 0x80 bytes.
     pub meta: Vec<u8>,
@@ -41,7 +42,10 @@ pub struct FileHeader {
 macro_rules! fields {
     ($($name:ident = $off:literal),* $(,)?) => {
         impl FileHeader {
-            $(pub fn $name(&self) -> u64 { u64_at(&self.raw, $off) })*
+            $(
+                #[doc = concat!("Header field `", stringify!($name), "`: the u64 at offset ", stringify!($off), " of the decoded header.")]
+                pub fn $name(&self) -> u64 { u64_at(&self.raw, $off) }
+            )*
         }
     };
 }
@@ -78,6 +82,7 @@ fields! {
     header_crc64 = 0x108,
 }
 
+/// Reads and decodes the Reed-Solomon encoded file header at 0x80.
 pub fn read_file_header(file: &[u8]) -> Result<FileHeader> {
     let meta = get(file, 0, 0x80, "file metadata")?.to_vec();
     let encoded = get(file, 0x80, 0x3D8, "file header")?;
@@ -125,35 +130,54 @@ fn read_system_page(file: &[u8], at: u64, comp: u64, uncomp: u64, repeat: u64) -
     }
 }
 
+/// One page of the page map (§5.4): its id, size and position in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
+    /// Page id, as referenced by [`PageRef::id`].
     pub id: i64,
+    /// Page size in bytes.
     pub size: u64,
     /// File offset.
     pub offset: u64,
 }
 
+/// One page of a section, from the section map (§5.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageRef {
+    /// Offset of the page's data within the decompressed section.
     pub data_offset: u64,
+    /// Size of the page in the file.
     pub size: u64,
+    /// Page id, to look up in the page map.
     pub id: i64,
+    /// Decompressed size.
     pub uncompressed_size: u64,
+    /// Compressed size.
     pub compressed_size: u64,
+    /// Checksum as stored.
     pub checksum: u64,
+    /// CRC as stored.
     pub crc: u64,
 }
 
+/// A data section description (§5.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionDesc {
+    /// Decompressed size of the section in bytes.
     pub data_size: u64,
+    /// Largest page size of the section.
     pub max_size: u64,
+    /// Encryption flag as stored (1 means encrypted).
     pub encryption: u64,
+    /// Hash code as stored.
     pub hashcode: u64,
+    /// A field the spec does not explain.
     pub unknown: u64,
     /// 1 = not interleaved, 4 = interleaved.
     pub encoding: u64,
+    /// Section name, for example `AcDb:Header`.
     pub name: String,
+    /// The section's pages.
     pub pages: Vec<PageRef>,
 }
 
@@ -250,14 +274,20 @@ fn read_section(file: &[u8], pages: &[Page], desc: &SectionDesc) -> Result<Vec<u
     Ok(out)
 }
 
+/// Everything read from an R2007 container.
 #[derive(Debug, Clone)]
 pub struct Container {
+    /// The decoded file header.
     pub header: FileHeader,
+    /// The page map.
     pub pages: Vec<Page>,
+    /// The section descriptions.
     pub sections: Vec<SectionDesc>,
+    /// Decoded section contents by name.
     pub data: Vec<(String, Vec<u8>)>,
 }
 
+/// Reads the file header, page map and section map and decodes every data section.
 pub fn read_container(file: &[u8]) -> Result<Container> {
     let header = read_file_header(file)?;
     let page_map = read_system_page(
@@ -306,6 +336,7 @@ pub fn read_container(file: &[u8]) -> Result<Container> {
     })
 }
 
+/// Splits an R2007 `file` into its logical sections.
 pub fn read(file: &[u8], version: Version) -> Result<Sections> {
     let c = read_container(file)?;
     let take = |name: &str| -> Result<Vec<u8>> {

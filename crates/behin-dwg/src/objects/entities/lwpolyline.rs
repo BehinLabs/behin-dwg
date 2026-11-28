@@ -10,14 +10,23 @@ pub struct LwPolyline {
     /// 1 extrusion, 2 thickness, 4 constant width, 8 elevation, 16 bulges,
     /// 32 widths, 512 closed, 1024 vertex ids (R2010+).
     pub flags: i16,
+    /// Constant width of every segment (DXF group 43); stored only when flag 4 is set.
     pub const_width: f64,
+    /// OCS Z of the polyline (DXF group 38); stored only when flag 8 is set.
     pub elevation: f64,
+    /// Extrusion thickness (DXF group 39); stored only when flag 2 is set.
     pub thickness: f64,
+    /// Extrusion direction (the OCS normal, DXF group 210); the Z axis when not stored.
     pub extrusion: Point3,
+    /// Vertices in the OCS (DXF group 10).
     pub points: Vec<Point2>,
+    /// Per-vertex bulge, the tangent of a quarter of the arc's included angle (DXF group 42);
+    /// stored only when flag 16 is set.
     pub bulges: Vec<f64>,
     /// R2010+.
     pub vertex_ids: Vec<i32>,
+    /// Per-vertex (start width, end width) pairs (DXF groups 40 and 41); stored only when flag 32
+    /// is set.
     pub widths: Vec<Point2>,
 }
 

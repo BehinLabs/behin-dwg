@@ -19,9 +19,11 @@ pub type Matrix = [f64; 16];
 pub struct Profile {
     /// The entity's DWG type code (17 ARC, 16 POLYLINE_3D, 77 LWPOLYLINE, ...).
     pub type_code: i32,
+    /// The profile's data in the form its `type_code` calls for.
     pub data: ProfileData,
 }
 
+/// The data of a procedural surface profile in one of its two stored forms.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProfileData {
     /// The entity's data stream as DWG stores it (DXF: `90` bit count, `310`).
@@ -33,26 +35,45 @@ pub enum ProfileData {
 /// AcDbExtrudedSurface (DXF group codes in brackets).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtrudedSurface {
-    pub draft_angle: f64,          // 42
+    /// Draft angle in radians (DXF group 42).
+    pub draft_angle: f64, // 42
+    /// Draft start distance (DXF group 43).
     pub draft_start_distance: f64, // 43
-    pub draft_end_distance: f64,   // 44
-    pub twist_angle: f64,          // 45
-    pub scale_factor: f64,         // 48
-    pub align_angle: f64,          // 49
-    pub solid: bool,               // 290
-    pub sweep_alignment: i16,      // 70
+    /// Draft end distance (DXF group 44).
+    pub draft_end_distance: f64, // 44
+    /// Twist angle in radians (DXF group 45).
+    pub twist_angle: f64, // 45
+    /// Scale factor along the sweep (DXF group 48).
+    pub scale_factor: f64, // 48
+    /// Alignment angle in radians (DXF group 49).
+    pub align_angle: f64, // 49
+    /// The result is a solid (DXF group 290).
+    pub solid: bool, // 290
+    /// Sweep alignment option (DXF group 70).
+    pub sweep_alignment: i16, // 70
     /// DXF 71; not in the DXF reference (1 in every sample).
     pub unknown_71: i16,
-    pub align_start: bool,              // 292
-    pub bank: bool,                     // 293
-    pub base_point_set: bool,           // 294
+    /// Align the profile at the start of the path (DXF group 292).
+    pub align_start: bool, // 292
+    /// Bank the profile along a 3D path (DXF group 293).
+    pub bank: bool, // 293
+    /// A base point has been set (DXF group 294).
+    pub base_point_set: bool, // 294
+    /// The sweep entity transform has been computed (DXF group 295).
     pub sweep_transform_computed: bool, // 295
-    pub path_transform_computed: bool,  // 296
-    pub reference_vector: Point3,       // 11
+    /// The path entity transform has been computed (DXF group 296).
+    pub path_transform_computed: bool, // 296
+    /// Reference vector for controlling twist (DXF group 11).
+    pub reference_vector: Point3, // 11
+    /// Transform of the sweep entity, 4x4 row by row (DXF group 46).
     pub sweep_entity_transform: Matrix, // 46
-    pub path_entity_transform: Matrix,  // 47
-    pub sweep_vector: Point3,           // 10
-    pub transform: Matrix,              // 40
+    /// Transform of the path entity, 4x4 row by row (DXF group 47).
+    pub path_entity_transform: Matrix, // 47
+    /// Sweep (extrusion) vector (DXF group 10).
+    pub sweep_vector: Point3, // 10
+    /// Transform of the surface, 4x4 row by row (DXF group 40).
+    pub transform: Matrix, // 40
+    /// The entity that was extruded.
     pub profile: Profile,
 }
 
@@ -61,37 +82,55 @@ pub struct ExtrudedSurface {
 /// themselves follows the DXF.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RevolvedSurface {
-    pub draft_angle: f64,          // 43
+    /// Draft angle in radians (DXF group 43).
+    pub draft_angle: f64, // 43
+    /// Draft start distance (DXF group 44).
     pub draft_start_distance: f64, // 44
-    pub draft_end_distance: f64,   // 45
-    pub twist_angle: f64,          // 46
-    pub solid: bool,               // 290
-    pub close_to_axis: bool,       // 291
-    pub axis_point: Point3,        // 10
-    pub axis_vector: Point3,       // 11
-    pub revolve_angle: f64,        // 40
-    pub start_angle: f64,          // 41
-    pub transform: Matrix,         // 42
+    /// Draft end distance (DXF group 45).
+    pub draft_end_distance: f64, // 45
+    /// Twist angle in radians (DXF group 46).
+    pub twist_angle: f64, // 46
+    /// The result is a solid (DXF group 290).
+    pub solid: bool, // 290
+    /// The profile is closed to the axis (DXF group 291).
+    pub close_to_axis: bool, // 291
+    /// A point on the revolution axis (DXF group 10).
+    pub axis_point: Point3, // 10
+    /// Direction of the revolution axis (DXF group 11).
+    pub axis_vector: Point3, // 11
+    /// Angle swept, in radians (DXF group 40); a full turn by default.
+    pub revolve_angle: f64, // 40
+    /// Angle at which the revolution starts, in radians (DXF group 41).
+    pub start_angle: f64, // 41
+    /// Transform of the surface, 4x4 row by row (DXF group 42).
+    pub transform: Matrix, // 42
+    /// The entity that was revolved.
     pub profile: Profile,
 }
 
 /// A procedural surface's own data.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Procedural {
+    /// An extruded surface.
     Extruded(Box<ExtrudedSurface>),
+    /// A revolved surface.
     Revolved(Box<RevolvedSurface>),
 }
 
 /// The procedural types with a decoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProceduralKind {
+    /// A type without a decoder here.
     #[default]
     None,
+    /// EXTRUDEDSURFACE.
     Extruded,
+    /// REVOLVEDSURFACE.
     Revolved,
 }
 
 impl ProceduralKind {
+    /// The kind for a DWG/DXF type name; `None` for types without a decoder.
     pub fn of(type_name: &str) -> ProceduralKind {
         match type_name {
             "EXTRUDEDSURFACE" => ProceduralKind::Extruded,
@@ -301,6 +340,7 @@ impl Default for RevolvedSurface {
     }
 }
 
+/// The identity matrix.
 pub const IDENTITY: Matrix = [
     1.0, 0.0, 0.0, 0.0, //
     0.0, 1.0, 0.0, 0.0, //

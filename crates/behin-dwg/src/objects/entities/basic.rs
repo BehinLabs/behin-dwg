@@ -8,9 +8,13 @@ use crate::version::Version;
 /// §20.4.21 LINE (19).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Line {
+    /// Start point (WCS, DXF group 10).
     pub start: Point3,
+    /// End point (WCS, DXF group 11).
     pub end: Point3,
+    /// Extrusion thickness along the extrusion direction (DXF group 39); 0 for none.
     pub thickness: f64,
+    /// Extrusion direction (the entity's normal, DXF group 210); `Z_AXIS` unless stored otherwise.
     pub extrusion: Point3,
 }
 
@@ -43,9 +47,13 @@ impl Body for Line {
 /// §20.4.20 CIRCLE (18).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Circle {
+    /// Centre point in the entity's OCS (DXF group 10).
     pub center: Point3,
+    /// Radius in drawing units (DXF group 40).
     pub radius: f64,
+    /// Extrusion thickness along the extrusion direction (DXF group 39); 0 for none.
     pub thickness: f64,
+    /// Extrusion direction (the OCS normal, DXF group 210).
     pub extrusion: Point3,
 }
 
@@ -61,11 +69,17 @@ impl Body for Circle {
 /// §20.4.18 ARC (17).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Arc {
+    /// Centre point in the entity's OCS (DXF group 10).
     pub center: Point3,
+    /// Radius in drawing units (DXF group 40).
     pub radius: f64,
+    /// Extrusion thickness along the extrusion direction (DXF group 39); 0 for none.
     pub thickness: f64,
+    /// Extrusion direction (the OCS normal, DXF group 210).
     pub extrusion: Point3,
+    /// Start angle in radians, counter-clockwise from the OCS X axis (DXF 50 holds degrees).
     pub start_angle: f64,
+    /// End angle in radians; the arc runs counter-clockwise from the start angle to it.
     pub end_angle: f64,
 }
 
@@ -83,9 +97,14 @@ impl Body for Arc {
 /// §20.4.31 POINT (27).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Point {
+    /// Point location (WCS, DXF group 10).
     pub position: Point3,
+    /// Extrusion thickness along the extrusion direction (DXF group 39); 0 for none.
     pub thickness: f64,
+    /// Extrusion direction (the OCS normal, DXF group 210).
     pub extrusion: Point3,
+    /// Angle in radians of the UCS X axis when the point was created (DXF group 50); orients the
+    /// point marker.
     pub x_axis_angle: f64,
 }
 
@@ -101,10 +120,13 @@ impl Body for Point {
 /// §20.4.32 3DFACE (28).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Face3d {
+    /// The four corner points in order (DXF groups 10 to 13); a triangle repeats the third corner.
     pub corners: [Point3; 4],
+    /// Bit mask of hidden edges (DXF group 70): 1, 2, 4 and 8 hide the first to fourth edge.
     pub invisible_edges: i16,
     /// R2000+: how the face was stored (kept for round trips).
     pub has_no_flags: bool,
+    /// R2000+: the first corner's Z was omitted because it is 0.
     pub z_is_zero: bool,
 }
 
@@ -146,9 +168,14 @@ impl Body for Face3d {
 /// §20.4.35 SOLID (31) and §20.4.36 TRACE (32).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Solid {
+    /// Extrusion thickness along the extrusion direction (DXF group 39); 0 for none.
     pub thickness: f64,
+    /// OCS Z value shared by all four corners (DXF group 30).
     pub elevation: f64,
+    /// The four corners in the OCS (DXF groups 10 to 13), in DXF "bow-tie" order: the third and
+    /// fourth are swapped relative to the outline.
     pub corners: [crate::bits::Point2; 4],
+    /// Extrusion direction (the OCS normal, DXF group 210).
     pub extrusion: Point3,
 }
 
@@ -166,14 +193,23 @@ impl Body for Solid {
 /// §20.4.37 SHAPE (33).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shape {
+    /// Insertion point (WCS, DXF group 10).
     pub insertion: Point3,
+    /// Shape size, a scale factor on the shape definition (DXF group 40).
     pub scale: f64,
+    /// Rotation in radians (DXF group 50 holds degrees).
     pub rotation: f64,
+    /// Relative X scale factor (DXF group 41).
     pub width_factor: f64,
+    /// Oblique angle in radians (DXF group 51 holds degrees).
     pub oblique: f64,
+    /// Extrusion thickness along the extrusion direction (DXF group 39); 0 for none.
     pub thickness: f64,
+    /// Index of the shape within the shape file (DXF group 2 holds its name).
     pub shape_number: i16,
+    /// Extrusion direction (the OCS normal, DXF group 210).
     pub extrusion: Point3,
+    /// Handle of the text style (STYLE table entry) that names the shape file.
     pub shapefile: crate::bits::HandleRef,
 }
 

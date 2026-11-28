@@ -37,6 +37,7 @@ const SEG_FIRST_FREE: u32 = 6;
 
 /// Schema indices (§24.3; the order AutoCAD writes them).
 pub const SCHEMA_THUMBNAIL: u32 = 0;
+/// Schema index of the ACIS (ASM) data of 3DSOLID, REGION and similar bodies.
 pub const SCHEMA_ASM: u32 = 1;
 const SCHEMAS: [&str; 6] = [
     "AcDb_Thumbnail_Schema",

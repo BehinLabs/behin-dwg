@@ -9,10 +9,15 @@ use crate::text::Codepage;
 /// The value type a group code carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// Text (group codes outside the other ranges).
     Str,
+    /// Double-precision number (for example 10 to 59, 110 to 149, 210 to 239).
     Real,
+    /// 16-bit integer (for example 60 to 79, 170 to 179, 270 to 289).
     Short,
+    /// 32-bit integer (for example 90 to 99, 420 to 429).
     Long,
+    /// 64-bit integer (160 to 169).
     LongLong,
     /// 290–299: stored as 0/1 (one byte in binary DXF).
     Bool,
@@ -22,6 +27,7 @@ pub enum Kind {
     Binary,
 }
 
+/// The value type that group code `code` carries.
 pub fn kind(code: i16) -> Kind {
     match code {
         5 | 105 | 320..=369 | 390..=399 | 480..=481 | 1005 => Kind::Handle,
@@ -35,19 +41,29 @@ pub fn kind(code: i16) -> Kind {
     }
 }
 
+/// The value of a tag, typed by its group code (see [`Kind`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
+    /// Text.
     Str(String),
+    /// Double-precision number.
     Real(f64),
+    /// 16-bit integer.
     Short(i16),
+    /// 32-bit integer.
     Long(i32),
+    /// 64-bit integer.
     LongLong(i64),
+    /// Boolean (group codes 290 to 299).
     Bool(bool),
+    /// Handle (hexadecimal in the file).
     Handle(u64),
+    /// Binary data.
     Binary(Vec<u8>),
 }
 
 impl Value {
+    /// The text, for a [`Value::Str`].
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Value::Str(s) => Some(s),
@@ -55,6 +71,7 @@ impl Value {
         }
     }
 
+    /// The number as a double, for any numeric variant.
     pub fn as_f64(&self) -> Option<f64> {
         match *self {
             Value::Real(x) => Some(x),
@@ -65,6 +82,7 @@ impl Value {
         }
     }
 
+    /// The integer, for an integer, boolean or handle variant.
     pub fn as_i64(&self) -> Option<i64> {
         match *self {
             Value::Short(v) => Some(v as i64),
@@ -76,6 +94,7 @@ impl Value {
         }
     }
 
+    /// The handle, for a [`Value::Handle`].
     pub fn as_handle(&self) -> Option<u64> {
         match *self {
             Value::Handle(h) => Some(h),
@@ -84,19 +103,25 @@ impl Value {
     }
 }
 
+/// One DXF (group code, value) pair.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tag {
+    /// The group code.
     pub code: i16,
+    /// The value.
     pub value: Value,
 }
 
 impl Tag {
+    /// A tag with the given code and value.
     pub fn new(code: i16, value: Value) -> Tag {
         Tag { code, value }
     }
+    /// A text tag.
     pub fn str(code: i16, s: impl Into<String>) -> Tag {
         Tag::new(code, Value::Str(s.into()))
     }
+    /// True when the tag has group code `code` and the text value `s`.
     pub fn is(&self, code: i16, s: &str) -> bool {
         self.code == code && self.value.as_str() == Some(s)
     }
@@ -105,7 +130,9 @@ impl Tag {
 /// How strings are encoded: UTF-8 (R2007+) or a codepage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextEncoding {
+    /// UTF-8 (R2007 and later).
     Utf8,
+    /// Text in this codepage (before R2007).
     Codepage(Codepage),
 }
 
@@ -151,6 +178,7 @@ impl TextEncoding {
     }
 }
 
+/// The 22 bytes that start a binary DXF file.
 pub const BINARY_SENTINEL: &[u8; 22] = b"AutoCAD Binary DXF\r\n\x1a\0";
 
 /// The text encoding a file's header declares: UTF-8 from R2007 (AC1021),
@@ -193,6 +221,7 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
 pub struct Repair {
     /// The line of the value (1-based).
     pub line: usize,
+    /// Group code of the repaired value.
     pub code: i16,
     /// The text as written (empty for an empty value).
     pub text: String,

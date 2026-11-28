@@ -9,9 +9,13 @@ use crate::version::Version;
 /// store each owned vertex. Both end with the SEQEND.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Owned {
+    /// Handle of the first vertex (R13 to R2000).
     pub first: Option<HandleRef>,
+    /// Handle of the last vertex (R13 to R2000).
     pub last: Option<HandleRef>,
+    /// Handles of every owned vertex (R2004+).
     pub items: Vec<HandleRef>,
+    /// Handle of the SEQEND entity that closes the vertex list.
     pub seqend: HandleRef,
     count: usize,
 }
@@ -40,15 +44,24 @@ impl Owned {
 /// §20.4.11 VERTEX (2D) (10).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Vertex2d {
+    /// Vertex flags (DXF group 70): 1 extra vertex from curve fitting, 2 curve-fit tangent defined,
+    /// 8 spline vertex, 16 spline frame control point, 32 3D polyline vertex, 64 3D polygon mesh
+    /// vertex, 128 polyface mesh vertex.
     pub flags: u8,
+    /// Vertex location (DXF group 10; its Z is the polyline's elevation).
     pub point: Point3,
+    /// Width at the start of the segment (DXF group 40); 0 means the polyline's default.
     pub start_width: f64,
+    /// Width at the end of the segment (DXF group 41); 0 means the polyline's default.
     pub end_width: f64,
     /// The widths were stored as one negative value (start = end).
     pub widths_combined: bool,
+    /// Bulge, the tangent of a quarter of the included angle of the arc to the next vertex (DXF
+    /// group 42); 0 is straight.
     pub bulge: f64,
     /// R2010+.
     pub vertex_id: i32,
+    /// Curve-fit tangent direction in radians (DXF group 50 holds degrees).
     pub tangent_dir: f64,
 }
 
@@ -87,7 +100,9 @@ impl Body for Vertex2d {
 /// §20.4.12–14 VERTEX (3D), VERTEX (MESH) and VERTEX (PFACE) (11, 12, 13).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Vertex3d {
+    /// Vertex flags (DXF group 70), as for 2D vertices.
     pub flags: u8,
+    /// Vertex location (DXF group 10).
     pub point: Point3,
 }
 
@@ -117,13 +132,23 @@ impl Body for VertexPfaceFace {
 /// §20.4.16 2D POLYLINE (15).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Polyline2d {
+    /// Polyline flags (DXF group 70): 1 closed, 2 curve-fit vertices added, 4 spline-fit vertices
+    /// added, 16 mesh closed in N, 32 mesh closed in M.
     pub flags: i16,
+    /// Curve and smooth surface type (DXF group 75): 0 none, 5 quadratic B-spline, 6 cubic
+    /// B-spline, 8 Bezier.
     pub curve_type: i16,
+    /// Default start width of segments (DXF group 40).
     pub start_width: f64,
+    /// Default end width of segments (DXF group 41).
     pub end_width: f64,
+    /// Extrusion thickness (DXF group 39); 0 for none.
     pub thickness: f64,
+    /// OCS Z of the polyline (DXF group 30).
     pub elevation: f64,
+    /// Extrusion direction (the OCS normal, DXF group 210).
     pub extrusion: Point3,
+    /// The owned VERTEX entities and the closing SEQEND.
     pub vertices: Owned,
 }
 
@@ -148,6 +173,7 @@ pub struct Polyline3d {
     pub spline_flags: u8,
     /// Bit 0: closed.
     pub closed_flags: u8,
+    /// The owned VERTEX entities and the closing SEQEND.
     pub vertices: Owned,
 }
 
@@ -163,8 +189,11 @@ impl Body for Polyline3d {
 /// §20.4.33 POLYLINE (PFACE) (29).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PolylinePface {
+    /// Number of position vertices in the mesh (DXF group 71).
     pub num_vertices: i16,
+    /// Number of faces in the mesh (DXF group 72).
     pub num_faces: i16,
+    /// The owned vertices (positions and faces) and the closing SEQEND.
     pub vertices: Owned,
 }
 
@@ -180,12 +209,20 @@ impl Body for PolylinePface {
 /// §20.4.34 POLYLINE (MESH) (30).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PolylineMesh {
+    /// Polyline flags (DXF group 70): 1 closed in the M direction, 32 closed in the N direction.
     pub flags: i16,
+    /// Smooth surface type (DXF group 75): 0 none, 5 quadratic B-spline, 6 cubic B-spline, 8
+    /// Bezier.
     pub curve_type: i16,
+    /// Number of vertices in the M direction (DXF group 71).
     pub m_count: i16,
+    /// Number of vertices in the N direction (DXF group 72).
     pub n_count: i16,
+    /// Smooth surface density in the M direction (DXF group 73).
     pub m_density: i16,
+    /// Smooth surface density in the N direction (DXF group 74).
     pub n_density: i16,
+    /// The owned vertices and the closing SEQEND.
     pub vertices: Owned,
 }
 

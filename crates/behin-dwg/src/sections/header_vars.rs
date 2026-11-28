@@ -6,15 +6,24 @@
 
 use crate::version::Version;
 
+/// Value type of a header variable, named after the spec's bit-code types (§2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
+    /// Single bit.
     B,
+    /// Bit short (16-bit).
     BS,
+    /// Bit long (32-bit).
     BL,
+    /// Bit long long (64-bit).
     BLL,
+    /// Bit double.
     BD,
+    /// Raw char (one byte).
     RC,
+    /// 2D point of raw doubles (`2RD`).
     Rd2,
+    /// 3D point of bit doubles (`3BD`).
     Bd3,
     /// `TV`, or `T` (identical before R2007, where the spec writes `T`).
     TV,
@@ -22,26 +31,36 @@ pub enum Ty {
     H,
     /// Handle that stays in the data stream (`HANDSEED`).
     HData,
+    /// Color (`CMC`).
     CMC,
 }
 
+/// Whether a header variable is present.
 #[derive(Debug, Clone, Copy)]
 pub enum Cond {
+    /// Present in every file whose version is in range.
     Always,
     /// Present only when the named `BS` variable has this value.
     IfEq(&'static str, i16),
 }
 
+/// One entry of the header-variable table: what is stored, and for which versions.
 #[derive(Debug, Clone, Copy)]
 pub struct Var {
+    /// DXF `$` name without the `$` (or `UNKNOWN_n`).
     pub name: &'static str,
+    /// How the value is encoded.
     pub ty: Ty,
+    /// First version that stores the variable.
     pub min: Version,
+    /// Last version that stores the variable.
     pub max: Version,
+    /// Extra presence condition besides the version range.
     pub cond: Cond,
 }
 
 impl Var {
+    /// Whether the variable is stored in version `v` (`min <= v <= max`; the condition in `cond` is not evaluated).
     pub fn present_in(&self, v: Version) -> bool {
         self.min <= v && v <= self.max
     }
@@ -64,6 +83,7 @@ macro_rules! vars {
     (@cond $n:literal, $v:literal) => { $crate::sections::header_vars::Cond::IfEq($n, $v) };
 }
 
+/// The header variables in file order.
 pub static VARS: &[Var] = crate::vars! {
     [R2013, R2018] BLL "REQUIREDVERSIONS";
     [R13, R2018]

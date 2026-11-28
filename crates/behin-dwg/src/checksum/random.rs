@@ -1,6 +1,7 @@
 //! §5.11 CRC random encoding (R2007): a pseudo-random table used to hide seed
 //! values in 64-bit words and to fill padding.
 
+/// Generator of the R2007 CRC random-encoding table and padding words (§5.11).
 pub struct RandomEncoder {
     table: [u32; 0x270],
     padding: [u32; 0x80],
@@ -9,6 +10,7 @@ pub struct RandomEncoder {
 }
 
 impl RandomEncoder {
+    /// Builds the table from a 64-bit seed (low word seeds `table[0]`, high word `table[1]`) and precomputes the 0x80 padding words.
     pub fn new(seed: u64) -> Self {
         let mut table = [0u32; 0x270];
         table[0] = (seed as u32).wrapping_mul(0x343FD).wrapping_add(0x269EC3);
@@ -42,6 +44,7 @@ impl RandomEncoder {
         }
     }
 
+    /// Next 64-bit word of the sequence: two consecutive table words, low word first.
     pub fn next_u64(&mut self) -> u64 {
         self.index += 2;
         self.wrap();

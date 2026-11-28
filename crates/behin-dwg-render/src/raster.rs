@@ -13,25 +13,34 @@ const SS: usize = 2;
 /// The colour of the selection (`0xRRGGBB`), as the viewers draw it.
 const SELECTION_RGB: u32 = 0xFF_A0_00;
 
+/// What to render: image size, margin, colours, layer filter, fonts and pictures.
 pub struct RasterOptions {
     /// Image width in pixels; the height follows the drawing.
     pub width: usize,
     /// Blank border round the drawing, in pixels (0: `bounds` fill the image).
     pub margin: usize,
+    /// Colours for a dark background (otherwise light).
     pub dark: bool,
+    /// Layer visibility by layer index (missing: shown).
     pub layer_visible: Vec<bool>,
+    /// The drawing's fonts, indexed by [`crate::scene::TextStyle::font`].
     pub fonts: Vec<FontSpec>,
+    /// Maps a drawing colour (`0xRRGGBB`, `FOREGROUND`, ...) to `0xRRGGBB`.
     pub color: fn(dark: bool, rgb: u32, fill: bool) -> u32,
     /// The pictures drawn over the primitives (already selected).
     pub pictures: Vec<crate::picture::Picture>,
     /// Pictures drawn on the background, under everything (a map), and how
     /// opaque they are (0..=255).
     pub underlay: Vec<crate::picture::Picture>,
+    /// Opacity of `underlay`, 0 (invisible) to 255 (opaque).
     pub underlay_alpha: u8,
 }
 
+/// A rendered picture: three bytes a pixel, rows from the top.
 pub struct Image {
+    /// Width in pixels.
     pub width: usize,
+    /// Height in pixels.
     pub height: usize,
     /// Row-major, three bytes a pixel.
     pub rgb: Vec<u8>,
@@ -671,6 +680,7 @@ pub fn png(img: &Image) -> Result<Vec<u8>, String> {
 pub struct OverlayFonts(Fonts);
 
 impl OverlayFonts {
+    /// An empty cache of glyph outlines, with no SHX fonts.
     pub fn new() -> OverlayFonts {
         OverlayFonts(Fonts::new())
     }
@@ -690,8 +700,11 @@ impl Default for OverlayFonts {
 
 /// What was drawn over nothing: premultiplied RGBA, row-major.
 pub struct Overlay {
+    /// Width in pixels.
     pub width: usize,
+    /// Height in pixels.
     pub height: usize,
+    /// Premultiplied RGBA, `width * height * 4` bytes, rows from the top.
     pub rgba: Vec<u8>,
 }
 

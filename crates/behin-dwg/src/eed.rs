@@ -9,10 +9,16 @@ use crate::error::{Error, Result};
 use crate::text::Codepage;
 use crate::version::Version;
 
+/// One typed item of extended entity data; the doc on each variant gives its DXF group code.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EedItem {
     /// 1000. Up to R2004 the codepage is stored with the string.
-    String { codepage: i16, value: String },
+    String {
+        /// Codepage number stored with the string (up to R2004).
+        codepage: i16,
+        /// The decoded text.
+        value: String,
+    },
     /// 1002: `{` (false) or `}` (true).
     Brace(bool),
     /// 1003: layer handle (8 bytes, most significant first).

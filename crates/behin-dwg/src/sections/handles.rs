@@ -19,6 +19,7 @@ const CRC_SEED: u16 = 0xC0C1;
 /// A chunk is closed once its pairs exceed this many bytes.
 pub const MAX_CHUNK: usize = 2030;
 
+/// The `AcDb:Handles` section: for each object handle, where the object is stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ObjectMap {
     /// Handles and locations, in file order (handles ascending within each chunk).
@@ -33,6 +34,7 @@ pub struct ObjectMap {
 }
 
 impl ObjectMap {
+    /// Parses the chunked object map, checking each chunk's CRC.
     pub fn read(data: &[u8]) -> Result<ObjectMap> {
         let mut entries = Vec::new();
         let mut chunk_lens = Vec::new();
@@ -84,6 +86,7 @@ impl ObjectMap {
         }
     }
 
+    /// Serialises the object map, reusing the recorded chunk layout when it still matches the entries.
     pub fn write(&self) -> Vec<u8> {
         let mut out = Vec::new();
         let mut chunk = BitWriter::new();

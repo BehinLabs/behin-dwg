@@ -43,16 +43,27 @@ fn io_custom_data<S: BitIo>(s: &mut S, v: &mut CustomData) -> Result<bool> {
 /// §20.4.101.3 content format.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ContentFormat {
+    /// Bit mask of the format properties this format overrides.
     pub property_override_flags: i32,
+    /// Bit mask of further format property flags.
     pub property_flags: i32,
+    /// Data type code of the cell value.
     pub value_data_type: i32,
+    /// Unit type code of the cell value.
     pub value_unit_type: i32,
+    /// Format string applied to the value.
     pub value_format: String,
+    /// Rotation of the cell content.
     pub rotation: f64,
+    /// Scale applied to block content.
     pub block_scale: f64,
+    /// Cell content alignment code.
     pub alignment: i32,
+    /// Content colour.
     pub color: CmColor,
+    /// Handle of the text style.
     pub text_style: HandleRef,
+    /// Text height in drawing units.
     pub text_height: f64,
 }
 
@@ -75,27 +86,42 @@ impl ContentFormat {
 /// One border of a cell style.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Border {
+    /// Which edge this border is (bit flags); 0 means the border carries no further data.
     pub edge_flags: i32,
+    /// Bit mask of the border properties that are overridden.
     pub property_override_flags: i32,
+    /// Border type code.
     pub border_type: i32,
+    /// Border colour.
     pub color: CmColor,
+    /// Border lineweight, as the raw `BL`.
     pub lineweight: i32,
+    /// Handle of the border linetype.
     pub linetype: HandleRef,
+    /// Non-zero when the border is not drawn.
     pub invisible: i32,
+    /// Spacing between the two lines of a double border.
     pub double_line_spacing: f64,
 }
 
 /// The optional data of a cell style.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CellStyleData {
+    /// Bit mask of the cell style properties that are overridden.
     pub property_override_flags: i32,
+    /// Cell merge flags.
     pub merge_flags: i32,
+    /// Cell background fill colour.
     pub background_color: CmColor,
+    /// Content layout code.
     pub content_layout: i32,
+    /// Format of the cell content.
     pub content_format: ContentFormat,
+    /// Bit 0 (value 1) set: the six margins are stored.
     pub margin_override_flags: i16,
     /// Vertical, horizontal, bottom, right, horizontal spacing, vertical spacing.
     pub margins: [f64; 6],
+    /// Borders of the cell, in stored order.
     pub borders: Vec<Border>,
 }
 
@@ -104,6 +130,7 @@ pub struct CellStyleData {
 pub struct CellStyle {
     /// 1 cell, 2 row, 3 column, 4 formatted table data, 5 table.
     pub style_type: i32,
+    /// Style data; `None` when the style carries no overrides.
     pub data: Option<CellStyleData>,
 }
 
@@ -148,11 +175,13 @@ impl CellStyle {
 /// A named cell style as stored in TABLESTYLE / CELLSTYLEMAP.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NamedCellStyle {
+    /// The style definition.
     pub style: CellStyle,
     /// 1 title, 2 header, 3 data, 4 table; custom styles from 101.
     pub id: i32,
     /// 1 data, 2 label.
     pub class: i32,
+    /// Style name.
     pub name: String,
 }
 
@@ -165,38 +194,59 @@ impl NamedCellStyle {
     }
 }
 
+/// One column of a table content: name, custom data, style and width.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableColumn {
+    /// Column name.
     pub name: String,
+    /// `BL` stored before the custom data; meaning not documented.
     pub custom: i32,
+    /// Custom name/value pairs attached to the column.
     pub custom_data: CustomData,
+    /// Cell style applied to the column.
     pub style: CellStyle,
+    /// Id of the cell style the column uses (see [`NamedCellStyle::id`]).
     pub style_id: i32,
+    /// Column width in drawing units.
     pub width: f64,
 }
 
+/// Attribute value attached to block cell content.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CellContentAttr {
+    /// Handle of the block attribute definition.
     pub attdef: HandleRef,
+    /// Attribute text value.
     pub value: String,
+    /// Attribute index as stored.
     pub index: i32,
 }
 
+/// What a cell content holds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellContentKind {
+    /// A literal value.
     Value(Value),
+    /// A field object, by handle.
     Field(HandleRef),
+    /// A block table record, by handle.
     Block(HandleRef),
+    /// No content (or an unknown content type).
     None,
 }
 
+/// One content item of a table cell, with its optional format overrides.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CellContent {
     /// 0 unknown, 1 value, 2 field, 4 block.
     pub content_type: i32,
+    /// The content itself; matches `content_type`.
     pub kind: CellContentKind,
+    /// Attribute values for block content.
     pub attributes: Vec<CellContentAttr>,
+    /// Non-zero when `format` is stored.
     pub has_format_overrides: i16,
+    /// Format overrides; meaningful when `has_format_overrides` is non-zero.
     pub format: ContentFormat,
 }
 
@@ -256,12 +306,19 @@ impl CellContent {
 /// §20.4.98 cell content geometry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ContentGeometry {
+    /// Offset from the cell's top-left corner to the content.
     pub distance_top_left: Point3,
+    /// Offset from the cell centre to the content.
     pub distance_center: Point3,
+    /// Width of the content.
     pub content_width: f64,
+    /// Height of the content.
     pub content_height: f64,
+    /// Width of the cell including margins.
     pub width: f64,
+    /// Height of the cell including margins.
     pub height: f64,
+    /// Undocumented `BL`, kept for round trip.
     pub unknown: i32,
 }
 
@@ -277,34 +334,56 @@ impl ContentGeometry {
     }
 }
 
+/// Extra per-cell data stored after the cell style.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CellExtra {
+    /// Undocumented `BL`, kept for round trip.
     pub unknown: i32,
+    /// Undocumented `BD`, kept for round trip.
     pub d1: f64,
+    /// Undocumented `BD`, kept for round trip.
     pub d2: f64,
+    /// Non-zero when `geometry` is stored.
     pub geometry_flags: i32,
+    /// Handle stored with the extra data (purpose not documented).
     pub handle: HandleRef,
+    /// Content geometry, present when `geometry_flags` is non-zero.
     pub geometry: Option<ContentGeometry>,
 }
 
+/// Link from a cell to an external data link (for example a spreadsheet range).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LinkedData {
+    /// Handle of the data link object.
     pub data_link: HandleRef,
+    /// Number of linked rows.
     pub row_count: i32,
+    /// Number of linked columns.
     pub column_count: i32,
+    /// Undocumented `BL`, kept for round trip.
     pub unknown: i32,
 }
 
+/// One cell of a table row.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableCell {
+    /// Cell state flags.
     pub state_flags: i32,
+    /// Tooltip text.
     pub tooltip: String,
+    /// `BL` stored before the custom data; meaning not documented.
     pub custom: i32,
+    /// Custom name/value pairs attached to the cell.
     pub custom_data: CustomData,
+    /// Data link, if the cell is linked.
     pub linked: Option<LinkedData>,
+    /// Content items of the cell.
     pub contents: Vec<CellContent>,
+    /// Cell style overrides of the cell.
     pub style: CellStyle,
+    /// Id of the cell style the cell uses.
     pub style_id: i32,
+    /// Extra cell data, if stored.
     pub extra: Option<CellExtra>,
 }
 
@@ -358,13 +437,20 @@ impl TableCell {
     }
 }
 
+/// One row of a table content.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableRow {
+    /// Cells of the row.
     pub cells: Vec<TableCell>,
+    /// `BL` stored before the custom data; meaning not documented.
     pub custom: i32,
+    /// Custom name/value pairs attached to the row.
     pub custom_data: CustomData,
+    /// Cell style applied to the row.
     pub style: CellStyle,
+    /// Id of the cell style the row uses.
     pub style_id: i32,
+    /// Row height in drawing units.
     pub height: f64,
 }
 
@@ -372,19 +458,28 @@ pub struct TableRow {
 /// AcDbFormattedTableData and AcDbTableContent fields.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableContent {
+    /// Table name.
     pub name: String,
+    /// Table description.
     pub description: String,
+    /// Columns, in order.
     pub columns: Vec<TableColumn>,
+    /// Rows, in order.
     pub rows: Vec<TableRow>,
+    /// Handles of the field objects used by the table.
     pub field_refs: Vec<HandleRef>,
+    /// Overrides of the table style at table level.
     pub table_style_overrides: CellStyle,
     /// (top row, left column, bottom row, right column).
     pub merged_ranges: Vec<[i32; 4]>,
+    /// Handle of the TABLESTYLE the table uses.
     pub table_style: HandleRef,
+    /// Set when decoding stopped early at an undocumented value; the rest stays in the object's `rest`.
     pub truncated: bool,
 }
 
 impl TableContent {
+    /// Read or write the table content fields. Returns `Ok(false)` when an undocumented value stopped decoding.
     pub fn io_fields<S: BitIo>(&mut self, s: &mut S) -> Result<bool> {
         s.tv(&mut self.name)?;
         s.tv(&mut self.description)?;
@@ -454,37 +549,57 @@ impl Body for TableContent {
 /// A pre-R24 TABLESTYLE row style (data, title, header).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RowStyle {
+    /// Handle of the text style.
     pub text_style: HandleRef,
+    /// Text height in drawing units.
     pub text_height: f64,
+    /// Text alignment code.
     pub text_alignment: i16,
+    /// Text colour.
     pub text_color: CmColor,
+    /// Cell fill colour.
     pub fill_color: CmColor,
+    /// Whether the fill colour is used.
     pub background_enabled: bool,
     /// Top, horizontal inside, bottom, left, vertical inside, right:
     /// (lineweight, visible, colour).
     pub borders: [(i16, bool, CmColor); 6],
     /// R2007+.
     pub data_type: i32,
+    /// Unit type code of the cell value.
     pub unit_type: i32,
+    /// Format string applied to the value.
     pub format: String,
 }
 
 /// §20.4.101 TABLESTYLE (both formats).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableStyle {
+    /// Style description.
     pub description: String,
     // Pre-R24:
+    /// Table flow direction code.
     pub flow_direction: i16,
+    /// Table style flags.
     pub flags: i16,
+    /// Horizontal cell margin.
     pub horizontal_margin: f64,
+    /// Vertical cell margin.
     pub vertical_margin: f64,
+    /// Whether the title row is suppressed.
     pub suppress_title: bool,
+    /// Whether the header row is suppressed.
     pub suppress_header: bool,
+    /// Row styles: data, title, header (in that order).
     pub row_styles: [RowStyle; 3],
     // R24+:
+    /// Undocumented leading `RC`, kept for round trip.
     pub unknown_rc: u8,
+    /// Two undocumented `BL`s, kept for round trip.
     pub unknown_bl: (i32, i32),
+    /// Undocumented handle, kept for round trip.
     pub unknown_handle: HandleRef,
+    /// The table-level named cell style.
     pub table_cell_style: NamedCellStyle,
     /// (unknown leading BL, style).
     pub cell_styles: Vec<(i32, NamedCellStyle)>,
@@ -540,6 +655,7 @@ impl Body for TableStyle {
 /// §20.4.102 CELLSTYLEMAP.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CellStyleMap {
+    /// Named cell styles, in stored order.
     pub styles: Vec<NamedCellStyle>,
 }
 
@@ -550,11 +666,16 @@ impl Body for CellStyleMap {
     }
 }
 
+/// Geometry of one cell in TABLEGEOMETRY.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GeometryCell {
+    /// Cell flags.
     pub flags: i32,
+    /// Cell width including the gap.
     pub width_with_gap: f64,
+    /// Cell height including the gap.
     pub height_with_gap: f64,
+    /// Undocumented handle, kept for round trip.
     pub unknown: HandleRef,
     /// Each content: geometry plus a trailing unknown double.
     pub contents: Vec<(ContentGeometryNoFlags, f64)>,
@@ -563,19 +684,28 @@ pub struct GeometryCell {
 /// Cell content geometry as stored in TABLEGEOMETRY (no trailing flags).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ContentGeometryNoFlags {
+    /// Offset from the cell's top-left corner to the content.
     pub distance_top_left: Point3,
+    /// Offset from the cell centre to the content.
     pub distance_center: Point3,
+    /// Width of the content.
     pub content_width: f64,
+    /// Height of the content.
     pub content_height: f64,
+    /// Width of the cell including margins.
     pub width: f64,
+    /// Height of the cell including margins.
     pub height: f64,
 }
 
 /// §20.4.103 TABLEGEOMETRY.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableGeometry {
+    /// Number of rows.
     pub row_count: i32,
+    /// Number of columns.
     pub column_count: i32,
+    /// Cell geometry, in stored order.
     pub cells: Vec<GeometryCell>,
 }
 

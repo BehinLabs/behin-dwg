@@ -45,6 +45,7 @@ pub struct ReadOptions {
 pub struct ReadReport {
     /// Objects dropped because their type has no DWG mapping, by DXF type.
     pub skipped: Vec<(String, usize)>,
+    /// Free-text notes about things that were read approximately (unresolved names, repaired numbers, and similar).
     pub warnings: Vec<String>,
 }
 
@@ -356,6 +357,7 @@ pub fn read_with_progress(
     Ok((drawing, read_report))
 }
 
+/// Converts the tags of a DXF file (already split into tags) into a drawing.
 pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
     read_tags_with(tags, opts, &mut |_| {})
 }

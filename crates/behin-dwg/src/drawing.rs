@@ -31,9 +31,13 @@ pub enum LoadStage {
 /// A decoded drawing.
 #[derive(Debug)]
 pub struct Drawing {
+    /// File format version the drawing was read as (or will be written as).
     pub version: Version,
+    /// Fixed file header fields kept beyond the container itself (maintenance versions, writing application version, and similar).
     pub info: FileInfo,
+    /// Header (system) variables.
     pub header: Header,
+    /// Class table: the custom (non-built-in) object classes the drawing uses.
     pub classes: Classes,
     /// Objects in object-map order.
     pub objects: Vec<Object>,
@@ -66,10 +70,12 @@ fn named_section<'a>(sections: &'a Sections, name: &str) -> Option<&'a [u8]> {
 }
 
 impl Drawing {
+    /// Reads and decodes the drawing at `path`; see [`Drawing::from_bytes`].
     pub fn open(path: impl AsRef<Path>) -> Result<Drawing> {
         Drawing::from_bytes(&std::fs::read(path)?)
     }
 
+    /// Decodes a drawing from the complete bytes of a DWG file.
     pub fn from_bytes(file: &[u8]) -> Result<Drawing> {
         Drawing::from_bytes_with_progress(file, &mut |_, _, _| {})
     }
@@ -221,6 +227,7 @@ impl Drawing {
         objects.shrink_to_fit();
     }
 
+    /// Looks up an object by handle; `None` if the handle is not in the drawing.
     pub fn object(&self, handle: Handle) -> Option<&Object> {
         self.index.get(&handle.0).map(|&i| &self.objects[i])
     }
@@ -464,6 +471,7 @@ impl Drawing {
         (out, map)
     }
 
+    /// Encodes the drawing (see [`Drawing::to_bytes`]) and writes it to `path`.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         std::fs::write(path, self.to_bytes()?)?;
         Ok(())

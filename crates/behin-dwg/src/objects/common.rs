@@ -14,13 +14,18 @@ pub struct EntityColor {
     /// The raw `BS`. From R2004 the high bits are flags: 0x8000 → RGB follows (unless 0x4000 is also set),
     /// 0x4000 → colour-book handle in the handle stream, 0x2000 → transparency follows.
     pub raw: i16,
+    /// RGB value (`0x00RRGGBB`); read only when the RGB flag is set and the colour-book flag is not.
     pub rgb: u32,
+    /// Raw transparency `BL` (alpha and type bits); read only when the transparency flag is set.
     pub transparency: u32,
 }
 
 impl EntityColor {
+    /// Flag bit in `raw`: an RGB `BL` follows.
     pub const HAS_RGB: u16 = 0x8000;
+    /// Flag bit in `raw`: the colour is a colour-book entry, referenced by handle.
     pub const HAS_BOOK: u16 = 0x4000;
+    /// Flag bit in `raw`: a transparency `BL` follows.
     pub const HAS_TRANSPARENCY: u16 = 0x2000;
 
     /// ACI colour index (0 = BYBLOCK, 256 = BYLAYER).
@@ -58,17 +63,22 @@ impl EntityColor {
 /// Common data of non-entity objects (§20.1), after the frame prefix.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ObjectCommon {
+    /// Number of reactor handles in the handle stream.
     pub num_reactors: i32,
     /// R2004+: no xdictionary handle is stored.
     pub xdic_missing: bool,
     /// R2013+: binary data in the AcDsPrototype_1b section.
     pub has_ds_data: bool,
+    /// Handle of the owning object.
     pub owner: HandleRef,
+    /// Reactor handles (objects notified when this one changes).
     pub reactors: Vec<HandleRef>,
+    /// Extension dictionary handle; `None` when not stored.
     pub xdictionary: Option<HandleRef>,
 }
 
 impl ObjectCommon {
+    /// Read or write the common data and handles, in the stream order of the current version.
     pub fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         let v = s.version();
         s.bl(&mut self.num_reactors)?;
@@ -93,15 +103,20 @@ impl ObjectCommon {
 pub struct EntityCommon {
     /// 0: owner handle present; 1: paper space; 2: model space.
     pub entmode: u8,
+    /// Number of reactor handles in the handle stream.
     pub num_reactors: i32,
+    /// R2004+: no xdictionary handle is stored.
     pub xdic_missing: bool,
+    /// R2013+: binary data in the AcDsPrototype_1b section.
     pub has_ds_data: bool,
     /// R13–R14: 1 if the linetype is BYLAYER (no linetype handle).
     pub is_bylayer_ltype: bool,
     /// 1 if the previous/next entity links are the defaults (not stored, and
     /// always true, from R2004).
     pub no_links: bool,
+    /// Entity colour (BYLAYER, BYBLOCK, ACI index, RGB or colour-book).
     pub color: EntityColor,
+    /// Linetype scale of this entity (DXF 48).
     pub ltype_scale: f64,
     /// R2000+: 0 BYLAYER, 1 BYBLOCK, 2 CONTINUOUS, 3 handle present.
     pub ltype_flags: u8,
@@ -113,30 +128,45 @@ pub struct EntityCommon {
     pub shadow_flags: u8,
     /// R2010+.
     pub has_full_visual_style: bool,
+    /// R2010+: a face visual style handle is stored.
     pub has_face_visual_style: bool,
+    /// R2010+: an edge visual style handle is stored.
     pub has_edge_visual_style: bool,
+    /// Invisibility flag (DXF 60); 0 = visible, 1 = invisible.
     pub invisible: i16,
     /// R2000+: lineweight (raw `RC` index).
     pub lineweight: u8,
 
+    /// Owner handle; stored only when `entmode` is 0, otherwise the owner is the paper-space or model-space block.
     pub owner: Option<HandleRef>,
+    /// Reactor handles (objects notified when this entity changes).
     pub reactors: Vec<HandleRef>,
+    /// Extension dictionary handle; `None` when not stored.
     pub xdictionary: Option<HandleRef>,
+    /// Handle of the entity's layer (DXF 8).
     pub layer: HandleRef,
+    /// Linetype handle (DXF 6); present only when the linetype is not BYLAYER/BYBLOCK/CONTINUOUS.
     pub ltype: Option<HandleRef>,
     /// R13–R2000 when `no_links` is false.
     pub prev_entity: Option<HandleRef>,
+    /// Handle of the next entity in the owner's list (see `prev_entity`).
     pub next_entity: Option<HandleRef>,
     /// R2004+ when the colour has a colour-book reference.
     pub color_book: Option<HandleRef>,
+    /// Material handle (DXF 347); R2007+ when `material_flags` is 3.
     pub material: Option<HandleRef>,
+    /// Plot style handle (DXF 390); R2000+ when `plotstyle_flags` is 3.
     pub plotstyle: Option<HandleRef>,
+    /// Full visual style handle; R2010+ when `has_full_visual_style` is set.
     pub full_visual_style: Option<HandleRef>,
+    /// Face visual style handle; R2010+ when `has_face_visual_style` is set.
     pub face_visual_style: Option<HandleRef>,
+    /// Edge visual style handle; R2010+ when `has_edge_visual_style` is set.
     pub edge_visual_style: Option<HandleRef>,
 }
 
 impl EntityCommon {
+    /// Read or write the common entity data and then its handles, in the stream order of the current version.
     pub fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()> {
         let v = s.version();
         s.bb(&mut self.entmode)?;

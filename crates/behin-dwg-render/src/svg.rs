@@ -14,6 +14,7 @@ pub struct SvgOptions {
     pub background: bool,
     /// Layer visibility by layer index (missing: shown).
     pub layer_visible: Vec<bool>,
+    /// The drawing's fonts, indexed by [`crate::scene::TextStyle::font`].
     pub fonts: Vec<FontSpec>,
     /// Maps a drawing colour (`0xRRGGBB`, FOREGROUND, ...) to `0xRRGGBB`.
     pub color: fn(dark: bool, rgb: u32, fill: bool) -> u32,

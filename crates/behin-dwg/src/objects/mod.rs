@@ -38,14 +38,18 @@ const CRC_SEED: u16 = 0xC0C1;
 /// One application's extended entity data (§28), kept as raw bytes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Eed {
+    /// Handle of the registered application (APPID) the data belongs to.
     pub app: HandleRef,
+    /// The data bytes as stored, without the leading size and application handle.
     pub data: Vec<u8>,
 }
 
 /// The common part of an object.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Common {
+    /// Entity common data (§20.4.1, §20.4.2).
     Entity(Box<EntityCommon>),
+    /// Non-entity object common data (§20.1).
     Object(ObjectCommon),
     /// The type could not be resolved (no class definition), so nothing after the
     /// frame prefix was interpreted.
@@ -53,10 +57,12 @@ pub enum Common {
 }
 
 impl Common {
+    /// Whether this is entity common data.
     pub fn is_entity(&self) -> bool {
         matches!(self, Common::Entity(_))
     }
 
+    /// The owner handle, if one is stored (entities with a model- or paper-space mode have none).
     pub fn owner(&self) -> Option<HandleRef> {
         match self {
             Common::Entity(e) => e.owner,
@@ -76,6 +82,7 @@ impl Common {
 
 /// Type-specific data. Implemented once per object type, for both directions.
 pub trait Body: Default {
+    /// Read or write the type-specific data after the common part, in both directions.
     fn io<S: BitIo>(&mut self, s: &mut S) -> Result<()>;
 
     /// Called before `io` (in both directions) with the object's extended data,
@@ -89,7 +96,11 @@ macro_rules! bodies {
         /// and are carried through unchanged in [`Object::rest`].
         #[derive(Debug, Clone, PartialEq)]
         pub enum ObjectData {
-            $($variant(Box<$ty>),)*
+            $(
+                /// The decoded body of one object type.
+                $variant(Box<$ty>),
+            )*
+            /// A type without a decoder; its bytes are kept in [`Object::rest`].
             Unknown,
         }
 
@@ -225,16 +236,21 @@ impl ObjectData {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// One object of the objects section: frame prefix, extended data, common data and body.
 pub struct Object {
+    /// Object type code (fixed for codes < 500, else a class number).
     pub type_code: u16,
     /// The type's name: the fixed name for codes < 500, else the class DXF name.
     pub type_name: String,
     /// The object's own handle (normally code 0).
     pub handle: HandleRef,
+    /// Extended entity data blocks (§28), in file order.
     pub eed: Vec<Eed>,
     /// Entities: proxy graphics, if present (§29).
     pub graphics: Option<Vec<u8>>,
+    /// The common entity or object data.
     pub common: Common,
+    /// The type-specific body.
     pub data: ObjectData,
     /// Unparsed bits left in each stream (handle-stream padding, unknown types, …).
     pub rest: Rest,

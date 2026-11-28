@@ -22,13 +22,23 @@ pub type EdgeOverride = (CmColor, i16, i16);
 /// A pre-R24 cell's property overrides (§20.4.96.1).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CellOverrides {
+    /// Bit mask of the overrides that are stored (DXF group 177): 0x01 alignment, 0x02 fill, 0x04
+    /// background colour, 0x08 content colour, 0x10 text style, 0x20 text height, then edge
+    /// colours, lineweights and visibilities.
     pub flags: i32,
+    /// Virtual edge flags as stored (DXF group 178).
     pub virtual_edges: u8,
+    /// Cell alignment override.
     pub alignment: i16,
+    /// The cell has no background fill.
     pub background_fill_none: bool,
+    /// Cell background colour override.
     pub background_color: CmColor,
+    /// Cell content (text) colour override.
     pub content_color: CmColor,
+    /// Handle of the cell text style override.
     pub text_style: HandleRef,
+    /// Cell text height override.
     pub text_height: f64,
     /// Top, right, bottom, left.
     pub edges: [EdgeOverride; 4],
@@ -39,22 +49,33 @@ pub struct CellOverrides {
 pub struct OldCell {
     /// 1 text, 2 block.
     pub cell_type: i16,
+    /// Edge flags as stored (DXF group 172).
     pub edge_flags: u8,
+    /// The cell is merged with neighbours (DXF group 173).
     pub merged: bool,
+    /// The cell is auto-fit (DXF group 174).
     pub autofit: bool,
+    /// Number of columns the merged cell spans (DXF group 175).
     pub merged_width: i32,
+    /// Number of rows the merged cell spans (DXF group 176).
     pub merged_height: i32,
+    /// Cell content rotation in radians (DXF group 145).
     pub rotation: f64,
     /// Text cells: the field (344); block cells: the block (340).
     pub handle: HandleRef,
+    /// Cell text (DXF group 1), stored inline before R2007 when the cell has no field.
     pub text: String,
+    /// Block cells: scale of the block (DXF group 144).
     pub block_scale: f64,
+    /// Block cells: the cell has attribute texts.
     pub has_attributes: bool,
     /// Block cells: (index, text, ATTDEF handle).
     pub attributes: Vec<(i16, String, HandleRef)>,
+    /// Property overrides of the cell, when stored.
     pub overrides: Option<CellOverrides>,
     /// R2007+.
     pub unknown: i32,
+    /// The cell's value (R2007+).
     pub value: Value,
 }
 
@@ -140,40 +161,62 @@ impl OldCell {
 /// Pre-R24 table-wide overrides; each array is (title, header, data).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableOverrides {
+    /// Bit mask of the overrides that are stored (DXF group 93).
     pub flags: i32,
+    /// The title row is suppressed.
     pub title_suppressed: bool,
+    /// Table flow direction.
     pub flow_direction: i16,
+    /// Cell horizontal margin.
     pub horizontal_margin: f64,
+    /// Cell vertical margin.
     pub vertical_margin: f64,
+    /// Content colour per row type.
     pub row_colors: [CmColor; 3],
+    /// Whether each row type has no background fill.
     pub row_fill_none: [bool; 3],
+    /// Background fill colour per row type.
     pub row_fill_colors: [CmColor; 3],
+    /// Cell alignment per row type.
     pub row_alignments: [i16; 3],
+    /// Handle of the text style per row type.
     pub row_text_styles: [HandleRef; 3],
+    /// Text height per row type.
     pub row_heights: [f64; 3],
 }
 
 /// Border overrides: a flag word and 18 values (6 per title/header/data row).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BorderOverrides<T> {
+    /// Bit mask of the values that are stored: bit `i` set means `values[i]` is present.
     pub flags: i32,
+    /// The 18 values; entries whose flag bit is clear keep their default.
     pub values: [T; 18],
 }
 
+/// A manual table break position.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BreakPosition {
+    /// Position of the break (WCS).
     pub position: Point3,
+    /// Height of the break.
     pub height: f64,
+    /// Break flags as stored.
     pub flags: i32,
 }
 
 /// R24 table break settings.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BreakData {
+    /// Break option flags as stored.
     pub options: i32,
+    /// Flow direction of the table's parts.
     pub flow_direction: i32,
+    /// Spacing between the table's parts.
     pub spacing: f64,
+    /// Two values of unknown meaning, kept for round trips.
     pub unknown: (i32, i32),
+    /// Manual break positions.
     pub manual_positions: Vec<BreakPosition>,
 }
 
@@ -181,26 +224,46 @@ pub struct BreakData {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Table {
     // Up to R2007: the INSERT part and the old cell structures.
+    /// The INSERT part of the table (position, scale and the block that draws it).
     pub insert: Insert,
+    /// Table flags as stored (DXF group 90).
     pub flags: i16,
+    /// Horizontal direction of the table (DXF group 11).
     pub horizontal_direction: Point3,
+    /// Width of each column (DXF group 142); pre-R2010 only.
     pub column_widths: Vec<f64>,
+    /// Height of each row (DXF group 141); pre-R2010 only.
     pub row_heights: Vec<f64>,
+    /// Cells in row-major order; pre-R2010 only.
     pub cells: Vec<OldCell>,
+    /// Table-wide property overrides; pre-R2010 only.
     pub table_overrides: Option<TableOverrides>,
+    /// Border colour overrides; pre-R2010 only.
     pub border_colors: Option<BorderOverrides<CmColor>>,
+    /// Border lineweight overrides; pre-R2010 only.
     pub border_lineweights: Option<BorderOverrides<i16>>,
+    /// Border visibility overrides; pre-R2010 only.
     pub border_visibility: Option<BorderOverrides<i16>>,
+    /// Handle of the table style (DXF group 342); pre-R2010 only.
     pub table_style: HandleRef,
     // R2010+:
+    /// R2010+: a byte of unknown meaning, kept for round trips.
     pub unknown_rc: u8,
+    /// R2010+: a handle of unknown purpose, kept for round trips.
     pub unknown_handle: HandleRef,
+    /// R2010+: a value of unknown meaning, kept for round trips.
     pub unknown_bl: i32,
+    /// R2010 only: a bit of unknown meaning, kept for round trips.
     pub unknown_b: bool,
+    /// R2013+: a value of unknown meaning, kept for round trips.
     pub unknown_bl2: i32,
+    /// R2010+: the table content (style, rows, columns and cells).
     pub content: TableContent,
+    /// R2010+: a value of unknown meaning, kept for round trips.
     pub unknown_bs: i16,
+    /// R2010+: table break settings, when the table is broken.
     pub breaks: Option<BreakData>,
+    /// R2010+: (position, first row, last row) entries for the table's parts.
     pub row_ranges: Vec<(Point3, i32, i32)>,
     /// Decoding stopped at an undocumented value type; the rest is in `rest`.
     pub truncated: bool,

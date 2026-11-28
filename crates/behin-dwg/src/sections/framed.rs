@@ -21,15 +21,20 @@ use crate::version::Version;
 
 const CRC_SEED: u16 = 0xC0C1;
 
+/// The sentinels that open and close a framed section.
 pub struct Sentinels {
+    /// Start sentinel (16 bytes).
     pub start: [u8; 16],
+    /// End sentinel (16 bytes).
     pub end: [u8; 16],
+    /// Section name used in error messages.
     pub what: &'static str,
 }
 
 /// Values from the framing that must be kept to write the section back unchanged.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Frame {
+    /// High 32 bits of the data size (R2010 with maintenance version above 3, and R2018+), when present.
     pub size_hi: Option<i32>,
     /// Bytes after the end sentinel.
     pub tail: Vec<u8>,

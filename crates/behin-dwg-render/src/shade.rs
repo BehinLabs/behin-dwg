@@ -238,7 +238,9 @@ impl Depth {
 /// A triangle and the unit normal of the surface at its middle.
 #[derive(Debug, Clone, Copy)]
 pub struct Tri {
+    /// The corners, in drawing coordinates.
     pub p: [V3; 3],
+    /// The unit normal at the middle of the triangle.
     pub n: V3,
     /// The surface normal at each corner, for smooth shading (`None`: flat).
     pub vn: Option<[V3; 3]>,

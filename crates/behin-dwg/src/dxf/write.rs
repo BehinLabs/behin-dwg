@@ -153,6 +153,7 @@ pub struct DrawingNames {
 }
 
 impl DrawingNames {
+    /// An empty set of names.
     pub fn new() -> Self {
         DrawingNames {
             by_handle: HashMap::new(),
@@ -161,6 +162,7 @@ impl DrawingNames {
         }
     }
 
+    /// Records `name` for `handle` in `table` (looked up case-insensitively by name; the first handle added for a name wins).
     pub fn add(&mut self, table: NameTable, name: &str, handle: u64) {
         self.by_handle.insert(handle, name.to_string());
         self.by_name
@@ -186,6 +188,7 @@ impl DrawingNames {
         })
     }
 
+    /// The names of every table record, block and multiline style in `d`.
     pub fn from_drawing(d: &Drawing) -> Self {
         let mut n = DrawingNames::new();
         // Multiline styles are known by their ACAD_MLINESTYLE dictionary key.

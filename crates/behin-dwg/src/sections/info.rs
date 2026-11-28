@@ -61,7 +61,9 @@ fn tail(r: &mut BitReader) -> Result<Vec<u8>> {
 /// A Julian date and milliseconds, as stored in several sections.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct JulianDate {
+    /// Julian day number.
     pub day: i32,
+    /// Milliseconds into that day.
     pub ms: i32,
 }
 
@@ -81,23 +83,38 @@ impl JulianDate {
 /// §13 AcDb:SummaryInfo.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SummaryInfo {
+    /// Drawing title.
     pub title: String,
+    /// Drawing subject.
     pub subject: String,
+    /// Author.
     pub author: String,
+    /// Keywords.
     pub keywords: String,
+    /// Comments.
     pub comments: String,
+    /// Name of the user who last saved the drawing.
     pub last_saved_by: String,
+    /// Revision number text.
     pub revision_number: String,
+    /// Hyperlink base.
     pub hyperlink_base: String,
+    /// Total editing time.
     pub total_editing_time: JulianDate,
+    /// Creation date and time.
     pub created: JulianDate,
+    /// Date and time of the last modification.
     pub modified: JulianDate,
+    /// Custom summary properties as (name, value) pairs.
     pub properties: Vec<(String, String)>,
+    /// Two longs the spec does not explain.
     pub unknown: (i32, i32),
+    /// Bytes after the last field, kept verbatim for writing.
     pub tail: Vec<u8>,
 }
 
 impl SummaryInfo {
+    /// Parses the section; strings are codepage text before R2007 and UTF-16 from R2007.
     pub fn read(data: &[u8], v: Version, cp: Codepage) -> Result<Self> {
         let mut r = BitReader::new(data);
         let mut s = SummaryInfo::default();
@@ -126,6 +143,7 @@ impl SummaryInfo {
         Ok(s)
     }
 
+    /// Serialises the section; the inverse of [`SummaryInfo::read`].
     pub fn write(&self, v: Version, cp: Codepage) -> Vec<u8> {
         let mut w = BitWriter::new();
         for f in [
@@ -161,20 +179,30 @@ impl SummaryInfo {
 pub struct AppInfo {
     /// R21 form only: the leading unknown (2).
     pub unknown0: Option<u32>,
+    /// Application name.
     pub name: String,
+    /// A long the spec does not explain.
     pub unknown1: u32,
     /// R18 form: unknown string ("4001"); R21 form: (version checksum, version).
     pub version: String,
+    /// R21 form only: 16-byte checksum of `version`.
     pub version_checksum: [u8; 16],
+    /// R21 form only: 16-byte checksum of `comment`.
     pub comment_checksum: [u8; 16],
+    /// Comment string (R21 form only).
     pub comment: String,
+    /// R21 form only: 16-byte checksum of `product`.
     pub product_checksum: [u8; 16],
+    /// Product string.
     pub product: String,
+    /// Application version string, when stored.
     pub app_version: Option<String>,
+    /// Bytes after the last field, kept verbatim for writing.
     pub tail: Vec<u8>,
 }
 
 impl AppInfo {
+    /// Parses the section, detecting the R18 or R21 form from its leading bytes.
     pub fn read(data: &[u8], _v: Version, cp: Codepage) -> Result<Self> {
         let mut r = BitReader::new(data);
         let mut a = AppInfo::default();
@@ -207,6 +235,7 @@ impl AppInfo {
         Ok(a)
     }
 
+    /// Serialises the section in the form given by whether `unknown0` is set; the inverse of [`AppInfo::read`].
     pub fn write(&self, _v: Version, cp: Codepage) -> Vec<u8> {
         let mut w = BitWriter::new();
         if let Some(u) = self.unknown0 {
@@ -239,26 +268,39 @@ impl AppInfo {
 /// One AcDb:FileDepList entry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FileDependency {
+    /// Full file name of the dependency.
     pub full_filename: String,
+    /// Path where the file was found.
     pub found_path: String,
+    /// Fingerprint GUID text.
     pub fingerprint_guid: String,
+    /// Version GUID text.
     pub version_guid: String,
+    /// Index into the list of features ([`FileDepList::features`]).
     pub feature_index: i32,
+    /// File timestamp as stored.
     pub timestamp: i32,
+    /// File size as stored.
     pub filesize: i32,
+    /// Non-zero when the file affects graphics.
     pub affects_graphics: i16,
+    /// Number of references to the file.
     pub reference_count: i32,
 }
 
 /// §17 AcDb:FileDepList.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FileDepList {
+    /// Feature names that the files are grouped by.
     pub features: Vec<String>,
+    /// The file dependencies.
     pub files: Vec<FileDependency>,
+    /// Bytes after the last entry, kept verbatim for writing.
     pub tail: Vec<u8>,
 }
 
 impl FileDepList {
+    /// Parses the section; strings are codepage text.
     pub fn read(data: &[u8], cp: Codepage) -> Result<Self> {
         let mut r = BitReader::new(data);
         let mut f = FileDepList::default();
@@ -284,6 +326,7 @@ impl FileDepList {
         Ok(f)
     }
 
+    /// Serialises the section; the inverse of [`FileDepList::read`].
     pub fn write(&self, cp: Codepage) -> Vec<u8> {
         let mut w = BitWriter::new();
         w.rl(self.features.len() as i32);
@@ -310,17 +353,24 @@ impl FileDepList {
 /// §19 AcDb:Security (present in password-protected drawings).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Security {
+    /// Three longs the spec does not explain.
     pub unknown: [i32; 3],
+    /// Encryption provider id.
     pub provider_id: u32,
+    /// Encryption provider name.
     pub provider_name: String,
+    /// Encryption algorithm id.
     pub algorithm_id: u32,
+    /// Key length as stored.
     pub key_length: u32,
     /// The encrypted test string ("SamirBajajSamirB" when decrypted).
     pub encrypted_test: Vec<u8>,
+    /// Bytes after the test string, kept verbatim for writing.
     pub tail: Vec<u8>,
 }
 
 impl Security {
+    /// Parses the section; strings are codepage text.
     pub fn read(data: &[u8], cp: Codepage) -> Result<Self> {
         let mut r = BitReader::new(data);
         let unknown = [r.rl()?, r.rl()?, r.rl()?];
@@ -341,6 +391,7 @@ impl Security {
         })
     }
 
+    /// Serialises the section; the inverse of [`Security::read`].
     pub fn write(&self, cp: Codepage) -> Vec<u8> {
         let mut w = BitWriter::new();
         for u in self.unknown {
@@ -360,11 +411,14 @@ impl Security {
 /// §18 AcDb:RevHistory: undocumented `RL`s.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RevHistory {
+    /// The 32-bit values in file order.
     pub values: Vec<u32>,
+    /// Bytes left after the last whole `RL`, kept verbatim for writing.
     pub tail: Vec<u8>,
 }
 
 impl RevHistory {
+    /// Parses the section as a run of `RL` values.
     pub fn read(data: &[u8]) -> Result<Self> {
         let mut r = BitReader::new(data);
         let mut values = Vec::new();
@@ -377,6 +431,7 @@ impl RevHistory {
         })
     }
 
+    /// Serialises the section; the inverse of [`RevHistory::read`].
     pub fn write(&self) -> Vec<u8> {
         let mut w = BitWriter::new();
         for &v in &self.values {
@@ -391,17 +446,22 @@ impl RevHistory {
 /// objects offset is absent (not in the spec; see ERRATA.md).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ObjFreeSpace {
+    /// A field the spec calls zero (32-bit up to R2004, 64-bit from R2007).
     pub zero: u64,
+    /// Approximate number of objects.
     pub approx_objects: u64,
+    /// Date and time of the last update.
     pub updated: JulianDate,
     /// Up to R2004.
     pub objects_offset: Option<u32>,
     /// The (low, high) pairs that follow (32-bit halves up to R2004, 64-bit after).
     pub values: Vec<(u64, u64)>,
+    /// Bytes after the last pair, kept verbatim for writing.
     pub tail: Vec<u8>,
 }
 
 impl ObjFreeSpace {
+    /// Parses the section; fields are 32-bit up to R2004 and 64-bit from R2007.
     pub fn read(data: &[u8], v: Version) -> Result<Self> {
         let mut r = BitReader::new(data);
         let wide = v >= Version::R2007;
@@ -431,6 +491,7 @@ impl ObjFreeSpace {
         })
     }
 
+    /// Serialises the section for `v`; the inverse of [`ObjFreeSpace::read`].
     pub fn write(&self, v: Version) -> Vec<u8> {
         let mut w = BitWriter::new();
         let wide = v >= Version::R2007;
@@ -461,13 +522,16 @@ impl ObjFreeSpace {
 /// counts characters (including a NUL); before, it counts codepage bytes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Template {
+    /// The description as stored: codepage bytes before R2007, UTF-16LE from R2007 (NUL included).
     pub description: Vec<u8>,
     /// MEASUREMENT: 0 English, 1 metric.
     pub measurement: u16,
+    /// Bytes after the measurement, kept verbatim for writing.
     pub tail: Vec<u8>,
 }
 
 impl Template {
+    /// Parses the section; the description is kept as raw bytes.
     pub fn read(data: &[u8], v: Version) -> Result<Self> {
         let mut r = BitReader::new(data);
         let n = r.rs()? as u16 as usize;
@@ -480,6 +544,7 @@ impl Template {
         })
     }
 
+    /// Serialises the section for `v`; the inverse of [`Template::read`].
     pub fn write(&self, v: Version) -> Vec<u8> {
         let mut w = BitWriter::new();
         let n = if v.has_string_stream() {
@@ -498,32 +563,54 @@ impl Template {
 /// §27 AcDb:AuxHeader: mostly redundant copies of header values.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AuxHeader {
+    /// Three constant bytes at the start of the section.
     pub magic: [u8; 3],
+    /// DWG version number.
     pub dwg_version: i16,
+    /// Maintenance version.
     pub maint_version: i16,
+    /// Number of times the drawing was saved.
     pub num_saves: i32,
+    /// A long stored as -1.
     pub minus_one: i32,
+    /// First part of the save counter.
     pub num_saves_part1: i16,
+    /// Second part of the save counter.
     pub num_saves_part2: i16,
+    /// A long the spec calls zero.
     pub zero0: i32,
+    /// Four DWG version numbers, as stored.
     pub dwg_versions: [i16; 4],
+    /// Six constant shorts as stored.
     pub constants: [i16; 6],
+    /// Five longs the spec calls zero.
     pub zeros: [i32; 5],
+    /// Creation date and time.
     pub created: JulianDate,
+    /// Date and time of the last update.
     pub updated: JulianDate,
+    /// Handle seed (`HANDSEED`) as stored.
     pub handseed: i32,
+    /// Plot stamp as stored.
     pub plot_stamp: i32,
+    /// A short the spec calls zero.
     pub zero1: i16,
+    /// Difference between the save counters, as stored.
     pub saves_difference: i16,
+    /// Three longs the spec calls zero.
     pub zeros2: [i32; 3],
+    /// Second copy of the save counter.
     pub num_saves2: i32,
+    /// Four longs the spec calls zero.
     pub zeros3: [i32; 4],
     /// R2018+: the zero shorts after each (version, maintenance) pair.
     pub r2018: Option<[i16; 3]>,
+    /// Bytes after the last field, kept verbatim for writing.
     pub tail: Vec<u8>,
 }
 
 impl AuxHeader {
+    /// Parses the section; R2018 and later have an extra short after each (version, maintenance) pair.
     pub fn read(data: &[u8], v: Version) -> Result<Self> {
         let mut r = BitReader::new(data);
         let mut a = AuxHeader {
@@ -579,6 +666,7 @@ impl AuxHeader {
         Ok(a)
     }
 
+    /// Serialises the section; the inverse of [`AuxHeader::read`].
     pub fn write(&self) -> Vec<u8> {
         let mut w = BitWriter::new();
         w.bytes(&self.magic);

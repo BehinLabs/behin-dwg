@@ -6,8 +6,11 @@ use ttf_parser::{Face, OutlineBuilder};
 /// A string as triangles, in em units (the font's units per em is 1), with its
 /// size: the width of its advances, and the capital height.
 pub struct Label {
+    /// Triangles of the glyph outlines, in em units.
     pub tris: Vec<[[f32; 2]; 3]>,
+    /// Sum of the glyph advances, in em units.
     pub width: f32,
+    /// Capital height, in em units (0.7 when the font does not give one).
     pub height: f32,
 }
 

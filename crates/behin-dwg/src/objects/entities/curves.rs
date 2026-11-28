@@ -7,11 +7,17 @@ use crate::version::Version;
 /// §20.4.39 ELLIPSE (35).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ellipse {
+    /// Centre point (WCS, DXF group 10).
     pub center: Point3,
+    /// Endpoint of the major axis relative to the centre (DXF group 11).
     pub major_axis: Point3,
+    /// Extrusion direction, the normal of the ellipse's plane (DXF group 210).
     pub extrusion: Point3,
+    /// Ratio of the minor axis length to the major axis length (DXF group 40).
     pub axis_ratio: f64,
+    /// Start parameter in radians (DXF group 41); 0 for a full ellipse.
     pub start_angle: f64,
+    /// End parameter in radians (DXF group 42); 2 pi for a full ellipse.
     pub end_angle: f64,
 }
 
@@ -29,7 +35,9 @@ impl Body for Ellipse {
 /// §20.4.42 RAY (40) and §20.4.43 XLINE (41).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ray {
+    /// Start point of a RAY, or the point an XLINE passes through (DXF group 10).
     pub point: Point3,
+    /// Direction vector, a unit vector in DXF (DXF group 11).
     pub vector: Point3,
 }
 
@@ -43,6 +51,7 @@ impl Body for Ray {
 /// A SPLINE control point.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ControlPoint {
+    /// Control point location (DXF group 10).
     pub point: Point3,
     /// Present only for weighted splines.
     pub weight: f64,
@@ -58,18 +67,31 @@ pub struct Spline {
     pub spline_flags: i32,
     /// R2013+.
     pub knot_parameter: i32,
+    /// Degree of the curve (DXF group 71).
     pub degree: i32,
+    /// Fit tolerance (DXF group 44); present when the layout stores fit points.
     pub fit_tolerance: f64,
+    /// Tangent direction at the start of the curve (DXF group 12); present with fit points.
     pub start_tangent: Point3,
+    /// Tangent direction at the end of the curve (DXF group 13); present with fit points.
     pub end_tangent: Point3,
+    /// The curve is rational (DXF spline flag 4).
     pub rational: bool,
+    /// The curve is closed (DXF spline flag 1).
     pub closed: bool,
+    /// The curve is periodic (DXF spline flag 2).
     pub periodic: bool,
+    /// Knot tolerance (DXF group 42).
     pub knot_tolerance: f64,
+    /// Control point tolerance (DXF group 43).
     pub control_tolerance: f64,
+    /// Control points carry weights.
     pub weighted: bool,
+    /// Knot vector (DXF group 40).
     pub knots: Vec<f64>,
+    /// Control points with optional weights (DXF groups 10 and 41).
     pub control_points: Vec<ControlPoint>,
+    /// Fit points the curve passes through (DXF group 11).
     pub fit_points: Vec<Point3>,
 }
 
@@ -133,8 +155,11 @@ impl Body for Spline {
 /// One MLINE vertex.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MlineVertex {
+    /// Vertex position (WCS, DXF group 11).
     pub point: Point3,
+    /// Direction of the segment starting at this vertex (DXF group 12).
     pub direction: Point3,
+    /// Direction of the miter at this vertex (DXF group 13).
     pub miter: Point3,
     /// Per line in the style: (segment parameters, area-fill parameters).
     pub lines: Vec<(Vec<f64>, Vec<f64>)>,
@@ -143,13 +168,21 @@ pub struct MlineVertex {
 /// §20.4.50 MLINE (47).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Mline {
+    /// Scale factor applied to the style's element offsets (DXF group 40).
     pub scale: f64,
+    /// Justification (DXF group 70): 0 top, 1 zero, 2 bottom.
     pub justification: u8,
+    /// Start point (WCS, DXF group 10).
     pub base_point: Point3,
+    /// Extrusion direction (the plane's normal, DXF group 210).
     pub extrusion: Point3,
+    /// Open/closed flag as stored: 1 open, 3 closed.
     pub open_closed: i16,
+    /// Number of elements (lines) in the MLINE style; sizes the per-vertex line data.
     pub lines_in_style: u8,
+    /// The vertices of the multiline.
     pub vertices: Vec<MlineVertex>,
+    /// Handle of the MLINESTYLE object (DXF group 340).
     pub style: HandleRef,
 }
 

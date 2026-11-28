@@ -19,26 +19,37 @@ pub const FILE_HEADER_END_SENTINEL: [u8; 16] = [
 /// One section-locator record: `recno | seeker | size`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Locator {
+    /// Section number (see the `Locator` constants; 5 is the AuxHeader).
     pub number: u8,
+    /// File offset of the section's first byte.
     pub seeker: u32,
+    /// Section length in bytes.
     pub size: u32,
 }
 
 impl Locator {
+    /// Locator number of the header variables section.
     pub const HEADER: u8 = 0;
+    /// Locator number of the class section.
     pub const CLASSES: u8 = 1;
+    /// Locator number of the object map.
     pub const OBJECT_MAP: u8 = 2;
+    /// Locator number of a section the spec leaves unknown.
     pub const UNKNOWN_3: u8 = 3;
+    /// Locator number of the measurement section.
     pub const MEASUREMENT: u8 = 4;
 }
 
+/// The fixed R13 to R2000 file header (§3.2): version fields, preview image seeker and the section locators, ending in a CRC-8 and a sentinel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHeader {
+    /// Maintenance versions, application version and codepage.
     pub info: FileInfo,
     /// Bytes 0x06..0x0B (normally zero).
     pub reserved: [u8; 5],
     /// Image seeker (0x0D).
     pub image_seeker: u32,
+    /// Section locator records in file order.
     pub locators: Vec<Locator>,
 }
 
@@ -53,6 +64,7 @@ fn crc_magic(count: usize) -> Option<u16> {
     })
 }
 
+/// Parses and CRC-checks the file header at the start of `file`.
 pub fn read_file_header(file: &[u8]) -> Result<FileHeader> {
     let mut r = BitReader::new(file);
     r.set_position(6 * 8)?;
@@ -116,6 +128,7 @@ fn slice<'a>(file: &'a [u8], loc: &Locator, what: &'static str) -> Result<&'a [u
 /// One piece of the file, in file order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Region {
+    /// The fixed file header.
     FileHeader,
     /// The section of this locator number.
     Locator(u8),
@@ -123,6 +136,7 @@ pub enum Region {
     Image,
     /// All objects, back to back.
     Objects,
+    /// The second file header (R13 to R2000 copy of the locators).
     SecondHeader,
     /// Bytes between regions (e.g. the `RL 0x0DCA` before the objects, padding).
     Gap(Vec<u8>),
@@ -131,12 +145,16 @@ pub enum Region {
 /// Everything needed to write an R13–R15 file back with the same layout.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
+    /// The parsed fixed file header.
     pub file_header: FileHeader,
+    /// The pieces of the file in file order.
     pub regions: Vec<Region>,
     /// Content of locators other than header (0), classes (1) and object map (2):
     /// 3 = unknown section, 4 = measurement, 5 = AuxHeader.
     pub raw_locators: Vec<(u8, Vec<u8>)>,
+    /// Preview image bytes (empty when the file has none).
     pub image: Vec<u8>,
+    /// The second file header, when the file has one.
     pub second_header: Option<SecondHeader>,
 }
 
@@ -350,6 +368,7 @@ pub fn write(
     Err(Error::invalid("file layout", "addresses did not settle"))
 }
 
+/// Splits an R13 to R2000 `file` of the given `version` into its logical sections.
 pub fn read(file: &[u8], version: Version) -> Result<Sections> {
     let fh = read_file_header(file)?;
     let layout = read_layout(file, version, &fh)?;

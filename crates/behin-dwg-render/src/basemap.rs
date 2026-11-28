@@ -30,8 +30,11 @@ pub const MAX_LAT: f64 = 85.051_128_779_806_6;
 /// A tile of the world at a zoom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TileId {
+    /// Zoom level (0 is the whole world in one tile).
     pub z: u8,
+    /// Tile column, counted from the west edge.
     pub x: u32,
+    /// Tile row, counted from the north edge.
     pub y: u32,
 }
 

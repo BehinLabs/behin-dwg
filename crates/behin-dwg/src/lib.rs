@@ -29,6 +29,7 @@
 //! # }
 //! ```
 
+#![warn(missing_docs)]
 #![allow(clippy::chunks_exact_to_as_chunks)] // `chunks_exact` reads as well and predates `as_chunks`
 
 pub mod acis;
@@ -40,6 +41,7 @@ pub mod container;
 pub mod drawing;
 pub mod dxf;
 pub mod eed;
+/// Error and result types shared by every reader, writer and converter.
 pub mod error;
 pub mod graphics;
 pub mod objects;
@@ -48,6 +50,7 @@ pub mod r12;
 pub mod rs;
 pub mod sections;
 pub mod text;
+/// DWG file format versions (R13 to R2018) and the version-dependent rules.
 pub mod version;
 
 pub use drawing::{Drawing, LoadStage};

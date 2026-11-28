@@ -1,3 +1,5 @@
+//! `behin-dwg`: a command-line tool to inspect, convert, render and export DWG and DXF drawings.
+
 use std::process::ExitCode;
 
 mod export;

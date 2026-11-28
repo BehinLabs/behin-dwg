@@ -17,6 +17,7 @@ impl Default for Codepage {
 }
 
 impl Codepage {
+    /// Codepage 30 (DXF name `ANSI_1252`), the default.
     pub const ANSI_1252: Codepage = Codepage(30);
     const UTF16: u16 = 43;
 

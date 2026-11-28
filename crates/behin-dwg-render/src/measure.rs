@@ -12,7 +12,9 @@ use crate::scene::{Document, P};
 /// plane.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Extent {
+    /// Length in drawing units (the perimeter when closed).
     pub length: f64,
+    /// Unsigned area in square drawing units; `None` for an open curve.
     pub area: Option<f64>,
 }
 

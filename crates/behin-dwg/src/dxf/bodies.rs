@@ -29,7 +29,9 @@ pub struct BodyCtx<'a> {
     pub handle: Option<u64>,
 }
 
+/// An object body whose DXF tags are described once, for both writing and reading, through [`DxfIo`].
 pub trait DxfBody {
+    /// Writes the body's type-specific tags to `s`, or reads them from it.
     fn dxf<S: DxfIo>(&mut self, s: &mut S, cx: &BodyCtx) -> Result<()>;
 }
 
@@ -2058,6 +2060,7 @@ pub fn xrecord_tags(data: &[u8], v: Version, cp: crate::text::Codepage) -> Vec<s
     out
 }
 
+/// Encodes XRECORD DXF tags as XRECORD binary data for version `v`: per tag the group code (little-endian 16-bit) then the value in the form that code calls for, with strings in UTF-16 from R2007 and in codepage `cp` before.
 pub fn xrecord_data(tags: &[super::tags::Tag], v: Version, cp: crate::text::Codepage) -> Vec<u8> {
     use super::tags::Value;
     let mut out = Vec::new();

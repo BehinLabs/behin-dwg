@@ -17,6 +17,7 @@ use behin_dwg::dxf::aci;
 use behin_dwg::objects::entities as ent;
 use behin_dwg::objects::{Common, EntityCommon, Object, ObjectData};
 
+/// A point in the plane, `[x, y]`, in drawing units.
 pub type P = [f64; 2];
 
 /// The colour of ACI 7 ("white" on a dark background, "black" on a light
@@ -35,16 +36,23 @@ const MAX_PRIMS: usize = 4_000_000;
 const PARALLEL_MIN: usize = 512;
 const MAX_DEPTH: usize = 16;
 
+/// How serious a [`Diagnostic`] is, from least to most.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
+    /// Informational.
     Info,
+    /// Something may be wrong or was left out.
     Warning,
+    /// Something failed.
     Error,
 }
 
+/// A message about reading or drawing a file.
 #[derive(Debug, Clone)]
 pub struct Diagnostic {
+    /// How serious the problem is.
     pub severity: Severity,
+    /// What happened, for the user.
     pub message: String,
     /// The object the message is about, if any (click to select).
     pub handle: Option<u64>,
@@ -70,21 +78,34 @@ impl Diagnostic {
 /// Z scale: `x' += g·z`, `y' += h·z`, `z' = i·x + j·y + k·z + l`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Affine {
+    /// Matrix entry: x' coefficient of x.
     pub a: f64,
+    /// Matrix entry: y' coefficient of x.
     pub b: f64,
+    /// Matrix entry: x' coefficient of y.
     pub c: f64,
+    /// Matrix entry: y' coefficient of y.
     pub d: f64,
+    /// Translation in x.
     pub e: f64,
+    /// Translation in y.
     pub f: f64,
+    /// Matrix entry: x' coefficient of z.
     pub g: f64,
+    /// Matrix entry: y' coefficient of z.
     pub h: f64,
+    /// Matrix entry: z' coefficient of x.
     pub i: f64,
+    /// Matrix entry: z' coefficient of y.
     pub j: f64,
+    /// Matrix entry: z' coefficient of z.
     pub k: f64,
+    /// Translation in z.
     pub l: f64,
 }
 
 impl Affine {
+    /// The transform that changes nothing.
     pub const IDENTITY: Affine = Affine {
         a: 1.0,
         b: 0.0,
@@ -249,30 +270,42 @@ impl Affine {
         ])
     }
 
+    /// The angle of the transformed x axis, in radians (counter-clockwise).
     pub fn rotation(&self) -> f64 {
         self.b.atan2(self.a)
     }
 
+    /// The length the y axis is stretched to (the scale of y).
     pub fn y_scale(&self) -> f64 {
         (self.c * self.c + self.d * self.d).sqrt()
     }
 }
 
+/// What a [`Prim`] draws.
 #[derive(Debug, Clone)]
 pub enum Shape {
+    /// A line through `pts`.
     Poly {
+        /// The points, in drawing units.
         pts: Vec<P>,
+        /// Whether the last point joins the first.
         closed: bool,
     },
+    /// A filled polygon: its corners in order.
     Fill(Vec<P>),
+    /// A point marker.
     Point(P),
+    /// A piece of text.
     Text(TextShape),
     /// A hatch: a filled area, or families of pattern lines clipped to it.
     Hatch(Arc<HatchData>),
     /// A ray (`both` false) or infinite line, drawn to the edge of the view.
     Ray {
+        /// A point on the ray.
         origin: P,
+        /// The direction (not necessarily unit length).
         dir: P,
+        /// Whether the line also extends behind `origin`.
         both: bool,
     },
 }
@@ -285,7 +318,9 @@ pub enum Shape {
 /// closing edge. See [`ring_edges`].
 #[derive(Debug, Clone)]
 pub struct HatchPoly {
+    /// The outer boundary ring.
     pub outer: Vec<P>,
+    /// The islands cut out of the outer ring.
     pub holes: Vec<Vec<P>>,
 }
 
@@ -294,21 +329,26 @@ pub struct HatchPoly {
 /// lengths along the line (dash, gap, ...); empty is continuous.
 #[derive(Debug, Clone)]
 pub struct HatchLines {
+    /// A point on the first line.
     pub origin: P,
     /// Unit direction of the lines.
     pub dir: P,
+    /// The displacement from one line to the next copy, in drawing units.
     pub step: P,
+    /// Signed dash lengths along the line (dash, gap, ...); empty is continuous.
     pub dashes: Vec<f64>,
 }
 
 /// A hatch, in drawing units.
 #[derive(Debug, Clone)]
 pub struct HatchData {
+    /// The regions the hatch covers.
     pub polys: Vec<HatchPoly>,
     /// The filled area as triangles.
     pub tris: Vec<[P; 3]>,
     /// Solid fill (and gradients, whose colours are in `gradient`).
     pub solid: bool,
+    /// The families of pattern lines (empty for a solid fill).
     pub lines: Vec<HatchLines>,
     /// `(first colour, second colour, angle in radians)` of a gradient fill.
     pub gradient: Option<(u32, u32, f64)>,
@@ -400,6 +440,7 @@ impl HatchData {
         self.clip = Some(rect);
     }
 
+    /// `[min_x, min_y, max_x, max_y]` of the outer rings, or `None` when they have no points.
     pub fn bounds(&self) -> Option<[f64; 4]> {
         let mut b: Option<[f64; 4]> = None;
         for poly in &self.polys {
@@ -434,16 +475,23 @@ pub struct LoadProgress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum LoadStep {
+    /// Reading the file's bytes.
     Reading,
     /// Reading a DXF's tags and converting (no finer progress is known).
     Converting,
+    /// Reading a DWG's container.
     Container,
+    /// Reading the header and classes.
     Sections,
+    /// Decoding the objects (the longest step).
     Objects,
+    /// Indexing layers, blocks and fonts.
     Indexing,
+    /// Building the drawing's shapes.
     Geometry,
     /// Tessellating the surfaces of a 3D drawing (the long step there).
     Shading,
+    /// Preparing the view; loading is finished.
     Done,
 }
 
@@ -492,6 +540,7 @@ impl LoadStep {
 }
 
 impl LoadProgress {
+    /// Reports that `step` is under way with `done` of `total` units finished.
     pub fn set(&self, step: LoadStep, done: usize, total: usize) {
         use std::sync::atomic::Ordering::Relaxed;
         self.stage.store(step as usize, Relaxed);
@@ -535,8 +584,11 @@ impl LoadProgress {
 /// `txt`, `arial.ttf`) or a family name (`Swis721 Lt BT`), with style flags.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct FontSpec {
+    /// A font file name or a family name, as the drawing gives it.
     pub name: String,
+    /// Bold was asked for.
     pub bold: bool,
+    /// Italic was asked for.
     pub italic: bool,
 }
 
@@ -551,6 +603,7 @@ pub struct TextStyle {
     pub oblique: f64,
     /// Mirrored left to right / upside down (the style's generation flags).
     pub backward: bool,
+    /// Whether the text is drawn upside down.
     pub upside_down: bool,
 }
 
@@ -566,17 +619,23 @@ impl Default for TextStyle {
     }
 }
 
+/// A piece of text placed in the drawing.
 #[derive(Debug, Clone)]
 pub struct TextShape {
+    /// The anchor, in drawing units; `h` and `v` say which point of the text sits on it.
     pub pos: P,
+    /// Text height, in drawing units.
     pub height: f64,
+    /// Rotation in radians, counter-clockwise.
     pub rotation: f64,
+    /// The text; lines are separated by `\n`.
     pub text: String,
     /// 0 left, 1 centre, 2 right.
     pub h: u8,
     /// 0 baseline, 1 middle, 2 top (of the capitals), 3 bottom (of the
     /// descenders).
     pub v: u8,
+    /// Font and shape settings of the first run.
     pub style: TextStyle,
     /// Further runs that follow on the same baseline, each after the width
     /// of the one before (only the renderer knows the widths).
@@ -643,8 +702,11 @@ impl TextShape {
 /// A run that continues a [`TextShape`] on its baseline.
 #[derive(Debug, Clone)]
 pub struct TextRun {
+    /// The text of the run.
     pub text: String,
+    /// Text height, in drawing units.
     pub height: f64,
+    /// Font and shape settings of the run.
     pub style: TextStyle,
 }
 
@@ -652,6 +714,7 @@ pub struct TextRun {
 /// negative are gaps, zero is a dot.
 #[derive(Debug, PartialEq)]
 pub struct Pattern {
+    /// Dash lengths in drawing units: positive dash, negative gap, zero dot.
     pub dashes: Vec<f64>,
     /// The length of one repeat.
     pub total: f64,
@@ -660,9 +723,12 @@ pub struct Pattern {
 /// A pattern and the factor that turns its lengths into drawing units.
 pub type Dashing = (Arc<Pattern>, f64);
 
+/// One drawn shape with its layer, colour and where it came from.
 #[derive(Debug, Clone)]
 pub struct Prim {
+    /// What is drawn.
     pub shape: Shape,
+    /// Index into [`Document::layers`], or [`NO_LAYER`] when the layer does not resolve.
     pub layer: u32,
     /// 0xRRGGBB, or [`FOREGROUND`].
     pub color: u32,
@@ -680,22 +746,33 @@ pub struct Prim {
     pub alpha: u8,
 }
 
+/// A layer of the drawing.
 #[derive(Debug, Clone)]
 pub struct LayerInfo {
+    /// The layer object's handle.
     pub handle: u64,
+    /// The layer's name.
     pub name: String,
+    /// The layer's colour: `0xRRGGBB`, or [`FOREGROUND`].
     pub color: u32,
+    /// Whether the layer is on (not switched off).
     pub on: bool,
+    /// Whether the layer is frozen.
     pub frozen: bool,
+    /// Whether the layer is locked.
     pub locked: bool,
+    /// The name of the layer's linetype.
     pub linetype: String,
     /// The layer's linetype record, as an absolute handle (0: none).
     pub linetype_handle: u64,
 }
 
+/// A layout (a tab: Model or a paper layout) of the drawing.
 #[derive(Debug, Clone)]
 pub struct LayoutInfo {
+    /// The layout's tab name.
     pub name: String,
+    /// Handle of the block record the layout draws.
     pub block: u64,
     /// A paper layout's sheet, in paper-space units (None for Model).
     pub sheet: Option<Sheet>,
@@ -773,19 +850,23 @@ impl Sheet {
 /// One row of the object tree.
 #[derive(Debug)]
 pub struct TreeNode {
+    /// The text shown on the row.
     pub label: String,
     /// The object the row stands for (selecting it selects the object).
     pub handle: Option<u64>,
     /// The layout this row belongs to (a layout, or an entity in one):
     /// clicking it shows that layout.
     pub layout: Option<usize>,
+    /// Indices into [`Tree::nodes`] of the rows below this one.
     pub children: Vec<usize>,
 }
 
 /// The file's objects arranged for browsing.
 #[derive(Debug, Default)]
 pub struct Tree {
+    /// All the rows; the other fields index into this list.
     pub nodes: Vec<TreeNode>,
+    /// Indices into `nodes` of the top-level rows.
     pub roots: Vec<usize>,
 }
 
@@ -824,11 +905,15 @@ type ModelBuild = (
 
 /// Everything about a loaded file that does not depend on the chosen layout.
 pub struct Document {
+    /// The decoded file.
     pub drawing: Arc<Drawing>,
+    /// The format it was read from: `"DWG"` or `"DXF"`.
     pub format: &'static str,
     /// Size of the file.
     pub file_bytes: usize,
+    /// The layers, in file order; a [`Prim::layer`] indexes this list.
     pub layers: Vec<LayerInfo>,
+    /// The layouts (Model and the paper layouts).
     pub layouts: Vec<LayoutInfo>,
     /// Problems found while reading the file.
     pub diagnostics: Vec<Diagnostic>,
@@ -897,6 +982,7 @@ pub struct Document {
 /// The primitives of one layout.
 #[derive(Default, Clone)]
 pub struct Geometry {
+    /// The shapes, in drawing order (surfaces from `tri_start` on).
     pub prims: Vec<Prim>,
     /// The pictures of OLE frames (see [`crate::picture`]), drawn over the
     /// primitives by the GPU.
@@ -907,6 +993,7 @@ pub struct Geometry {
     /// The lowest and highest world height of the 3D lines drawn (`None`
     /// when there are none: a flat drawing).
     pub z_range: Option<[f64; 2]>,
+    /// `[min_x, min_y, max_x, max_y]` of everything drawn, or `None` when nothing is.
     pub bounds: Option<[f64; 4]>,
     /// The range of depths (toward the viewer) of the 3D geometry, in the
     /// view it was built for: where to put the pivot when the angle changes.
@@ -925,6 +1012,7 @@ pub struct Geometry {
     pub turn: Option<Arc<crate::turn::Template>>,
     /// Entities drawn per layer (index = layer index).
     pub layer_counts: Vec<usize>,
+    /// Problems found while building this view.
     pub diagnostics: Vec<Diagnostic>,
     /// With [`Document::set_lazy_shx`]: the SHX fonts of the texts that are
     /// drawn as strokes when drawn (empty otherwise).
@@ -1563,6 +1651,7 @@ impl Document {
         }
     }
 
+    /// The object with this handle, or `None` when the drawing has none.
     pub fn object(&self, handle: u64) -> Option<&Object> {
         self.drawing.object(Handle(handle))
     }
@@ -2534,6 +2623,8 @@ impl Document {
         t
     }
 
+    /// The edges of a solid or surface: polylines of 3D points, each with the colour the model
+    /// gives it (`None`: the entity's own).
     pub fn solid_wires(&self, o: &Object) -> Vec<(Vec<[f64; 3]>, Option<u32>)> {
         let ds = self
             .data_storage
@@ -2609,10 +2700,6 @@ impl Document {
         )
     }
 
-    /// For a model too big to keep whole (millions of triangles): once that
-    /// many are collected, surfaces whose every edge is shorter than `floor`
-    /// times the model's size are left out (`0` keeps all). Under a pixel at
-    /// a zoom that shows the whole model, so they cost memory and show nothing.
     /// Builds text in an SHX stroke font as one [`Shape::Text`] whose
     /// strokes are made when it is drawn ([`Geometry::shx`]), instead of a
     /// polyline per stroke, wherever the text is only moved, turned and
@@ -2631,6 +2718,10 @@ impl Document {
         self.lazy_shx.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// For a model too big to keep whole (millions of triangles): once that many are collected,
+    /// surfaces whose every edge is shorter than `floor` times the model's size are left out (`0`
+    /// keeps all). Under a pixel at a zoom that shows the whole model, so they cost memory and show
+    /// nothing.
     pub fn set_detail_floor(&self, floor: f64) {
         self.detail_floor.store(
             floor.max(0.0).to_bits(),
@@ -3145,6 +3236,7 @@ struct Ctx {
 /// and lit.
 #[derive(Clone)]
 pub struct WorldTri {
+    /// The three corners, in drawing coordinates.
     pub p: [[f64; 3]; 3],
     /// The surface normal (not necessarily of unit length).
     pub n: [f32; 3],
@@ -3155,8 +3247,11 @@ pub struct WorldTri {
     pub base: u32,
     /// The opacity: 255 for a solid surface, less for glass.
     pub alpha: u8,
+    /// Index into [`Document::layers`], or [`NO_LAYER`].
     pub layer: u32,
+    /// Handle of the top-level entity.
     pub top: u64,
+    /// Handle of the object the triangle was made from.
     pub source: u64,
     /// Indices into [`WorldScene::ids`] of `top` and `source`.
     pub ent: [u32; 2],
@@ -3165,18 +3260,26 @@ pub struct WorldTri {
 /// A straight piece of a 3D line of the shaded view, in drawing coordinates.
 #[derive(Clone)]
 pub struct WorldLine {
+    /// Start point, in drawing coordinates.
     pub a: [f64; 3],
+    /// End point, in drawing coordinates.
     pub b: [f64; 3],
+    /// The colour, as for [`Prim::color`].
     pub color: u32,
+    /// Index into [`Document::layers`], or [`NO_LAYER`].
     pub layer: u32,
+    /// Handle of the top-level entity.
     pub top: u64,
+    /// Handle of the object the line was made from.
     pub source: u64,
+    /// The linetype pattern (`None`: continuous).
     pub dashing: Option<Dashing>,
     /// How far along the pattern this segment starts, in drawing units: the
     /// whole length of the polyline's earlier segments, so that the dashes
     /// run on from one segment to the next (as the plan's prim for the same
     /// polyline, dashed as a whole, would).
     pub phase: f64,
+    /// Indices into [`WorldScene::ids`] of `top` and `source`.
     pub ent: [u32; 2],
 }
 
@@ -3189,7 +3292,9 @@ static NEXT_WORLD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 pub struct WorldScene {
     /// Identifies this scene (for the GPU's buffers).
     pub id: u64,
+    /// The surface triangles.
     pub tris: Vec<WorldTri>,
+    /// The 3D line segments.
     pub lines: Vec<WorldLine>,
     /// The top-level entities drawn, each once.
     pub tops: Vec<u64>,
@@ -3479,6 +3584,7 @@ impl WorldScene {
 /// (less the screen centre, see [`WorldView::offset`]).
 #[derive(Clone)]
 pub struct WorldView {
+    /// The surfaces and lines seen.
     pub scene: Arc<WorldScene>,
     /// The view's linear part (rows), applied to a point relative to the centre.
     pub rot: [[f64; 3]; 3],
@@ -3515,6 +3621,7 @@ impl WorldView {
         })
     }
 
+    /// Sees `scene` through the view `v` (see [`Affine::view`]).
     pub fn new(scene: Arc<WorldScene>, v: &Affine) -> WorldView {
         let origin = scene.centre();
         let rot = [[v.a, v.c, v.g], [v.b, v.d, v.h], [v.i, v.j, v.k]];
@@ -8031,16 +8138,20 @@ const MTEXT_LINE_PITCH: f64 = 5.0 / 3.0 * 1.12;
 pub struct MRun {
     /// Offset from the left edge of the block.
     pub x: f64,
+    /// Height of the run's text, in drawing units.
     pub height: f64,
+    /// The run's text.
     pub text: String,
     /// A font set inline (`\f`, `\F`); `None` is the text style's own.
     pub font: Option<FontSpec>,
 }
 
+/// One line of an MTEXT: its runs and their height.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MLine {
     /// The tallest run, which sets the line pitch.
     pub height: f64,
+    /// The runs of the line, left to right.
     pub segs: Vec<MRun>,
 }
 

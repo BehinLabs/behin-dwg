@@ -6,7 +6,9 @@ use crate::error::{Error, Result};
 /// mirror the spec's "R2007+" annotations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Version {
+    /// AC1012.
     R13,
+    /// AC1014.
     R14,
     /// R2000, also called R15.
     R2000,
@@ -18,10 +20,12 @@ pub enum Version {
     R2010,
     /// R2013, also called R27.
     R2013,
+    /// R2018 (AC1032).
     R2018,
 }
 
 impl Version {
+    /// Every supported version, oldest first.
     pub const ALL: [Version; 8] = [
         Version::R13,
         Version::R14,
@@ -47,6 +51,7 @@ impl Version {
         }
     }
 
+    /// The version whose [`Version::magic`] matches the first six bytes of `magic` (shorter input is zero padded); [`Error::UnsupportedVersion`] otherwise.
     pub fn from_magic(magic: &[u8]) -> Result<Version> {
         let mut m = [0u8; 6];
         let n = magic.len().min(6);
@@ -79,6 +84,7 @@ impl Version {
         })
     }
 
+    /// The version from the first six bytes of `file`; [`Error::UnsupportedVersion`] if they are not a known magic.
     pub fn detect(file: &[u8]) -> Result<Version> {
         Version::from_magic(file.get(..6).unwrap_or(file))
     }

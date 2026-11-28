@@ -11,15 +11,19 @@
 
 use std::collections::HashMap;
 
+/// A point `[x, y]` in font units.
 pub type P = [f64; 2];
 
 /// One character: polylines in font units, and where the pen ended.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Glyph {
+    /// The polylines the pen drew, in font units.
     pub strokes: Vec<Vec<P>>,
+    /// Where the pen ended: where the next character starts.
     pub end: P,
 }
 
+/// A parsed SHX font: shapes by character code, with the height above and below the baseline.
 #[derive(Debug)]
 pub struct ShxFont {
     shapes: HashMap<u16, Vec<u8>>,
@@ -56,6 +60,8 @@ fn u16_at(d: &[u8], at: usize) -> Option<u16> {
 }
 
 impl ShxFont {
+    /// Reads an SHX file's bytes; `None` when it is neither an `AutoCAD-86 shapes` nor an
+    /// `AutoCAD-86 unifont` file, or is malformed.
     pub fn parse(data: &[u8]) -> Option<ShxFont> {
         let magic_end = data.iter().position(|&b| b == 0x1A)?;
         let magic = std::str::from_utf8(&data[..magic_end]).ok()?;

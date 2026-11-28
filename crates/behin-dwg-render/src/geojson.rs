@@ -6,6 +6,7 @@ use crate::scene::{P, Prim, Shape};
 use proj4rs::proj::Proj;
 use std::fmt::Write;
 
+/// What to write: the coordinate systems, the unit scale and the layer filter.
 pub struct GeoOptions {
     /// The coordinate system of the drawing (anything `Proj::from_user_string`
     /// takes: `EPSG:32639`, a PROJ string).
@@ -20,7 +21,9 @@ pub struct GeoOptions {
     pub scale: f64,
     /// Closed polylines as polygons rather than closed lines.
     pub polygons: bool,
+    /// Layer names by layer index (a missing index writes an empty name).
     pub layer_names: Vec<String>,
+    /// Layer visibility by layer index (missing: shown).
     pub layer_visible: Vec<bool>,
     /// The entity type name of a handle.
     pub type_of: Box<dyn Fn(u64) -> String + Send + Sync>,

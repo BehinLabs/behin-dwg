@@ -10,6 +10,7 @@
 
 use crate::error::{Error, Result};
 
+/// Codeword length of the RS(255, k) code, in bytes.
 pub const CODEWORD: usize = 255;
 /// Data bytes per codeword for system pages and the file header.
 pub const K_SYSTEM: usize = 239;
@@ -86,10 +87,12 @@ impl Code {
         code
     }
 
+    /// Code for data pages: k = 251 data bytes per codeword, field polynomial 0x11D.
     pub fn data_pages() -> Code {
         Code::new(K_DATA, 0x11D)
     }
 
+    /// Code for system pages and the file header: k = 239 data bytes per codeword, field polynomial 0x169.
     pub fn system_pages() -> Code {
         Code::new(K_SYSTEM, 0x169)
     }

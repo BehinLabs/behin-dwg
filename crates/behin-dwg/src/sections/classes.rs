@@ -26,9 +26,13 @@ pub struct Class {
     pub number: i16,
     /// R13: version; R14+: proxy capability flags.
     pub proxy_flags: i16,
+    /// Application that defined the class (`APPNAME`).
     pub app_name: String,
+    /// C++ class name (`CPLUSPLUSCLASSNAME`).
     pub cpp_class_name: String,
+    /// Name of the DXF record for the class (`DXFRECORDNAME`).
     pub dxf_name: String,
+    /// Zombie flag: true if the class was loaded without its defining application (DXF 280 is its negation).
     pub was_zombie: bool,
     /// 0x1F2 for entity classes, 0x1F3 for object classes.
     pub item_class_id: i16,
@@ -45,9 +49,12 @@ pub struct Class {
 }
 
 impl Class {
+    /// `item_class_id` of an entity class.
     pub const ENTITY: i16 = 0x1F2;
+    /// `item_class_id` of a non-entity object class.
     pub const OBJECT: i16 = 0x1F3;
 
+    /// True when `item_class_id` marks an entity class.
     pub fn is_entity(&self) -> bool {
         self.item_class_id == Self::ENTITY
     }
@@ -71,16 +78,20 @@ impl Class {
     }
 }
 
+/// The `AcDb:Classes` section (§10): the custom classes referred to by object types of 500 and above.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Classes {
+    /// The class definitions in file order.
     pub classes: Vec<Class>,
     /// R2004+: maximum class number.
     pub max_class_number: i16,
     /// R2004+: two bytes (0x00) and a bit (true) after the maximum class number.
     pub r2004_marker: (u8, u8, bool),
+    /// Framing values kept for writing the section back.
     pub frame: Frame,
     /// Bits left in each stream after the last class (padding), kept verbatim.
     pub rest: Rest,
+    /// Whether `T` strings were NUL-terminated (see [`Ctx::t_nul`]).
     pub t_nul: bool,
 }
 
@@ -113,6 +124,7 @@ impl Classes {
         Ok(())
     }
 
+    /// Parses the class section (starting at its sentinel) of a file of `version`.
     pub fn read(section: &[u8], version: Version, info: &FileInfo) -> Result<Classes> {
         let ctx = Ctx::new(version).with_codepage(Codepage(info.codepage));
         let (mut dec, frame) = framed::open(section, &SENTINELS, ctx, info)?;
@@ -133,6 +145,7 @@ impl Classes {
         Ok(out)
     }
 
+    /// Serialises the class section, sentinels and CRC included; the inverse of [`Classes::read`].
     pub fn write(&self, version: Version, info: &FileInfo) -> Result<Vec<u8>> {
         let ctx = Ctx::new(version)
             .with_codepage(Codepage(info.codepage))

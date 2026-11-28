@@ -6,6 +6,7 @@
 
 use crate::version::Version;
 
+/// Rows of (variable name without `$`, first version, last version, DXF group codes), in output order; the same name can appear for disjoint version ranges.
 pub static HEADER_CODES: &[(&str, Version, Version, &[i16])] = &[
     ("ACADVER", Version::R13, Version::R2018, &[1]),
     ("ACADMAINTVER", Version::R14, Version::R2013, &[70]),

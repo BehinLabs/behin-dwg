@@ -22,18 +22,25 @@ pub enum PointKind {
 /// A survey point, in drawing units.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurveyPoint {
+    /// Handle of the POINT or INSERT entity.
     pub handle: u64,
+    /// Whether this is a POINT or an INSERT.
     pub kind: PointKind,
+    /// X (easting) in drawing units.
     pub x: f64,
+    /// Y (northing) in drawing units.
     pub y: f64,
     /// `None` when the drawing gives no height (a flat point, Z = 0).
     pub z: Option<f64>,
     /// Point number (empty when there is none).
     pub number: String,
+    /// Point code (empty when there is none).
     pub code: String,
+    /// Description (empty when there is none).
     pub description: String,
     /// The block's name for a [`PointKind::Block`], else empty.
     pub block: String,
+    /// Name of the layer.
     pub layer: String,
     /// Index into the document's layers (`None`: unresolved).
     pub layer_index: Option<usize>,
@@ -234,12 +241,15 @@ pub enum ColumnOrder {
 /// How [`points_csv`] writes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CsvOptions {
+    /// Which columns are written, and in what order.
     pub order: ColumnOrder,
+    /// Separator between columns.
     pub delimiter: char,
     /// Decimals of a coordinate.
     pub decimals: usize,
     /// Display units per drawing unit (1 for none).
     pub scale: f64,
+    /// Write a first row naming the columns.
     pub header: bool,
 }
 

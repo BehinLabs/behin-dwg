@@ -26,9 +26,13 @@ use crate::bits::{BitIo, BitReader, BitWriter, Ctx, Decoder, HandleRef, Point3, 
 /// values and the per-face data that follows them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Mesh {
+    /// Mesh data version as stored (0 to 10 are accepted).
     pub version: i16,
+    /// Whether creases are blended across subdivision levels.
     pub blend_crease: bool,
+    /// Subdivision level of the mesh (0 to 100).
     pub subdivision_level: i32,
+    /// Vertices of the cage (WCS).
     pub vertices: Vec<Point3>,
     /// Each face: its vertex indices.
     pub faces: Vec<Vec<u32>>,
@@ -49,7 +53,9 @@ pub struct Mesh {
 pub struct FaceOverride {
     /// The face (its marker is `8 × face + 1`).
     pub face: u32,
+    /// The record's marker as stored (`8 x face + 1`).
     pub marker: u32,
+    /// The properties this record overrides for the face.
     pub props: Vec<OverrideProp>,
 }
 

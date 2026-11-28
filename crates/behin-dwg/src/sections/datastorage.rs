@@ -28,41 +28,67 @@ const BLOB_REFERENCE: u32 = 0xBB10_6BB1;
 /// §24.1.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DsHeader {
+    /// Signature of the file header (first 4 bytes of the section).
     pub signature: u32,
+    /// Size of the file header.
     pub header_size: i32,
+    /// Not explained by the spec.
     pub unknown1: i32,
+    /// Format version.
     pub version: i32,
+    /// Not explained by the spec.
     pub unknown2: i32,
+    /// Revision number of the file.
     pub revision: i32,
+    /// Offset of the segment index segment.
     pub segment_index_offset: i32,
+    /// Not explained by the spec.
     pub segment_index_unknown: i32,
+    /// Number of entries in the segment index.
     pub segment_index_count: i32,
+    /// Index of the schema index segment.
     pub schema_index_segment: i32,
+    /// Index of the data index segment.
     pub data_index_segment: i32,
+    /// Index of the search segment.
     pub search_segment: i32,
+    /// Index of the previous save.
     pub previous_save_index: i32,
+    /// Size of the file as stored.
     pub file_size: i32,
 }
 
 /// §24.2.1 a file segment header.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SegmentHeader {
+    /// Segment signature.
     pub signature: i16,
+    /// Six-byte segment type name.
     pub name: [u8; 6],
+    /// Index of the segment.
     pub index: i32,
+    /// Not explained by the spec.
     pub unknown1: i32,
+    /// Size of the segment.
     pub size: i32,
+    /// Not explained by the spec.
     pub unknown2: i32,
+    /// Revision number of the segment.
     pub revision: i32,
+    /// Not explained by the spec.
     pub unknown3: i32,
+    /// Alignment of system data.
     pub system_data_alignment: i32,
+    /// Alignment of object data.
     pub object_data_alignment: i32,
 }
 
 const SEGMENT_HEADER_LEN: usize = 2 + 6 + 4 * 8 + 8;
 
+/// The decoded `AcDb:AcDsPrototype_1b` section: its header, segment table and the data records keyed by object handle.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DataStorage {
+    /// The file header.
     pub header: DsHeader,
     /// (offset, size) per segment.
     pub segments: Vec<(u64, u32)>,
@@ -84,6 +110,7 @@ fn u32le(r: &mut BitReader) -> Result<u32> {
 }
 
 impl DataStorage {
+    /// Parses the section: resolves the segment and data indexes into `(handle, bytes)` records.
     pub fn read(data: &[u8]) -> Result<DataStorage> {
         let mut r = BitReader::new(data);
         let mut h = DsHeader {

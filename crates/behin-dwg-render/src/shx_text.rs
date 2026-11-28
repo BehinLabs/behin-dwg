@@ -17,14 +17,17 @@ use crate::shx::ShxFont;
 pub struct ShxFonts(Arc<Vec<Option<Arc<ShxFont>>>>);
 
 impl ShxFonts {
+    /// Wraps the fonts, indexed by font id (`None`: not an SHX font).
     pub fn new(by_id: Vec<Option<Arc<ShxFont>>>) -> ShxFonts {
         ShxFonts(Arc::new(by_id))
     }
 
+    /// Whether no font id has an SHX font.
     pub fn is_empty(&self) -> bool {
         self.0.iter().all(Option::is_none)
     }
 
+    /// The SHX font of a font id, or `None` when it has none.
     pub fn get(&self, font: u16) -> Option<&Arc<ShxFont>> {
         self.0.get(font as usize).and_then(Option::as_ref)
     }

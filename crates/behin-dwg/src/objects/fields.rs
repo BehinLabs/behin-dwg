@@ -5,6 +5,7 @@ use crate::error::Result;
 
 /// Bitwise equality for defaults, so `-0.0` is not mistaken for `0.0`.
 pub trait SameBits {
+    /// True when both values have identical bit patterns.
     fn same_bits(&self, other: &Self) -> bool;
 }
 
@@ -120,6 +121,7 @@ pub fn count_bl<S: BitIo>(s: &mut S, len: usize) -> Result<usize> {
     Ok(n.max(0) as usize)
 }
 
+/// Reads (or writes) a `BS` element count, clamping negative values to 0.
 pub fn count_bs<S: BitIo>(s: &mut S, len: usize) -> Result<usize> {
     let mut n = len as i16;
     s.bs(&mut n)?;

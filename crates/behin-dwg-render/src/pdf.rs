@@ -6,15 +6,21 @@ use crate::scene::{FOREGROUND, FontSpec, P, Prim, Shape, TextShape};
 use std::collections::HashMap;
 use std::fmt::Write;
 
+/// What to write: page, colours, layer filter and fonts.
 pub struct PdfOptions {
     /// The page in points (width, height); `None`: sized to the drawing.
     pub page: Option<(f64, f64)>,
     /// Margin in points.
     pub margin: f64,
+    /// Colours for a dark background (otherwise light, for print).
     pub dark: bool,
+    /// Paint the background.
     pub background: bool,
+    /// Layer visibility by layer index (missing: shown).
     pub layer_visible: Vec<bool>,
+    /// The drawing's fonts, indexed by [`crate::scene::TextStyle::font`].
     pub fonts: Vec<FontSpec>,
+    /// Maps a drawing colour (`0xRRGGBB`, `FOREGROUND`, ...) to `0xRRGGBB`.
     pub color: fn(dark: bool, rgb: u32, fill: bool) -> u32,
     /// The pictures drawn over the primitives (already selected).
     pub pictures: Vec<crate::picture::Picture>,

@@ -8,6 +8,7 @@ use super::types::{HandleRef, Point2, Point3};
 use crate::error::{Error, Result};
 use crate::version::Version;
 
+/// Writes bit-coded values most-significant bit first into a growing byte buffer; the inverse of [`BitReader`](super::BitReader).
 #[derive(Debug, Clone, Default)]
 pub struct BitWriter {
     buf: Vec<u8>,
@@ -16,14 +17,17 @@ pub struct BitWriter {
 }
 
 impl BitWriter {
+    /// An empty writer.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Number of bits written so far.
     pub fn bit_len(&self) -> u64 {
         self.len
     }
 
+    /// True when the number of bits written is a multiple of 8.
     pub fn is_byte_aligned(&self) -> bool {
         self.len.is_multiple_of(8)
     }
@@ -33,6 +37,7 @@ impl BitWriter {
         &self.buf
     }
 
+    /// Consumes the writer and returns the bytes written (a partial final byte is zero-padded).
     pub fn into_bytes(self) -> Vec<u8> {
         self.buf
     }
@@ -84,6 +89,7 @@ impl BitWriter {
 
     // ---- primitives ----------------------------------------------------------
 
+    /// `B`: a single bit.
     pub fn b(&mut self, v: bool) {
         if self.len.is_multiple_of(8) {
             self.buf.push(0);
@@ -102,6 +108,7 @@ impl BitWriter {
         }
     }
 
+    /// `BB`: the low two bits of `v`.
     pub fn bb(&mut self, v: u8) {
         self.bits(v as u64 & 3, 2);
     }
@@ -123,6 +130,7 @@ impl BitWriter {
         Ok(())
     }
 
+    /// `RC`: a raw byte.
     pub fn rc(&mut self, v: u8) {
         if self.len.is_multiple_of(8) {
             self.buf.push(v);
@@ -132,6 +140,7 @@ impl BitWriter {
         }
     }
 
+    /// Raw bytes, written bit-aligned to the current position.
     pub fn bytes(&mut self, data: &[u8]) {
         if self.len.is_multiple_of(8) {
             self.buf.extend_from_slice(data);
@@ -143,27 +152,33 @@ impl BitWriter {
         }
     }
 
+    /// `RS`: raw little-endian 16-bit integer.
     pub fn rs(&mut self, v: i16) {
         self.bytes(&v.to_le_bytes());
     }
 
+    /// `RL`: raw little-endian 32-bit integer.
     pub fn rl(&mut self, v: i32) {
         self.bytes(&v.to_le_bytes());
     }
 
+    /// Raw little-endian 64-bit integer.
     pub fn rll(&mut self, v: u64) {
         self.bytes(&v.to_le_bytes());
     }
 
+    /// `RD`: raw little-endian IEEE double.
     pub fn rd(&mut self, v: f64) {
         self.bytes(&v.to_le_bytes());
     }
 
+    /// `2RD`: two raw doubles.
     pub fn rd2(&mut self, p: Point2) {
         self.rd(p.x);
         self.rd(p.y);
     }
 
+    /// `3RD`: three raw doubles.
     pub fn rd3(&mut self, p: Point3) {
         self.rd(p.x);
         self.rd(p.y);
@@ -172,6 +187,7 @@ impl BitWriter {
 
     // ---- compressed forms ----------------------------------------------------
 
+    /// `BS`: 0 and 256 as a 2-bit code, 1 to 255 as a code plus one byte, anything else as a code plus a raw 16-bit value.
     pub fn bs(&mut self, v: i16) {
         match v {
             0 => self.bb(2),
@@ -187,6 +203,7 @@ impl BitWriter {
         }
     }
 
+    /// `BL`: 0 as a 2-bit code, 1 to 255 as a code plus one byte, anything else as a code plus a raw 32-bit value.
     pub fn bl(&mut self, v: i32) {
         match v {
             0 => self.bb(2),
@@ -214,6 +231,7 @@ impl BitWriter {
         Ok(())
     }
 
+    /// `BD`: 1.0 and 0.0 get the short codes, anything else a raw double.
     pub fn bd(&mut self, v: f64) {
         if v.to_bits() == 1.0f64.to_bits() {
             self.bb(1);
@@ -225,17 +243,20 @@ impl BitWriter {
         }
     }
 
+    /// `2BD`: two bit doubles.
     pub fn bd2(&mut self, p: Point2) {
         self.bd(p.x);
         self.bd(p.y);
     }
 
+    /// `3BD`: three bit doubles.
     pub fn bd3(&mut self, p: Point3) {
         self.bd(p.x);
         self.bd(p.y);
         self.bd(p.z);
     }
 
+    /// `DD`: bit double with default, using the shortest form that reproduces `v` exactly.
     pub fn dd(&mut self, v: f64, default: f64) {
         let b = v.to_le_bytes();
         let d = default.to_le_bytes();
@@ -254,6 +275,7 @@ impl BitWriter {
         }
     }
 
+    /// `BT` (§2.10): from R2000 a leading zero flag bit, then `BD` unless the value is 0.0.
     pub fn bt(&mut self, v: f64, ver: Version) {
         if ver >= Version::R2000 {
             let zero = v.to_bits() == 0.0f64.to_bits();
@@ -265,6 +287,7 @@ impl BitWriter {
         self.bd(v);
     }
 
+    /// `BE` (§2.8): from R2000 a flag bit for the default extrusion (0, 0, 1), else `3BD`.
     pub fn be(&mut self, p: Point3, ver: Version) {
         if ver >= Version::R2000 {
             let z = p.bits_eq(&Point3::Z_AXIS);
@@ -302,6 +325,7 @@ impl BitWriter {
         }
     }
 
+    /// `MS`: modular short, 15 data bits per 16-bit word, high bit means another word follows.
     pub fn ms(&mut self, mut v: u32) {
         loop {
             if v < 0x8000 {
@@ -313,6 +337,7 @@ impl BitWriter {
         }
     }
 
+    /// A handle reference (§2.13): code and byte count nibbles, then the value's bytes, most significant first.
     pub fn handle(&mut self, h: HandleRef) {
         let counter = if matches!(h.code, 0x6 | 0x8) {
             0
@@ -350,6 +375,7 @@ impl BitWriter {
         Ok(())
     }
 
+    /// `OT`: object type; a `BS` before R2010, otherwise the R2010+ compact form.
     pub fn ot(&mut self, t: u16, ver: Version) {
         if ver < Version::R2010 {
             self.bs(t as i16);

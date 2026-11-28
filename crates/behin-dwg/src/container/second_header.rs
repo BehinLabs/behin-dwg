@@ -23,21 +23,29 @@ use crate::checksum::crc8;
 use crate::error::{Error, Result};
 use crate::version::Version;
 
+/// Sentinel that starts the second file header.
 pub const START_SENTINEL: [u8; 16] = [
     0xD4, 0x7B, 0x21, 0xCE, 0x28, 0x93, 0x9F, 0xBF, 0x53, 0x24, 0x40, 0x09, 0x12, 0x3C, 0xAA, 0x01,
 ];
+/// Sentinel that ends the second file header.
 pub const END_SENTINEL: [u8; 16] = [
     0x2B, 0x84, 0xDE, 0x31, 0xD7, 0x6C, 0x60, 0x40, 0xAC, 0xDB, 0xBF, 0xF6, 0xED, 0xC3, 0x55, 0xFE,
 ];
 
+/// The second file header of an R13 to R2000 file: a copy of the file header locators and the key table handles, between two sentinels.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SecondHeader {
+    /// Address of the start sentinel in the file (`BL`).
     pub address: u32,
+    /// Version string, for example `AC1015`.
     pub version: [u8; 6],
+    /// Five bytes the spec calls zero.
     pub zeros: [u8; 5],
+    /// Maintenance release version byte.
     pub maint_version: u8,
     /// The four bits the spec calls zero (kept in case they are not).
     pub bits4: u8,
+    /// The undocumented bytes that end in 0x01 followed by a version code.
     pub unknown: Vec<u8>,
     /// (number, address, size) per section locator.
     pub records: Vec<(u8, u32, u32)>,
@@ -111,6 +119,7 @@ impl SecondHeader {
         Ok(h)
     }
 
+    /// Serialises the second header for `version`, from the start sentinel through the end sentinel; the inverse of [`SecondHeader::read`].
     pub fn write(&self, version: Version) -> Vec<u8> {
         let mut w = BitWriter::new();
         w.rl(0); // size, patched below

@@ -7,6 +7,7 @@ use super::types::{HandleRef, Point2, Point3};
 use crate::error::{Error, Result};
 use crate::version::Version;
 
+/// Reads bit-coded values from a byte slice, most-significant bit first, within an optional bit limit.
 #[derive(Debug, Clone)]
 pub struct BitReader<'a> {
     data: &'a [u8],
@@ -17,6 +18,7 @@ pub struct BitReader<'a> {
 }
 
 impl<'a> BitReader<'a> {
+    /// A reader over all of `data`, positioned at bit 0.
     pub fn new(data: &'a [u8]) -> Self {
         BitReader {
             data,
@@ -31,18 +33,22 @@ impl<'a> BitReader<'a> {
         BitReader { data, pos: 0, end }
     }
 
+    /// The underlying bytes (not limited by the read limit).
     pub fn data(&self) -> &'a [u8] {
         self.data
     }
 
+    /// Current position in bits from the start of the data.
     pub fn position(&self) -> u64 {
         self.pos
     }
 
+    /// The exclusive read limit in bits.
     pub fn end(&self) -> u64 {
         self.end
     }
 
+    /// Moves to `bit`; [`Error::Eof`] if that is past the read limit.
     pub fn set_position(&mut self, bit: u64) -> Result<()> {
         if bit > self.end {
             return Err(Error::Eof { bit, needed: 0 });
@@ -56,18 +62,22 @@ impl<'a> BitReader<'a> {
         self.end = self.end.min(end);
     }
 
+    /// Bits left before the read limit.
     pub fn remaining_bits(&self) -> u64 {
         self.end.saturating_sub(self.pos)
     }
 
+    /// Whole bytes left before the read limit.
     pub fn remaining_bytes(&self) -> u64 {
         self.remaining_bits() / 8
     }
 
+    /// True when the position is on a byte boundary.
     pub fn is_byte_aligned(&self) -> bool {
         self.pos.is_multiple_of(8)
     }
 
+    /// Skips forward to the next byte boundary (no-op when already aligned).
     pub fn align_to_byte(&mut self) {
         self.pos = self.pos.div_ceil(8) * 8;
     }
@@ -208,6 +218,7 @@ impl<'a> BitReader<'a> {
         Ok(f64::from_le_bytes(self.array()?))
     }
 
+    /// `2RD`: two raw little-endian doubles.
     pub fn rd2(&mut self) -> Result<Point2> {
         Ok(Point2 {
             x: self.rd()?,
@@ -215,6 +226,7 @@ impl<'a> BitReader<'a> {
         })
     }
 
+    /// `3RD`: three raw little-endian doubles.
     pub fn rd3(&mut self) -> Result<Point3> {
         Ok(Point3 {
             x: self.rd()?,
@@ -271,6 +283,7 @@ impl<'a> BitReader<'a> {
         }
     }
 
+    /// `2BD`: two bit doubles.
     pub fn bd2(&mut self) -> Result<Point2> {
         Ok(Point2 {
             x: self.bd()?,
@@ -278,6 +291,7 @@ impl<'a> BitReader<'a> {
         })
     }
 
+    /// `3BD`: three bit doubles.
     pub fn bd3(&mut self) -> Result<Point3> {
         Ok(Point3 {
             x: self.bd()?,

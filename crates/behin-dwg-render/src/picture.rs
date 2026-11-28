@@ -14,8 +14,11 @@ pub const MAX_SIDE: u32 = 2048;
 /// A picture's pixels: RGBA, 4 bytes a pixel, rows from the top.
 #[derive(Debug, PartialEq)]
 pub struct Raster {
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
+    /// The pixels, row-major from the top row: `width * height * 4` bytes.
     pub rgba: Vec<u8>,
 }
 
@@ -30,7 +33,9 @@ pub struct Picture {
     /// The top-level entity and the source entity (as for a `Prim`), so a
     /// selection can keep or leave out the picture.
     pub entity: u64,
+    /// The object the picture is drawn from (as for `Prim::source`).
     pub source: u64,
+    /// The pixels; shared, since a map tile's cells point into one raster.
     pub raster: Arc<Raster>,
     /// The part of the raster the corners show: (u0, v0, u1, v1), each 0..=1,
     /// v down from the top row. [`FULL_UV`] for the whole picture; a map tile

@@ -13,9 +13,13 @@ use crate::compress::lz_r18;
 use crate::error::{Error, Result};
 use crate::version::Version;
 
+/// File ID text at the start of the decrypted file header data (`"AcFssFcAJMB"` and a NUL).
 pub const FILE_ID: &[u8; 12] = b"AcFssFcAJMB\0";
+/// System page type of the page map.
 pub const PAGE_MAP_TYPE: u32 = 0x4163_0E3B;
+/// System page type of the section map.
 pub const SECTION_MAP_TYPE: u32 = 0x4163_003B;
+/// Page type of a data page.
 pub const DATA_PAGE_TYPE: u32 = 0x4163_043B;
 const DATA_PAGE_MASK: u32 = 0x4164_536B;
 /// The sections without which there is no drawing.
@@ -56,16 +60,20 @@ fn get<'a>(file: &'a [u8], at: u64, len: usize, what: &'static str) -> Result<&'
 /// The decrypted file header data (§4.1), in file order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeaderData {
+    /// The 0x6C decrypted bytes from file offset 0x80.
     pub raw: [u8; 0x6C],
 }
 
 impl HeaderData {
+    /// Page id of the last section page (u32 at 0x28).
     pub fn last_section_page_id(&self) -> u32 {
         u32_at(&self.raw, 0x28)
     }
+    /// Address of the second file header (u64 at 0x34).
     pub fn second_header_address(&self) -> u64 {
         u64_at(&self.raw, 0x34)
     }
+    /// Page id of the section page map (u32 at 0x50).
     pub fn section_page_map_id(&self) -> u32 {
         u32_at(&self.raw, 0x50)
     }
@@ -73,25 +81,31 @@ impl HeaderData {
     pub fn section_page_map_address(&self) -> u64 {
         u64_at(&self.raw, 0x54) + 0x100
     }
+    /// Page id of the section map (u32 at 0x5C).
     pub fn section_map_id(&self) -> u32 {
         u32_at(&self.raw, 0x5C)
     }
 }
 
+/// The 0x100-byte file header: the plain first 0x80 bytes and the decrypted data after them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHeader {
+    /// Maintenance versions, application version and codepage from the plain part.
     pub info: FileInfo,
     /// The plain first 0x80 bytes.
     pub plain: [u8; 0x80],
+    /// The decrypted header data.
     pub data: HeaderData,
 }
 
 impl FileHeader {
+    /// Security flags (u32 at 0x18 of the plain part); bits 0 and 1 mean the file is encrypted.
     pub fn security_flags(&self) -> u32 {
         u32_at(&self.plain, 0x18)
     }
 }
 
+/// Reads, decrypts and CRC-checks the file header at the start of `file`.
 pub fn read_file_header(file: &[u8]) -> Result<FileHeader> {
     let head = get(file, 0, 0x100, "file header")?;
     let plain: [u8; 0x80] = head[..0x80].try_into().expect("0x80 bytes");
@@ -170,7 +184,9 @@ fn read_system_page(file: &[u8], address: u64, page_type: u32) -> Result<Vec<u8>
 pub struct PageEntry {
     /// Page number; negative for a gap.
     pub number: i32,
+    /// Page size in bytes.
     pub size: u32,
+    /// File address of the page (the first page sits at 0x100).
     pub address: u64,
     /// For gaps: parent, left, right, 0.
     pub gap: Option<[i32; 4]>,
@@ -207,30 +223,43 @@ fn parse_page_map(data: &[u8]) -> Result<Vec<PageEntry>> {
 /// One page reference in a section description (§4.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageRef {
+    /// Page number.
     pub number: u32,
+    /// Number of section data bytes on the page.
     pub data_size: u32,
+    /// Offset of the page's data within the decompressed section.
     pub start_offset: u64,
 }
 
 /// A data section description (§4.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionDesc {
+    /// Decompressed size of the section in bytes.
     pub size: u64,
+    /// Number of pages of the section.
     pub page_count: u32,
+    /// Largest decompressed page size of the section.
     pub max_page_size: u32,
+    /// A field the spec does not explain.
     pub unknown: u32,
     /// 1 = not compressed, 2 = compressed.
     pub compressed: u32,
+    /// Section id.
     pub id: u32,
+    /// Encryption flag as stored.
     pub encrypted: u32,
+    /// Section name, for example `AcDb:Header`.
     pub name: String,
+    /// The section's pages.
     pub pages: Vec<PageRef>,
 }
 
+/// The section map (§4.5): a five-word prefix and a description of every data section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionMap {
     /// The 0x14-byte prefix: count, 0x02, 0x7400, 0x00, unknown.
     pub prefix: [u32; 5],
+    /// Descriptions of the data sections, in file order.
     pub sections: Vec<SectionDesc>,
 }
 
@@ -542,13 +571,17 @@ fn read_section(file: &[u8], pages: &[PageEntry], desc: &SectionDesc) -> Result<
 /// Everything read from an R2004-family container.
 #[derive(Debug, Clone)]
 pub struct Container {
+    /// The decoded file header.
     pub header: FileHeader,
+    /// Page map entries in file order.
     pub pages: Vec<PageEntry>,
+    /// The section map.
     pub map: SectionMap,
     /// Decoded sections, by name, in section-map order.
     pub sections: Vec<(String, Vec<u8>)>,
 }
 
+/// Reads the file header, the page map and the section map and decodes every data section.
 pub fn read_container(file: &[u8]) -> Result<Container> {
     let header = read_file_header(file)?;
     if header.security_flags() & 0x3 != 0 {
@@ -593,6 +626,7 @@ pub fn read_container(file: &[u8]) -> Result<Container> {
     })
 }
 
+/// Splits an R2004-family `file` of the given `version` into its logical sections.
 pub fn read(file: &[u8], version: Version) -> Result<Sections> {
     let c = read_container(file)?;
     let take = |name: &str| -> Result<Vec<u8>> {

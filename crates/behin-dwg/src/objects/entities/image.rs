@@ -7,22 +7,36 @@ use crate::version::Version;
 /// §20.4.80 IMAGE (also WIPEOUT, which shares the layout).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Image {
+    /// Class version of the image entity (DXF group 90).
     pub class_version: i32,
+    /// Insertion point of the image's lower-left corner (WCS, DXF group 10).
     pub insertion: Point3,
+    /// Vector along one pixel width in drawing units (DXF group 11).
     pub u_vector: Point3,
+    /// Vector along one pixel height in drawing units (DXF group 12).
     pub v_vector: Point3,
+    /// Image size in pixels (DXF group 13).
     pub size: Point2,
+    /// Display flags (DXF group 70): 1 show image, 2 show when not aligned with the screen, 4 use
+    /// clipping boundary, 8 transparency on.
     pub display_props: i16,
+    /// Clipping is enabled (DXF group 280).
     pub clipping: bool,
+    /// Brightness, 0 to 100 (DXF group 281).
     pub brightness: u8,
+    /// Contrast, 0 to 100 (DXF group 282).
     pub contrast: u8,
+    /// Fade, 0 to 100 (DXF group 283).
     pub fade: u8,
     /// R2010+.
     pub clip_mode_inside: bool,
     /// 1 rectangle (two corners), 2 polygon.
     pub clip_boundary_type: i16,
+    /// Clip boundary vertices in image pixel space (DXF group 14); two corners for a rectangle.
     pub clip_boundary: Vec<Point2>,
+    /// Handle of the IMAGEDEF object that names the picture file (DXF group 340).
     pub imagedef: HandleRef,
+    /// Handle of the IMAGEDEF_REACTOR object (DXF group 360).
     pub imagedef_reactor: HandleRef,
 }
 
@@ -56,18 +70,26 @@ impl Body for Image {
 /// §20.4.88 OLE2FRAME.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Ole2Frame {
+    /// OLE frame flags word as stored.
     pub flags: i16,
+    /// OLE frame mode word as stored.
     pub mode: i16,
+    /// The raw OLE data: a 128-byte wrapper followed by an OLE compound file.
     pub data: Vec<u8>,
+    /// A trailing byte of unknown meaning, kept for round trips.
     pub unknown: u8,
 }
 
 /// The file format of an embedded picture, from its first bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageFormat {
+    /// Windows bitmap.
     Bmp,
+    /// PNG.
     Png,
+    /// JPEG.
     Jpeg,
+    /// GIF (87a or 89a).
     Gif,
     /// Enhanced metafile: vector, not pixels.
     Emf,
@@ -105,6 +127,7 @@ pub struct OlePicture {
     /// them: upper-left, upper-right, lower-right, lower-left. The picture's
     /// first row is at the upper edge.
     pub corners: [Point2; 4],
+    /// The picture's file format, detected from its first bytes.
     pub format: ImageFormat,
     /// The picture's file, as stored (the `CONTENTS` stream).
     pub bytes: Vec<u8>,
@@ -165,16 +188,19 @@ impl Body for Ole2Frame {
 /// §20.4.90 PROXY (entity or object).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Proxy {
+    /// Class number of the proxy's class as stored.
     pub class_id: i32,
     /// Before R2018: version | (maintenance version << 16).
     pub drawing_format: i32,
     /// R2018+.
     pub version: i32,
+    /// Maintenance version of the drawing format (R2018+).
     pub maint_version: i32,
     /// 0 DWG, 1 DXF.
     pub original_dxf: bool,
     /// The proxy's own data, up to the handles.
     pub data: BitWriter,
+    /// Handles of the objects the proxy references.
     pub objects: Vec<HandleRef>,
 }
 

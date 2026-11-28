@@ -11,7 +11,9 @@ use crate::{Drawing, Result};
 /// One object in a comparison: its handle and type, for listing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
+    /// Object handle (the key objects are matched by).
     pub handle: u64,
+    /// Object type name (for example `"LINE"`).
     pub type_name: String,
 }
 

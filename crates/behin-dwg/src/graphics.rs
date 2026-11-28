@@ -15,146 +15,247 @@ use crate::text::Codepage;
 /// bit is set are stored.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Traits {
+    /// Attribute flag bits as stored; the low 16 bits say which of the arrays below are present.
     pub flags: u32,
+    /// Color per element.
     pub colors: Vec<u32>,
+    /// Layer per element.
     pub layers: Vec<u32>,
+    /// Linetype per element.
     pub linetypes: Vec<u32>,
+    /// Selection marker per element.
     pub markers: Vec<u32>,
+    /// Normal per element.
     pub normals: Vec<Point3>,
+    /// Visibility per element.
     pub visibilities: Vec<u32>,
+    /// Orientation word, when present.
     pub orientation: Option<u32>,
 }
 
+/// A simple text chunk (type 10, or 36 for Unicode).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text {
+    /// Text position.
     pub start: Point3,
+    /// Normal of the text plane.
     pub normal: Point3,
+    /// Direction of the text baseline.
     pub direction: Point3,
+    /// Text height.
     pub height: f64,
+    /// Width factor.
     pub width_factor: f64,
+    /// Oblique angle.
     pub oblique: f64,
+    /// The text.
     pub text: String,
     /// The string's padding bytes, which AutoCAD does not always zero.
     pub padding: Vec<Vec<u8>>,
 }
 
+/// A text chunk with style details (type 11, or 38 for Unicode).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text2 {
+    /// Text position.
     pub start: Point3,
+    /// Normal of the text plane.
     pub normal: Point3,
+    /// Direction of the text baseline.
     pub direction: Point3,
+    /// The text.
     pub text: String,
+    /// The length field as stored.
     pub length: i32,
+    /// The raw field as stored.
     pub raw: i32,
+    /// Text height.
     pub height: f64,
+    /// Width factor.
     pub width_factor: f64,
+    /// Oblique angle.
     pub oblique: f64,
+    /// Tracking (character spacing) factor.
     pub tracking: f64,
     /// Backwards, upside down, vertical, underlined, overlined.
     pub flags: [u32; 5],
     /// Unicode form only: bold, italic, charset, pitch and family, type face.
     pub true_type: Option<([u32; 4], String)>,
+    /// Font file name.
     pub font: String,
+    /// Big font file name.
     pub big_font: String,
     /// Each string's padding bytes, in order, which AutoCAD does not always zero.
     pub padding: Vec<Vec<u8>>,
 }
 
+/// A clip boundary pushed by a type 27 chunk.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Clip {
+    /// Extrusion (normal) of the boundary.
     pub extrusion: Point3,
+    /// Origin of the boundary.
     pub origin: Point3,
+    /// 2D points of the boundary.
     pub points: Vec<[f64; 2]>,
+    /// Transformation matrix, 16 values as stored.
     pub transform: [f64; 16],
+    /// Inverse block transformation matrix, 16 values as stored.
     pub inverse_block_transform: [f64; 16],
+    /// Non-zero when the front clip plane is on.
     pub front_on: u32,
+    /// Non-zero when the back clip plane is on.
     pub back_on: u32,
+    /// Front clip distance.
     pub front: f64,
+    /// Back clip distance.
     pub back: f64,
+    /// Non-zero when the boundary is drawn.
     pub draw_boundary: u32,
 }
 
+/// One decoded graphics chunk. Variants name the chunk type they come from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Primitive {
+    /// Chunk type 1: extents, the two corner points.
     Extents(Point3, Point3),
+    /// Chunk type 2: a circle.
     Circle {
+        /// Center.
         center: Point3,
+        /// Radius.
         radius: f64,
+        /// Normal of the circle's plane.
         normal: Point3,
     },
+    /// Chunk type 3: a circle through three points.
     Circle3Pt([Point3; 3]),
+    /// Chunk type 4: an arc.
     Arc {
+        /// Center.
         center: Point3,
+        /// Radius.
         radius: f64,
+        /// Normal of the arc's plane.
         normal: Point3,
+        /// Start point or direction, as stored.
         start: Point3,
+        /// Sweep angle.
         sweep: f64,
+        /// Arc type code as stored.
         arc_type: u32,
     },
+    /// Chunk type 5: an arc through three points.
     Arc3Pt {
+        /// The three points.
         points: [Point3; 3],
+        /// Arc type code as stored.
         arc_type: u32,
     },
+    /// Chunk type 6: an open polyline.
     Polyline(Vec<Point3>),
+    /// Chunk type 7: a filled polygon.
     Polygon(Vec<Point3>),
+    /// Chunk type 8: a mesh of `rows` by `cols` vertices.
     Mesh {
+        /// Number of vertex rows.
         rows: u32,
+        /// Number of vertex columns.
         cols: u32,
+        /// The `rows * cols` vertices, row by row.
         vertices: Vec<Point3>,
+        /// Attributes of the edges.
         edges: Traits,
+        /// Attributes of the faces.
         faces: Traits,
+        /// Attributes of the vertices.
         vertex: Traits,
     },
+    /// Chunk type 9: a shell of faces over shared vertices.
     Shell {
+        /// The vertices.
         vertices: Vec<Point3>,
+        /// Face list: for each face its vertex count, then that many vertex indices.
         faces: Vec<i32>,
+        /// Attributes of the edges.
         edges: Traits,
+        /// Attributes of the faces.
         face: Traits,
+        /// Attributes of the vertices.
         vertex: Traits,
     },
     /// 10, or 36 (unicode).
     Text {
+        /// True for the Unicode form (type 36).
         unicode: bool,
+        /// The text.
         text: Text,
     },
     /// 11, or 38 (unicode).
     Text2 {
+        /// True for the Unicode form (type 38).
         unicode: bool,
+        /// The text.
         text: Box<Text2>,
     },
+    /// Chunk type 12: an infinite line, as two points on it.
     Xline(Point3, Point3),
+    /// Chunk type 13: a ray, as its start and a point on it.
     Ray(Point3, Point3),
+    /// Chunk type 14: color index for the primitives that follow.
     Color(u32),
+    /// Chunk type 16: layer for the primitives that follow, as stored.
     Layer(u32),
+    /// Chunk type 18: linetype for the primitives that follow, as stored.
     Linetype(u32),
+    /// Chunk type 19: selection marker for the primitives that follow.
     Marker(u32),
+    /// Chunk type 20: fill on or off for the primitives that follow.
     FillOn(u32),
+    /// Chunk type 22: true color, four bytes as stored.
     TrueColor([u8; 4]),
+    /// Chunk type 23: lineweight for the primitives that follow.
     LineWeight(u32),
+    /// Chunk type 24: linetype scale for the primitives that follow.
     LtScale(f64),
+    /// Chunk type 25: thickness for the primitives that follow.
     Thickness(f64),
+    /// Chunk type 26: plot style for the primitives that follow.
     PlotStyle {
+        /// Plot style kind as stored.
         kind: u32,
+        /// Plot style index as stored.
         index: u32,
     },
+    /// Chunk type 27: starts a clip boundary.
     PushClip(Box<Clip>),
+    /// Chunk type 28: ends the innermost clip boundary.
     PopClip,
+    /// Chunk type 29: starts a model transformation (16 values as stored).
     PushModelTransform([f64; 16]),
+    /// Chunk type 31: ends the innermost model transformation.
     PopModelTransform,
+    /// Chunk type 32: a polyline with its normal.
     PolylineNormal(Vec<Point3>, Point3),
     /// The LWPOLYLINE body bits and the three trailing bytes.
     LwPolyline(Vec<u8>, [u8; 3]),
+    /// A chunk of any other type, or one that did not re-encode identically, kept as its raw data.
     Raw(Vec<u8>),
 }
 
+/// One chunk of the graphics blob: its type code and what it decoded to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chunk {
+    /// The chunk type code as stored.
     pub kind: u32,
+    /// The decoded chunk data.
     pub primitive: Primitive,
 }
 
+/// The graphics blob of an entity: a list of chunks plus any trailing bytes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProxyGraphics {
+    /// The chunks in file order.
     pub chunks: Vec<Chunk>,
     /// Bytes after the last chunk.
     pub tail: Vec<u8>,

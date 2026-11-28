@@ -15,24 +15,38 @@ use crate::version::Version;
 /// A table whose records are referenced by name in DXF.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NameTable {
+    /// `LAYER` table.
     Layer,
+    /// `LTYPE` table.
     Ltype,
+    /// `STYLE` table.
     Style,
+    /// `DIMSTYLE` table.
     DimStyle,
+    /// `UCS` table.
     Ucs,
+    /// `VIEW` table.
     View,
+    /// `VPORT` table.
     Vport,
+    /// `APPID` table.
     AppId,
+    /// Block records (`BLOCK_RECORD` table).
     Block,
+    /// Multiline styles, which are named by their dictionary key rather than a table.
     MlineStyle,
 }
 
 /// A numeric field type: converted from any numeric tag on reading, and
 /// written as the type the group code calls for.
 pub trait Num: Copy + PartialEq {
+    /// The value as a 64-bit integer.
     fn to_i64(self) -> i64;
+    /// The value as a double.
     fn to_f64(self) -> f64;
+    /// The type's value for an integer.
     fn from_i64(v: i64) -> Self;
+    /// The type's value for a double.
     fn from_f64(v: f64) -> Self;
 }
 
@@ -117,15 +131,20 @@ pub fn ref_code(code: i16) -> u8 {
     }
 }
 
+/// One description of an object's DXF tags that both [`DxfWriter`] and [`DxfReader`] implement.
 pub trait DxfIo {
+    /// The DXF version being written or read.
     fn version(&self) -> Version;
     /// Name resolution for helpers that need more than one lookup.
     fn names(&self) -> &dyn Names;
+    /// True for a [`DxfReader`] (values are overwritten), false for a [`DxfWriter`].
     fn is_reading(&self) -> bool;
 
     /// A subclass marker (`100`). Reading moves to that subclass if present.
     fn subclass(&mut self, name: &str) -> Result<()>;
+    /// A string at group code `code`.
     fn str(&mut self, code: i16, v: &mut String) -> Result<()>;
+    /// A number at group code `code`, written in the type that code calls for.
     fn num<T: Num>(&mut self, code: i16, v: &mut T) -> Result<()>;
     /// A 3D point at `code`, `code + 10`, `code + 20`.
     fn point(&mut self, code: i16, v: &mut Point3) -> Result<()>;
@@ -396,7 +415,9 @@ pub trait DxfIo {
 
 /// Resolves references to names (writing) and names to handles (reading).
 pub trait Names {
+    /// The name of the record with `handle`, if it has one.
     fn name_of(&self, handle: u64) -> Option<String>;
+    /// The handle of the record called `name` in `table`, if any.
     fn handle_of(&self, table: NameTable, name: &str) -> Option<u64>;
     /// The handle of the `i`th entry of a table (LTYPE indices of old
     /// MLINESTYLEs).
@@ -423,6 +444,7 @@ impl Names for NoNames {
 
 /// Appends tags.
 pub struct DxfWriter<'a> {
+    /// The tags written so far.
     pub tags: Vec<Tag>,
     version: Version,
     names: &'a dyn Names,
@@ -431,6 +453,7 @@ pub struct DxfWriter<'a> {
 }
 
 impl<'a> DxfWriter<'a> {
+    /// An empty writer for `version`, resolving names through `names`.
     pub fn new(version: Version, names: &'a dyn Names) -> Self {
         DxfWriter {
             tags: Vec::new(),
@@ -440,14 +463,17 @@ impl<'a> DxfWriter<'a> {
         }
     }
 
+    /// Sets the handle of the object being written (the base of relative handle references).
     pub fn set_own(&mut self, h: Handle) {
         self.own = h;
     }
 
+    /// Appends a tag.
     pub fn push(&mut self, code: i16, value: Value) {
         self.tags.push(Tag { code, value });
     }
 
+    /// Appends a text tag.
     pub fn push_str(&mut self, code: i16, s: &str) {
         self.push(code, Value::Str(s.to_string()));
     }
@@ -556,6 +582,7 @@ pub struct DxfReader<'a> {
 }
 
 impl<'a> DxfReader<'a> {
+    /// A reader over one object's `tags`, resolving names through `names`.
     pub fn new(tags: &'a [Tag], version: Version, names: &'a dyn Names) -> Self {
         let end = Self::subclass_end(tags, 0);
         DxfReader {

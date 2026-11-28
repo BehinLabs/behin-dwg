@@ -2,7 +2,10 @@
 
 macro_rules! type_codes {
     ($($name:ident = $code:literal, $dxf:literal, $entity:literal;)*) => {
-        $(pub const $name: u16 = $code;)*
+        $(
+            #[doc = concat!("Fixed type code of `", $dxf, "` objects.")]
+            pub const $name: u16 = $code;
+        )*
 
         /// The DXF-style name of a fixed type code.
         pub fn fixed_name(code: u16) -> Option<&'static str> {

@@ -6,13 +6,16 @@
 
 use crate::error::{Error, Result};
 
+/// Sentinel that starts the preview section.
 pub const START_SENTINEL: [u8; 16] = [
     0x1F, 0x25, 0x6D, 0x07, 0xD4, 0x36, 0x28, 0x28, 0x9D, 0x57, 0xCA, 0x3F, 0x9D, 0x44, 0x10, 0x2B,
 ];
+/// Sentinel that ends the preview section.
 pub const END_SENTINEL: [u8; 16] = [
     0xE0, 0xDA, 0x92, 0xF8, 0x2B, 0xC9, 0xD7, 0xD7, 0x62, 0xA8, 0x35, 0xC0, 0x62, 0xBB, 0xEF, 0xD4,
 ];
 
+/// Kind of a preview image, from the code stored in the section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageKind {
     /// 1: header data.
@@ -23,6 +26,7 @@ pub enum ImageKind {
     Wmf,
     /// 6: a PNG (R2013+; not in the spec).
     Png,
+    /// Any other code, kept as stored.
     Other(u8),
 }
 
@@ -38,9 +42,12 @@ impl ImageKind {
     }
 }
 
+/// One image of the preview section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewImage {
+    /// What the image bytes are.
     pub kind: ImageKind,
+    /// The image bytes as stored.
     pub data: Vec<u8>,
 }
 

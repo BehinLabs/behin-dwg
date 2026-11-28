@@ -29,7 +29,9 @@ pub struct FileInfo {
 /// The logical sections of a drawing, decoded from whichever container held them.
 #[derive(Debug, Clone)]
 pub struct Sections {
+    /// Version of the file the sections came from.
     pub version: Version,
+    /// The fixed file header fields kept for writing.
     pub info: FileInfo,
     /// `AcDb:Header`, starting at its sentinel.
     pub header: Vec<u8>,
@@ -47,8 +49,11 @@ pub struct Sections {
 /// Container-specific layout, kept for writing.
 #[derive(Debug, Clone)]
 pub enum Layout {
+    /// Section-locator layout of R13 to R2000 files.
     R13(Box<r13::Layout>),
+    /// Page and section-map layout of R2004, R2010, R2013 and R2018 files.
     R2004(Box<r2004::Container>),
+    /// Page and section-map layout of R2007 files.
     R2007(Box<r2007::Container>),
 }
 

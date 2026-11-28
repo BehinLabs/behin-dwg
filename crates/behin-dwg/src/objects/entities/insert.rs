@@ -8,25 +8,34 @@ use crate::version::Version;
 /// §20.4.9 INSERT (7) and §20.4.10 MINSERT (8).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Insert {
+    /// Insertion point (WCS, DXF group 10).
     pub insertion: Point3,
+    /// Scale factors along X, Y and Z (DXF groups 41, 42, 43).
     pub scale: Point3,
     /// R2000+: how the scale was stored (kept so unedited inserts round-trip).
     pub scale_flags: u8,
+    /// Rotation in radians (DXF group 50 holds degrees).
     pub rotation: f64,
+    /// Extrusion direction (the OCS normal, DXF group 210).
     pub extrusion: Point3,
+    /// The insert owns ATTRIB entities (DXF group 66).
     pub has_attribs: bool,
     /// MINSERT only: (columns, rows, column spacing, row spacing).
     pub grid: Option<(i16, i16, f64, f64)>,
+    /// Handle of the BLOCK_HEADER of the inserted block (DXF group 2 holds its name).
     pub block_header: HandleRef,
     /// R13–R2000: first and last ATTRIB.
     pub first_attrib: Option<HandleRef>,
+    /// Handle of the last owned ATTRIB (R13 to R2000); present only when `has_attribs` is set.
     pub last_attrib: Option<HandleRef>,
     /// R2004+: owned ATTRIBs.
     pub attribs: Vec<HandleRef>,
+    /// Handle of the SEQEND that ends the attribute list; present only when `has_attribs` is set.
     pub seqend: Option<HandleRef>,
 }
 
 impl Insert {
+    /// An empty MINSERT: an insert with a grid (1x1 default) so the array fields are written.
     pub fn minsert() -> Self {
         Insert {
             grid: Some(Default::default()),

@@ -2,6 +2,8 @@
 //! window system: the scene (primitives per view), shading, text outlines and
 //! the SVG, PDF, GeoJSON and KML writers. Used by the viewer and by `behin-dwg`.
 
+#![warn(missing_docs)]
+
 pub mod basemap;
 pub mod export;
 pub mod fonts;

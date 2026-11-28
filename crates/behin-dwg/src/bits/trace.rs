@@ -6,13 +6,16 @@ use super::types::HandleRef;
 use super::writer::BitWriter;
 use crate::error::Result;
 
+/// Wraps a [`BitIo`] stream `S` and records each primitive read or written in [`Traced::log`].
 pub struct Traced<S> {
+    /// The wrapped stream that does the actual work.
     pub inner: S,
     /// One line per primitive: `data_bit handle_bit kind value`.
     pub log: Vec<String>,
 }
 
 impl<S: BitIo> Traced<S> {
+    /// Wraps `inner` with an empty log.
     pub fn new(inner: S) -> Self {
         Traced {
             inner,
