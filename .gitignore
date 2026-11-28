@@ -17,3 +17,6 @@
 # Agent notes stay local
 /CLAUDE.md
 /AGENTS.md
+
+# Local build tuning (mold linker); not required to build
+/.cargo/
