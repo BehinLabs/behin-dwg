@@ -14,6 +14,8 @@ depends=('gcc-libs' 'libxkbcommon' 'libglvnd' 'wayland' 'libx11' 'libxcursor'
          'libxi' 'libxrandr' 'fontconfig' 'xdg-desktop-portal')
 makedepends=('cargo')
 options=('!lto')
+# zstd whatever the builder's makepkg.conf says (it may leave packages uncompressed).
+PKGEXT='.pkg.tar.zst'
 
 prepare() {
   rm -rf "$srcdir/$pkgname"
