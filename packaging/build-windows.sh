@@ -32,7 +32,7 @@ fi
 export PATH="$llvm_mingw/bin:$PATH"
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang
 # Static C runtime, no symbols, no build paths in the binary.
-export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static -C strip=symbols --remap-path-prefix=$root=/build"
+export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static -C strip=symbols --remap-path-prefix=$root=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup"
 
 cargo build --release --locked --target "$target" "${packages[@]}"
 

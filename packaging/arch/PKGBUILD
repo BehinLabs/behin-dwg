@@ -29,7 +29,7 @@ prepare() {
 build() {
   cd "$srcdir/$pkgname"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
-  export RUSTFLAGS="${RUSTFLAGS} --remap-path-prefix=$PWD=/build"
+  export RUSTFLAGS="${RUSTFLAGS} --remap-path-prefix=$PWD=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup"
   cargo build --frozen --release -p behin-dwg-viewer -p behin-dwg-cli
 }
 
