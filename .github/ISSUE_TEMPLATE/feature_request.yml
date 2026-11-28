@@ -1,0 +1,15 @@
+name: Feature request
+description: An object type, format or export that is missing
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like
+      description: The object, format or behaviour, and why you need it.
+    validations: { required: true }
+  - type: textarea
+    id: sample
+    attributes:
+      label: Example
+      description: A sample drawing or a description of one, if you can share it.

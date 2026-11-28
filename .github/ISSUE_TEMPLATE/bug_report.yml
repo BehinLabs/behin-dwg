@@ -1,0 +1,26 @@
+name: Bug report
+description: A drawing that reads, writes, converts or draws wrongly
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you expected and what you got. A screenshot helps for drawing problems.
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The command or code, and the file if you can share it (or the smallest part that shows it). Do not attach files you may not share.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The crate version (see `cargo install --list`), and the DWG/DXF version of the file (`behin-dwg info file.dwg`).
+    validations: { required: true }
+  - type: input
+    id: os
+    attributes:
+      label: Operating system

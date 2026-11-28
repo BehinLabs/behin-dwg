@@ -1,10 +1,86 @@
-# dwg
+# behin-dwg
 
-A Rust library that reads and writes AutoCAD `.dwg` files, versions R13 to
-R2018 (AC1012–AC1032). It is built from the *Open Design Specification for
-.dwg files*. It also reads and writes DXF and converts between the two
-formats. Where real files differ from the spec, the deviations are recorded
-in [ERRATA.md](ERRATA.md).
+[![CI](https://github.com/BehinLabs/behin-dwg/actions/workflows/ci.yml/badge.svg)](https://github.com/BehinLabs/behin-dwg/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/behin-dwg.svg)](https://crates.io/crates/behin-dwg)
+[![docs.rs](https://img.shields.io/docsrs/behin-dwg)](https://docs.rs/behin-dwg)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![MSRV](https://img.shields.io/badge/rustc-1.88%2B-orange.svg)](Cargo.toml)
+
+Read and write AutoCAD `.dwg` files (R13 to R2018, AC1012–AC1032) and DXF in
+pure Rust, convert between them, and draw them to SVG, PDF, PNG, GeoJSON and
+KML or in a desktop viewer. It is built from the *Open Design Specification
+for .dwg files*; where real files differ from the spec, the deviations are
+recorded in [ERRATA.md](ERRATA.md).
+
+The project is at version 0.1: the file formats are covered widely (see
+below), but the Rust API is not stable yet and may change between minor
+releases.
+
+## What it supports
+
+| | Read | Write |
+|---|:---:|:---:|
+| DWG R13, R14, R2000, R2004, R2007, R2010, R2013, R2018 | yes | yes |
+| DWG R11/R12 (AC1009) | yes | no |
+| DXF (ASCII and binary) | yes | yes |
+| Conversion between DWG versions, and DWG ↔ DXF | yes | yes |
+| Objects the spec does not describe (VISUALSTYLE, MATERIAL, ASSOC\*, …) | kept as raw bits | written back unchanged |
+| ACIS solids (SAT/SAB) | decoded and drawn as shaded meshes | converted for 99.5 % of the sample set |
+| Export: SVG, PDF, PNG, GeoJSON, KML/KMZ | | yes |
+
+Every object type in the spec is decoded and written back; see
+[Coverage](#coverage) for what the DXF conversion still leaves out.
+
+## Crates
+
+| Crate | What it is |
+|---|---|
+| [`behin-dwg`](crates/behin-dwg) | The library: DWG and DXF reader and writer, ACIS, converters |
+| [`behin-dwg-render`](crates/behin-dwg-render) | Scenes, shading, text and the SVG/PDF/PNG/GeoJSON/KML writers (no window system) |
+| [`behin-dwg-gl`](crates/behin-dwg-gl) | Retained OpenGL 3.3 / ES 3.0 drawing of those scenes |
+| [`behin-dwg-cli`](crates/behin-dwg-cli) | The `behin-dwg` command line: inspect, convert, export |
+| [`behin-dwg-viewer`](crates/behin-dwg-viewer) | The `behin-dwg-view` desktop viewer (egui) |
+
+Not published on crates.io: `dwg-android` (UniFFI bindings) with the Android
+app in [`android/`](android), and `dwg-gdal` with the read-only GDAL/OGR
+driver in [`gdal-plugin/`](gdal-plugin).
+
+## Install
+
+```sh
+cargo install behin-dwg-cli       # the `behin-dwg` command
+cargo install behin-dwg-viewer    # the `behin-dwg-view` viewer
+```
+
+From a clone: `cargo build --release -p behin-dwg-cli -p behin-dwg-viewer`.
+Rust 1.88 or newer is needed. The Arch Linux package recipe is in
+[`packaging/arch`](packaging/arch).
+
+## Library
+
+```rust
+// Cargo.toml: behin-dwg = "0.1"
+let d = behin_dwg::Drawing::open("drawing.dwg")?;
+for e in d.entities() { /* e.type_name, e.common, e.data */ }
+d.save("copy.dwg")?;                            // unedited objects stay byte-identical
+
+let dxf = d.to_dxf()?;                          // ASCII DXF bytes
+let d2 = behin_dwg::Drawing::from_dxf(&dxf)?;         // DXF → drawing (new containers)
+std::fs::write("from_dxf.dwg", d2.to_bytes()?)?;
+```
+
+The lower layers can be used on their own:
+- `bits`: the bit codes of §2, through one `BitIo` description per structure
+  that is used for both reading and writing.
+- `container`: the R13, R2004-family and R2007 containers, with LZ77,
+  Reed–Solomon and CRC-64.
+- `sections`: header, classes, object map, preview, summary info and the other
+  auxiliary sections, and DataStorage.
+- `objects`: about 80 object types.
+- `eed`: extended data.
+- `graphics`: proxy graphics.
+- `dxf`: the DXF tags, the `DxfIo` descriptions, the reader and the writer.
+
 
 ## Command line
 
@@ -38,6 +114,7 @@ Versions can be given as `R13`, `R14`, `R2000`, `R2004`, `R2007`, `R2010`,
 from the input's contents and the output file's extension. The command prints
 a warning for any object it could not convert.
 
+
 ## Viewer
 
 ```sh
@@ -47,6 +124,9 @@ cargo run --release -p behin-dwg-viewer -- drawing.dwg     # or .dxf; or open on
 A desktop viewer built on [egui/eframe](https://github.com/emilk/egui)
 (pure Rust, Linux/Windows/macOS). It opens DWG and DXF files (told apart by
 content, also by drag and drop) and shows:
+
+<details>
+<summary>What the viewer shows, and how it draws text</summary>
 
 - the drawing, with eased **zoom** (mouse wheel / pinch / `+` `-`, about the
   cursor), **pan** (drag), **zoom extents** (`F`, `Home`, middle
@@ -120,13 +200,12 @@ mlines, hatches (solid and gradient fills, with islands by hatch style; pattern
 lines with dashes, generated for the zoom and shown as a tint when finer than
 a few pixels), image frames, viewports (with the model seen
 through them), points, rays and xlines.
-Not drawn yet (and listed as warnings): 3DSOLID/REGION/BODY, ACAD_TABLE,
-MULTILEADER, lineweights, embedded text/shapes in linetypes, and
-dimensions that store no geometry block (newer associative dimensions).
+Entity types the viewer does not draw are listed as warnings in its
+diagnostics panel.
 Linetype patterns (dashes, gaps, dots) are drawn, with LTSCALE, the entity's
 scale and PSLTSCALE; patterns too fine to resolve at the current zoom are
 drawn solid.
-The view is a plan view; Z is ignored.
+3D drawings can be turned (orbit) and are drawn shaded, with ACIS solids as meshes.
 
 The geometry code is in `crates/behin-dwg-render/src/scene.rs` and does not depend
 on the GUI (the `behin-dwg-render` crate also holds the SVG/PDF/GeoJSON/KML/PNG
@@ -143,29 +222,7 @@ Ctrl+1 / Ctrl+2 switch tab, Ctrl+B / Ctrl+I / Ctrl+J toggle the left, Details
 and Diagnostics panels, Ctrl+T theme, Ctrl+C copy the selection's properties,
 Esc deselect, F11 full screen, F1 or ? the list.
 
-## Library
-
-```rust
-let d = behin_dwg::Drawing::open("drawing.dwg")?;
-for e in d.entities() { /* e.type_name, e.common, e.data */ }
-d.save("copy.dwg")?;                            // unedited objects stay byte-identical
-
-let dxf = d.to_dxf()?;                          // ASCII DXF bytes
-let d2 = behin_dwg::Drawing::from_dxf(&dxf)?;         // DXF → drawing (new containers)
-std::fs::write("from_dxf.dwg", d2.to_bytes()?)?;
-```
-
-The lower layers can be used on their own:
-- `bits`: the bit codes of §2, through one `BitIo` description per structure
-  that is used for both reading and writing.
-- `container`: the R13, R2004-family and R2007 containers, with LZ77,
-  Reed–Solomon and CRC-64.
-- `sections`: header, classes, object map, preview, summary info and the other
-  auxiliary sections, and DataStorage.
-- `objects`: about 80 object types.
-- `eed`: extended data.
-- `graphics`: proxy graphics.
-- `dxf`: the DXF tags, the `DxfIo` descriptions, the reader and the writer.
+</details>
 
 ## Coverage
 
@@ -175,10 +232,9 @@ The lower layers can be used on their own:
 - **DXF:** all table records, the common entities (lines, arcs, text,
   attributes, inserts, polylines, splines, hatches, dimensions, leaders,
   mlines, viewports, images, wipeouts, …) and the common objects
-  (dictionaries, xrecords, layouts, groups, styles, …). Still missing: tables
-  (ACAD_TABLE and its styles), multileaders and their styles, ACIS solids and
-  regions, fields, geodata, proxies, and the types the spec does not describe.
-  These are left out of the conversion, with a warning.
+  (dictionaries, xrecords, layouts, groups, styles, …). An object with no
+  DXF form yet is left out of the conversion, with a warning.
+
 
 ## Testing
 
@@ -197,15 +253,6 @@ The corpus tests check:
 The written files have also been checked with LibreDWG (`dwgread`) and
 [ezdxf](https://ezdxf.mozman.at/) (DXF audit). For fuzzing, see
 [fuzz/README.md](fuzz/README.md).
-
-## License
-
-GPL-3.0-or-later; see [LICENSE](LICENSE).
-
-This is an independent project. It is not affiliated with, endorsed by or
-sponsored by Autodesk, Inc. or the Open Design Alliance. "AutoCAD" and "DWG"
-are trademarks of Autodesk, Inc.; they are used here only to name the file
-formats this software reads and writes.
 
 
 ## Checking the writers against the ODA File Converter
@@ -230,3 +277,15 @@ Known gaps seen in that check:
   pcurves and NURBS surfaces convert, 99.5 % of the sample set; skins, sweeps and
   lofts do not, see ERRATA.md). A solid that does not convert
   is left out of DXF before R2013 and reported.
+
+## License
+
+GPL-3.0-or-later; see [LICENSE](LICENSE).
+
+This is an independent project. It is not affiliated with, endorsed by or
+sponsored by Autodesk, Inc. or the Open Design Alliance. "AutoCAD" and "DWG"
+are trademarks of Autodesk, Inc.; they are used here only to name the file
+formats this software reads and writes.
+
+Third-party components and fonts: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
