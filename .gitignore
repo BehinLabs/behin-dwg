@@ -1,10 +1,11 @@
 /target
 /corpus
 /crates/dwg/tests/zz_*.rs
-/docs/*.pdf
+/docs/
 /dist
 .agents/
 .claude/
+.scratch/
 
 # SHX fonts the Android app can ship; not ours to license (docs/android.md).
 /android/app/fonts.zip
