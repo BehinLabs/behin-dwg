@@ -20,6 +20,8 @@ Everyday commands
   behin-dwg batch <files or folders...> --to dxf|dwg --out <folder> [--version V] [--binary]
       Converts many files (a folder's .dwg files to DXF, or its .dxf files to
       DWG) into the folder, one by one, with a progress bar on a terminal.
+  behin-dwg --version
+      The version of this tool.
 ",
     include_str!("export_help.txt"),
     "
@@ -52,6 +54,13 @@ type InspectFn = fn(&[String]) -> Result<(), String>;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "--version" | "-V" | "version"))
+    {
+        println!("behin-dwg {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     if args.first().is_some_and(|a| a == "batch") {
         return match batch(&args[1..]) {
             Ok(()) => ExitCode::SUCCESS,

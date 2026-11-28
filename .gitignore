@@ -10,3 +10,10 @@
 # SHX fonts the Android app can ship; not ours to license (docs/android.md).
 /android/app/fonts.zip
 /android/app/fonts-src/
+
+# Local agent skill lock
+/skills-lock.json
+
+# Agent notes stay local
+/CLAUDE.md
+/AGENTS.md

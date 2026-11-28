@@ -18,7 +18,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: The crate version (see `cargo install --list`), and the DWG/DXF version of the file (`behin-dwg info file.dwg`).
+      description: The crate version (`behin-dwg --version`), and the DWG/DXF version of the file (`behin-dwg info file.dwg`).
     validations: { required: true }
   - type: input
     id: os
