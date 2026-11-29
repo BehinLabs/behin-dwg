@@ -26,7 +26,7 @@
 #else
 #define DWG_CONST
 #endif
-#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 11, 0)
+#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 10, 0)
 #define DWG_OPTIONS CSLConstList
 #else
 #define DWG_OPTIONS char **
@@ -327,7 +327,7 @@ class DwgWriteDataset final : public GDALDataset {
     }
 
   protected:
-#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 11, 0)
+#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 10, 0)
     OGRLayer *ICreateLayer(const char *name, const OGRGeomFieldDefn *g, CSLConstList) override {
         const OGRSpatialReference *srs = g ? g->GetSpatialRef() : nullptr;
         OGRwkbGeometryType gt = g ? g->GetType() : wkbUnknown;
