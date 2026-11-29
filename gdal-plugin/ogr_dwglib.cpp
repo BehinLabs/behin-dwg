@@ -26,7 +26,9 @@
 #else
 #define DWG_CONST
 #endif
-#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 10, 0)
+// pfnCreate and pfnCreateCopy take the options as CSLConstList only from
+// GDAL 3.13; earlier releases take char **.
+#if GDAL_VERSION_NUM >= GDAL_COMPUTE_VERSION(3, 13, 0)
 #define DWG_OPTIONS CSLConstList
 #else
 #define DWG_OPTIONS char **
