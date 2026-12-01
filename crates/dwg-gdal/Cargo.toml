@@ -1,6 +1,6 @@
 [package]
 name = "dwg-gdal"
-version = "0.1.1"
+version = "0.1.2"
 description = "C interface to the DWG/DXF reader and writer, for the GDAL/OGR driver in gdal-plugin/"
 edition.workspace = true
 license.workspace = true

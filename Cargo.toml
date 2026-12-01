@@ -10,9 +10,9 @@ repository = "https://github.com/BehinLabs/behin-dwg"
 
 # Internal crates, with the version crates.io needs next to the path.
 [workspace.dependencies]
-behin-dwg = { path = "crates/behin-dwg", version = "0.1.1" }
-behin-dwg-render = { path = "crates/behin-dwg-render", version = "0.1.1" }
-behin-dwg-gl = { path = "crates/behin-dwg-gl", version = "0.1.1" }
+behin-dwg = { path = "crates/behin-dwg", version = "0.1.2" }
+behin-dwg-render = { path = "crates/behin-dwg-render", version = "0.1.2" }
+behin-dwg-gl = { path = "crates/behin-dwg-gl", version = "0.1.2" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

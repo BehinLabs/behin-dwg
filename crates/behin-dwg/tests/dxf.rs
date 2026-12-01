@@ -621,3 +621,74 @@ fn block_without_endblk_is_closed() {
     }
     eprintln!("{tested} drawings");
 }
+
+/// The layer names of the LINEs of a drawing, in order.
+fn entity_layer_names(d: &behin_dwg::Drawing) -> Vec<String> {
+    use behin_dwg::objects::{Common, ObjectData};
+    d.entities()
+        .filter(|o| matches!(o.data, ObjectData::Line(_)))
+        .filter_map(|o| match &o.common {
+            Common::Entity(e) => Some(e.layer.value),
+            _ => None,
+        })
+        .map(
+            |h| match d.object(behin_dwg::bits::Handle(h)).map(|o| &o.data) {
+                Some(ObjectData::Layer(l)) => l.entry.name.clone(),
+                _ => format!("<no layer {h:X}>"),
+            },
+        )
+        .collect()
+}
+
+/// Entities on layers the LAYER table lacks (or a file without one, as
+/// browser libraries write) keep their layer through DXF -> DWG -> DWG: the
+/// reader creates the layers, as AutoCAD does, instead of putting the
+/// entities on layer 0.
+#[test]
+fn layers_missing_from_the_layer_table_are_created() {
+    let line = |layer: &str, y: i32| {
+        format!("0\nLINE\n8\n{layer}\n10\n0\n20\n{y}\n30\n0\n11\n10\n21\n{y}\n31\n0\n")
+    };
+    let body = format!(
+        "0\nSECTION\n2\nENTITIES\n{}{}{}0\nENDSEC\n0\nEOF\n",
+        line("roads", 0),
+        line("pipes", 5),
+        line("ROADS", 10)
+    );
+    // R12 without TABLES; R2000 whose LAYER table only has layer 0.
+    let r12 = format!("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n0\nENDSEC\n{body}");
+    let r2000 = format!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n\
+         0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n1\n\
+         0\nLAYER\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\n0\n70\n0\n62\n7\n6\nContinuous\n\
+         0\nENDTAB\n0\nENDSEC\n{body}"
+    );
+    for (name, text) in [("R12", r12), ("R2000", r2000)] {
+        let (d, report) = behin_dwg::dxf::read::read(text.as_bytes(), &Default::default()).unwrap();
+        // "ROADS" is layer "roads": names are compared ignoring case.
+        assert_eq!(
+            entity_layer_names(&d),
+            ["roads", "pipes", "roads"],
+            "{name}"
+        );
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("missing from the LAYER table") && w.contains("roads, pipes")),
+            "{name}: {:?}",
+            report.warnings
+        );
+        assert!(
+            !report.warnings.iter().any(|w| w.contains("unknown Ltype")),
+            "{name}: {:?}",
+            report.warnings
+        );
+        let back = behin_dwg::Drawing::from_bytes(&d.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            entity_layer_names(&back),
+            ["roads", "pipes", "roads"],
+            "{name} as DWG"
+        );
+    }
+}

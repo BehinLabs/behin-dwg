@@ -399,6 +399,21 @@ fn read_tags_with(
     if legacy_ver {
         super::legacy::upgrade(&mut sections);
     }
+    // Records the file relies on without writing them (see table_records).
+    super::table_records::add_standard_linetypes(&mut sections);
+    let added = super::table_records::add_missing_layers(&mut sections);
+    // Layer 0 alone is no news: R12 files without a LAYER table are common.
+    if added.iter().any(|n| n != "0") {
+        let shown = added.len().min(10);
+        report.warnings.push(format!(
+            "{} layer{} named by entities but missing from the LAYER table {} added: {}{}",
+            added.len(),
+            if added.len() == 1 { "" } else { "s" },
+            if added.len() == 1 { "was" } else { "were" },
+            added[..shown].join(", "),
+            if added.len() > shown { ", ..." } else { "" },
+        ));
+    }
     let hdr = HeaderTags::parse(sections.get("HEADER").unwrap_or(&empty));
     let acadver = hdr
         .groups

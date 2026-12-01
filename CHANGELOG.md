@@ -7,6 +7,17 @@ may change the Rust API.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-01
+
+### Fixed
+- DXF reading: entities on layers the LAYER table does not list (or in a file
+  without one, as browser libraries and R12 exporters write) kept no layer
+  name and fell back to layer 0, or to no layer at all. The missing layers are
+  now created (white, Continuous), as AutoCAD does, with a warning.
+- DXF reading: a file without the linetypes ByBlock, ByLayer and Continuous
+  (an R12 file without an LTYPE table) gave layers no linetype, and other
+  programs (ODA) refused the converted DWG. They are now added when missing.
+
 ## [0.1.1] - 2026-12-01
 
 ### Added
@@ -34,6 +45,7 @@ First public release.
 - A read-only GDAL/OGR driver (`gdal-plugin/`) and an Android app
   (`android/`), shipped outside crates.io.
 
-[Unreleased]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/BehinLabs/behin-dwg/releases/tag/v0.1.0

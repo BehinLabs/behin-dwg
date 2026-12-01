@@ -12,6 +12,7 @@ pub mod read;
 pub mod sab;
 pub mod spline_fit;
 pub mod subset;
+pub mod table_records;
 pub mod tables;
 pub mod tags;
 pub mod write;

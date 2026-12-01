@@ -1,6 +1,6 @@
 [package]
 name = "behin-dwg-cli"
-version = "0.1.1"
+version = "0.1.2"
 description = "Inspect .dwg files"
 edition.workspace = true
 license.workspace = true

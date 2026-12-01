@@ -2,9 +2,9 @@
 # Debian release and its GDAL, shipped as a FROM-scratch image that other
 # Docker builds copy from:
 #
-#   COPY --from=ghcr.io/behinlabs/behin-dwg-gdal:0.1.1-trixie-gdal3.10 \
+#   COPY --from=ghcr.io/behinlabs/behin-dwg-gdal:0.1.2-trixie-gdal3.10 \
 #        /plugin/gdal_DWGLIB.so /usr/lib/x86_64-linux-gnu/gdalplugins/
-#   COPY --from=ghcr.io/behinlabs/behin-dwg-gdal:0.1.1-trixie-gdal3.10 \
+#   COPY --from=ghcr.io/behinlabs/behin-dwg-gdal:0.1.2-trixie-gdal3.10 \
 #        /bin/behin-dwg /bin/register-driver.sh /usr/local/bin/
 #   RUN register-driver.sh
 #
