@@ -159,7 +159,15 @@ fn wkb_of(shape: &Shape, z: Option<&[f64]>) -> Option<Vec<u8>> {
 }
 
 fn read(path: &Path) -> Result<DwgDs, String> {
-    let doc = Document::open(path, &[], None)?;
+    Ok(features_of(&Document::open(path, &[], None)?))
+}
+
+/// [`read`] for a file in memory.
+fn read_bytes(data: &[u8]) -> Result<DwgDs, String> {
+    Ok(features_of(&Document::open_bytes(data, &[], None)?))
+}
+
+fn features_of(doc: &Document) -> DwgDs {
     let g = background_pool().install(|| doc.build_heights(0));
     let shown: Vec<bool> = doc.layers.iter().map(|l| l.on && !l.frozen).collect();
     let heights: std::collections::HashMap<usize, &Vec<f64>> =
@@ -212,7 +220,7 @@ fn read(path: &Path) -> Result<DwgDs, String> {
             _ => None,
         })
         .unwrap_or(0);
-    Ok(DwgDs { features, epsg })
+    DwgDs { features, epsg }
 }
 
 fn set_error(err: *mut c_char, len: usize, msg: &str) {
@@ -246,7 +254,42 @@ pub unsafe extern "C" fn dwg_ds_open(
     let p = unsafe { CStr::from_ptr(path) }
         .to_string_lossy()
         .into_owned();
-    let r = std::panic::catch_unwind(|| read(Path::new(&p)));
+    opened(
+        std::panic::catch_unwind(|| read(Path::new(&p))),
+        err,
+        err_len,
+    )
+}
+
+/// Opens a DWG or DXF file held in memory (`len` bytes at `data`), so the
+/// driver can read through GDAL's virtual file systems. The bytes are not
+/// kept. Null on failure, with the reason in `err`.
+///
+/// # Safety
+/// `data` has `len` readable bytes; `err` is null or has room for `err_len`
+/// bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dwg_ds_open_mem(
+    data: *const u8,
+    len: usize,
+    err: *mut c_char,
+    err_len: usize,
+) -> *mut DwgDs {
+    if data.is_null() {
+        set_error(err, err_len, "no data");
+        return std::ptr::null_mut();
+    }
+    // SAFETY: see above.
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    opened(std::panic::catch_unwind(|| read_bytes(bytes)), err, err_len)
+}
+
+/// The dataset handle for C, or null with the reason (or the panic) in `err`.
+fn opened(
+    r: std::thread::Result<Result<DwgDs, String>>,
+    err: *mut c_char,
+    err_len: usize,
+) -> *mut DwgDs {
     match r {
         Ok(Ok(ds)) => Box::into_raw(Box::new(ds)),
         Ok(Err(e)) => {
@@ -453,35 +496,14 @@ pub unsafe extern "C" fn dwg_wr_finish(
     let p = unsafe { CStr::from_ptr(path) }
         .to_string_lossy()
         .into_owned();
-    let v = if version.is_null() {
-        Ok(if w.crs.is_some() {
-            behin_dwg::Version::R2010
-        } else {
-            behin_dwg::Version::R2000
-        })
-    } else {
-        // SAFETY: NUL-terminated.
-        let name = unsafe { CStr::from_ptr(version) }.to_string_lossy();
-        behin_dwg::Version::parse(&name).ok_or_else(|| format!("unknown version {name:?}"))
-    };
-    let result = v.and_then(|v| {
-        let format = if Path::new(&p)
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("dxf"))
-        {
-            write::Format::Dxf
-        } else {
-            write::Format::Dwg
-        };
-        let bytes =
-            std::panic::catch_unwind(|| write::build(&w.features, format, v, w.crs.as_ref()))
-                .map_err(|_| "the writer failed on these features".to_string())??;
+    let dxf = Path::new(&p)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("dxf"));
+    // SAFETY: NUL-terminated or null.
+    let version = unsafe { opt_string(version) };
+    let result = finish(w, dxf, version.as_deref()).and_then(|(bytes, code)| {
         std::fs::write(&p, bytes).map_err(|e| format!("{p}: {e}"))?;
-        Ok(if w.crs.is_some() && v < behin_dwg::Version::R2010 {
-            2
-        } else {
-            1
-        })
+        Ok(code)
     });
     match result {
         Ok(n) => n,
@@ -490,6 +512,107 @@ pub unsafe extern "C" fn dwg_wr_finish(
             0
         }
     }
+}
+
+/// [`dwg_wr_finish`] into memory, for the driver to write through GDAL's
+/// virtual file systems: DXF when `dxf` is non-zero, else DWG, in `version`
+/// (as for `dwg_wr_finish`). On success `*out` and `*out_len` hold the file,
+/// to be released with [`dwg_buf_free`], and the result is 1, or 2 when the
+/// coordinate system could not be stored. Else 0, `*out` null, the reason in
+/// `err`.
+///
+/// # Safety
+/// `wr` comes from [`dwg_wr_new`]; `version` is NUL-terminated or null;
+/// `out` and `out_len` are writable; `err` is null or has room for `err_len`
+/// bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dwg_wr_finish_mem(
+    wr: *const DwgWr,
+    dxf: i32,
+    version: *const c_char,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+    err: *mut c_char,
+    err_len: usize,
+) -> i32 {
+    if out.is_null() || out_len.is_null() {
+        set_error(err, err_len, "no output buffer");
+        return 0;
+    }
+    // SAFETY: `out` and `out_len` are writable.
+    unsafe {
+        *out = std::ptr::null_mut();
+        *out_len = 0;
+    }
+    // SAFETY: see above.
+    let Some(w) = (unsafe { wr.as_ref() }) else {
+        set_error(err, err_len, "nothing to write");
+        return 0;
+    };
+    // SAFETY: NUL-terminated or null.
+    let version = unsafe { opt_string(version) };
+    match finish(w, dxf != 0, version.as_deref()) {
+        Ok((bytes, code)) => {
+            let bytes = bytes.into_boxed_slice();
+            let len = bytes.len();
+            // SAFETY: `out` and `out_len` are writable.
+            unsafe {
+                *out = Box::into_raw(bytes).cast::<u8>();
+                *out_len = len;
+            }
+            code
+        }
+        Err(e) => {
+            set_error(err, err_len, &e);
+            0
+        }
+    }
+}
+
+/// Releases a buffer from [`dwg_wr_finish_mem`].
+///
+/// # Safety
+/// `buf` and `len` are what `dwg_wr_finish_mem` returned (or `buf` is null),
+/// and `buf` is not used again.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dwg_buf_free(buf: *mut u8, len: usize) {
+    if !buf.is_null() {
+        // SAFETY: a boxed slice of `len` bytes made by `dwg_wr_finish_mem`.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(buf, len)) });
+    }
+}
+
+/// # Safety
+/// `p` is NUL-terminated or null.
+unsafe fn opt_string(p: *const c_char) -> Option<String> {
+    // SAFETY: see above.
+    (!p.is_null()).then(|| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+}
+
+/// The file's bytes (DXF or DWG) in `version` (None: R2000, or R2010 with a
+/// coordinate system), and the C result code: 1, or 2 when the coordinate
+/// system cannot be stored in that version.
+fn finish(w: &DwgWr, dxf: bool, version: Option<&str>) -> Result<(Vec<u8>, i32), String> {
+    let v = match version {
+        None if w.crs.is_some() => behin_dwg::Version::R2010,
+        None => behin_dwg::Version::R2000,
+        Some(name) => {
+            behin_dwg::Version::parse(name).ok_or_else(|| format!("unknown version {name:?}"))?
+        }
+    };
+    let format = if dxf {
+        write::Format::Dxf
+    } else {
+        write::Format::Dwg
+    };
+    let bytes = std::panic::catch_unwind(|| write::build(&w.features, format, v, w.crs.as_ref()))
+        .map_err(|_| "the writer failed on these features".to_string())??;
+    let code = if w.crs.is_some() && v < behin_dwg::Version::R2010 {
+        2
+    } else {
+        1
+    };
+    Ok((bytes, code))
 }
 
 #[cfg(test)]
@@ -761,5 +884,215 @@ mod tests {
     #[test]
     fn nan_points_are_dropped() {
         assert!(wkb_of(&Shape::Point([f64::NAN, 0.0]), None).is_none());
+    }
+
+    /// The writer as C drives it, with `sample()`'s features.
+    fn sample_writer(crs: Option<write::Crs>) -> DwgWr {
+        DwgWr {
+            features: sample(),
+            crs,
+        }
+    }
+
+    /// `dwg_wr_finish_mem` into a Vec, releasing the buffer as C would.
+    fn finish_mem(w: &DwgWr, dxf: bool, version: Option<&str>) -> (i32, Vec<u8>, String) {
+        let version = version.map(|v| CString::new(v).unwrap());
+        let mut out: *mut u8 = std::ptr::null_mut();
+        let mut len = usize::MAX;
+        let mut err = [0 as c_char; 256];
+        // SAFETY: valid writer, out-pointers and error buffer.
+        let code = unsafe {
+            dwg_wr_finish_mem(
+                w,
+                i32::from(dxf),
+                version.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+                &mut out,
+                &mut len,
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        let bytes = if out.is_null() {
+            Vec::new()
+        } else {
+            // SAFETY: `len` bytes at `out`, from dwg_wr_finish_mem.
+            let v = unsafe { std::slice::from_raw_parts(out, len) }.to_vec();
+            // SAFETY: released once, with the length it was made with.
+            unsafe { dwg_buf_free(out, len) };
+            v
+        };
+        // SAFETY: set_error NUL-terminates within the buffer.
+        let msg = unsafe { CStr::from_ptr(err.as_ptr()) }
+            .to_string_lossy()
+            .into_owned();
+        (code, bytes, msg)
+    }
+
+    /// `dwg_ds_open_mem` on `bytes`: the dataset, or the error text.
+    fn open_mem(bytes: &[u8]) -> Result<Box<DwgDs>, String> {
+        let mut err = [0 as c_char; 256];
+        // SAFETY: `bytes` is readable for its length; valid error buffer.
+        let ds =
+            unsafe { dwg_ds_open_mem(bytes.as_ptr(), bytes.len(), err.as_mut_ptr(), err.len()) };
+        if ds.is_null() {
+            // SAFETY: set_error NUL-terminates within the buffer.
+            Err(unsafe { CStr::from_ptr(err.as_ptr()) }
+                .to_string_lossy()
+                .into_owned())
+        } else {
+            // SAFETY: a dataset from dwg_ds_open_mem, owned here from now on.
+            Ok(unsafe { Box::from_raw(ds) })
+        }
+    }
+
+    #[test]
+    fn a_dwg_in_memory_reads_like_the_same_file_on_disk() {
+        let v = behin_dwg::Version::R2018;
+        let bytes = write::build(&sample(), write::Format::Dwg, v, None).unwrap();
+        let dir = scratch("mem");
+        let path = dir.join("out.dwg");
+        std::fs::write(&path, &bytes).unwrap();
+        let from_disk = read(&path).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+
+        let from_mem = open_mem(&bytes).unwrap();
+        check(&from_mem, v);
+        let summary = |d: &DwgDs| -> Vec<(u64, Vec<u8>)> {
+            d.features
+                .iter()
+                .map(|f| (f.handle, f.wkb.clone()))
+                .collect()
+        };
+        assert_eq!(summary(&from_mem), summary(&from_disk));
+    }
+
+    #[test]
+    fn a_dxf_in_memory_reads_back() {
+        let v = behin_dwg::Version::R2000;
+        let bytes = write::build(&sample(), write::Format::Dxf, v, None).unwrap();
+        check(&open_mem(&bytes).unwrap(), v);
+    }
+
+    #[test]
+    fn opening_bytes_that_are_no_drawing_fails_with_a_reason() {
+        let e = open_mem(b"this is not a drawing at all")
+            .err()
+            .expect("an error");
+        assert!(!e.is_empty());
+        let e = open_mem(b"").err().expect("an error for no bytes");
+        assert!(!e.is_empty());
+        // A DWG signature over garbage: the reader fails, it does not panic out.
+        let mut fake = b"AC1032".to_vec();
+        fake.extend(std::iter::repeat_n(0xA5, 4096));
+        assert!(open_mem(&fake).is_err());
+    }
+
+    #[test]
+    fn a_null_buffer_is_refused() {
+        let mut err = [0 as c_char; 64];
+        // SAFETY: null data is the case under test; valid error buffer.
+        let ds = unsafe { dwg_ds_open_mem(std::ptr::null(), 10, err.as_mut_ptr(), err.len()) };
+        assert!(ds.is_null());
+        // SAFETY: as above.
+        assert_eq!(
+            unsafe { CStr::from_ptr(err.as_ptr()) }.to_str(),
+            Ok("no data")
+        );
+    }
+
+    #[test]
+    fn finishing_into_memory_gives_the_file_dwg_or_dxf() {
+        let w = sample_writer(None);
+        for (dxf, version, v) in [
+            (false, Some("R2018"), behin_dwg::Version::R2018),
+            (false, None, behin_dwg::Version::R2000),
+            (true, Some("R2010"), behin_dwg::Version::R2010),
+        ] {
+            let (code, bytes, msg) = finish_mem(&w, dxf, version);
+            assert_eq!(code, 1, "{msg}");
+            if dxf {
+                assert!(behin_dwg::dxf::read::is_dxf(&bytes));
+            } else {
+                assert!(bytes.starts_with(b"AC10"));
+            }
+            check(&open_mem(&bytes).unwrap(), v);
+        }
+    }
+
+    #[test]
+    fn finishing_into_memory_matches_finishing_to_a_file() {
+        let w = sample_writer(Some(utm39()));
+        let (code, bytes, msg) = finish_mem(&w, false, Some("R2018"));
+        assert_eq!(code, 1, "{msg}");
+        let dir = scratch("same");
+        let path = CString::new(dir.join("out.dwg").to_str().unwrap()).unwrap();
+        let version = CString::new("R2018").unwrap();
+        let mut err = [0 as c_char; 256];
+        // SAFETY: valid writer, strings and error buffer.
+        let r = unsafe {
+            dwg_wr_finish(
+                &w,
+                path.as_ptr(),
+                version.as_ptr(),
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        assert_eq!(r, 1);
+        let on_disk = std::fs::read(dir.join("out.dwg")).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(bytes, on_disk);
+        assert_eq!(open_mem(&bytes).unwrap().epsg, 32639);
+    }
+
+    #[test]
+    fn finishing_into_memory_reports_a_crs_it_cannot_store_and_bad_versions() {
+        let w = sample_writer(Some(utm39()));
+        // No GEODATA before R2010: written, with result 2.
+        let (code, bytes, _) = finish_mem(&w, false, Some("R2000"));
+        assert_eq!(code, 2);
+        assert!(bytes.starts_with(b"AC1015"));
+        // An unknown version: nothing written, no buffer, a reason.
+        let (code, bytes, msg) = finish_mem(&w, false, Some("R1999"));
+        assert_eq!(code, 0);
+        assert!(bytes.is_empty());
+        assert!(msg.contains("R1999"), "{msg}");
+    }
+
+    #[test]
+    fn finishing_into_memory_refuses_missing_pointers() {
+        let w = sample_writer(None);
+        let mut len = 0usize;
+        let mut err = [0 as c_char; 64];
+        // SAFETY: a null `out` is the case under test.
+        let r = unsafe {
+            dwg_wr_finish_mem(
+                &w,
+                0,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                &mut len,
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        assert_eq!(r, 0);
+        let mut out: *mut u8 = std::ptr::dangling_mut();
+        // SAFETY: a null writer is the case under test; `out` is reset to null.
+        let r = unsafe {
+            dwg_wr_finish_mem(
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                &mut out,
+                &mut len,
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        assert_eq!(r, 0);
+        assert!(out.is_null());
+        // SAFETY: null is allowed.
+        unsafe { dwg_buf_free(std::ptr::null_mut(), 0) };
     }
 }

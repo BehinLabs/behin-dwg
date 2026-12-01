@@ -9,7 +9,7 @@
 # depends on that exact minor series and has to be rebuilt after GDAL moves
 # to a new minor version.
 pkgname=gdal-dwglib
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc='GDAL/OGR driver to read and write DWG (R13-R2018) and DXF files'
 arch=('x86_64')

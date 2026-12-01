@@ -1,6 +1,6 @@
 [package]
 name = "behin-dwg-gl"
-version = "0.1.0"
+version = "0.1.1"
 description = "Retained OpenGL 3.3 / ES 3.0 drawing of .dwg and .dxf scenes, with no window system"
 edition.workspace = true
 license.workspace = true

@@ -45,6 +45,10 @@ unknown (mixed), 3D.
 Fields: `Layer`, `EntityHandle` (hex), `EntityType`, `Color` (`#rrggbb`, empty
 when it follows the layer), `Text`, `Height`, `Rotation` (degrees).
 
+Files are read and written through GDAL's virtual file systems, so `/vsimem/`,
+`/vsizip/`, `/vsis3/` and the like work as local paths do (the name must still
+end in `.dwg` or `.dxf`). The whole file is read into memory first.
+
 Open option `CRS` (for example `-oo CRS=EPSG:32639`) sets the layer's spatial
 reference. Without it, the layer takes the file's GEODATA coordinate system
 when that names an EPSG code (see Writing); most DWG files have none.

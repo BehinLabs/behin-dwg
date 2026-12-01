@@ -1,6 +1,6 @@
 [package]
 name = "behin-dwg-viewer"
-version = "0.1.0"
+version = "0.1.1"
 description = "Desktop viewer for .dwg and .dxf files"
 edition.workspace = true
 license.workspace = true

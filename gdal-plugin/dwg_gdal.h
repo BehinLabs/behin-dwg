@@ -24,6 +24,9 @@ typedef struct {
 
 /* NULL on failure, the reason in err. */
 DwgDs *dwg_ds_open(const char *path, char *err, size_t err_len);
+/* The same for a file in memory (len bytes at data, not kept): the driver
+ * reads through VSI and hands the bytes over. */
+DwgDs *dwg_ds_open_mem(const uint8_t *data, size_t len, char *err, size_t err_len);
 void dwg_ds_close(DwgDs *ds);
 size_t dwg_ds_count(const DwgDs *ds);
 /* 1 and fills out, or 0. Pointers stay valid until dwg_ds_close. */
@@ -51,6 +54,12 @@ void dwg_wr_set_crs(DwgWr *wr, uint32_t epsg, const char *name, int geographic, 
  * older than R2010), else 0. */
 int dwg_wr_finish(const DwgWr *wr, const char *path, const char *version,
                   char *err, size_t err_len);
+/* dwg_wr_finish into memory: DXF when dxf is non-zero, else DWG. On success
+ * (1 or 2, as above) *out and *out_len hold the file, released with
+ * dwg_buf_free; else 0, *out NULL, the reason in err. */
+int dwg_wr_finish_mem(const DwgWr *wr, int dxf, const char *version,
+                      uint8_t **out, size_t *out_len, char *err, size_t err_len);
+void dwg_buf_free(uint8_t *buf, size_t len);
 
 #ifdef __cplusplus
 }

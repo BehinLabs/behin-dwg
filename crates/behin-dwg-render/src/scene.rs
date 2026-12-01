@@ -1106,6 +1106,21 @@ impl Document {
         Document::from_bytes(&data, dirs, progress)
     }
 
+    /// [`Document::open`] for a file already in memory (DWG or DXF, told
+    /// apart by content). With no drawing folder, SHX fonts are looked for
+    /// only in `shx_dirs` and the user's font folder.
+    pub fn open_bytes(
+        data: &[u8],
+        shx_dirs: &[PathBuf],
+        progress: Option<&LoadProgress>,
+    ) -> Result<Document, String> {
+        if let Some(p) = progress {
+            p.set(LoadStep::Reading, 0, 1);
+        }
+        let dirs = shx_dirs.iter().map(|d| (d.clone(), 3)).collect();
+        Document::from_bytes(data, dirs, progress)
+    }
+
     /// Decode a DWG or DXF file (told apart by content).
     fn from_bytes(
         data: &[u8],

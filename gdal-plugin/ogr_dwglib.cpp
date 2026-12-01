@@ -2,13 +2,15 @@
 // (crates/dwg-gdal). Reading: one layer, "entities", with the drawing seen
 // from above: lines, polygons (hatches, solid fills), points and text as
 // points. Writing (Create): every layer's features go into one drawing, saved
-// when the dataset closes.
+// when the dataset closes. Files are read and written through GDAL's virtual
+// file systems (VSI), so /vsimem/, /vsizip/, /vsis3/ ... work like local paths.
 
 #include "gdal_priv.h"
 #include "ogrsf_frmts.h"
 #include "ogr_spatialref.h"
 #include "cpl_conv.h"
 #include "cpl_string.h"
+#include "cpl_vsi.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -153,8 +155,16 @@ class DwgDataset final : public GDALDataset {
     }
 
     bool Load(const char *path, const char *crs) {
+        // Read through VSI, not the C library: the Rust reader gets the bytes.
+        GByte *data = nullptr;
+        vsi_l_offset size = 0;
+        if (!VSIIngestFile(nullptr, path, &data, &size, -1)) {
+            CPLError(CE_Failure, CPLE_OpenFailed, "DWGLIB: %s: cannot read the file", path);
+            return false;
+        }
         char err[512] = "";
-        m_ds = dwg_ds_open(path, err, sizeof err);
+        m_ds = dwg_ds_open_mem(data, static_cast<size_t>(size), err, sizeof err);
+        VSIFree(data);
         if (!m_ds) {
             CPLError(CE_Failure, CPLE_OpenFailed, "DWGLIB: %s: %s", path, err);
             return false;
@@ -188,9 +198,8 @@ bool HasExt(const char *name, const char *ext) {
 int Identify(GDALOpenInfo *oi) {
     if (oi->bIsDirectory || oi->nHeaderBytes < 8 || !oi->pabyHeader) return FALSE;
     const char *h = reinterpret_cast<const char *>(oi->pabyHeader);
-    // DWG: "AC1" and a version, "AC1009" ... "AC1032".
+    // DWG: "AC10" and the rest of the version, "AC1009" ... "AC1032".
     if (oi->nHeaderBytes >= 6 && strncmp(h, "AC10", 4) == 0 && HasExt(oi->pszFilename, "dwg")) return TRUE;
-    if (oi->nHeaderBytes >= 6 && strncmp(h, "AC1.", 4) == 0 && HasExt(oi->pszFilename, "dwg")) return TRUE;
     if (HasExt(oi->pszFilename, "dxf")) {
         if (strncmp(h, "AutoCAD Binary DXF", 18) == 0) return TRUE;
         // ASCII: group code 0, then SECTION, within the first bytes.
@@ -267,16 +276,35 @@ class DwgWriteDataset final : public GDALDataset {
         if (!bAtClosing || m_written) return e;
         m_written = true;
         char err[512] = "";
-        int r = dwg_wr_finish(m_wr, m_path.c_str(), m_version.empty() ? nullptr : m_version.c_str(), err, sizeof err);
+        uint8_t *buf = nullptr;
+        size_t len = 0;
+        int r = dwg_wr_finish_mem(m_wr, HasExt(m_path.c_str(), "dxf") ? 1 : 0,
+                                  m_version.empty() ? nullptr : m_version.c_str(), &buf, &len, err, sizeof err);
         if (!r) {
             CPLError(CE_Failure, CPLE_AppDefined, "DWGLIB: cannot write %s: %s", m_path.c_str(), err);
             return CE_Failure;
         }
+        const bool saved = Save(buf, len);
+        dwg_buf_free(buf, len);
+        if (!saved) return CE_Failure;
         if (r == 2) {
             CPLError(CE_Warning, CPLE_AppDefined,
                      "DWGLIB: the coordinate system is not stored: it needs VERSION=R2010 or later");
         }
         return e;
+    }
+
+    // Writes the file through VSI. False (with a GDAL error) when it cannot.
+    bool Save(const uint8_t *buf, size_t len) {
+        VSILFILE *fp = VSIFOpenL(m_path.c_str(), "wb");
+        if (!fp) {
+            CPLError(CE_Failure, CPLE_OpenFailed, "DWGLIB: cannot create %s", m_path.c_str());
+            return false;
+        }
+        bool ok = VSIFWriteL(buf, 1, len, fp) == len;
+        ok = VSIFCloseL(fp) == 0 && ok;
+        if (!ok) CPLError(CE_Failure, CPLE_FileIO, "DWGLIB: cannot write %s", m_path.c_str());
+        return ok;
     }
 
     int GetLayerCount() DWG_CONST override { return static_cast<int>(m_layers.size()); }

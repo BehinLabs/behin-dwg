@@ -7,6 +7,16 @@ may change the Rust API.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-01
+
+### Added
+- GDAL driver: reads and writes through GDAL's virtual file systems
+  (`/vsimem/`, `/vsizip/`, `/vsis3/`, ...); new C entry points
+  `dwg_ds_open_mem`, `dwg_wr_finish_mem` and `dwg_buf_free`.
+- `behin-dwg-render`: `Document::open_bytes` opens a drawing held in memory.
+- `packaging/gdal-image`: the driver and the CLI as a FROM-scratch image for
+  Debian's GDAL, built, tested and pushed to GHCR by the `GDAL image` workflow.
+
 ## [0.1.0]
 
 First public release.
@@ -24,5 +34,6 @@ First public release.
 - A read-only GDAL/OGR driver (`gdal-plugin/`) and an Android app
   (`android/`), shipped outside crates.io.
 
-[Unreleased]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/BehinLabs/behin-dwg/releases/tag/v0.1.0
