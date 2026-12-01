@@ -1,0 +1,16 @@
+# Build context for packaging/gdal-image/Dockerfile: the workspace sources only.
+.git
+target
+corpus
+dist
+docs
+dxfout
+android
+fuzz
+.scratch
+.agents
+.claude
+# Local linker tuning (mold), absent in the build image.
+.cargo
+gdal-plugin/build
+gdal-plugin/.cache

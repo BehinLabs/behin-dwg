@@ -1,0 +1,97 @@
+name: GDAL image
+# Builds packaging/gdal-image/Dockerfile (the GDAL driver and the CLI for
+# Debian's GDAL, tested in a Debian image with gdal-bin) and pushes it to
+# GHCR as <version>-<debian>-gdal<series>. Runs on version tags; a manual run
+# from a branch pushes edge-<short sha>-<debian>-gdal<series> instead.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: gdal-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Keep DEBIAN and GDAL_SERIES together: the Dockerfile fails the build when
+  # Debian's GDAL is not GDAL_SERIES.x.
+  DEBIAN: trixie
+  GDAL_SERIES: "3.10"
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag
+        id: tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/behin-dwg-gdal"
+          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/behin-dwg/Cargo.toml | head -1)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [ "$version" != "$crate" ]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match behin-dwg $crate"
+              exit 1
+            fi
+          else
+            version="edge-${GITHUB_SHA::8}"
+          fi
+          tag="$image:$version-$DEBIAN-gdal$GDAL_SERIES"
+          echo "image=$image" >>"$GITHUB_OUTPUT"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "Tag: $tag"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The artifact stage copies the test stage's report, so this one build
+      # also runs the smoke test; nothing is pushed when it fails.
+      - name: Build, test and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/gdal-image/Dockerfile
+          target: artifact
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tag.outputs.tag }}
+          build-args: |
+            DEBIAN=${{ env.DEBIAN }}
+            GDAL_SERIES=${{ env.GDAL_SERIES }}
+            VERSION=${{ steps.tag.outputs.version }}
+            REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=gdal-image-${{ env.DEBIAN }}
+          cache-to: type=gha,mode=max,scope=gdal-image-${{ env.DEBIAN }}
+
+      - name: Summary
+        shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### behin-dwg-gdal"
+            echo
+            echo "Pin downstream builds to the digest:"
+            echo
+            echo '```dockerfile'
+            echo "COPY --from=$TAG@$DIGEST /plugin/gdal_DWGLIB.so /usr/lib/x86_64-linux-gnu/gdalplugins/"
+            echo "COPY --from=$TAG@$DIGEST /bin/behin-dwg /bin/register-driver.sh /usr/local/bin/"
+            echo "RUN register-driver.sh"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

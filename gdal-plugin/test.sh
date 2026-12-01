@@ -3,7 +3,9 @@
 # DWG and a DXF from GeoJSON and checks what reads back. Run ./build.sh first.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-export GDAL_DRIVER_PATH="$here/build/gdal-$(gdal-config --version)"
+# GDAL_DRIVER_PATH, when set, names where the built driver is (the release
+# image's test stage); otherwise it is ./build.sh's output.
+export GDAL_DRIVER_PATH="${GDAL_DRIVER_PATH:-$here/build/gdal-$(gdal-config --version)}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/in.geojson" <<'JSON'
