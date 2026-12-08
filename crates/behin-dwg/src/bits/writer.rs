@@ -103,8 +103,23 @@ impl BitWriter {
 
     /// Write the low `n` (≤ 64) bits of `v`, MSB first.
     pub fn bits(&mut self, v: u64, n: u32) {
-        for i in (0..n).rev() {
-            self.b((v >> i) & 1 == 1);
+        debug_assert!(n <= 64);
+        // As many bits at a time as the current byte has room for. The bits
+        // of the last byte past the length are always zero, so OR is enough.
+        let mut left = n;
+        while left > 0 {
+            let off = (self.len % 8) as u32;
+            if off == 0 {
+                self.buf.push(0);
+            }
+            let room = 8 - off;
+            let take = room.min(left);
+            let chunk = ((v >> (left - take)) & ((1u64 << take) - 1)) as u8;
+            if let Some(last) = self.buf.last_mut() {
+                *last |= chunk << (room - take);
+            }
+            self.len += take as u64;
+            left -= take;
         }
     }
 
@@ -132,12 +147,17 @@ impl BitWriter {
 
     /// `RC`: a raw byte.
     pub fn rc(&mut self, v: u8) {
-        if self.len.is_multiple_of(8) {
+        let off = (self.len % 8) as u32;
+        if off == 0 {
             self.buf.push(v);
-            self.len += 8;
         } else {
-            self.bits(v as u64, 8);
+            // The high bits finish the current byte, the low bits start the next.
+            if let Some(last) = self.buf.last_mut() {
+                *last |= v >> off;
+            }
+            self.buf.push(v << (8 - off));
         }
+        self.len += 8;
     }
 
     /// Raw bytes, written bit-aligned to the current position.

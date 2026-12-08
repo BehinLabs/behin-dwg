@@ -3389,6 +3389,9 @@ fn max_edge2(p: &[[f64; 3]; 3]) -> f64 {
 /// How many triangles of solids a document keeps (about 200 bytes each).
 const TESS_CACHE_TRIS: usize = 1_500_000;
 
+/// Triangles per part of the work [`WorldScene::new`] splits across threads.
+const SCENE_CHUNK: usize = 1 << 16;
+
 /// Items per box of a [`WorldScene`]'s picking index.
 const PICK_CHUNK: usize = 256;
 
@@ -3439,45 +3442,105 @@ impl WorldScene {
         // original): depth cannot tell them apart, and AutoCAD shows the later
         // one. Only the last of each is kept.
         {
-            let mut key_of: HashMap<u64, (u64, usize, [i64; 3])> = HashMap::new();
-            for t in &tris {
-                let e = key_of.entry(t.top).or_insert((t.top, 0, [0; 3]));
-                e.1 += 1;
-                for p in &t.p {
-                    for k in 0..3 {
-                        e.2[k] = e.2[k].wrapping_add((p[k] * 1e4).round() as i64);
+            // A run of one entity's triangles (its surfaces come out
+            // together): its count and the sum of its rounded corners, made
+            // in parallel. The sums wrap, so the order they add in does not
+            // matter.
+            let runs: Vec<Vec<(u64, usize, [i64; 3])>> = tris
+                .par_chunks(SCENE_CHUNK)
+                .map(|c| {
+                    let mut out: Vec<(u64, usize, [i64; 3])> = Vec::new();
+                    for t in c {
+                        if !matches!(out.last(), Some(r) if r.0 == t.top) {
+                            out.push((t.top, 0, [0; 3]));
+                        }
+                        if let Some(r) = out.last_mut() {
+                            r.1 += 1;
+                            for p in &t.p {
+                                for k in 0..3 {
+                                    r.2[k] = r.2[k].wrapping_add((p[k] * 1e4).round() as i64);
+                                }
+                            }
+                        }
                     }
+                    out
+                })
+                .collect();
+            let mut key_of: HashMap<u64, (usize, [i64; 3])> = HashMap::new();
+            // The entities in the order their first triangles come.
+            let mut order: Vec<u64> = Vec::new();
+            for (top, n, sum) in runs.into_iter().flatten() {
+                let e = key_of.entry(top).or_insert_with(|| {
+                    order.push(top);
+                    (0, [0; 3])
+                });
+                e.0 += n;
+                for k in 0..3 {
+                    e.1[k] = e.1[k].wrapping_add(sum[k]);
                 }
             }
             let mut last: HashMap<(usize, [i64; 3]), u64> = HashMap::new();
-            let mut order: Vec<u64> = Vec::new();
-            let mut first_seen = HashSet::new();
-            for t in &tris {
-                if first_seen.insert(t.top) {
-                    order.push(t.top);
-                }
-            }
             for h in &order {
-                let (_, n, s) = key_of[h];
-                last.insert((n, s), *h);
+                last.insert(key_of[h], *h);
             }
             let dropped: HashSet<u64> = order
                 .iter()
                 .copied()
-                .filter(|h| {
-                    let (_, n, s) = key_of[h];
-                    last[&(n, s)] != *h
-                })
+                .filter(|h| last[&key_of[h]] != *h)
                 .collect();
             if !dropped.is_empty() {
-                tris.retain(|t| !dropped.contains(&t.top));
+                // Decided once per run of one entity's triangles.
+                let mut prev: Option<(u64, bool)> = None;
+                tris.retain(|t| match prev {
+                    Some((top, keep)) if top == t.top => keep,
+                    _ => {
+                        let keep = !dropped.contains(&t.top);
+                        prev = Some((t.top, keep));
+                        keep
+                    }
+                });
             }
         }
         let mut ids = Vec::new();
         let mut index = HashMap::new();
         let mut tops = Vec::new();
         let mut seen = HashSet::new();
-        let mut bbox = [
+        // A run of triangles (or lines) of one top-level entity and one source
+        // object shares its slots: looked up once per run, not per item.
+        let mut prev: Option<(u64, u64, [u32; 2])> = None;
+        let mut ent_of = |top: u64, source: u64| -> [u32; 2] {
+            match prev {
+                Some((t, s, ent)) if t == top && s == source => ent,
+                _ => {
+                    let ent = [
+                        slot(top, &mut ids, &mut index),
+                        slot(source, &mut ids, &mut index),
+                    ];
+                    if seen.insert(top) {
+                        tops.push(top);
+                    }
+                    prev = Some((top, source, ent));
+                    ent
+                }
+            }
+        };
+        for t in &mut tris {
+            t.ent = ent_of(t.top, t.source);
+        }
+        for l in &mut lines {
+            l.ent = ent_of(l.top, l.source);
+        }
+        let merge = |a: [f64; 6], b: [f64; 6]| -> [f64; 6] {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].min(b[2]),
+                a[3].max(b[3]),
+                a[4].max(b[4]),
+                a[5].max(b[5]),
+            ]
+        };
+        const EMPTY: [f64; 6] = [
             f64::INFINITY,
             f64::INFINITY,
             f64::INFINITY,
@@ -3485,36 +3548,37 @@ impl WorldScene {
             f64::NEG_INFINITY,
             f64::NEG_INFINITY,
         ];
-        for t in &mut tris {
-            t.ent = [
-                slot(t.top, &mut ids, &mut index),
-                slot(t.source, &mut ids, &mut index),
-            ];
-            if seen.insert(t.top) {
-                tops.push(t.top);
-            }
-            for p in &t.p {
-                for k in 0..3 {
-                    bbox[k] = bbox[k].min(p[k]);
-                    bbox[k + 3] = bbox[k + 3].max(p[k]);
+        let mut bbox = tris
+            .par_chunks(SCENE_CHUNK)
+            .map(|c| {
+                let mut b = EMPTY;
+                for t in c {
+                    for p in &t.p {
+                        for k in 0..3 {
+                            b[k] = b[k].min(p[k]);
+                            b[k + 3] = b[k + 3].max(p[k]);
+                        }
+                    }
                 }
-            }
-        }
-        for l in &mut lines {
-            l.ent = [
-                slot(l.top, &mut ids, &mut index),
-                slot(l.source, &mut ids, &mut index),
-            ];
-            if seen.insert(l.top) {
-                tops.push(l.top);
-            }
-            for p in [l.a, l.b] {
-                for k in 0..3 {
-                    bbox[k] = bbox[k].min(p[k]);
-                    bbox[k + 3] = bbox[k + 3].max(p[k]);
+                b
+            })
+            .reduce(|| EMPTY, merge);
+        let line_box = lines
+            .par_chunks(SCENE_CHUNK)
+            .map(|c| {
+                let mut b = EMPTY;
+                for l in c {
+                    for p in [l.a, l.b] {
+                        for k in 0..3 {
+                            b[k] = b[k].min(p[k]);
+                            b[k + 3] = b[k + 3].max(p[k]);
+                        }
+                    }
                 }
-            }
-        }
+                b
+            })
+            .reduce(|| EMPTY, merge);
+        bbox = merge(bbox, line_box);
         if !bbox.iter().all(|v| v.is_finite()) {
             bbox = [0.0; 6];
         }
@@ -4542,39 +4606,72 @@ impl<'a> Builder<'a> {
         let doc = self.doc;
         let total = list.len();
         let done = AtomicUsize::new(0);
-        let chunk = (total / (rayon::current_num_threads() * 8)).max(64);
         let this = &*self;
-        let parts: Vec<Builder<'a>> = list
-            .par_chunks(chunk)
-            .map(|part| {
-                let mut b = this.fork();
-                for &i in part {
-                    let n = done.fetch_add(1, Relaxed);
-                    if let Some(p) = this.progress
-                        && report
-                        && n.is_multiple_of(256)
-                    {
-                        p.set(LoadStep::Geometry, n, total);
+        // One entity into the part `b`; false once the part is full.
+        let step = |b: &mut Builder<'a>, i: usize| -> bool {
+            let n = done.fetch_add(1, Relaxed);
+            if let Some(p) = this.progress
+                && report
+                && n.is_multiple_of(256)
+            {
+                p.set(LoadStep::Geometry, n, total);
+            }
+            if b.g.prims.len() > MAX_PRIMS {
+                b.truncated = true;
+                return false;
+            }
+            let o = &doc.drawing.objects[i];
+            let mut c = ctx.clone();
+            if ctx.depth == 0 {
+                c.top = o.handle.value;
+            }
+            let from = b.capture.len();
+            b.min_edge2 = b.lod.as_ref().map_or(0.0, |l| l.min_edge2());
+            b.entity(o, xf, &c);
+            if let Some(l) = &b.lod {
+                l.note(&b.capture[from..]);
+            }
+            true
+        };
+        // Solids to shade cost far more, and far more unevenly, than other
+        // entities: a fixed chunk holding a few heavy ones leaves the other
+        // threads idle at the end. A list with many of them is split as
+        // threads run out of work, down to one entity. Others keep fixed
+        // chunks: splitting them finer only costs memory (more parts, each
+        // grown on its own).
+        let heavy = self.shaded
+            && list
+                .iter()
+                .filter(|&&i| behin_dwg::acis::is_modeller_type(&doc.drawing.objects[i].type_name))
+                .count()
+                * 8
+                >= list.len();
+        let parts: Vec<Builder<'a>> = if heavy {
+            list.par_iter()
+                .fold(
+                    || this.fork(),
+                    |mut b, &i| {
+                        if !b.truncated {
+                            step(&mut b, i);
+                        }
+                        b
+                    },
+                )
+                .collect()
+        } else {
+            let chunk = (total / (rayon::current_num_threads() * 8)).max(64);
+            list.par_chunks(chunk)
+                .map(|part| {
+                    let mut b = this.fork();
+                    for &i in part {
+                        if !step(&mut b, i) {
+                            break;
+                        }
                     }
-                    if b.g.prims.len() > MAX_PRIMS {
-                        b.truncated = true;
-                        break;
-                    }
-                    let o = &doc.drawing.objects[i];
-                    let mut c = ctx.clone();
-                    if ctx.depth == 0 {
-                        c.top = o.handle.value;
-                    }
-                    let from = b.capture.len();
-                    b.min_edge2 = b.lod.as_ref().map_or(0.0, |l| l.min_edge2());
-                    b.entity(o, xf, &c);
-                    if let Some(l) = &b.lod {
-                        l.note(&b.capture[from..]);
-                    }
-                }
-                b
-            })
-            .collect();
+                    b
+                })
+                .collect()
+        };
         // The joined list at its final size at once: growing it by doubling
         // holds the old and the new while a big model's is copied.
         self.capture
@@ -9011,6 +9108,135 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(g.pick([2.0, 2.0], 0.1, |_| true), Some(2));
+    }
+
+    /// What [`WorldScene::new`] keeps and how it names things, by the
+    /// triangle-by-triangle rules it had before it worked on runs in parallel:
+    /// the kept top-level handles, `ids`, `tops` and the box.
+    fn world_scene_reference(
+        tris: &[WorldTri],
+        lines: &[WorldLine],
+    ) -> (HashSet<u64>, Vec<u64>, Vec<u64>, [f64; 6]) {
+        let mut key_of: HashMap<u64, (usize, [i64; 3])> = HashMap::new();
+        let mut order = Vec::new();
+        for t in tris {
+            let e = key_of.entry(t.top).or_insert_with(|| {
+                order.push(t.top);
+                (0, [0; 3])
+            });
+            e.0 += 1;
+            for p in &t.p {
+                for k in 0..3 {
+                    e.1[k] = e.1[k].wrapping_add((p[k] * 1e4).round() as i64);
+                }
+            }
+        }
+        let mut last = HashMap::new();
+        for h in &order {
+            last.insert(key_of[h], *h);
+        }
+        let kept: HashSet<u64> = order
+            .iter()
+            .copied()
+            .filter(|h| last[&key_of[h]] == *h)
+            .collect();
+        let (mut ids, mut tops, mut bbox) = (Vec::new(), Vec::new(), [0.0; 6]);
+        bbox[..3].fill(f64::INFINITY);
+        bbox[3..].fill(f64::NEG_INFINITY);
+        let items = tris
+            .iter()
+            .filter(|t| kept.contains(&t.top))
+            .map(|t| (t.top, t.source, t.p.to_vec()))
+            .chain(lines.iter().map(|l| (l.top, l.source, vec![l.a, l.b])));
+        for (top, source, pts) in items {
+            for h in [top, source] {
+                if !ids.contains(&h) {
+                    ids.push(h);
+                }
+            }
+            if !tops.contains(&top) {
+                tops.push(top);
+            }
+            for p in &pts {
+                for k in 0..3 {
+                    bbox[k] = bbox[k].min(p[k]);
+                    bbox[k + 3] = bbox[k + 3].max(p[k]);
+                }
+            }
+        }
+        (kept, ids, tops, bbox)
+    }
+
+    /// Runs of one entity that a part boundary splits, an entity whose
+    /// triangles come in two places, sources changing inside a run, and copies
+    /// left on top of each other: the scene is what the per-triangle rules make.
+    #[test]
+    fn a_world_scene_keeps_and_names_as_triangle_by_triangle() {
+        let tri = |top: u64, source: u64, x: f64| WorldTri {
+            p: [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.5], [x, 1.0, -0.25]],
+            n: [0.0, 0.0, 1.0],
+            vn: [[0.0, 0.0, 1.0]; 3],
+            base: 0,
+            alpha: 255,
+            layer: 0,
+            top,
+            source,
+            ent: [0, 0],
+        };
+        let mut tris = Vec::new();
+        // Entity 40: a few triangles first, the rest after everything else.
+        tris.extend((0..3).map(|i| tri(40, 40, 1000.0 + i as f64)));
+        // Entity 10: one run across the first part boundary, its source
+        // switching between itself and a block's line every triangle.
+        let n10 = SCENE_CHUNK + 7;
+        tris.extend((0..n10).map(|i| tri(10, if i % 2 == 0 { 10 } else { 11 }, i as f64 * 1e-3)));
+        // Entity 20: an exact copy of 10 (same count, same corners): dropped,
+        // since 30 below repeats it again and the last copy is the one kept.
+        tris.extend((0..n10).map(|i| tri(20, 20, i as f64 * 1e-3)));
+        tris.extend((0..5).map(|i| tri(40, 41, 2000.0 + i as f64)));
+        tris.extend((0..n10).map(|i| tri(30, 31, i as f64 * 1e-3)));
+        // Lines: a run continuing the last triangles' entity and source,
+        // entities new to the lines, and one seen only among the triangles.
+        let line = |top: u64, source: u64, x: f64| WorldLine {
+            a: [x, -3.0, 0.0],
+            b: [x + 1.0, 4.0, 9.0],
+            color: 0,
+            layer: 0,
+            top,
+            source,
+            dashing: None,
+            phase: 0.0,
+            ent: [0, 0],
+        };
+        let lines: Vec<WorldLine> = (0..SCENE_CHUNK + 3)
+            .map(|i| match i % 7 {
+                0..=2 => line(30, 31, i as f64),
+                3 => line(50, 51, -(i as f64)),
+                4 => line(40, 40, 0.5),
+                _ => line(50, 52, 1.0),
+            })
+            .collect();
+        let (kept, ids, tops, bbox) = world_scene_reference(&tris, &lines);
+        assert!(!kept.contains(&10) && !kept.contains(&20) && kept.contains(&30));
+        let scene = WorldScene::new(tris.clone(), lines);
+        assert_eq!(scene.ids, ids);
+        assert_eq!(scene.tops, tops);
+        assert_eq!(scene.bbox, bbox);
+        let want = tris.iter().filter(|t| kept.contains(&t.top)).count();
+        assert_eq!(scene.tris.len(), want);
+        for t in &scene.tris {
+            assert!(kept.contains(&t.top));
+            assert_eq!(
+                [scene.ids[t.ent[0] as usize], scene.ids[t.ent[1] as usize]],
+                [t.top, t.source]
+            );
+        }
+        for l in &scene.lines {
+            assert_eq!(
+                [scene.ids[l.ent[0] as usize], scene.ids[l.ent[1] as usize]],
+                [l.top, l.source]
+            );
+        }
     }
 
     #[test]

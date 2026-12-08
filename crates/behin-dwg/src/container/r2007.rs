@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use rayon::prelude::*;
+
 use super::{FileInfo, Sections};
 use crate::compress::lz_r21;
 use crate::error::{Error, Result};
@@ -228,7 +230,42 @@ fn parse_section_map(data: &[u8]) -> Result<Vec<SectionDesc>> {
     Ok(out)
 }
 
+/// One page of a data section, decoded (Reed-Solomon) and decompressed.
+fn read_page(file: &[u8], pages: &[Page], desc: &SectionDesc, pr: &PageRef) -> Result<Vec<u8>> {
+    const WHAT: &str = "data section";
+    let page = pages.iter().find(|p| p.id == pr.id).ok_or_else(|| {
+        Error::invalid(
+            WHAT,
+            format!("{}: page {} not in page map", desc.name, pr.id),
+        )
+    })?;
+    let comp = pr.compressed_size;
+    let blocks = comp.div_ceil(8) * 8;
+    let blocks = blocks.div_ceil(K_DATA as u64);
+    let encoded = get(file, page.offset, blocks * rs::CODEWORD as u64, WHAT)?;
+    let data = if desc.encoding == 4 {
+        rs::deinterleave(encoded, blocks as usize, K_DATA)?
+    } else {
+        rs::data_prefix(encoded, blocks as usize, K_DATA)?
+    };
+    if comp < pr.uncompressed_size {
+        lz_r21::decompress(&data[..comp as usize], pr.uncompressed_size as usize)
+    } else {
+        Ok(data[..pr.uncompressed_size as usize].to_vec())
+    }
+}
+
 fn read_section(file: &[u8], pages: &[Page], desc: &SectionDesc) -> Result<Vec<u8>> {
+    read_section_batched(file, pages, desc, rayon::current_num_threads().max(1) * 4)
+}
+
+/// [`read_section`], decoding `batch` pages at a time in parallel.
+fn read_section_batched(
+    file: &[u8],
+    pages: &[Page],
+    desc: &SectionDesc,
+    batch: usize,
+) -> Result<Vec<u8>> {
     const WHAT: &str = "data section";
     if desc.encryption == 1 {
         return Err(Error::Encrypted);
@@ -240,36 +277,27 @@ fn read_section(file: &[u8], pages: &[Page], desc: &SectionDesc) -> Result<Vec<u
         ));
     }
     let mut out = vec![0u8; desc.data_size as usize];
-    for pr in &desc.pages {
-        let page = pages.iter().find(|p| p.id == pr.id).ok_or_else(|| {
-            Error::invalid(
-                WHAT,
-                format!("{}: page {} not in page map", desc.name, pr.id),
-            )
-        })?;
-        let comp = pr.compressed_size;
-        let blocks = comp.div_ceil(8) * 8;
-        let blocks = blocks.div_ceil(K_DATA as u64);
-        let encoded = get(file, page.offset, blocks * rs::CODEWORD as u64, WHAT)?;
-        let data = if desc.encoding == 4 {
-            rs::deinterleave(encoded, blocks as usize, K_DATA)?
-        } else {
-            rs::data_prefix(encoded, blocks as usize, K_DATA)?
-        };
-        let page_data = if comp < pr.uncompressed_size {
-            lz_r21::decompress(&data[..comp as usize], pr.uncompressed_size as usize)?
-        } else {
-            data[..pr.uncompressed_size as usize].to_vec()
-        };
-        let start = pr.data_offset as usize;
-        let end = (start + page_data.len()).min(out.len());
-        if start > out.len() {
-            return Err(Error::invalid(
-                WHAT,
-                format!("{}: page offset past end", desc.name),
-            ));
+    // The pages are independent: decoded in parallel a batch at a time (the
+    // extra memory is one batch of pages, not the section), then copied in
+    // order, so a later page still overwrites an earlier one and the first
+    // bad page is the error reported.
+    for prs in desc.pages.chunks(batch.max(1)) {
+        let decoded: Vec<Result<Vec<u8>>> = prs
+            .par_iter()
+            .map(|pr| read_page(file, pages, desc, pr))
+            .collect();
+        for (pr, page_data) in prs.iter().zip(decoded) {
+            let page_data = page_data?;
+            let start = pr.data_offset as usize;
+            let end = (start + page_data.len()).min(out.len());
+            if start > out.len() {
+                return Err(Error::invalid(
+                    WHAT,
+                    format!("{}: page offset past end", desc.name),
+                ));
+            }
+            out[start..end].copy_from_slice(&page_data[..end - start]);
         }
-        out[start..end].copy_from_slice(&page_data[..end - start]);
     }
     Ok(out)
 }
@@ -826,4 +854,39 @@ fn write_pass(c: &Container, _version: Version, replace: &[(&str, Vec<u8>)]) -> 
     out.extend_from_slice(&body);
     out.extend_from_slice(&page);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A section reads the same whatever the number of pages decoded at
+    /// once: one, a few (pages split across batches), or the default.
+    #[test]
+    fn sections_read_the_same_in_any_batch_size() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/libredwg");
+        let mut multi_page = 0;
+        for name in ["example_2007.dwg"] {
+            let Ok(file) = std::fs::read(dir.join(name)) else {
+                continue;
+            };
+            let c = read_container(&file).expect(name);
+            for desc in &c.sections {
+                let whole = read_section(&file, &c.pages, desc).map_err(|e| e.to_string());
+                for batch in [1, 3] {
+                    let got = read_section_batched(&file, &c.pages, desc, batch)
+                        .map_err(|e| e.to_string());
+                    assert_eq!(got, whole, "{name}: {} in batches of {batch}", desc.name);
+                }
+                multi_page += usize::from(desc.pages.len() > 3);
+            }
+        }
+        // Without the corpus (tests/fetch-corpus.sh) there is nothing to compare.
+        if dir.exists() {
+            assert!(
+                multi_page > 0,
+                "no section of more than three pages was read"
+            );
+        }
+    }
 }

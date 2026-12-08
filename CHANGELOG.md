@@ -7,6 +7,18 @@ may change the Rust API.
 
 ## [Unreleased]
 
+### Changed
+- Faster opening: unaligned bytes and bit fields are read with shifts instead
+  of a bit or byte at a time, and the pages of R2004 to R2018 and R2007
+  sections are decoded and decompressed in parallel, a batch at a time.
+  Opening is 1.2 to 2 times faster; the decoded drawing is unchanged.
+- Faster writing of bit fields: up to a byte at a time instead of a bit.
+- Faster shaded 3D views: the scene's duplicate check, handle slots and
+  bounds work per run of an entity's triangles and in parallel, and a model
+  made mostly of solids is shared among threads entity by entity, so a few
+  heavy solids no longer leave the other threads idle. Shaded builds are 1.1
+  to 1.3 times faster, with the same output.
+
 ## [0.1.2] - 2026-12-01
 
 ### Fixed

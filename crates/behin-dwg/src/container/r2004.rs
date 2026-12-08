@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use rayon::prelude::*;
+
 use super::{FileInfo, Sections};
 use crate::checksum::{crc32, page_checksum};
 use crate::compress::lz_r18;
@@ -491,8 +493,65 @@ fn read_data_page_header(file: &[u8], address: u64) -> Result<DataPageHeader> {
     })
 }
 
+/// One page of a data section: checked against its header and checksum, and
+/// decompressed.
+fn read_section_page(
+    file: &[u8],
+    pages: &[PageEntry],
+    desc: &SectionDesc,
+    pr: &PageRef,
+    page_size: u64,
+) -> Result<Vec<u8>> {
+    const WHAT: &str = "data section";
+    let entry = pages
+        .iter()
+        .find(|p| p.number == pr.number as i32)
+        .ok_or_else(|| {
+            Error::invalid(
+                WHAT,
+                format!("{}: page {} not in page map", desc.name, pr.number),
+            )
+        })?;
+    let hdr = read_data_page_header(file, entry.address)?;
+    if hdr.page_type != DATA_PAGE_TYPE {
+        return Err(Error::invalid(
+            WHAT,
+            format!("{}: bad data page type {:#x}", desc.name, hdr.page_type),
+        ));
+    }
+    let data = get(
+        file,
+        entry.address + 32,
+        hdr.data_size as usize,
+        "data page",
+    )?;
+    let computed = page_checksum(0, data);
+    if computed != hdr.data_checksum {
+        return Err(Error::Checksum {
+            what: "data page",
+            expected: hdr.data_checksum as u64,
+            computed: computed as u64,
+        });
+    }
+    if desc.compressed == 2 {
+        lz_r18::decompress(data, page_size as usize)
+    } else {
+        Ok(data.to_vec())
+    }
+}
+
 /// Assemble a data section from its pages (§4.5–4.6).
 fn read_section(file: &[u8], pages: &[PageEntry], desc: &SectionDesc) -> Result<Vec<u8>> {
+    read_section_batched(file, pages, desc, rayon::current_num_threads().max(1) * 4)
+}
+
+/// [`read_section`], decoding `batch` pages at a time in parallel.
+fn read_section_batched(
+    file: &[u8],
+    pages: &[PageEntry],
+    desc: &SectionDesc,
+    batch: usize,
+) -> Result<Vec<u8>> {
     if desc.encrypted == 1 {
         return Err(Error::Encrypted);
     }
@@ -508,61 +567,36 @@ fn read_section(file: &[u8], pages: &[PageEntry], desc: &SectionDesc) -> Result<
         ));
     }
     let mut out = Vec::with_capacity(size as usize);
-    for pr in &desc.pages {
-        if pr.start_offset >= size {
-            return Err(Error::invalid(
-                WHAT,
-                format!("{}: page starts past section end", desc.name),
-            ));
-        }
-        // Omitted all-zero pages precede a page whose start offset is ahead of us.
-        while (out.len() as u64) < pr.start_offset {
-            out.resize(out.len() + page_size as usize, 0);
-        }
-        if out.len() as u64 != pr.start_offset {
-            return Err(Error::invalid(
-                WHAT,
-                format!("{}: page start offset mismatch", desc.name),
-            ));
-        }
-        let entry = pages
-            .iter()
-            .find(|p| p.number == pr.number as i32)
-            .ok_or_else(|| {
-                Error::invalid(
+    // The pages are independent: decoded in parallel a batch at a time (the
+    // extra memory is one batch of pages, not the section), then laid out in
+    // order with the same checks, so the first bad page is the error reported.
+    for prs in desc.pages.chunks(batch.max(1)) {
+        let decoded: Vec<Result<Vec<u8>>> = prs
+            .par_iter()
+            .map(|pr| read_section_page(file, pages, desc, pr, page_size))
+            .collect();
+        for (pr, page) in prs.iter().zip(decoded) {
+            if pr.start_offset >= size {
+                return Err(Error::invalid(
                     WHAT,
-                    format!("{}: page {} not in page map", desc.name, pr.number),
-                )
-            })?;
-        let hdr = read_data_page_header(file, entry.address)?;
-        if hdr.page_type != DATA_PAGE_TYPE {
-            return Err(Error::invalid(
-                WHAT,
-                format!("{}: bad data page type {:#x}", desc.name, hdr.page_type),
-            ));
+                    format!("{}: page starts past section end", desc.name),
+                ));
+            }
+            // Omitted all-zero pages precede a page whose start offset is ahead of us.
+            while (out.len() as u64) < pr.start_offset {
+                out.resize(out.len() + page_size as usize, 0);
+            }
+            if out.len() as u64 != pr.start_offset {
+                return Err(Error::invalid(
+                    WHAT,
+                    format!("{}: page start offset mismatch", desc.name),
+                ));
+            }
+            let page = page?;
+            let logical = page_size.min(size.saturating_sub(pr.start_offset)) as usize;
+            out.extend_from_slice(&page[..logical.min(page.len())]);
+            out.resize(pr.start_offset as usize + logical, 0);
         }
-        let data = get(
-            file,
-            entry.address + 32,
-            hdr.data_size as usize,
-            "data page",
-        )?;
-        let computed = page_checksum(0, data);
-        if computed != hdr.data_checksum {
-            return Err(Error::Checksum {
-                what: "data page",
-                expected: hdr.data_checksum as u64,
-                computed: computed as u64,
-            });
-        }
-        let page = if desc.compressed == 2 {
-            lz_r18::decompress(data, page_size as usize)?
-        } else {
-            data.to_vec()
-        };
-        let logical = page_size.min(size.saturating_sub(pr.start_offset)) as usize;
-        out.extend_from_slice(&page[..logical.min(page.len())]);
-        out.resize(pr.start_offset as usize + logical, 0);
     }
     out.resize(size as usize, 0);
     Ok(out)
@@ -953,6 +987,42 @@ mod tests {
     }
 
     use super::*;
+
+    /// A section reads the same whatever the number of pages decoded at
+    /// once: one, a few (pages split across batches), or the default.
+    #[test]
+    fn sections_read_the_same_in_any_batch_size() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/libredwg");
+        let mut multi_page = 0;
+        for name in [
+            "example_2004.dwg",
+            "example_2010.dwg",
+            "example_2013.dwg",
+            "example_2018.dwg",
+            "sample_2018.dwg",
+        ] {
+            let Ok(file) = std::fs::read(dir.join(name)) else {
+                continue;
+            };
+            let c = read_container(&file).expect(name);
+            for desc in &c.map.sections {
+                let whole = read_section(&file, &c.pages, desc).map_err(|e| e.to_string());
+                for batch in [1, 3] {
+                    let got = read_section_batched(&file, &c.pages, desc, batch)
+                        .map_err(|e| e.to_string());
+                    assert_eq!(got, whole, "{name}: {} in batches of {batch}", desc.name);
+                }
+                multi_page += usize::from(desc.pages.len() > 3);
+            }
+        }
+        // Without the corpus (tests/fetch-corpus.sh) there is nothing to compare.
+        if dir.exists() {
+            assert!(
+                multi_page > 0,
+                "no section of more than three pages was read"
+            );
+        }
+    }
 
     #[test]
     fn magic_matches_spec() {

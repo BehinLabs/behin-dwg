@@ -113,6 +113,22 @@ impl<'a> BitReader<'a> {
     pub fn bits(&mut self, n: u32) -> Result<u64> {
         debug_assert!(n <= 64);
         self.need(n as u64)?;
+        if n == 0 {
+            return Ok(0);
+        }
+        let byte = (self.pos / 8) as usize;
+        let off = (self.pos % 8) as u32;
+        // Eight bytes from the current one hold any `n` up to 57 whole: one
+        // load and two shifts instead of a step per byte.
+        if n + off <= 64
+            && let Some(word) = self.data.get(byte..byte + 8)
+        {
+            let mut w = [0u8; 8];
+            w.copy_from_slice(word);
+            let v = (u64::from_be_bytes(w) << off) >> (64 - n);
+            self.pos += n as u64;
+            return Ok(v);
+        }
         let mut v = 0u64;
         let mut left = n;
         while left > 0 {
@@ -147,14 +163,18 @@ impl<'a> BitReader<'a> {
 
     /// `RC`: raw byte.
     pub fn rc(&mut self) -> Result<u8> {
-        if self.pos.is_multiple_of(8) {
-            self.need(8)?;
-            let v = self.data[(self.pos / 8) as usize];
-            self.pos += 8;
-            Ok(v)
+        self.need(8)?;
+        let byte = (self.pos / 8) as usize;
+        let off = (self.pos % 8) as u32;
+        let v = if off == 0 {
+            self.data[byte]
         } else {
-            Ok(self.bits(8)? as u8)
-        }
+            // Within the limit, so the next byte exists: the high bits of one
+            // byte and the low bits of the next.
+            (self.data[byte] << off) | (self.data[byte + 1] >> (8 - off))
+        };
+        self.pos += 8;
+        Ok(v)
     }
 
     /// Read `N` raw bytes.

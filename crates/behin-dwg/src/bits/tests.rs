@@ -394,6 +394,85 @@ proptest! {
         prop_assert_eq!(d.data.remaining_bits(), 0);
     }
 
+    /// `bits` and `rc` read what one bit at a time reads, at every offset,
+    /// width and limit, including the last bytes where a whole word does not
+    /// fit; past the limit they fail and do not move.
+    #[test]
+    fn bits_and_rc_match_one_bit_at_a_time(
+        data in prop::collection::vec(any::<u8>(), 0..24),
+        widths in prop::collection::vec(0u32..=64, 1..24),
+        start in 0u64..16,
+        cut in 0u64..8,
+    ) {
+        let end = (data.len() as u64 * 8).saturating_sub(cut);
+        let one_by_one = |pos: u64, n: u32| -> Option<u64> {
+            (pos + n as u64 <= end).then(|| {
+                (pos..pos + n as u64).fold(0u64, |v, i| {
+                    (v << 1) | ((data[(i / 8) as usize] >> (7 - i % 8)) & 1) as u64
+                })
+            })
+        };
+        let mut r = BitReader::with_end(&data, end);
+        if r.set_position(start).is_err() {
+            return Ok(());
+        }
+        for (k, &n) in widths.iter().enumerate() {
+            let pos = r.position();
+            // Every third read a byte, to cover `rc` at the same offsets.
+            let (got, want) = if k % 3 == 2 {
+                (r.rc().ok().map(u64::from), one_by_one(pos, 8))
+            } else {
+                (r.bits(n).ok(), one_by_one(pos, n))
+            };
+            prop_assert_eq!(got, want, "at bit {} of {}", pos, end);
+            if got.is_none() {
+                prop_assert_eq!(r.position(), pos);
+            }
+        }
+    }
+
+    /// `bits`, `rc`, `bytes` and `append` write what one bit at a time
+    /// writes, at every offset and width.
+    #[test]
+    fn writer_matches_one_bit_at_a_time(
+        items in prop::collection::vec((any::<u64>(), 0u32..=64, 0u8..4), 1..40),
+        tail in prop::collection::vec(any::<u8>(), 0..6),
+    ) {
+        let mut fast = BitWriter::new();
+        let mut slow = BitWriter::new();
+        let one_by_one = |w: &mut BitWriter, v: u64, n: u32| {
+            for i in (0..n).rev() {
+                w.b((v >> i) & 1 == 1);
+            }
+        };
+        for &(v, n, how) in &items {
+            match how {
+                0 | 1 => fast.bits(v, n),
+                2 => fast.rc(v as u8),
+                _ => fast.bytes(&v.to_le_bytes()[..(n as usize % 9)]),
+            }
+            match how {
+                0 | 1 => one_by_one(&mut slow, v, n),
+                2 => one_by_one(&mut slow, v & 0xff, 8),
+                _ => {
+                    for &b in &v.to_le_bytes()[..(n as usize % 9)] {
+                        one_by_one(&mut slow, b as u64, 8);
+                    }
+                }
+            }
+        }
+        let mut other = BitWriter::new();
+        other.bytes(&tail);
+        other.bits(5, 3);
+        fast.append(&other);
+        for &b in &tail {
+            one_by_one(&mut slow, b as u64, 8);
+        }
+        one_by_one(&mut slow, 5, 3);
+        prop_assert_eq!(fast.bit_len(), slow.bit_len());
+        prop_assert_eq!(fast.as_bytes(), slow.as_bytes());
+    }
+
     #[test]
     fn reader_never_panics(data in prop::collection::vec(any::<u8>(), 0..64)) {
         let mut r = BitReader::new(&data);
