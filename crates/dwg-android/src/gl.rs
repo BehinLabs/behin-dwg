@@ -110,7 +110,10 @@ pub(crate) fn surfaces_rise(scene: &WorldScene) -> bool {
     let mut z: Vec<f32> = scene
         .tris
         .iter()
-        .map(|t| ((t.p[0][2] + t.p[1][2] + t.p[2][2]) / 3.0) as f32)
+        .map(|t| {
+            let z = (f64::from(t.p[0][2]) + f64::from(t.p[1][2]) + f64::from(t.p[2][2])) / 3.0;
+            (scene.origin[2] + z) as f32
+        })
         .collect();
     if z.is_empty() {
         return false;
@@ -422,7 +425,7 @@ impl GpuScene {
             };
             for t in &w.scene.tris {
                 if w.scene.top_of(t) == handle {
-                    for q in t.p {
+                    for q in w.scene.corners(t) {
                         grow(&mut b, at(q));
                     }
                 }

@@ -2371,7 +2371,7 @@ impl App {
             }
         };
         for t in &w.scene.tris {
-            t.p.iter().for_each(|&p| take(p));
+            w.scene.corners(t).into_iter().for_each(&mut take);
         }
         for l in &w.scene.lines {
             take(l.a);

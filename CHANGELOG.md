@@ -16,9 +16,31 @@ may change the Rust API.
   160, and the scene, which sorts and moves every triangle, is that much less
   to move: shaded builds of big models are 3 to 4% faster and peak memory is
   9 to 11% lower (1.1 GB less on one model), with the same output.
+- `WorldTri` is 88 bytes instead of 144:
+  - `p` is `f32`, relative to the new `WorldScene::origin` (use
+    `WorldScene::corners` for drawing coordinates);
+  - `base` and `alpha` are one `argb` field, 0xAARRGGBB (`WorldTri::rgb` and
+    `WorldTri::alpha` read them);
+  - `n` is gone (`WorldTri::normal` gives the face normal).
+
+  Shaded builds of big models are up to 1.3 times faster (one model: 25.0 s
+  to 19.1 s, user time down 17%), with no change on another. Peak memory is
+  16 to 26% lower (10.5 GB to 7.7 GB on one model). The duplicate check now
+  needs no extra pass over the triangles.
+
+  Every part of the build shares an origin: the centre of the saved extents,
+  checked against what is drawn. This keeps faces that lie on top of each
+  other coincident. A model far from zero keeps its detail.
+
+  Software (PNG) renders change slightly:
+  - surfaces lie exactly on top of each other in a different order;
+  - smooth surfaces are lit by the mean of their corner normals rather than
+    by one normal per facet, so they shade smoothly, as on the GPU.
 
 ### Added
 - `WorldScene::top_of` and `WorldScene::source_of`.
+- `WorldScene::origin`, `WorldScene::corners`, `WorldTri::rgb`,
+  `WorldTri::alpha` and `WorldTri::normal`.
 - `NurbsSurface::derivs`: the point and both partial derivatives at
   (u, v), from one pass over the control points.
 

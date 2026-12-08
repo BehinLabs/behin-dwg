@@ -643,6 +643,18 @@ pub fn build_world(
 ) -> WorldGpu {
     let o = scene.centre();
     let rel = move |p: [f64; 3]| -> [f32; 3] { std::array::from_fn(|k| (p[k] - o[k]) as f32) };
+    // The triangles' corners are relative to the scene's origin, not to the
+    // centre the GPU works from: moved by the difference (`None`: the same).
+    let shift: Option<[f64; 3]> = {
+        let d: [f64; 3] = std::array::from_fn(|k| scene.origin[k] - o[k]);
+        (d != [0.0; 3]).then_some(d)
+    };
+    let tri_rel = move |p: [f32; 3]| -> [f32; 3] {
+        match shift {
+            Some(d) => std::array::from_fn(|k| (f64::from(p[k]) + d[k]) as f32),
+            None => p,
+        }
+    };
     // The scene's triangles are already in Morton order of their centres
     // (see `WorldScene`): a chunk of them is a compact box that can be
     // skipped when it is off screen.
@@ -670,12 +682,12 @@ pub fn build_world(
         .zip(order.par_iter())
         .for_each(|(out, &i)| {
             let t = &scene.tris[i as usize];
-            let mut col = color(t.base, true);
-            col[3] = t.alpha;
+            let mut col = color(t.rgb(), true);
+            col[3] = t.alpha();
             let layer = layer_index(t.layer, n_layers);
             for (k, v) in out.iter_mut().enumerate() {
                 *v = WVtx {
-                    pos: rel(t.p[k]),
+                    pos: tri_rel(t.p[k]),
                     aux: t.vn[k],
                     color: col,
                     layer,
@@ -713,7 +725,7 @@ pub fn build_world(
             }
         })
         .collect();
-    let has_glass = scene.tris.iter().any(|t| t.alpha < 255);
+    let has_glass = scene.tris.iter().any(|t| t.alpha() < 255);
     WorldGpu {
         version,
         has_glass,
