@@ -7,7 +7,18 @@ may change the Rust API.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+### Changed (breaking)
+- `WorldTri` no longer has the fields `top` and `source`: its `ent` (indices
+  into `WorldScene::ids`) names both, and the new `WorldScene::top_of` and
+  `WorldScene::source_of` give the handles. A triangle is 144 bytes instead of
+  160, and the scene, which sorts and moves every triangle, is that much less
+  to move: shaded builds of big models are 3 to 4% faster and peak memory is
+  9 to 11% lower (1.1 GB less on one model), with the same output.
+
 ### Added
+- `WorldScene::top_of` and `WorldScene::source_of`.
 - `NurbsSurface::derivs`: the point and both partial derivatives at
   (u, v), from one pass over the control points.
 
@@ -79,7 +90,8 @@ First public release.
 - A read-only GDAL/OGR driver (`gdal-plugin/`) and an Android app
   (`android/`), shipped outside crates.io.
 
-[Unreleased]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/BehinLabs/behin-dwg/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/BehinLabs/behin-dwg/releases/tag/v0.1.0

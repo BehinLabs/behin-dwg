@@ -1,6 +1,6 @@
 [package]
 name = "behin-dwg"
-version = "0.1.2"
+version = "0.2.0"
 description = "Read and write AutoCAD .dwg files (R13–R2018), based on the Open Design Specification"
 edition.workspace = true
 license.workspace = true

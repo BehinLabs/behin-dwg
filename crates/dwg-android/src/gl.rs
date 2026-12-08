@@ -421,7 +421,7 @@ impl GpuScene {
                 [p[0] - wv.k[0], p[1] - wv.k[1]]
             };
             for t in &w.scene.tris {
-                if t.top == handle {
+                if w.scene.top_of(t) == handle {
                     for q in t.p {
                         grow(&mut b, at(q));
                     }

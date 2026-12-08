@@ -2973,6 +2973,7 @@ impl Document {
             reuse: None,
             skip_world: false,
             capture: Vec::new(),
+            capture_runs: Vec::new(),
             lod: self.detail_lod(),
             min_edge2: 0.0,
             capturing: true,
@@ -3014,14 +3015,19 @@ impl Document {
         };
         b.block_entities(block, &Affine::IDENTITY, &top);
         let mut tris = std::mem::take(&mut b.capture);
+        let mut runs = std::mem::take(&mut b.capture_runs);
         if let Some(l) = &b.lod {
             // Now the whole extent is known: the same rule for all.
             let e2 = l.min_edge2();
             if e2 > 0.0 {
-                tris.retain(|t| max_edge2(&t.p) >= e2);
+                retain_tris(&mut tris, &mut runs, |t| max_edge2(&t.p) >= e2);
             }
         }
-        let scene = Arc::new(WorldScene::new(tris, std::mem::take(&mut b.capture_lines)));
+        let scene = Arc::new(WorldScene::new(
+            tris,
+            runs,
+            std::mem::take(&mut b.capture_lines),
+        ));
         if let Ok(mut m) = self.world_cache.lock() {
             m.insert((block, shaded), scene.clone());
         }
@@ -3209,6 +3215,7 @@ impl Document {
                 reuse: None,
                 skip_world: need_world,
                 capture: Vec::new(),
+                capture_runs: Vec::new(),
                 lod: None,
                 min_edge2: 0.0,
                 capturing: false,
@@ -3312,12 +3319,56 @@ pub struct WorldTri {
     pub alpha: u8,
     /// Index into [`Document::layers`], or [`NO_LAYER`].
     pub layer: u32,
-    /// Handle of the top-level entity.
-    pub top: u64,
-    /// Handle of the object the triangle was made from.
-    pub source: u64,
-    /// Indices into [`WorldScene::ids`] of `top` and `source`.
+    /// Indices into [`WorldScene::ids`] of the top-level entity and of the
+    /// object the triangle was made from (see [`WorldScene::top_of`] and
+    /// [`WorldScene::source_of`]).
     pub ent: [u32; 2],
+}
+
+/// `count` triangles in a row made from one object (`source`) of one
+/// top-level entity (`top`): how a capture names its triangles, which carry
+/// no handles of their own (12.5M of them are gigabytes, moved whole when
+/// the scene is sorted).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TriRun {
+    top: u64,
+    source: u64,
+    count: usize,
+}
+
+/// Adds `count` triangles of `(top, source)` after those of `runs`.
+fn push_run(runs: &mut Vec<TriRun>, top: u64, source: u64, count: usize) {
+    if count == 0 {
+        return;
+    }
+    match runs.last_mut() {
+        Some(r) if r.top == top && r.source == source => r.count += count,
+        _ => runs.push(TriRun { top, source, count }),
+    }
+}
+
+/// Keeps the triangles `keep` says to, and their runs' counts in step.
+fn retain_tris(tris: &mut Vec<WorldTri>, runs: &mut Vec<TriRun>, keep: impl Fn(&WorldTri) -> bool) {
+    let mut kept = vec![0usize; runs.len()];
+    let (mut r, mut left) = (0usize, runs.first().map_or(0, |x| x.count));
+    // `retain` visits the items in order, once each.
+    tris.retain(|t| {
+        while left == 0 && r + 1 < runs.len() {
+            r += 1;
+            left = runs[r].count;
+        }
+        left = left.saturating_sub(1);
+        let k = keep(t);
+        if k && let Some(n) = kept.get_mut(r) {
+            *n += 1;
+        }
+        k
+    });
+    let mut out = Vec::with_capacity(runs.len());
+    for (run, n) in runs.iter().zip(kept) {
+        push_run(&mut out, run.top, run.source, n);
+    }
+    *runs = out;
 }
 
 /// A straight piece of a 3D line of the shaded view, in drawing coordinates.
@@ -3483,55 +3534,101 @@ fn morton3(p: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> u32 {
 }
 
 impl WorldScene {
-    fn new(mut tris: Vec<WorldTri>, mut lines: Vec<WorldLine>) -> WorldScene {
+    /// The scene of `tris`, named by `runs` (which count every triangle, in
+    /// order), and of `lines`.
+    fn new(
+        mut tris: Vec<WorldTri>,
+        mut runs: Vec<TriRun>,
+        mut lines: Vec<WorldLine>,
+    ) -> WorldScene {
         fn slot(h: u64, ids: &mut Vec<u64>, index: &mut HashMap<u64, u32>) -> u32 {
             *index.entry(h).or_insert_with(|| {
                 ids.push(h);
                 (ids.len() - 1) as u32
             })
         }
+        let named: usize = runs.iter().map(|r| r.count).sum();
+        if named != tris.len() {
+            // A bug in the capture: name the rest after nothing rather than
+            // read past the runs.
+            debug_assert_eq!(named, tris.len(), "the runs must count every triangle");
+            eprintln!(
+                "behin-dwg-render: {} triangles, runs name {named}; the rest are named 0",
+                tris.len()
+            );
+            if named > tris.len() {
+                runs.clear();
+                push_run(&mut runs, 0, 0, tris.len());
+            } else {
+                push_run(&mut runs, 0, 0, tris.len() - named);
+            }
+        }
+        let runs = runs;
+        // Where each part of SCENE_CHUNK triangles starts: its run, and how
+        // many of that run's triangles come before the part.
+        let starts: Vec<(usize, usize)> = {
+            let mut v = Vec::with_capacity(tris.len().div_ceil(SCENE_CHUNK));
+            let (mut r, mut before) = (0usize, 0usize);
+            for at in (0..tris.len()).step_by(SCENE_CHUNK) {
+                while before + runs[r].count <= at {
+                    before += runs[r].count;
+                    r += 1;
+                }
+                v.push((r, at - before));
+            }
+            v
+        };
+        // Calls `f` with the run of each triangle of part `i`.
+        fn walk<T>(runs: &[TriRun], start: (usize, usize), c: T, mut f: impl FnMut(usize, T::Item))
+        where
+            T: IntoIterator,
+        {
+            let (mut r, mut used) = start;
+            for t in c {
+                while used == runs[r].count {
+                    r += 1;
+                    used = 0;
+                }
+                used += 1;
+                f(r, t);
+            }
+        }
         // Two entities with the very same surfaces (a copy left on top of the
         // original): depth cannot tell them apart, and AutoCAD shows the later
         // one. Only the last of each is kept: the others' triangles are marked
         // [`DROPPED`] below, sorted last and cut off after the sort (removing
         // them first would move every triangle after them once more).
-        let ent_runs: Vec<Vec<(u64, u64)>>;
         let dropped: HashSet<u64> = {
             // A run of one entity's triangles (its surfaces come out
             // together): its count and the sum of its rounded corners, made
             // in parallel. The sums wrap, so the order they add in does not
             // matter.
-            // The same pass finds the runs of one entity and one source,
-            // which share their handle slots (below).
-            let runs: Vec<Vec<(u64, usize, [i64; 3])>>;
-            (runs, ent_runs) = tris
+            let sums: Vec<Vec<(u64, usize, [i64; 3])>> = tris
                 .par_chunks(SCENE_CHUNK)
-                .map(|c| {
+                .zip(starts.par_iter())
+                .map(|(c, &start)| {
                     let mut out: Vec<(u64, usize, [i64; 3])> = Vec::new();
-                    let mut ent: Vec<(u64, u64)> = Vec::new();
-                    for t in c {
-                        if ent.last() != Some(&(t.top, t.source)) {
-                            ent.push((t.top, t.source));
+                    walk(&runs, start, c, |r, t| {
+                        let top = runs[r].top;
+                        if !matches!(out.last(), Some(o) if o.0 == top) {
+                            out.push((top, 0, [0; 3]));
                         }
-                        if !matches!(out.last(), Some(r) if r.0 == t.top) {
-                            out.push((t.top, 0, [0; 3]));
-                        }
-                        if let Some(r) = out.last_mut() {
-                            r.1 += 1;
+                        if let Some(o) = out.last_mut() {
+                            o.1 += 1;
                             for p in &t.p {
                                 for k in 0..3 {
-                                    r.2[k] = r.2[k].wrapping_add((p[k] * 1e4).round() as i64);
+                                    o.2[k] = o.2[k].wrapping_add((p[k] * 1e4).round() as i64);
                                 }
                             }
                         }
-                    }
-                    (out, ent)
+                    });
+                    out
                 })
-                .unzip();
+                .collect();
             let mut key_of: HashMap<u64, (usize, [i64; 3])> = HashMap::new();
             // The entities in the order their first triangles come.
             let mut order: Vec<u64> = Vec::new();
-            for (top, n, sum) in runs.into_iter().flatten() {
+            for (top, n, sum) in sums.into_iter().flatten() {
                 let e = key_of.entry(top).or_insert_with(|| {
                     order.push(top);
                     (0, [0; 3])
@@ -3574,24 +3671,19 @@ impl WorldScene {
                 }
             }
         };
-        // The triangles' runs (found above) are given their slots in order
-        // (the order things are first seen names them), then written in
-        // parallel, in the same pass as the box of the triangles kept.
-        let run_ents: Vec<Vec<[u32; 2]>> = ent_runs
+        // The triangles' runs are given their slots in order (the order
+        // things are first seen names them), then written in parallel, in the
+        // same pass as the box of the triangles kept.
+        let run_ents: Vec<[u32; 2]> = runs
             .iter()
-            .map(|c| {
-                c.iter()
-                    .map(|&(top, source)| {
-                        if !dropped.is_empty() && dropped.contains(&top) {
-                            [DROPPED; 2]
-                        } else {
-                            ent_of(top, source)
-                        }
-                    })
-                    .collect()
+            .map(|r| {
+                if !dropped.is_empty() && dropped.contains(&r.top) {
+                    [DROPPED; 2]
+                } else {
+                    ent_of(r.top, r.source)
+                }
             })
             .collect();
-        drop(ent_runs);
         for l in &mut lines {
             l.ent = ent_of(l.top, l.source);
         }
@@ -3615,20 +3707,14 @@ impl WorldScene {
         ];
         let (gone, mut bbox) = tris
             .par_chunks_mut(SCENE_CHUNK)
-            .zip(run_ents.par_iter())
-            .map(|(c, ents)| {
-                let (mut run, mut cur, mut gone, mut b) = (0usize, None, 0usize, EMPTY);
-                for t in c {
-                    if cur != Some((t.top, t.source)) {
-                        if cur.is_some() {
-                            run += 1;
-                        }
-                        cur = Some((t.top, t.source));
-                    }
-                    t.ent = ents[run];
+            .zip(starts.par_iter())
+            .map(|(c, &start)| {
+                let (mut gone, mut b) = (0usize, EMPTY);
+                walk(&runs, start, c, |r, t| {
+                    t.ent = run_ents[r];
                     if t.ent[0] == DROPPED {
                         gone += 1;
-                        continue;
+                        return;
                     }
                     for p in &t.p {
                         for k in 0..3 {
@@ -3636,11 +3722,13 @@ impl WorldScene {
                             b[k + 3] = b[k + 3].max(p[k]);
                         }
                     }
-                }
+                });
                 (gone, b)
             })
             .reduce(|| (0, EMPTY), |x, y| (x.0 + y.0, merge(x.1, y.1)));
         drop(run_ents);
+        drop(starts);
+        drop(runs);
         let line_box = lines
             .par_chunks(SCENE_CHUNK)
             .map(|c| {
@@ -3738,6 +3826,18 @@ impl WorldScene {
     pub fn centre(&self) -> [f64; 3] {
         let b = self.bbox;
         std::array::from_fn(|k| (b[k] + b[k + 3]) / 2.0)
+    }
+
+    /// Handle of the top-level entity a triangle of this scene belongs to
+    /// (0 if its [`WorldTri::ent`] names nothing here).
+    pub fn top_of(&self, t: &WorldTri) -> u64 {
+        self.ids.get(t.ent[0] as usize).copied().unwrap_or(0)
+    }
+
+    /// Handle of the object a triangle of this scene was made from (0 if its
+    /// [`WorldTri::ent`] names nothing here).
+    pub fn source_of(&self, t: &WorldTri) -> u64 {
+        self.ids.get(t.ent[1] as usize).copied().unwrap_or(0)
     }
 }
 
@@ -3975,7 +4075,7 @@ impl WorldView {
             }
             let z = l1 * a[2] + l2 * b[2] + l3 * c[2];
             if surface.is_none_or(|(sz, _)| z > sz) {
-                surface = Some((z, (t.top, t.source)));
+                surface = Some((z, (self.scene.top_of(t), self.scene.source_of(t))));
             }
         }
         // A tolerance of a thousandth of the depth range: a line lying on a
@@ -4183,6 +4283,8 @@ struct Builder<'a> {
     /// Collects the surfaces' triangles and lines when making the world
     /// scene (`capturing`).
     capture: Vec<WorldTri>,
+    /// Who made each of `capture`'s triangles, in order.
+    capture_runs: Vec<TriRun>,
     /// Set while capturing a model too big to keep whole (see [`Lod`]).
     lod: Option<Arc<Lod>>,
     /// Surfaces with every edge shorter than this (squared) are left out.
@@ -4398,7 +4500,8 @@ impl<'a> Builder<'a> {
                 self.project_world_lines(&w);
                 // Each triangle is projected and lit on its own: in parallel.
                 let v = self.view;
-                let proj: Vec<ShadedTri> = w.tris.par_iter().map(|t| project_tri(t, &v)).collect();
+                let proj: Vec<ShadedTri> =
+                    w.tris.par_iter().map(|t| project_tri(t, &w, &v)).collect();
                 tris.extend(proj);
             }
             // The depth range of what is drawn, over the finite depths.
@@ -4583,6 +4686,7 @@ impl<'a> Builder<'a> {
             reuse: self.reuse.clone(),
             skip_world: self.skip_world,
             capture: Vec::new(),
+            capture_runs: Vec::new(),
             lod: self.lod.clone(),
             min_edge2: 0.0,
             capturing: self.capturing,
@@ -4637,6 +4741,9 @@ impl<'a> Builder<'a> {
             self.note_z(r[1]);
         }
         self.capture.append(&mut part.capture);
+        for r in part.capture_runs.drain(..) {
+            push_run(&mut self.capture_runs, r.top, r.source, r.count);
+        }
         self.capture_lines.append(&mut part.capture_lines);
         self.dims_without_block.append(&mut part.dims_without_block);
         self.g.diagnostics.append(&mut part.g.diagnostics);
@@ -5401,6 +5508,7 @@ impl<'a> Builder<'a> {
             Some(&m) => (m as u32 * self.cur_alpha as u32 / 255) as u8,
             None => self.cur_alpha,
         };
+        push_run(&mut self.capture_runs, look.top, look.source, 1);
         self.capture.push(WorldTri {
             p: q,
             n: nv.map(|x| x as f32),
@@ -5408,8 +5516,6 @@ impl<'a> Builder<'a> {
             base,
             alpha,
             layer: look.layer,
-            top: look.top,
-            source: look.source,
             ent: [0, 0],
         });
     }
@@ -6969,7 +7075,7 @@ impl<'a> Builder<'a> {
 /// A surface triangle in view coordinates: its corners, depths and the
 /// lit colour. A pure function of the triangle and the view, so triangles
 /// are projected in parallel.
-fn project_tri(t: &WorldTri, v: &Affine) -> ShadedTri {
+fn project_tri(t: &WorldTri, w: &WorldScene, v: &Affine) -> ShadedTri {
     let q: [[f64; 3]; 3] = std::array::from_fn(|k| v.apply3(t.p[k]));
     // The normal in view space (the linear part of the view).
     let n = t.n.map(f64::from);
@@ -6995,8 +7101,8 @@ fn project_tri(t: &WorldTri, v: &Affine) -> ShadedTri {
         rgb: (ch(16) << 16) | (ch(8) << 8) | ch(0),
         alpha: t.alpha,
         layer: t.layer,
-        top: t.top,
-        source: t.source,
+        top: w.top_of(t),
+        source: w.source_of(t),
     }
 }
 
@@ -9193,18 +9299,30 @@ mod tests {
         assert_eq!(g.pick([2.0, 2.0], 0.1, |_| true), Some(2));
     }
 
+    /// A triangle with the handles of its top-level entity and its source.
+    type Named = (u64, u64, WorldTri);
+
+    /// The scene of `tris`, named as they say.
+    fn scene_of_named(tris: &[Named], lines: Vec<WorldLine>) -> WorldScene {
+        let mut runs = Vec::new();
+        for (top, source, _) in tris {
+            push_run(&mut runs, *top, *source, 1);
+        }
+        WorldScene::new(tris.iter().map(|t| t.2.clone()).collect(), runs, lines)
+    }
+
     /// What [`WorldScene::new`] keeps and how it names things, by the
     /// triangle-by-triangle rules it had before it worked on runs in parallel:
     /// the kept top-level handles, `ids`, `tops` and the box.
     fn world_scene_reference(
-        tris: &[WorldTri],
+        tris: &[Named],
         lines: &[WorldLine],
     ) -> (HashSet<u64>, Vec<u64>, Vec<u64>, [f64; 6]) {
         let mut key_of: HashMap<u64, (usize, [i64; 3])> = HashMap::new();
         let mut order = Vec::new();
-        for t in tris {
-            let e = key_of.entry(t.top).or_insert_with(|| {
-                order.push(t.top);
+        for (top, _, t) in tris {
+            let e = key_of.entry(*top).or_insert_with(|| {
+                order.push(*top);
                 (0, [0; 3])
             });
             e.0 += 1;
@@ -9228,8 +9346,8 @@ mod tests {
         bbox[3..].fill(f64::NEG_INFINITY);
         let items = tris
             .iter()
-            .filter(|t| kept.contains(&t.top))
-            .map(|t| (t.top, t.source, t.p.to_vec()))
+            .filter(|t| kept.contains(&t.0))
+            .map(|(top, source, t)| (*top, *source, t.p.to_vec()))
             .chain(lines.iter().map(|l| (l.top, l.source, vec![l.a, l.b])));
         for (top, source, pts) in items {
             for h in [top, source] {
@@ -9255,16 +9373,20 @@ mod tests {
     /// left on top of each other: the scene is what the per-triangle rules make.
     #[test]
     fn a_world_scene_keeps_and_names_as_triangle_by_triangle() {
-        let tri = |top: u64, source: u64, x: f64| WorldTri {
-            p: [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.5], [x, 1.0, -0.25]],
-            n: [0.0, 0.0, 1.0],
-            vn: [[0.0, 0.0, 1.0]; 3],
-            base: 0,
-            alpha: 255,
-            layer: 0,
-            top,
-            source,
-            ent: [0, 0],
+        let tri = |top: u64, source: u64, x: f64| -> Named {
+            (
+                top,
+                source,
+                WorldTri {
+                    p: [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.5], [x, 1.0, -0.25]],
+                    n: [0.0, 0.0, 1.0],
+                    vn: [[0.0, 0.0, 1.0]; 3],
+                    base: 0,
+                    alpha: 255,
+                    layer: 0,
+                    ent: [0, 0],
+                },
+            )
         };
         let mut tris = Vec::new();
         // Entity 40: a few triangles first, the rest after everything else.
@@ -9301,17 +9423,17 @@ mod tests {
             .collect();
         let (kept, ids, tops, bbox) = world_scene_reference(&tris, &lines);
         assert!(!kept.contains(&10) && !kept.contains(&20) && kept.contains(&30));
-        let scene = WorldScene::new(tris.clone(), lines);
+        let scene = scene_of_named(&tris, lines);
         assert_eq!(scene.ids, ids);
         assert_eq!(scene.tops, tops);
         assert_eq!(scene.bbox, bbox);
-        let want = tris.iter().filter(|t| kept.contains(&t.top)).count();
+        let want = tris.iter().filter(|t| kept.contains(&t.0)).count();
         assert_eq!(scene.tris.len(), want);
         for t in &scene.tris {
-            assert!(kept.contains(&t.top));
+            assert!(kept.contains(&scene.top_of(t)));
             assert_eq!(
                 [scene.ids[t.ent[0] as usize], scene.ids[t.ent[1] as usize]],
-                [t.top, t.source]
+                [scene.top_of(t), scene.source_of(t)]
             );
         }
         for l in &scene.lines {
@@ -9323,18 +9445,16 @@ mod tests {
         // The kept triangles in Morton order of their middles, ties in the
         // order they came.
         let (lo, hi) = ([bbox[0], bbox[1], bbox[2]], [bbox[3], bbox[4], bbox[5]]);
-        let mut want: Vec<&WorldTri> = tris.iter().filter(|t| kept.contains(&t.top)).collect();
-        want.sort_by_key(|t| {
+        let mut want: Vec<&Named> = tris.iter().filter(|t| kept.contains(&t.0)).collect();
+        want.sort_by_key(|(_, _, t)| {
             let c: [f64; 3] = std::array::from_fn(|k| (t.p[0][k] + t.p[1][k] + t.p[2][k]) / 3.0);
             morton3(c, lo, hi)
         });
-        assert!(
-            scene
-                .tris
-                .iter()
-                .zip(want)
-                .all(|(a, b)| (a.top, a.source, a.p) == (b.top, b.source, b.p))
-        );
+        assert!(scene.tris.iter().zip(want).all(|(a, b)| (
+            scene.top_of(a),
+            scene.source_of(a),
+            a.p
+        ) == (b.0, b.1, b.2.p)));
     }
 
     #[test]
@@ -9346,8 +9466,6 @@ mod tests {
             base: 0,
             alpha: 255,
             layer: 0,
-            top: 1,
-            source: 1,
             ent: [0, 0],
         };
         let wire = |z: f64, top: u64| WorldLine {
@@ -9361,7 +9479,8 @@ mod tests {
             phase: 0.0,
             ent: [0, 0],
         };
-        let scene_of = |lines: Vec<WorldLine>| Arc::new(WorldScene::new(vec![tri.clone()], lines));
+        let scene_of =
+            |lines: Vec<WorldLine>| Arc::new(scene_of_named(&[(1, 1, tri.clone())], lines));
         let view = |s: Arc<WorldScene>| WorldView::new(s, &Affine::IDENTITY);
         // In front of the surface (larger z is nearer the viewer): picked.
         let v = view(scene_of(vec![wire(5.0, 7)]));
@@ -10192,7 +10311,7 @@ mod hatch_azimuth_tests {
             .scene
             .tris
             .iter()
-            .filter(|t| matches!(t.source, 0x1E2B | 0x1E3E | 0x1E50))
+            .filter(|t| matches!(world.scene.source_of(t), 0x1E2B | 0x1E3E | 0x1E50))
             .map(|t| t.base)
             .collect();
         assert!(!spoiler.is_empty(), "the spoiler's triangles are drawn");
@@ -10557,6 +10676,117 @@ mod solid_memo_tests {
             let n = doc.solid_tris(o).len();
             assert_eq!(doc.solid_has_surface(o), n > 0, "{h:X}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tri_run_tests {
+    use super::*;
+
+    fn tri(x: f64) -> WorldTri {
+        WorldTri {
+            p: [[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]],
+            n: [0.0, 0.0, 1.0],
+            vn: [[0.0, 0.0, 1.0]; 3],
+            base: 0,
+            alpha: 255,
+            layer: 0,
+            ent: [0, 0],
+        }
+    }
+
+    /// The scene sorts and moves every triangle: its record carries no
+    /// handles (the runs and `ids` name them), and stays this small.
+    #[test]
+    fn a_world_triangle_is_at_most_144_bytes() {
+        assert!(std::mem::size_of::<WorldTri>() <= 144);
+    }
+
+    #[test]
+    fn runs_of_the_same_entity_and_source_join_and_empty_ones_are_left_out() {
+        let mut runs = Vec::new();
+        push_run(&mut runs, 1, 1, 2);
+        push_run(&mut runs, 1, 1, 1);
+        push_run(&mut runs, 1, 2, 0);
+        push_run(&mut runs, 1, 2, 1);
+        push_run(&mut runs, 3, 3, 4);
+        let want = [(1, 1, 3), (1, 2, 1), (3, 3, 4)].map(|(top, source, count)| TriRun {
+            top,
+            source,
+            count,
+        });
+        assert_eq!(runs, want);
+    }
+
+    /// Leaving triangles out (the tiny ones of a big model) keeps each kept
+    /// one named as before: runs shrink, empty ones go and their neighbours
+    /// join.
+    #[test]
+    fn leaving_triangles_out_keeps_the_runs_in_step() {
+        // (top, source) per triangle; the triangle at x = i.
+        let names = [
+            (1, 1),
+            (1, 1),
+            (2, 2),
+            (2, 2),
+            (1, 1),
+            (3, 4),
+            (3, 4),
+            (3, 5),
+        ];
+        let mut runs = Vec::new();
+        for &(top, source) in &names {
+            push_run(&mut runs, top, source, 1);
+        }
+        let mut tris: Vec<WorldTri> = (0..names.len()).map(|i| tri(i as f64)).collect();
+        // Every triangle of entity 2 and the first of 3/4 are left out.
+        let gone = [2.0, 3.0, 5.0];
+        retain_tris(&mut tris, &mut runs, |t| !gone.contains(&t.p[0][0]));
+        let xs: Vec<f64> = tris.iter().map(|t| t.p[0][0]).collect();
+        assert_eq!(xs, [0.0, 1.0, 4.0, 6.0, 7.0]);
+        let want = [(1, 1, 3), (3, 4, 1), (3, 5, 1)].map(|(top, source, count)| TriRun {
+            top,
+            source,
+            count,
+        });
+        assert_eq!(runs, want);
+        // Nothing kept: no runs.
+        retain_tris(&mut tris, &mut runs, |_| false);
+        assert!(tris.is_empty() && runs.is_empty());
+    }
+
+    /// Runs longer than a part of the scene's work and runs a part boundary
+    /// splits: each triangle is named after its own run.
+    #[test]
+    fn a_scene_names_each_triangle_after_its_run() {
+        let sizes = [
+            (10, 10, SCENE_CHUNK + 5),
+            (20, 21, 3),
+            (20, 22, SCENE_CHUNK * 2 - 1),
+        ];
+        let mut runs = Vec::new();
+        let mut tris = Vec::new();
+        let mut want = Vec::new();
+        for &(top, source, n) in &sizes {
+            push_run(&mut runs, top, source, n);
+            for _ in 0..n {
+                // Distinct places, so no entity is a copy of another.
+                let x = tris.len() as f64 * 0.01 + top as f64;
+                tris.push(tri(x));
+                want.push((x, top, source));
+            }
+        }
+        let scene = WorldScene::new(tris, runs, Vec::new());
+        assert_eq!(scene.tris.len(), want.len());
+        let mut got: Vec<(f64, u64, u64)> = scene
+            .tris
+            .iter()
+            .map(|t| (t.p[0][0], scene.top_of(t), scene.source_of(t)))
+            .collect();
+        got.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(got, want);
+        assert_eq!(scene.tops, [10, 20]);
+        assert_eq!(scene.ids, [10, 20, 21, 22]);
     }
 }
 

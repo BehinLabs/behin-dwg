@@ -3720,8 +3720,9 @@ impl App {
         }
         if let Some(wv) = &self.geom.world {
             for t in &wv.scene.tris {
-                if members.contains(&t.source) || members.contains(&t.top) {
-                    group.insert(t.top);
+                let (top, source) = (wv.scene.top_of(t), wv.scene.source_of(t));
+                if members.contains(&source) || members.contains(&top) {
+                    group.insert(top);
                 }
             }
             for l in &wv.scene.lines {
