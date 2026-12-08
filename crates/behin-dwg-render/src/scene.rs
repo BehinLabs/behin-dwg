@@ -931,6 +931,14 @@ pub struct Document {
     /// The triangles in `tess_cache`: a big model's would be gigabytes, so
     /// past [`TESS_CACHE_TRIS`] solids are tessellated again when asked for.
     tess_tris: std::sync::atomic::AtomicUsize,
+    /// How many triangles each solid made (by handle), kept for every solid
+    /// whether or not its triangles are: a few bytes each, they spare a
+    /// listing or a check (see [`Document::solid_tri_count`]) a second
+    /// tessellation of solids past the cache's cap.
+    tess_counts: std::sync::Mutex<HashMap<u64, usize>>,
+    /// Whether a solid has surfaces to shade (by handle), for those found out
+    /// before they were tessellated (see `solid_has_surface`).
+    has_surface: std::sync::Mutex<HashMap<u64, bool>>,
     /// See [`Document::set_detail_floor`]: the f64 bits, 0 for none.
     detail_floor: std::sync::atomic::AtomicU64,
     /// See [`Document::set_lazy_shx`].
@@ -1545,6 +1553,8 @@ impl Document {
             data_storage: std::sync::OnceLock::new(),
             tess_cache: Default::default(),
             tess_tris: Default::default(),
+            tess_counts: Default::default(),
+            has_surface: Default::default(),
             detail_floor: Default::default(),
             lazy_shx: Default::default(),
             wire_cache: Default::default(),
@@ -2598,6 +2608,12 @@ impl Document {
             })
             .collect();
         let t = Arc::new(parts.into_iter().flatten().collect::<Vec<_>>());
+        match self.tess_counts.lock() {
+            Ok(mut m) => {
+                m.insert(o.handle.value, t.len());
+            }
+            Err(e) => eprintln!("scene: solid triangle counts unavailable: {e}"),
+        }
         use std::sync::atomic::Ordering::Relaxed;
         if self.tess_tris.load(Relaxed) < TESS_CACHE_TRIS
             && let Ok(mut m) = self.tess_cache.lock()
@@ -2608,17 +2624,49 @@ impl Document {
         t
     }
 
-    /// Whether the solid has surfaces to shade (without making them).
-    fn solid_has_surface(&self, o: &Object) -> bool {
-        if let Some(t) = self
-            .tess_cache
+    /// How many triangles the solid makes: known without tessellating it
+    /// again once it has been (by a build, or [`Document::solid_tris`]),
+    /// even when its triangles were not kept.
+    pub fn solid_tri_count(&self, o: &Object) -> usize {
+        if let Some(n) = self
+            .tess_counts
             .lock()
             .ok()
-            .and_then(|m| m.get(&o.handle.value).cloned())
+            .and_then(|m| m.get(&o.handle.value).copied())
         {
-            return !t.is_empty();
+            return n;
         }
-        self.solid_faces(o).iter().any(|f| !f.loops.is_empty())
+        self.solid_tris(o).len()
+    }
+
+    /// Whether the solid has surfaces to shade (without making them). Once
+    /// known, kept: a solid's modeller data is not parsed again for it.
+    fn solid_has_surface(&self, o: &Object) -> bool {
+        let h = o.handle.value;
+        if let Some(n) = self
+            .tess_counts
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&h).copied())
+        {
+            return n > 0;
+        }
+        if let Some(b) = self
+            .has_surface
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&h).copied())
+        {
+            return b;
+        }
+        let b = self.solid_faces(o).iter().any(|f| !f.loops.is_empty());
+        match self.has_surface.lock() {
+            Ok(mut m) => {
+                m.insert(h, b);
+            }
+            Err(e) => eprintln!("scene: solid surface flags unavailable: {e}"),
+        }
+        b
     }
 
     /// [`Document::solid_wires`], cached.
@@ -10381,6 +10429,83 @@ mod hatch_azimuth_tests {
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod solid_memo_tests {
+    use super::*;
+
+    fn solids_doc() -> Document {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data/global_material_solid.dwg");
+        Document::open(&path, &[], None).expect("opens")
+    }
+
+    fn solids(doc: &Document) -> Vec<&Object> {
+        doc.drawing
+            .objects
+            .iter()
+            .filter(|o| behin_dwg::acis::is_modeller_type(&o.type_name))
+            .collect()
+    }
+
+    /// Past the triangle cache's cap a solid's triangles are not kept, but
+    /// their count is: the heaviest-solids listing of `behin-dwg stats` read
+    /// it without tessellating every solid a second time.
+    #[test]
+    fn a_solid_past_the_cache_cap_keeps_its_triangle_count() {
+        let doc = solids_doc();
+        let list = solids(&doc);
+        assert!(!list.is_empty(), "the sample has solids");
+        doc.tess_tris
+            .store(TESS_CACHE_TRIS, std::sync::atomic::Ordering::Relaxed);
+        for o in &list {
+            let n = doc.solid_tris(o).len();
+            let h = o.handle.value;
+            assert!(
+                !doc.tess_cache.lock().unwrap().contains_key(&h),
+                "{h:X}: the cache is full, its triangles are not kept"
+            );
+            assert_eq!(doc.solid_tri_count(o), n, "{h:X}");
+            // Read from what was kept, not made again.
+            doc.tess_counts.lock().unwrap().insert(h, n + 12_345);
+            assert_eq!(doc.solid_tri_count(o), n + 12_345, "{h:X}");
+        }
+    }
+
+    /// A solid's count, asked for first, is that of its triangles.
+    #[test]
+    fn a_solid_triangle_count_matches_its_triangles() {
+        let doc = solids_doc();
+        for o in solids(&doc) {
+            let n = doc.solid_tri_count(o);
+            assert_eq!(n, doc.solid_tris(o).len(), "{:X}", o.handle.value);
+        }
+    }
+
+    /// Whether a solid has surfaces is found once: the walk that leaves the
+    /// world scene's solids out asked again at every build, and parsed the
+    /// modeller data each time when the triangle cache was full.
+    #[test]
+    fn whether_a_solid_has_surfaces_is_found_once() {
+        let doc = solids_doc();
+        for o in solids(&doc) {
+            let h = o.handle.value;
+            let first = doc.solid_has_surface(o);
+            assert_eq!(
+                first,
+                doc.solid_faces(o).iter().any(|f| !f.loops.is_empty()),
+                "{h:X}"
+            );
+            assert_eq!(doc.has_surface.lock().unwrap().get(&h), Some(&first));
+            // Read from what was kept, not parsed again.
+            doc.has_surface.lock().unwrap().insert(h, !first);
+            assert_eq!(doc.solid_has_surface(o), !first, "{h:X}");
+            // Once tessellated, the count answers.
+            let n = doc.solid_tris(o).len();
+            assert_eq!(doc.solid_has_surface(o), n > 0, "{h:X}");
         }
     }
 }

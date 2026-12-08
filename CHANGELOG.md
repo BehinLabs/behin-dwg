@@ -18,6 +18,16 @@ may change the Rust API.
   made mostly of solids is shared among threads entity by entity, so a few
   heavy solids no longer leave the other threads idle. Shaded builds are 1.1
   to 1.3 times faster, with the same output.
+- Faster tessellation of curved solids: a cone's edges that climb it (a
+  pipe's mitred end) are no longer split 256 ways, each point of a surface is
+  evaluated once with its normal instead of at every triangle that meets it, a
+  spline surface keeps the normals it has found, and a torus's normal needs no
+  angles. Shaded builds of models with many curved solids are 1.5 to 1.9
+  times faster; the pictures differ from before by a few pixels at most.
+- `behin-dwg stats`: the heaviest-solids listing reads the triangle counts the
+  build kept instead of tessellating every solid again on a big model (the
+  whole run 2.8 times faster on one), and whether a solid has surfaces is
+  found once per solid.
 
 ## [0.1.2] - 2026-12-01
 

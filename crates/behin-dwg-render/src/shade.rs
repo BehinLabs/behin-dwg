@@ -597,12 +597,18 @@ fn param_of(face: &Face) -> Option<Param> {
                 }),
                 normal: Box::new(move |p| {
                     let rel = sub(p, center);
-                    let lon = dot(rel, e2).atan2(dot(rel, e1));
-                    let (so, co) = lon.sin_cos();
-                    mul(
-                        unit(sub(rel, mul(add(mul(e1, co), mul(e2, so)), major))),
-                        minor.signum(),
-                    )
+                    // The direction of the point round the axis, from its
+                    // own coordinates (no angle and back: the normal is asked
+                    // for at every corner). On the axis: along e1, as the
+                    // angle of (0, 0) is 0.
+                    let (x, y) = (dot(rel, e1), dot(rel, e2));
+                    let r = x.hypot(y);
+                    let dir = if r > 0.0 {
+                        add(mul(e1, x / r), mul(e2, y / r))
+                    } else {
+                        e1
+                    };
+                    mul(unit(sub(rel, mul(dir, major))), minor.signum())
                 }),
                 periodic_u: true,
                 periodic_v: true,
@@ -627,10 +633,19 @@ impl std::hash::Hasher for Fx {
     fn finish(&self) -> u64 {
         self.0
     }
+    // A slice of integers (the `[u64; 3]` keys) comes here as its bytes:
+    // taken a word at a time, a key is three rounds instead of twenty-four.
     fn write(&mut self, bytes: &[u8]) {
-        for b in bytes {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.write_u64(u64::from_ne_bytes(*w));
+        }
+        for b in rest {
             self.write_u64(*b as u64);
         }
+    }
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
     }
     fn write_u64(&mut self, x: u64) {
         self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
@@ -774,8 +789,22 @@ fn spline_param(nb: &std::sync::Arc<behin_dwg::acis::NurbsSurface>) -> Option<Pa
         eval: {
             let (at, made) = (at.clone(), made.clone());
             Box::new(move |u, v| {
+                use std::collections::hash_map::Entry;
                 let p = at(u, v);
-                made.borrow_mut().insert(key(p), ([u, v], None));
+                // A point made again at the same parameters keeps the normal
+                // it has (writing it afresh made every corner's normal again,
+                // fourteen million of them on SCANIA S H.dwg); one reached at
+                // other parameters (a pole, the seam) takes the new ones.
+                match made.borrow_mut().entry(key(p)) {
+                    Entry::Occupied(mut e) => {
+                        if e.get().0 != [u, v] {
+                            e.insert(([u, v], None));
+                        }
+                    }
+                    Entry::Vacant(e) => {
+                        e.insert(([u, v], None));
+                    }
+                }
                 p
             })
         },
@@ -1371,6 +1400,18 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
             v
         };
         let (la, lb) = (cuts(ia), cuts(ib));
+        // Each point of the two sides once, with its normal: the walk below
+        // takes three corners a triangle but adds one new point, and every
+        // corner's normal is wanted twice (the triangle's, and its own).
+        let side = |u: f64, l: &[f64]| -> Vec<(V3, V3)> {
+            l.iter()
+                .map(|&v| {
+                    let p = (prm.eval)(u, v);
+                    (p, (prm.normal)(p))
+                })
+                .collect()
+        };
+        let (sa, sb) = (side(ua, &la), side(ub, &lb));
         let (mut i, mut j) = (0, 0);
         while i + 1 < la.len() || j + 1 < lb.len() {
             // Walk both sides up, the one that is behind first.
@@ -1382,16 +1423,14 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
                 (la[i + 1] - ia[0]) / (ia[1] - ia[0]).max(1e-300)
                     <= (lb[j + 1] - ib[0]) / (ib[1] - ib[0]).max(1e-300)
             };
-            let (pa, pb) = ((prm.eval)(ua, la[i]), (prm.eval)(ub, lb[j]));
-            let p = if up_a {
-                let q = (prm.eval)(ua, la[i + 1]);
+            let corners = if up_a {
                 i += 1;
-                [pa, pb, q]
+                [sa[i - 1], sb[j], sa[i]]
             } else {
-                let q = (prm.eval)(ub, lb[j + 1]);
                 j += 1;
-                [pa, pb, q]
+                [sa[i], sb[j - 1], sb[j]]
             };
+            let p = corners.map(|c| c.0);
             let e = |x: V3, y: V3| (0..3).map(|k| (x[k] - y[k]).abs()).sum::<f64>();
             if e(p[0], p[1]) + e(p[1], p[2]) + e(p[2], p[0]) < 1e-12 {
                 continue;
@@ -1399,19 +1438,27 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
             // The normal from the corners', which a surface found by a
             // search (a spline) already has; the middle is a new point.
             let mut n = [0.0; 3];
-            for q in p {
-                let c = (prm.normal)(q);
-                if c.iter().all(|x| x.is_finite()) {
-                    n = add(n, c);
+            for c in corners {
+                if c.1.iter().all(|x| x.is_finite()) {
+                    n = add(n, c.1);
                 }
             }
             if dot(n, n) < 0.25 {
                 n = (prm.normal)(mul(add(add(p[0], p[1]), p[2]), 1.0 / 3.0));
             }
+            // The corners' normals, as `smooth` would give them.
+            let flat = unit(n);
+            let vn = corners.map(|c| {
+                if c.1.iter().all(|x| x.is_finite()) && dot(c.1, c.1) > 0.25 {
+                    c.1
+                } else {
+                    flat
+                }
+            });
             out.push(Tri {
                 p,
                 n,
-                vn: None,
+                vn: Some(vn),
                 color: None,
                 material: None,
             });
@@ -1439,8 +1486,10 @@ fn whole(face: &Face, out: &mut Vec<Tri>) {
 /// Give the triangles from `from` on the surface's normal at each corner,
 /// so the shading is smooth across them. A corner where the surface has no
 /// normal (a cone's apex) takes the triangle's own.
+///
+/// A triangle that has them already (the fill's, see [`strip`]) is kept.
 fn smooth(prm: &Param, out: &mut [Tri]) {
-    for t in out {
+    for t in out.iter_mut().filter(|t| t.vn.is_none()) {
         let flat = unit(t.n);
         t.vn = Some(t.p.map(|p| {
             let n = (prm.normal)(p);
@@ -1599,13 +1648,14 @@ fn lemon_body(
 /// of an edge does not lie on the chord's image, the midpoint is added, set
 /// on its ruling of the cone (linear in v) as near as the 3D point.
 fn cone_loop_uv(prm: &Param, l: &[V3]) -> Vec<[f64; 2]> {
+    // Each point's parameters once: every point ends one edge and starts
+    // the next.
+    let uv: Vec<[f64; 2]> = l.iter().map(|&p| (prm.uv)(p)).collect();
     let mut out = Vec::with_capacity(l.len());
     for i in 0..l.len() {
-        let (p, q) = (l[i], l[(i + 1) % l.len()]);
-        let a = (prm.uv)(p);
-        out.push(a);
-        let b = (prm.uv)(q);
-        cone_edge_uv(prm, p, q, a, b, 0, &mut out);
+        let j = (i + 1) % l.len();
+        out.push(uv[i]);
+        cone_edge_uv(prm, l[i], l[j], uv[i], uv[j], 0, &mut out);
     }
     out
 }
@@ -1649,6 +1699,19 @@ fn cone_edge_uv(
     // face became 16384 points drifting in v, and its fill came out inside
     // out). Only an edge that climbs the cone is followed.
     if (b[1] - a[1]).abs() * d2.sqrt() <= 1e-3 * len {
+        return;
+    }
+    // The edge is followed on the surface: what the chord in (u, v) has to
+    // match is the 3D middle carried onto its ruling, not the 3D middle
+    // itself. A curve stored as a polygon (a circle cut by a slanted plane)
+    // has chords that leave the surface by their sag, which halving does not
+    // shrink against the halved length: measured against the 3D middle, every
+    // such edge was split to the depth limit (256 points an edge; 681
+    // thousand loop points became 48 million on SCANIA S H.dwg). Carried
+    // onto the surface, the chord's middle is where the chord in (u, v)
+    // already lands, and the edge is left as it is.
+    let on = add(r0, mul(dir, v));
+    if dot(sub(at, on), sub(at, on)).sqrt() <= 2e-3 * len {
         return;
     }
     let mid = [u, v];
@@ -2570,7 +2633,7 @@ mod tests {
     }
 
     /// A cone about +z through the origin: radius `r0 + k h` at height `h`.
-    fn cone_face(r0: f64, k: f64, loops: Vec<Vec<V3>>) -> Face {
+    pub(super) fn cone_face(r0: f64, k: f64, loops: Vec<Vec<V3>>) -> Face {
         let n = (1.0 + k * k).sqrt();
         Face {
             loops,
@@ -3026,5 +3089,183 @@ mod periodic_normal_tests {
         let want = 0.8 * 0.6;
         assert!(!out.is_empty());
         assert!((area - want).abs() / want < 0.15, "{area} of {want}");
+    }
+
+    #[test]
+    fn a_slanted_polygon_ring_on_a_cone_is_not_split_to_the_limit() {
+        // A cylinder cut by a slanted plane (the end of a mitred pipe): the
+        // rim climbs the cylinder and is stored as a 64-point polygon, whose
+        // chords leave the surface by their sag. Measured against the 3D
+        // middle of each chord, every edge was split to the depth limit
+        // (256 points an edge); against the middle carried onto the surface,
+        // none is.
+        for (r0, k) in [(10.0, 0.0), (232.6875, 1.1538)] {
+            let ring: Vec<V3> = (0..64)
+                .map(|i| {
+                    let a = TAU * i as f64 / 64.0;
+                    let h = 5.0 * a.cos();
+                    let r = r0 + k * h;
+                    [r * a.cos(), r * a.sin(), h]
+                })
+                .collect();
+            let f = super::tests::cone_face(r0, k, vec![ring.clone()]);
+            let prm = param_of(&f).unwrap();
+            let uv = cone_loop_uv(&prm, &ring);
+            // A cylinder's chords already land on the surface's own chord;
+            // a cone's need a few halvings. Before, each edge took 256.
+            let most = if k == 0.0 {
+                ring.len()
+            } else {
+                16 * ring.len()
+            };
+            assert!(uv.len() <= most, "r0 {r0}, k {k}: {} points", uv.len());
+            // And the face is still filled.
+            if k == 0.0 {
+                let mut out = Vec::new();
+                tessellate(&f, &mut out);
+                assert!(!out.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn fx_hashes_a_key_a_word_at_a_time() {
+        use std::hash::{Hash, Hasher};
+        let key: [u64; 3] = [1.5f64.to_bits(), (-2.25f64).to_bits(), 1e300f64.to_bits()];
+        let mut h = Fx::default();
+        key.hash(&mut h);
+        // The length, then each word: four rounds.
+        let mut want = Fx::default();
+        want.write_u64(3);
+        for w in key {
+            want.write_u64(w);
+        }
+        assert_eq!(h.finish(), want.finish());
+        // Bytes that are not whole words still count, one round each.
+        let mut a = Fx::default();
+        a.write(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let mut b = Fx::default();
+        b.write(&[1, 2, 3, 4, 5, 6, 7, 8, 10]);
+        assert_ne!(a.finish(), b.finish());
+    }
+
+    #[test]
+    fn a_torus_normal_is_that_of_its_angles() {
+        // The normal is found from the point's direction round the axis, not
+        // from its angle and back: the same, to rounding, for a ring, a
+        // negative minor radius, and a tube wider than the ring.
+        for (major, minor) in [(5.0, 1.5), (5.0, -1.5), (1.0, 3.0)] {
+            let (center, axis, e1) = ([1.0, -2.0, 0.5], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+            let e2 = cross(axis, e1);
+            let f = Face {
+                loops: Vec::new(),
+                surface: Surface::Torus {
+                    center,
+                    axis,
+                    major,
+                    minor,
+                    uvec: e1,
+                },
+                reversed: false,
+                color: None,
+                material: None,
+            };
+            let prm = param_of(&f).unwrap();
+            for i in 0..24 {
+                for j in 0..12 {
+                    let (lon, lat) = (TAU * i as f64 / 24.0 + 0.01, TAU * j as f64 / 12.0 + 0.02);
+                    let p = (prm.eval)(lon, lat);
+                    let rel = sub(p, center);
+                    let a = dot(rel, e2).atan2(dot(rel, e1));
+                    let dir = add(mul(e1, a.cos()), mul(e2, a.sin()));
+                    let want = mul(unit(sub(rel, mul(dir, major))), minor.signum());
+                    let got = (prm.normal)(p);
+                    let d = sub(got, want);
+                    assert!(
+                        dot(d, d).sqrt() < 1e-12,
+                        "{major} {minor} at {lon} {lat}: {got:?} {want:?}"
+                    );
+                }
+            }
+            // A point on the axis takes e1, as the angle of (0, 0) is 0.
+            let on_axis = add(center, mul(axis, 0.25));
+            let want = mul(unit(sub([0.0, 0.0, 0.25], mul(e1, major))), minor.signum());
+            let got = (prm.normal)(on_axis);
+            let d = sub(got, want);
+            assert!(dot(d, d).sqrt() < 1e-12, "{got:?} {want:?}");
+        }
+    }
+
+    /// The fill gives each corner the surface's normal there, as `smooth`
+    /// did for it: the points of a cell's sides are made once, with their
+    /// normals, instead of at every triangle.
+    #[test]
+    fn a_filled_face_has_the_surface_normal_at_every_corner() {
+        let circle = |r: f64, z: f64| -> Vec<V3> {
+            (0..64)
+                .map(|i| {
+                    let a = TAU * i as f64 / 64.0;
+                    [r * a.cos(), r * a.sin(), z]
+                })
+                .collect()
+        };
+        let cone = Face {
+            loops: vec![circle(4.0, 0.0), circle(2.0, 2.0)],
+            surface: Surface::Cone {
+                center: [0.0; 3],
+                axis: [0.0, 0.0, 1.0],
+                major: [4.0, 0.0, 0.0],
+                ratio: 1.0,
+                sin: 1.0 / 5.0_f64.sqrt(),
+                cos: 2.0 / 5.0_f64.sqrt(),
+            },
+            reversed: false,
+            color: None,
+            material: None,
+        };
+        let at = |a: f64, z: f64| [a.cos(), a.sin(), z];
+        let mut patch: Vec<V3> = Vec::new();
+        for i in 0..16 {
+            patch.push(at(0.3 + 1.2 * i as f64 / 16.0, 0.2));
+        }
+        for i in 0..8 {
+            patch.push(at(1.5, 0.2 + 0.6 * i as f64 / 8.0));
+        }
+        for i in 0..16 {
+            patch.push(at(1.5 - 1.2 * i as f64 / 16.0, 0.8));
+        }
+        for i in 0..8 {
+            patch.push(at(0.3, 0.8 - 0.6 * i as f64 / 8.0));
+        }
+        let spline = Face {
+            loops: vec![patch],
+            surface: Surface::Spline(revolved()),
+            reversed: false,
+            color: None,
+            material: None,
+        };
+        for f in [cone, spline] {
+            let mut out = Vec::new();
+            tessellate(&f, &mut out);
+            assert!(!out.is_empty());
+            // A fresh parametrisation: its normals are found anew.
+            let prm = param_of(&f).unwrap();
+            for t in &out {
+                let vn = t.vn.expect("every corner has a normal");
+                for k in 0..3 {
+                    let want = (prm.normal)(t.p[k]);
+                    if !(want.iter().all(|x| x.is_finite()) && dot(want, want) > 0.25) {
+                        continue;
+                    }
+                    let d = sub(vn[k], want);
+                    assert!(
+                        dot(d, d).sqrt() < 1e-6,
+                        "{:?}: {:?} {want:?}",
+                        t.p[k],
+                        vn[k]
+                    );
+                }
+            }
+        }
     }
 }

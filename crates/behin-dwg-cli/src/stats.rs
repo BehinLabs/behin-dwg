@@ -94,7 +94,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let mut heavy: Vec<(usize, u64, String)> = Vec::new();
         for o in &doc.drawing.objects {
             if behin_dwg::acis::is_modeller_type(&o.type_name) {
-                heavy.push((doc.solid_tris(o).len(), o.handle.value, o.type_name.clone()));
+                // The count the build kept: the triangles themselves may be
+                // past the cache's cap, and making them again doubled the
+                // run on a big model.
+                heavy.push((doc.solid_tri_count(o), o.handle.value, o.type_name.clone()));
             }
         }
         heavy.retain(|h| h.0 > 0);
