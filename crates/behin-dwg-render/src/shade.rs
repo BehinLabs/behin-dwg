@@ -673,6 +673,17 @@ fn spline_param(nb: &std::sync::Arc<behin_dwg::acis::NurbsSurface>) -> Option<Pa
             nb.eval(u0 + u * ku, v0 + v * kv)
         }
     };
+    // The point and its two slopes (along the surface's own parameters, not
+    // the scaled ones) from one pass over the control points.
+    let at_d = {
+        let nb = nb.clone();
+        let periodic = nb.periodic;
+        move |u: f64, v: f64| -> (V3, V3, V3) {
+            let u = if periodic[0] { u.rem_euclid(su) } else { u };
+            let v = if periodic[1] { v.rem_euclid(TAU) } else { v };
+            nb.derivs(u0 + u * ku, v0 + v * kv)
+        }
+    };
     // Sample grid (in the scaled parameters).
     let (nu, nv) = (4 * nb.spans(0) + 1, 4 * nb.spans(1) + 1);
     let mut grid: Vec<([f64; 2], V3)> = Vec::with_capacity(nu * nv);
@@ -690,7 +701,10 @@ fn spline_param(nb: &std::sync::Arc<behin_dwg::acis::NurbsSurface>) -> Option<Pa
         let (grid, at) = (grid.clone(), at.clone());
         let at_near = at.clone();
         let periodic = nb.periodic;
-        // Gauss-Newton on |S(u, v) - p| from `uv`.
+        // Gauss-Newton on |S(u, v) - p| from `uv`. The slopes are differences
+        // across a hundredth of a grid step, not the surface's own: near a
+        // pole, a kink or the seam those lead the search to another point
+        // (the water flare of fuente.dwg lost its spread).
         let refine = move |p: V3, mut uv: [f64; 2]| -> [f64; 2] {
             let (hu, hv) = (su / (nu - 1) as f64 * 0.01, TAU / (nv - 1) as f64 * 0.01);
             for _ in 0..6 {
@@ -788,9 +802,32 @@ fn spline_param(nb: &std::sync::Arc<behin_dwg::acis::NurbsSurface>) -> Option<Pa
         uv: Box::new(closest.clone()),
         eval: {
             let (at, made) = (at.clone(), made.clone());
+            let periodic = nb.periodic;
             Box::new(move |u, v| {
                 use std::collections::hash_map::Entry;
-                let p = at(u, v);
+                // The point and, from the same pass, the normal `normal_at`
+                // would give it: every point made here becomes a corner whose
+                // normal is asked. Where `normal_at` would move the parameters
+                // off an end, or fall back to steps around, it is left to it.
+                let (hu, hv) = (su * 1e-4, TAU * 1e-4);
+                let wu = if periodic[0] { u.rem_euclid(su) } else { u };
+                let wv = if periodic[1] { v.rem_euclid(TAU) } else { v };
+                let (p, n) = if (hu..=su - hu).contains(&wu) && (hv..=TAU - hv).contains(&wv) {
+                    let (s, du, dv) = at_d(u, v);
+                    if s == [0.0; 3] && du == [0.0; 3] && dv == [0.0; 3] {
+                        // The weights cancel: `eval` has its own answer.
+                        (at(u, v), None)
+                    } else {
+                        let n = cross(du, dv);
+                        let len = dot(n, n).sqrt();
+                        (
+                            s,
+                            (len.is_finite() && len > 1e-18).then(|| mul(n, 1.0 / len)),
+                        )
+                    }
+                } else {
+                    (at(u, v), None)
+                };
                 // A point made again at the same parameters keeps the normal
                 // it has (writing it afresh made every corner's normal again,
                 // fourteen million of them on SCANIA S H.dwg); one reached at
@@ -798,11 +835,13 @@ fn spline_param(nb: &std::sync::Arc<behin_dwg::acis::NurbsSurface>) -> Option<Pa
                 match made.borrow_mut().entry(key(p)) {
                     Entry::Occupied(mut e) => {
                         if e.get().0 != [u, v] {
-                            e.insert(([u, v], None));
+                            e.insert(([u, v], n));
+                        } else if e.get().1.is_none() {
+                            e.get_mut().1 = n;
                         }
                     }
                     Entry::Vacant(e) => {
-                        e.insert(([u, v], None));
+                        e.insert(([u, v], n));
                     }
                 }
                 p
@@ -1341,20 +1380,47 @@ fn domain_fill(face: &Face, prm: &Param, loops_uv: &[Vec<[f64; 2]>], out: &mut V
             (ceil - floor).max(1e-9)
         };
     let before = out.len();
+    let mut shared = Shared::default();
+    let mut ia = dom.intervals(u_lo);
     for i in 0..nu {
         let a = u_lo + du * i as f64 / nu as f64;
         let b = u_lo + du * (i + 1) as f64 / nu as f64;
-        strip(&dom, prm, a, b, tol, 11, out);
+        let ib = dom.intervals(b);
+        strip(&dom, prm, [a, b], [&ia, &ib], tol, 11, &mut shared, out);
+        ia = ib;
     }
     out.len() > before
 }
 
-/// The face between the columns at `ua` and `ub`: the intervals of one are
-/// joined to the intervals of the other, in order. A cell where the number
-/// of intervals changes (an edge ends in it, or turns back) is split.
-fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out: &mut Vec<Tri>) {
-    let a = dom.intervals(ua);
-    let b = dom.intervals(ub);
+/// The points (with their normals) of the right side of the cells the last
+/// [`strip`] filled, by interval: the next strip's left column is the same
+/// column, cut the same way, so its points are not made again.
+#[derive(Default)]
+struct Shared {
+    u: f64,
+    sides: Vec<([f64; 2], Side)>,
+}
+
+/// The points of one side of a cell, each with its normal.
+type Side = Vec<(V3, V3)>;
+
+/// The face between the columns at `u[0]` and `u[1]` (whose intervals are
+/// `iv`): the intervals of one are joined to the intervals of the other, in
+/// order. A cell where the number of intervals changes (an edge ends in it,
+/// or turns back) is split. Strips are filled left to right, and `shared`
+/// carries the points of each one's right column to the next.
+#[allow(clippy::too_many_arguments)] // a recursion's state, passed down as it is
+fn strip(
+    dom: &Domain,
+    prm: &Param,
+    u: [f64; 2],
+    iv: [&[[f64; 2]]; 2],
+    tol: f64,
+    depth: u32,
+    shared: &mut Shared,
+    out: &mut Vec<Tri>,
+) {
+    let ([ua, ub], [a, b]) = (u, iv);
     let mid = 0.5 * (ua + ub);
     let c = dom.intervals(mid);
     if a.is_empty() && b.is_empty() && c.is_empty() {
@@ -1364,15 +1430,16 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
     // straight line between the columns.
     let bulges = a.len() == b.len()
         && c.len() == a.len()
-        && a.iter().zip(&b).zip(&c).any(|((x, y), m)| {
+        && a.iter().zip(b).zip(&c).any(|((x, y), m)| {
             (m[0] - 0.5 * (x[0] + y[0])).abs() > tol || (m[1] - 0.5 * (x[1] + y[1])).abs() > tol
         });
     if (a.len() != b.len() || c.len() != a.len() || bulges) && depth > 0 {
-        strip(dom, prm, ua, mid, tol, depth - 1, out);
-        strip(dom, prm, mid, ub, tol, depth - 1, out);
+        strip(dom, prm, [ua, mid], [a, &c], tol, depth - 1, shared, out);
+        strip(dom, prm, [mid, ub], [&c, b], tol, depth - 1, shared, out);
         return;
     }
-    for (ia, ib) in a.iter().zip(&b) {
+    let mut next = Vec::new();
+    for (ia, ib) in a.iter().zip(b) {
         let rise = (ia[1] - ia[0]).max(ib[1] - ib[0]);
         // A cell too narrow to split further where the count still changes
         // (a hole or an edge begins in it): the intervals do not belong
@@ -1411,7 +1478,15 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
                 })
                 .collect()
         };
-        let (sa, sb) = (side(ua, &la), side(ub, &lb));
+        let known = shared
+            .sides
+            .iter()
+            .position(|(iv, _)| shared.u == ua && iv == ia);
+        let sa = match known {
+            Some(k) => shared.sides.swap_remove(k).1,
+            None => side(ua, &la),
+        };
+        let sb = side(ub, &lb);
         let (mut i, mut j) = (0, 0);
         while i + 1 < la.len() || j + 1 < lb.len() {
             // Walk both sides up, the one that is behind first.
@@ -1463,7 +1538,9 @@ fn strip(dom: &Domain, prm: &Param, ua: f64, ub: f64, tol: f64, depth: u32, out:
                 material: None,
             });
         }
+        next.push((*ib, sb));
     }
+    *shared = Shared { u: ub, sides: next };
 }
 
 /// A face with no boundary: the whole sphere or torus.
@@ -3194,6 +3271,105 @@ mod periodic_normal_tests {
             let d = sub(got, want);
             assert!(dot(d, d).sqrt() < 1e-12, "{got:?} {want:?}");
         }
+    }
+
+    /// The search for a point's parameters lands back on points of the
+    /// surface, in order along a boundary (seeded by the last) and alone
+    /// (from the grid).
+    #[test]
+    fn a_spline_point_is_found_again_from_its_place() {
+        for nb in [revolved(), tube()] {
+            let prm = spline_param(&nb).expect("a surface");
+            let su = if nb.periodic[0] { TAU } else { TAU / 2.0 };
+            for k in 0..200 {
+                let t = k as f64 / 200.0;
+                let (u, v) = (
+                    su * (0.05 + 0.9 * t),
+                    TAU * (0.03 + 0.9 * (t * 7.0).fract()),
+                );
+                let p = (prm.eval)(u, v);
+                let uv = (prm.uv)(p);
+                let q = (prm.eval)(uv[0], uv[1]);
+                let d = dot(sub(p, q), sub(p, q)).sqrt();
+                assert!(d < 1e-9, "({u}, {v}) came back as {uv:?}, {d:e} off");
+            }
+        }
+    }
+
+    /// A spline's points come with their normals from one pass over the
+    /// control points: the very point `NurbsSurface::eval` gives, and the
+    /// very normal `NurbsSurface::normal` gives (at the same parameters).
+    #[test]
+    fn a_spline_point_and_its_normal_are_those_of_the_surface() {
+        for nb in [revolved(), tube()] {
+            let prm = spline_param(&nb).expect("a surface");
+            let ((u0, u1), (v0, v1)) = (nb.range(0), nb.range(1));
+            let su = if nb.periodic[0] { TAU } else { TAU / 2.0 };
+            let (ku, kv) = ((u1 - u0) / su, (v1 - v0) / TAU);
+            for i in 1..40 {
+                for j in 1..40 {
+                    let (u, v) = (su * i as f64 / 40.0, TAU * (j as f64 / 40.0 + 0.003));
+                    let p = (prm.eval)(u, v);
+                    let (pu, pv) = (u0 + u * ku, v0 + v * kv);
+                    assert_eq!(p, nb.eval(pu, pv), "({u}, {v})");
+                    let m = nb.normal(pu, pv);
+                    let want = mul(m, 1.0 / dot(m, m).sqrt());
+                    assert_eq!((prm.normal)(p), want, "({u}, {v})");
+                }
+            }
+        }
+    }
+
+    /// Two strips side by side share a column: its points are made once
+    /// (they were made by each, twice over on every spline face).
+    #[test]
+    fn a_fill_makes_each_point_once() {
+        let at = |a: f64, z: f64| [a.cos(), a.sin(), z];
+        let mut patch: Vec<V3> = Vec::new();
+        for i in 0..16 {
+            patch.push(at(0.3 + 1.2 * i as f64 / 16.0, 0.2));
+        }
+        for i in 0..8 {
+            patch.push(at(1.5, 0.2 + 0.6 * i as f64 / 8.0));
+        }
+        for i in 0..16 {
+            patch.push(at(1.5 - 1.2 * i as f64 / 16.0, 0.8));
+        }
+        for i in 0..8 {
+            patch.push(at(0.3, 0.8 - 0.6 * i as f64 / 8.0));
+        }
+        let face = Face {
+            loops: vec![patch],
+            surface: Surface::Spline(revolved()),
+            reversed: false,
+            color: None,
+            material: None,
+        };
+        let mut prm = param_of(&face).expect("a surface");
+        let seen: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<[u64; 2], usize>>> =
+            Default::default();
+        let inner = std::mem::replace(&mut prm.eval, Box::new(|_, _| [0.0; 3]));
+        prm.eval = {
+            let seen = seen.clone();
+            Box::new(move |u, v| {
+                *seen
+                    .borrow_mut()
+                    .entry([u.to_bits(), v.to_bits()])
+                    .or_default() += 1;
+                inner(u, v)
+            })
+        };
+        let mut out = Vec::new();
+        curved_flat(&face, &prm, &mut out);
+        assert!(out.len() > 100, "{} triangles", out.len());
+        let seen = seen.borrow();
+        let twice = seen.values().filter(|&&n| n > 1).count();
+        assert_eq!(
+            twice,
+            0,
+            "{twice} of {} points made more than once",
+            seen.len()
+        );
     }
 
     /// The fill gives each corner the surface's normal there, as `smooth`

@@ -3461,6 +3461,10 @@ fn permute<T>(v: &mut [T], order: &[(u32, u32)]) {
     }
 }
 
+/// The `ent` of a triangle [`WorldScene::new`] drops, until it is cut off.
+/// Above every Morton code, so such triangles sort last.
+const DROPPED: u32 = u32::MAX;
+
 /// The Morton code (3 x 10 bits) of a point in a box.
 fn morton3(p: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> u32 {
     let spread = |mut v: u32| {
@@ -3488,17 +3492,27 @@ impl WorldScene {
         }
         // Two entities with the very same surfaces (a copy left on top of the
         // original): depth cannot tell them apart, and AutoCAD shows the later
-        // one. Only the last of each is kept.
-        {
+        // one. Only the last of each is kept: the others' triangles are marked
+        // [`DROPPED`] below, sorted last and cut off after the sort (removing
+        // them first would move every triangle after them once more).
+        let ent_runs: Vec<Vec<(u64, u64)>>;
+        let dropped: HashSet<u64> = {
             // A run of one entity's triangles (its surfaces come out
             // together): its count and the sum of its rounded corners, made
             // in parallel. The sums wrap, so the order they add in does not
             // matter.
-            let runs: Vec<Vec<(u64, usize, [i64; 3])>> = tris
+            // The same pass finds the runs of one entity and one source,
+            // which share their handle slots (below).
+            let runs: Vec<Vec<(u64, usize, [i64; 3])>>;
+            (runs, ent_runs) = tris
                 .par_chunks(SCENE_CHUNK)
                 .map(|c| {
                     let mut out: Vec<(u64, usize, [i64; 3])> = Vec::new();
+                    let mut ent: Vec<(u64, u64)> = Vec::new();
                     for t in c {
+                        if ent.last() != Some(&(t.top, t.source)) {
+                            ent.push((t.top, t.source));
+                        }
                         if !matches!(out.last(), Some(r) if r.0 == t.top) {
                             out.push((t.top, 0, [0; 3]));
                         }
@@ -3511,9 +3525,9 @@ impl WorldScene {
                             }
                         }
                     }
-                    out
+                    (out, ent)
                 })
-                .collect();
+                .unzip();
             let mut key_of: HashMap<u64, (usize, [i64; 3])> = HashMap::new();
             // The entities in the order their first triangles come.
             let mut order: Vec<u64> = Vec::new();
@@ -3531,24 +3545,12 @@ impl WorldScene {
             for h in &order {
                 last.insert(key_of[h], *h);
             }
-            let dropped: HashSet<u64> = order
+            order
                 .iter()
                 .copied()
                 .filter(|h| last[&key_of[h]] != *h)
-                .collect();
-            if !dropped.is_empty() {
-                // Decided once per run of one entity's triangles.
-                let mut prev: Option<(u64, bool)> = None;
-                tris.retain(|t| match prev {
-                    Some((top, keep)) if top == t.top => keep,
-                    _ => {
-                        let keep = !dropped.contains(&t.top);
-                        prev = Some((t.top, keep));
-                        keep
-                    }
-                });
-            }
-        }
+                .collect()
+        };
         let mut ids = Vec::new();
         let mut index = HashMap::new();
         let mut tops = Vec::new();
@@ -3572,9 +3574,24 @@ impl WorldScene {
                 }
             }
         };
-        for t in &mut tris {
-            t.ent = ent_of(t.top, t.source);
-        }
+        // The triangles' runs (found above) are given their slots in order
+        // (the order things are first seen names them), then written in
+        // parallel, in the same pass as the box of the triangles kept.
+        let run_ents: Vec<Vec<[u32; 2]>> = ent_runs
+            .iter()
+            .map(|c| {
+                c.iter()
+                    .map(|&(top, source)| {
+                        if !dropped.is_empty() && dropped.contains(&top) {
+                            [DROPPED; 2]
+                        } else {
+                            ent_of(top, source)
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        drop(ent_runs);
         for l in &mut lines {
             l.ent = ent_of(l.top, l.source);
         }
@@ -3596,11 +3613,23 @@ impl WorldScene {
             f64::NEG_INFINITY,
             f64::NEG_INFINITY,
         ];
-        let mut bbox = tris
-            .par_chunks(SCENE_CHUNK)
-            .map(|c| {
-                let mut b = EMPTY;
+        let (gone, mut bbox) = tris
+            .par_chunks_mut(SCENE_CHUNK)
+            .zip(run_ents.par_iter())
+            .map(|(c, ents)| {
+                let (mut run, mut cur, mut gone, mut b) = (0usize, None, 0usize, EMPTY);
                 for t in c {
+                    if cur != Some((t.top, t.source)) {
+                        if cur.is_some() {
+                            run += 1;
+                        }
+                        cur = Some((t.top, t.source));
+                    }
+                    t.ent = ents[run];
+                    if t.ent[0] == DROPPED {
+                        gone += 1;
+                        continue;
+                    }
                     for p in &t.p {
                         for k in 0..3 {
                             b[k] = b[k].min(p[k]);
@@ -3608,9 +3637,10 @@ impl WorldScene {
                         }
                     }
                 }
-                b
+                (gone, b)
             })
-            .reduce(|| EMPTY, merge);
+            .reduce(|| (0, EMPTY), |x, y| (x.0 + y.0, merge(x.1, y.1)));
+        drop(run_ents);
         let line_box = lines
             .par_chunks(SCENE_CHUNK)
             .map(|c| {
@@ -3636,6 +3666,9 @@ impl WorldScene {
             .par_iter()
             .enumerate()
             .map(|(i, t)| {
+                if t.ent[0] == DROPPED {
+                    return (DROPPED, i as u32);
+                }
                 let c: [f64; 3] =
                     std::array::from_fn(|k| (t.p[0][k] + t.p[1][k] + t.p[2][k]) / 3.0);
                 (morton3(c, lo, hi), i as u32)
@@ -3643,6 +3676,8 @@ impl WorldScene {
             .collect();
         order.par_sort_unstable();
         permute(&mut tris, &order);
+        drop(order);
+        tris.truncate(tris.len() - gone);
         let mut order: Vec<(u32, u32)> = lines
             .par_iter()
             .enumerate()
@@ -9285,6 +9320,21 @@ mod tests {
                 [l.top, l.source]
             );
         }
+        // The kept triangles in Morton order of their middles, ties in the
+        // order they came.
+        let (lo, hi) = ([bbox[0], bbox[1], bbox[2]], [bbox[3], bbox[4], bbox[5]]);
+        let mut want: Vec<&WorldTri> = tris.iter().filter(|t| kept.contains(&t.top)).collect();
+        want.sort_by_key(|t| {
+            let c: [f64; 3] = std::array::from_fn(|k| (t.p[0][k] + t.p[1][k] + t.p[2][k]) / 3.0);
+            morton3(c, lo, hi)
+        });
+        assert!(
+            scene
+                .tris
+                .iter()
+                .zip(want)
+                .all(|(a, b)| (a.top, a.source, a.p) == (b.top, b.source, b.p))
+        );
     }
 
     #[test]
@@ -10507,5 +10557,81 @@ mod solid_memo_tests {
             let n = doc.solid_tris(o).len();
             assert_eq!(doc.solid_has_surface(o), n > 0, "{h:X}");
         }
+    }
+}
+
+#[cfg(test)]
+mod permute_tests {
+    use super::*;
+
+    /// A shuffled `0..n` (xorshift: the same every run).
+    fn shuffled(n: usize, mut seed: u64) -> Vec<u32> {
+        let mut v: Vec<u32> = (0..n as u32).collect();
+        for i in (1..n).rev() {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            v.swap(i, (seed % (i as u64 + 1)) as usize);
+        }
+        v
+    }
+
+    /// What `permute` must give: the gathered copy.
+    fn gathered(v: &[u64], order: &[(u32, u32)]) -> Vec<u64> {
+        order.iter().map(|&(_, s)| v[s as usize]).collect()
+    }
+
+    #[test]
+    fn permuting_gives_the_gathered_order() {
+        for n in [0, 1, 2, 7, 1000, 100_003] {
+            let src = shuffled(n, 0x9e37_79b9_7f4a_7c15 ^ n as u64);
+            let order: Vec<(u32, u32)> = src
+                .iter()
+                .enumerate()
+                .map(|(k, &s)| (k as u32, s))
+                .collect();
+            let v: Vec<u64> = (0..n as u64).map(|i| i * 31 + 7).collect();
+            let mut w = v.clone();
+            permute(&mut w, &order);
+            assert_eq!(w, gathered(&v, &order), "n {n}");
+        }
+    }
+
+    #[test]
+    fn permuting_a_sorted_morton_order_matches_the_gathered_one() {
+        // Keys with long runs of ties, as triangles of one small part have,
+        // and the dropped triangles' key, above every Morton code.
+        let n = 200_000usize;
+        let keys: Vec<u32> = (0..n)
+            .map(|i| match i % 1013 {
+                0..=5 => DROPPED,
+                _ => (((i / 97) as u32).wrapping_mul(2_654_435_761)) >> 12,
+            })
+            .collect();
+        let mut order: Vec<(u32, u32)> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| (k, i as u32))
+            .collect();
+        order.sort_unstable();
+        let v: Vec<u64> = (0..n as u64).collect();
+        let mut w = v.clone();
+        permute(&mut w, &order);
+        assert_eq!(w, gathered(&v, &order));
+        let gone = keys.iter().filter(|&&k| k == DROPPED).count();
+        assert!(w[n - gone..].iter().all(|&i| keys[i as usize] == DROPPED));
+    }
+
+    #[test]
+    fn identity_and_reversal_are_put_in_place() {
+        let n = 50_000usize;
+        let v: Vec<u64> = (0..n as u64).collect();
+        let same: Vec<(u32, u32)> = (0..n as u32).map(|i| (i, i)).collect();
+        let back: Vec<(u32, u32)> = (0..n as u32).map(|i| (i, n as u32 - 1 - i)).collect();
+        let mut w = v.clone();
+        permute(&mut w, &same);
+        assert_eq!(w, v);
+        permute(&mut w, &back);
+        assert_eq!(w, gathered(&v, &back));
     }
 }

@@ -1349,6 +1349,23 @@ impl NurbsSurface {
     }
 
     fn normal_n<const N: usize>(&self, u: f64, v: f64) -> V3 {
+        let (_, su, sv) = self.derivs_n::<N>(u, v);
+        cross(su, sv)
+    }
+
+    /// The point at (u, v) and the two partial derivatives there (along u,
+    /// then v), from one pass over the control points: what a search for the
+    /// parameters of a point needs, for the price of about two [`Self::eval`]s.
+    /// All zero where the weights cancel.
+    pub fn derivs(&self, u: f64, v: f64) -> (V3, V3, V3) {
+        if self.degree[0] < 8 && self.degree[1] < 8 {
+            self.derivs_n::<8>(u, v)
+        } else {
+            self.derivs_n::<26>(u, v)
+        }
+    }
+
+    fn derivs_n<const N: usize>(&self, u: f64, v: f64) -> (V3, V3, V3) {
         let (iu, bu, du) = self.basis_d::<N>(0, u);
         let (iv, bv, dv) = self.basis_d::<N>(1, v);
         let (pu, pv) = (self.degree[0], self.degree[1]);
@@ -1374,12 +1391,12 @@ impl NurbsSurface {
             }
         }
         if w.abs() < 1e-300 {
-            return [0.0; 3];
+            return ([0.0; 3], [0.0; 3], [0.0; 3]);
         }
         let s = [a[0] / w, a[1] / w, a[2] / w];
         let su: V3 = std::array::from_fn(|k| (au[k] - wu * s[k]) / w);
         let sv: V3 = std::array::from_fn(|k| (av[k] - wv * s[k]) / w);
-        cross(su, sv)
+        (s, su, sv)
     }
 
     /// The point on the surface at parameters (`u`, `v`).
@@ -2449,6 +2466,39 @@ mod tests {
             assert!(dot > 1.0 - 1e-5, "({u}, {v}): {got:?} against {want:?}");
         }
     }
+
+    #[test]
+    fn derivatives_are_the_point_and_its_slopes() {
+        // A rational degree 3 x 2 patch with an inner knot along u.
+        let ku = vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let mut ctrl = Vec::new();
+        for j in 0..3 {
+            for i in 0..5 {
+                let (x, y) = (i as f64, j as f64);
+                ctrl.push([
+                    x + 0.2 * y,
+                    y - 0.1 * x * x,
+                    (x * 1.3 - y * 0.7).cos() + 0.25 * x * y,
+                    0.7 + 0.3 * ((i + j) % 3) as f64,
+                ]);
+            }
+        }
+        let nb = NurbsSurface::new([3, 2], [ku, kv], [5, 3], ctrl, [false, false]);
+        let near = |a: V3, b: V3, tol: f64| (0..3).all(|k| (a[k] - b[k]).abs() <= tol);
+        for &(u, v) in &[(0.13, 0.27), (0.4, 0.5), (0.41, 0.9), (0.77, 0.05)] {
+            let (s, su, sv) = nb.derivs(u, v);
+            assert!(near(s, nb.eval(u, v), 1e-12), "({u}, {v}): {s:?}");
+            assert_eq!(cross(su, sv), nb.normal(u, v));
+            let h = 1e-6;
+            let fd = |a: V3, b: V3| -> V3 { std::array::from_fn(|k| (a[k] - b[k]) / (2.0 * h)) };
+            let fu = fd(nb.eval(u + h, v), nb.eval(u - h, v));
+            let fv = fd(nb.eval(u, v + h), nb.eval(u, v - h));
+            assert!(near(su, fu, 1e-6), "({u}, {v}): {su:?} against {fu:?}");
+            assert!(near(sv, fv, 1e-6), "({u}, {v}): {sv:?} against {fv:?}");
+        }
+    }
+
     #[test]
     fn a_circle_swept_along_a_line_is_a_cylinder() {
         let toks = vec![

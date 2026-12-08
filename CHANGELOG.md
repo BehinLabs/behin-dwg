@@ -7,6 +7,10 @@ may change the Rust API.
 
 ## [Unreleased]
 
+### Added
+- `NurbsSurface::derivs`: the point and both partial derivatives at
+  (u, v), from one pass over the control points.
+
 ### Changed
 - Faster opening: unaligned bytes and bit fields are read with shifts instead
   of a bit or byte at a time, and the pages of R2004 to R2018 and R2007
@@ -28,6 +32,14 @@ may change the Rust API.
   build kept instead of tessellating every solid again on a big model (the
   whole run 2.8 times faster on one), and whether a solid has surfaces is
   found once per solid.
+- Faster shaded 3D scenes and spline faces: the triangles of a duplicate
+  entity are dropped by the spatial sort (sorted last and cut off) instead of
+  by a pass of their own, the scene's handle slots and box come from passes it
+  already made, a fill's strips share the column between them (its edge
+  crossings and its points are found once, not by each strip), and a
+  spline's points come with their normals from one pass over its control
+  points. Shaded builds of big models are 5 to 7% faster and use 4 to 7%
+  less CPU, with the same output.
 
 ## [0.1.2] - 2026-12-01
 
