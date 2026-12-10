@@ -7,7 +7,7 @@ may change the Rust API.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-08
+## [0.2.0] - 2026-12-10
 
 ### Changed (breaking)
 - `WorldTri` no longer has the fields `top` and `source`: its `ent` (indices
