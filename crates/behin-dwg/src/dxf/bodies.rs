@@ -169,32 +169,52 @@ impl DxfBody for Ltype {
         for d in &mut self.dashes {
             s.num(49, &mut d.length)?;
             s.num(74, &mut d.shape_flag)?;
-            if d.shape_flag != 0 || s.is_reading() {
-                if d.shape_flag & 2 == 0 || s.is_reading() {
-                    s.num(75, &mut d.shape_code)?;
+            if s.is_reading() {
+                // A simple dash has none of these: take them only while the
+                // next unread tag is one, in any order. Searching the record
+                // would take a later dash's.
+                d.scale = 1.0;
+                let mut text = String::new();
+                loop {
+                    if s.has(75, false) {
+                        s.num(75, &mut d.shape_code)?;
+                    } else if s.has(340, false) {
+                        s.handle(340, &mut d.shapefile)?;
+                    } else if s.has(46, false) {
+                        s.num(46, &mut d.scale)?;
+                    } else if s.has(50, false) {
+                        s.angle(50, &mut d.rotation)?;
+                    } else if s.has(44, false) {
+                        s.num(44, &mut d.offset.x)?;
+                    } else if s.has(45, false) {
+                        s.num(45, &mut d.offset.y)?;
+                    } else if s.has(9, false) {
+                        s.str(9, &mut text)?;
+                    } else {
+                        break;
+                    }
                 }
-                if d.shape_flag & 2 != 0 && !s.is_reading() {
-                    let mut zero = 0i16;
-                    s.num(75, &mut zero)?;
+                // Text dashes: the text lives in the strings area at the
+                // offset held in the shape code.
+                if !text.is_empty() {
+                    d.shape_flag |= 2;
+                    d.shape_code = ltype_put_text(&mut self.strings_area, &text, wide, v);
                 }
+            } else if d.shape_flag != 0 {
+                let mut code = if d.shape_flag & 2 == 0 {
+                    d.shape_code
+                } else {
+                    0
+                };
+                s.num(75, &mut code)?;
                 s.handle_opt(340, &mut d.shapefile)?;
                 s.num_or(46, &mut d.scale, 1.0)?;
                 s.angle(50, &mut d.rotation)?;
                 s.num(44, &mut d.offset.x)?;
                 s.num(45, &mut d.offset.y)?;
-                if d.shape_flag & 2 != 0 || s.is_reading() {
-                    // Text dashes: the text lives in the strings area at the
-                    // offset held in the shape code.
-                    let mut text = if s.is_reading() {
-                        String::new()
-                    } else {
-                        ltype_text(&self.strings_area, d.shape_code, wide)
-                    };
+                if d.shape_flag & 2 != 0 {
+                    let mut text = ltype_text(&self.strings_area, d.shape_code, wide);
                     s.str_opt(9, &mut text)?;
-                    if s.is_reading() && !text.is_empty() {
-                        d.shape_flag |= 2;
-                        d.shape_code = ltype_put_text(&mut self.strings_area, &text, wide, v);
-                    }
                 }
             }
         }
@@ -1855,7 +1875,8 @@ fn hatch_segment<S: DxfIo>(s: &mut S, seg: &mut Segment) -> Result<()> {
                 for _ in 0..nc.clamp(0, 1 << 20) {
                     let mut p = (Point2::default(), 1.0);
                     s.point2(10, &mut p.0)?;
-                    if *rational {
+                    // A weight may be left out (1): read only the point's own.
+                    if *rational && s.has(42, false) {
                         s.num(42, &mut p.1)?;
                     }
                     control_points.push(p);
@@ -1872,9 +1893,21 @@ fn hatch_segment<S: DxfIo>(s: &mut S, seg: &mut Segment) -> Result<()> {
                 }
             }
             if s.version() >= Version::R2010 {
-                s.list(97, fit_points, |s, p| s.point2(11, p))?;
-                if !fit_points.is_empty() || s.is_reading() {
+                // Reading: the fit data and tangents only if they follow the
+                // edge. Otherwise a 97 would be the path's count of boundary
+                // objects, and 12/13 the tangents of a later edge.
+                let reading = s.is_reading();
+                if !reading || s.has(97, false) {
+                    s.list(97, fit_points, |s, p| s.point2(11, p))?;
+                }
+                if !reading && !fit_points.is_empty() {
                     s.point2(12, start_tangent)?;
+                    s.point2(13, end_tangent)?;
+                }
+                if reading && s.has(12, false) {
+                    s.point2(12, start_tangent)?;
+                }
+                if reading && s.has(13, false) {
                     s.point2(13, end_tangent)?;
                 }
             }
@@ -1914,7 +1947,8 @@ impl DxfBody for Hatch {
                 }
                 for (pt, b) in &mut p.polyline {
                     s.point2(10, pt)?;
-                    if p.has_bulges {
+                    // A bulge may be left out (0): read only the vertex's own.
+                    if p.has_bulges && (!read || s.has(42, false)) {
                         s.num(42, b)?;
                     }
                 }

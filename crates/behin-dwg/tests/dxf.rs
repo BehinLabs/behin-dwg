@@ -758,3 +758,110 @@ fn owned_tags_read_as_borrowed_ones() {
         );
     }
 }
+
+/// The DXF text of a drawing with `tables` in its TABLES section and
+/// `entities` in its ENTITIES section (R2010).
+fn dxf_with(tables: &str, entities: &str) -> String {
+    format!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1024\n0\nENDSEC\n\
+         0\nSECTION\n2\nTABLES\n{tables}0\nENDSEC\n\
+         0\nSECTION\n2\nENTITIES\n{entities}0\nENDSEC\n0\nEOF\n"
+    )
+}
+
+/// A simple LTYPE dash (74 = 0) has none of the shape or text groups: they
+/// are not taken from the complex dash after it.
+#[test]
+fn ltype_dash_groups_stay_on_their_dash() {
+    use behin_dwg::objects::ObjectData;
+    let tables = "0\nTABLE\n2\nLTYPE\n70\n1\n\
+        0\nLTYPE\n5\n80\n100\nAcDbSymbolTableRecord\n100\nAcDbLinetypeTableRecord\n\
+        2\nGASLINE\n70\n0\n3\nGas\n72\n65\n73\n3\n40\n1.2\n\
+        49\n0.5\n74\n0\n\
+        49\n-0.2\n74\n2\n75\n0\n46\n0.1\n50\n0\n44\n-0.1\n45\n-0.05\n9\nGAS\n\
+        49\n-0.5\n74\n0\n\
+        0\nENDTAB\n";
+    let text = dxf_with(tables, "");
+    let (d, _) = behin_dwg::dxf::read::read(text.as_bytes(), &Default::default()).unwrap();
+    let l = d
+        .objects
+        .iter()
+        .find_map(|o| match &o.data {
+            ObjectData::Ltype(l) if l.entry.name == "GASLINE" => Some(l.clone()),
+            _ => None,
+        })
+        .expect("the GASLINE linetype");
+    let flags: Vec<i16> = l.dashes.iter().map(|d| d.shape_flag).collect();
+    assert_eq!(flags, [0, 2, 0]);
+    let lengths: Vec<f64> = l.dashes.iter().map(|d| d.length).collect();
+    assert_eq!(lengths, [0.5, -0.2, -0.5]);
+    assert_eq!((l.dashes[0].offset.x, l.dashes[0].offset.y), (0.0, 0.0));
+    assert_eq!(l.dashes[1].scale, 0.1);
+    assert_eq!((l.dashes[1].offset.x, l.dashes[1].offset.y), (-0.1, -0.05));
+    assert_eq!(l.dashes[2].scale, 1.0);
+}
+
+/// HATCH: a spline edge without fit data has no tangents (they are not taken
+/// from the next edge), and polyline bulges, which may be left out, stay on
+/// their vertex.
+#[test]
+fn hatch_edge_groups_stay_on_their_edge() {
+    use behin_dwg::objects::ObjectData;
+    use behin_dwg::objects::entities::Segment;
+    let spline = |x: f64, fit: &str| {
+        format!(
+            "72\n4\n94\n3\n73\n0\n74\n0\n95\n8\n96\n4\n\
+             40\n0\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n40\n1\n\
+             10\n{x}\n20\n0\n10\n{x}\n20\n1\n10\n{}\n20\n1\n10\n{}\n20\n0\n{fit}",
+            x + 1.0,
+            x + 1.0
+        )
+    };
+    let fitted = "97\n2\n11\n5\n21\n0\n11\n6\n21\n0\n12\n1\n22\n0\n13\n0\n23\n-1\n";
+    let entities = format!(
+        "0\nHATCH\n5\n90\n8\n0\n100\nAcDbEntity\n100\nAcDbHatch\n\
+         10\n0\n20\n0\n30\n0\n210\n0\n220\n0\n230\n1\n2\nSOLID\n70\n1\n71\n0\n91\n2\n\
+         92\n1\n93\n2\n{}{}97\n0\n\
+         92\n2\n72\n1\n73\n1\n93\n3\n10\n0\n20\n0\n10\n1\n20\n0\n42\n0.5\n10\n1\n20\n1\n97\n0\n\
+         75\n0\n76\n1\n98\n0\n",
+        spline(0.0, "97\n0\n"),
+        spline(5.0, fitted)
+    );
+    let text = dxf_with("", &entities);
+    let (d, _) = behin_dwg::dxf::read::read(text.as_bytes(), &Default::default()).unwrap();
+    let h = d
+        .entities()
+        .find_map(|o| match &o.data {
+            ObjectData::Hatch(h) => Some(h.clone()),
+            _ => None,
+        })
+        .expect("a HATCH");
+    assert_eq!(h.paths.len(), 2);
+    let tangents: Vec<_> = h.paths[0]
+        .segments
+        .iter()
+        .map(|s| match s {
+            Segment::Spline {
+                start_tangent,
+                end_tangent,
+                fit_points,
+                ..
+            } => (
+                fit_points.len(),
+                (start_tangent.x, start_tangent.y),
+                (end_tangent.x, end_tangent.y),
+            ),
+            other => panic!("not a spline edge: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        tangents,
+        [(0, (0.0, 0.0), (0.0, 0.0)), (2, (1.0, 0.0), (0.0, -1.0))]
+    );
+    let poly: Vec<_> = h.paths[1]
+        .polyline
+        .iter()
+        .map(|(p, b)| (p.x, p.y, *b))
+        .collect();
+    assert_eq!(poly, [(0.0, 0.0, 0.0), (1.0, 0.0, 0.5), (1.0, 1.0, 0.0)]);
+}

@@ -57,6 +57,15 @@ may change the Rust API.
   version, which goes through DXF: 48 of 86 test drawings had such
   polylines, up to 2,704 in one. Reading them was also quadratic in the
   vertex count: saving one drawing as R2007 took 42 s, now 8 s.
+- The same kind of fault in three other DXF records, where an optional
+  group of one item was taken from a later item:
+  - LTYPE: a simple dash took the shape or text, scale, rotation and offset
+    of the complex dash after it;
+  - HATCH: a spline edge without fit data took the tangents of a later edge
+    (and, without a fit-data count, the path's count of boundary objects); a
+    polyline path's left-out bulges and a spline edge's left-out weights were
+    taken from later vertices;
+  - TABLE: a cell without a field took the next cell's field.
 
 ### Added
 - `ShxFont::glyph_shared`: a character's strokes, worked out once and shared.

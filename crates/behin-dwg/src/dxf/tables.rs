@@ -288,14 +288,23 @@ fn grid_cell<S: DxfIo>(s: &mut S, g: &mut GridCell) -> Result<()> {
         let mut text = g.text.clone();
         value_block(s, &mut g.value, &mut text, true)?;
         g.text = text;
-        if s.is_reading() || !g.handle.is_null() {
-            s.handle_opt(344, &mut g.handle)?;
-        }
+        field_handle(s, &mut g.handle)?;
     } else {
         super::bodies::long_text(s, &mut g.text)?;
-        if s.is_reading() || !g.handle.is_null() {
-            s.handle_opt(344, &mut g.handle)?;
+        field_handle(s, &mut g.handle)?;
+    }
+    Ok(())
+}
+
+/// A cell's field (344), written when it has one. Reading takes it only if it
+/// is the cell's next group: a search would take a later cell's.
+fn field_handle<S: DxfIo>(s: &mut S, h: &mut HandleRef) -> Result<()> {
+    if s.is_reading() {
+        if s.has(344, false) {
+            s.handle(344, h)?;
         }
+    } else {
+        s.handle_opt(344, h)?;
     }
     Ok(())
 }
@@ -575,5 +584,41 @@ impl DxfBody for CellStyleMap {
     fn dxf<S: DxfIo>(&mut self, s: &mut S, _: &BodyCtx) -> Result<()> {
         s.subclass("AcDbCellStyleMap")?;
         s.list(90, &mut self.styles, named_cell_style)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dxf::io::{DxfReader, NoNames};
+    use crate::dxf::tags::{Tag, Value as TagValue};
+
+    /// Of two text cells, only the second has a field: the first does not
+    /// take it.
+    #[test]
+    fn a_cell_without_a_field_does_not_take_the_next_ones() {
+        let cell = |text: &str| {
+            vec![
+                Tag::new(171, TagValue::Short(1)),
+                Tag::new(172, TagValue::Short(0)),
+                Tag::new(173, TagValue::Short(0)),
+                Tag::new(174, TagValue::Short(0)),
+                Tag::new(175, TagValue::Long(1)),
+                Tag::new(176, TagValue::Long(1)),
+                Tag::new(177, TagValue::Short(0)),
+                Tag::new(178, TagValue::Short(0)),
+                Tag::new(145, TagValue::Real(0.0)),
+                Tag::str(1, text),
+            ]
+        };
+        let mut tags = cell("plain");
+        tags.extend(cell("linked"));
+        tags.push(Tag::new(344, TagValue::Handle(0x2A)));
+        let mut r = DxfReader::new(&tags, Version::R2004, &NoNames);
+        let (mut a, mut b) = (GridCell::default(), GridCell::default());
+        grid_cell(&mut r, &mut a).unwrap();
+        grid_cell(&mut r, &mut b).unwrap();
+        assert_eq!((a.text.as_str(), a.handle.value), ("plain", 0));
+        assert_eq!((b.text.as_str(), b.handle.value), ("linked", 0x2A));
     }
 }
