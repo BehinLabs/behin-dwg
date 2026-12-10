@@ -986,10 +986,23 @@ impl DxfBody for LwPolyline {
             let mut b = self.bulges.get(i).copied().unwrap_or(0.0);
             let mut id = self.vertex_ids.get(i).copied().unwrap_or(0);
             if s.is_reading() {
-                s.num(40, &mut w.x)?;
-                s.num(41, &mut w.y)?;
-                s.num(42, &mut b)?;
-                s.num(91, &mut id)?;
+                // Each is optional and belongs to the point before it: take
+                // them only while the next unread tag is one, in any order.
+                // Searching the subclass instead would take a later vertex's
+                // value, and scan the whole list for every absent one.
+                loop {
+                    if s.has(40, false) {
+                        s.num(40, &mut w.x)?;
+                    } else if s.has(41, false) {
+                        s.num(41, &mut w.y)?;
+                    } else if s.has(42, false) {
+                        s.num(42, &mut b)?;
+                    } else if s.has(91, false) {
+                        s.num(91, &mut id)?;
+                    } else {
+                        break;
+                    }
+                }
             } else {
                 if has_widths {
                     s.num(40, &mut w.x)?;

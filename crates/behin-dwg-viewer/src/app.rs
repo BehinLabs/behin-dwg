@@ -9517,8 +9517,8 @@ fn export_bytes(
     }
     match format {
         ExportFormat::Dwg => {
-            let (d, _) = dxf::read::read_tags(
-                &tags,
+            let (d, _) = dxf::read::read_tags_owned(
+                tags,
                 &dxf::read::ReadOptions {
                     version: Some(version),
                     dwg_out: true,

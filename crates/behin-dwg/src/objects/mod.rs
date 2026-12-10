@@ -485,11 +485,14 @@ impl Object {
             endbit_at.push(enc.data.bit_len());
             enc.data.rl(0);
         }
-        let mut this = self.clone();
-        this.data.prepare(&self.eed);
-        this.common.io(&mut enc)?;
-        this.data.io(&mut enc)?;
-        enc.rest(&mut this.rest)?;
+        // The fields go through the same `io` as reading, which takes them
+        // mutably: copy only those, not the graphics and EED written above.
+        let (mut common, mut fields, mut rest) =
+            (self.common.clone(), self.data.clone(), self.rest.clone());
+        fields.prepare(&self.eed);
+        common.io(&mut enc)?;
+        fields.io(&mut enc)?;
+        enc.rest(&mut rest)?;
 
         let mut data = enc.data;
         if v.has_string_stream() {

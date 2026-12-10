@@ -692,3 +692,69 @@ fn layers_missing_from_the_layer_table_are_created() {
         );
     }
 }
+
+/// An LWPOLYLINE's per-vertex groups are optional and belong to the point
+/// before them: a bulge given only for the second vertex stays on it (and the
+/// points keep their order), in
+/// whichever order the groups come, and a long polyline whose vertices have
+/// none is read in one pass (a search for each absent group made it quadratic).
+#[test]
+fn lwpolyline_vertex_groups_stay_on_their_vertex() {
+    use behin_dwg::objects::ObjectData;
+    let read = |vertices: &str, n: usize| {
+        let text = format!(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\n0\n100\nAcDbEntity\n\
+             100\nAcDbPolyline\n90\n{n}\n70\n0\n{vertices}0\nENDSEC\n0\nEOF\n"
+        );
+        let (d, _) = behin_dwg::dxf::read::read(text.as_bytes(), &Default::default()).unwrap();
+        d.entities()
+            .find_map(|o| match &o.data {
+                ObjectData::LwPolyline(l) => Some(l.clone()),
+                _ => None,
+            })
+            .expect("an LWPOLYLINE")
+    };
+    // Bulge and widths on the second vertex only; the id comes first there.
+    let l = read(
+        "10\n0\n20\n0\n10\n1\n20\n0\n91\n7\n42\n0.5\n40\n2\n41\n3\n10\n2\n20\n0\n",
+        3,
+    );
+    // A bulge taken from a later vertex moved the reader past points, which
+    // then came out of order.
+    assert_eq!(
+        l.points.iter().map(|p| p.x).collect::<Vec<_>>(),
+        [0.0, 1.0, 2.0]
+    );
+    assert_eq!(l.bulges, [0.0, 0.5, 0.0]);
+    assert_eq!(
+        l.widths.iter().map(|w| (w.x, w.y)).collect::<Vec<_>>(),
+        [(0.0, 0.0), (2.0, 3.0), (0.0, 0.0)]
+    );
+    assert_eq!(l.vertex_ids, [0, 7, 0]);
+
+    let n = 200_000;
+    let vertices: String = (0..n).map(|i| format!("10\n{i}\n20\n0\n")).collect();
+    let start = std::time::Instant::now();
+    let l = read(&vertices, n);
+    assert_eq!(l.points.len(), n);
+    assert_eq!(l.points[n - 1].x, (n - 1) as f64);
+    assert!(l.bulges.is_empty() && l.widths.is_empty());
+    // Quadratic, this took minutes; linear, well under a second.
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+/// Reading tags the caller hands over (moved, not copied) gives the same
+/// drawing as reading borrowed ones.
+#[test]
+fn owned_tags_read_as_borrowed_ones() {
+    for (name, d) in dwg_samples() {
+        let (tags, _) = behin_dwg::dxf::write::write_tags(&d).unwrap();
+        let (a, _) = behin_dwg::dxf::read::read_tags(&tags, &Default::default()).unwrap();
+        let (b, _) = behin_dwg::dxf::read::read_tags_owned(tags, &Default::default()).unwrap();
+        assert!(
+            a.to_bytes().unwrap() == b.to_bytes().unwrap(),
+            "{name}: the drawings differ"
+        );
+    }
+}

@@ -122,17 +122,37 @@ impl Raw {
     }
 }
 
-/// Split a section into objects at each `0` tag.
-fn groups(tags: &[Tag]) -> Vec<(String, Vec<Tag>)> {
+/// Split a section into objects at each `0` tag, moving the tags.
+fn groups(tags: Vec<Tag>) -> Vec<(String, Vec<Tag>)> {
     let mut out: Vec<(String, Vec<Tag>)> = Vec::new();
     for t in tags {
         if t.code == 0 {
             out.push((t.value.as_str().unwrap_or("").to_string(), Vec::new()));
         } else if let Some(g) = out.last_mut() {
-            g.1.push(t.clone());
+            g.1.push(t);
         }
     }
     out
+}
+
+/// The sections of a file's tags by name (the tags between `0 SECTION`,
+/// `2 <name>` and `0 ENDSEC`), moving the tags. A later section of the same
+/// name replaces an earlier one; one without `ENDSEC` runs to the end.
+fn split_sections(tags: Vec<Tag>) -> HashMap<String, Vec<Tag>> {
+    let mut sections = HashMap::new();
+    let mut it = tags.into_iter();
+    while let Some(t) = it.next() {
+        if !t.is(0, "SECTION") {
+            continue;
+        }
+        let name = it
+            .next()
+            .and_then(|n| n.value.as_str().map(str::to_string))
+            .unwrap_or_default();
+        let body: Vec<Tag> = it.by_ref().take_while(|t| !t.is(0, "ENDSEC")).collect();
+        sections.insert(name, body);
+    }
+    sections
 }
 
 /// Some writers emit the common entity groups (layer 8, linetype 6, colour 62,
@@ -338,7 +358,7 @@ pub fn read_with_progress(
     };
     let (tags, _) = super::tags::read_with_progress(data, &mut |f| report(f * 0.5))?;
     let (repaired, details) = super::tags::repairs();
-    let (drawing, mut read_report) = read_tags_with(&tags, opts, &mut |f| report(0.5 + 0.5 * f))?;
+    let (drawing, mut read_report) = read_tags_with(tags, opts, &mut |f| report(0.5 + 0.5 * f))?;
     if repaired > 0 {
         let shown = details.len().min(10);
         read_report.warnings.push(format!(
@@ -359,36 +379,23 @@ pub fn read_with_progress(
 
 /// Converts the tags of a DXF file (already split into tags) into a drawing.
 pub fn read_tags(tags: &[Tag], opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
+    read_tags_with(tags.to_vec(), opts, &mut |_| {})
+}
+
+/// [`read_tags`] for tags the caller no longer needs: they are moved into the
+/// drawing's objects instead of copied, so the file's tags are held once.
+pub fn read_tags_owned(tags: Vec<Tag>, opts: &ReadOptions) -> Result<(Drawing, ReadReport)> {
     read_tags_with(tags, opts, &mut |_| {})
 }
 
-/// [`read_tags`], reporting the fraction of the object sections read.
+/// [`read_tags_owned`], reporting the fraction of the object sections read.
 fn read_tags_with(
-    tags: &[Tag],
+    tags: Vec<Tag>,
     opts: &ReadOptions,
     progress: &mut dyn FnMut(f64),
 ) -> Result<(Drawing, ReadReport)> {
     let mut report = ReadReport::default();
-    // Sections.
-    let mut sections: HashMap<String, Vec<Tag>> = HashMap::new();
-    let mut i = 0;
-    while i < tags.len() {
-        if tags[i].is(0, "SECTION") {
-            let name = tags
-                .get(i + 1)
-                .and_then(|t| t.value.as_str())
-                .unwrap_or("")
-                .to_string();
-            let start = i + 2;
-            let end = (start..tags.len())
-                .find(|&j| tags[j].is(0, "ENDSEC"))
-                .unwrap_or(tags.len());
-            sections.insert(name, tags[start.min(end)..end].to_vec());
-            i = end + 1;
-        } else {
-            i += 1;
-        }
-    }
+    let mut sections = split_sections(tags);
     let empty = Vec::new();
     let legacy_ver = HeaderTags::parse(sections.get("HEADER").unwrap_or(&empty))
         .groups
@@ -437,7 +444,7 @@ fn read_tags_with(
 
     // Classes.
     let mut classes: Vec<Class> = Vec::new();
-    for (kind, t) in groups(sections.get("CLASSES").unwrap_or(&empty)) {
+    for (kind, t) in groups(sections.remove("CLASSES").unwrap_or_default()) {
         if kind != "CLASS" {
             continue;
         }
@@ -461,7 +468,7 @@ fn read_tags_with(
 
     // ACIS data from the R2013+ ACDSDATA section: handle → SAB.
     let mut acds: HashMap<u64, Vec<u8>> = HashMap::new();
-    for (kind, t) in groups(sections.get("ACDSDATA").unwrap_or(&empty)) {
+    for (kind, t) in groups(sections.remove("ACDSDATA").unwrap_or_default()) {
         if kind != "ACDSRECORD" || !t.iter().any(|x| x.is(2, "ASM_Data")) {
             continue;
         }
@@ -498,7 +505,7 @@ fn read_tags_with(
         ("OBJECTS", Sec::Objects),
     ] {
         let mut table: Option<String> = None;
-        for (kind, t) in groups(sections.get(name).unwrap_or(&empty)) {
+        for (kind, t) in groups(sections.remove(name).unwrap_or_default()) {
             object_done += t.len();
             progress(object_done as f64 / object_total as f64);
             match kind.as_str() {
@@ -2025,4 +2032,76 @@ pub fn not_a_drawing(data: &[u8]) -> String {
         })
         .collect();
     format!("not a DWG or DXF file (it starts with \"{head}\")")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(tags: &[Tag]) -> Vec<String> {
+        tags.iter()
+            .map(|t| format!("{}:{}", t.code, t.value.as_str().unwrap_or("?")))
+            .collect()
+    }
+
+    /// Sections are cut at `0 SECTION` / `0 ENDSEC`: tags between sections
+    /// are dropped, a repeated name keeps the later section, and a section
+    /// without `ENDSEC` runs to the end of the file.
+    #[test]
+    fn sections_are_split_by_their_markers() {
+        let s = |c: i16, v: &str| Tag::str(c, v);
+        let tags = vec![
+            s(999, "comment"),
+            s(0, "SECTION"),
+            s(2, "HEADER"),
+            s(9, "$ACADVER"),
+            s(1, "AC1015"),
+            s(0, "ENDSEC"),
+            s(999, "between"),
+            s(0, "SECTION"),
+            s(2, "ENTITIES"),
+            s(0, "LINE"),
+            s(0, "ENDSEC"),
+            s(0, "SECTION"),
+            s(2, "ENTITIES"),
+            s(0, "CIRCLE"),
+            s(0, "ENDSEC"),
+            s(0, "SECTION"),
+            s(2, "OBJECTS"),
+            s(0, "DICTIONARY"),
+            s(0, "EOF"),
+        ];
+        let sections = split_sections(tags);
+        assert_eq!(sections.len(), 3);
+        assert_eq!(names(&sections["HEADER"]), ["9:$ACADVER", "1:AC1015"]);
+        assert_eq!(names(&sections["ENTITIES"]), ["0:CIRCLE"]);
+        assert_eq!(names(&sections["OBJECTS"]), ["0:DICTIONARY", "0:EOF"]);
+        // A file that ends right after `0 SECTION`.
+        let cut = split_sections(vec![s(0, "SECTION")]);
+        assert_eq!(cut.len(), 1);
+        assert!(cut[""].is_empty());
+    }
+
+    /// Objects are cut at each `0` tag; tags before the first are dropped.
+    #[test]
+    fn groups_take_the_tags_after_each_zero() {
+        let s = |c: i16, v: &str| Tag::str(c, v);
+        let g = groups(vec![
+            s(5, "stray"),
+            s(0, "LINE"),
+            s(8, "a"),
+            s(0, "ARC"),
+            s(0, "TEXT"),
+            s(1, "hi"),
+        ]);
+        let got: Vec<(String, Vec<String>)> = g.into_iter().map(|(k, t)| (k, names(&t))).collect();
+        assert_eq!(
+            got,
+            [
+                ("LINE".to_string(), vec!["8:a".to_string()]),
+                ("ARC".to_string(), vec![]),
+                ("TEXT".to_string(), vec!["1:hi".to_string()]),
+            ]
+        );
+    }
 }

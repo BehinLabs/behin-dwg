@@ -43,8 +43,25 @@ may change the Rust API.
   no longer stops to build them when it shows the view (up to 1.2 s on a
   large model).
 
+- Reading DXF (and saving a DWG in another version, which goes through it)
+  moves the file's tags into its objects instead of copying them twice: peak
+  memory 40% lower on large DXF files (4.3 GB to 2.6 GB on one), and 13 to
+  32% lower when saving a large drawing in another version.
+- Encoding an object no longer copies its proxy graphics and extended data.
+
+### Fixed
+- LWPOLYLINE in DXF: a vertex's optional groups (widths 40/41, bulge 42,
+  id 91) are read only from that vertex. A polyline whose bulges were not
+  all written (a zero bulge may be left out) took a later vertex's bulge and
+  lost the order of its points. This also affected saving a DWG in another
+  version, which goes through DXF: 48 of 86 test drawings had such
+  polylines, up to 2,704 in one. Reading them was also quadratic in the
+  vertex count: saving one drawing as R2007 took 42 s, now 8 s.
+
 ### Added
 - `ShxFont::glyph_shared`: a character's strokes, worked out once and shared.
+- `dxf::read::read_tags_owned`: `read_tags` for tags the caller hands over,
+  which are moved into the drawing instead of copied.
 
 ## [0.2.0] - 2026-12-10
 

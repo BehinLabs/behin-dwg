@@ -545,4 +545,27 @@ mod tests {
             assert!(bytes == again, "{name}: the rewritten file differs");
         }
     }
+
+    /// Encoding copies only the fields that go through `io`: an entity's proxy
+    /// graphics and EED, written directly, still come back whole.
+    #[test]
+    fn encoded_entities_keep_graphics_and_eed() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/subset_entities.dwg");
+        let d = Drawing::open(&path).unwrap();
+        let ctx = d.ctx();
+        let mut o = d
+            .objects
+            .iter()
+            .find(|o| o.common.is_entity() && !o.eed.is_empty())
+            .or_else(|| d.objects.iter().find(|o| o.common.is_entity()))
+            .unwrap()
+            .clone();
+        o.graphics = Some((0..4000u32).map(|i| (i * 7) as u8).collect());
+        let back = Object::decode(&o.encode(ctx).unwrap(), ctx, &d.classes).unwrap();
+        assert_eq!(back.graphics, o.graphics);
+        assert_eq!(back.eed, o.eed);
+        assert_eq!(back.common, o.common);
+        assert_eq!(back.data, o.data);
+    }
 }

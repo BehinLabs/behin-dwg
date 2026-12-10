@@ -112,8 +112,8 @@ fn through(
     let e = |e: behin_dwg::Error| e.to_string();
     let (tags, _) = dxf::write::write_tags_as(d, version).map_err(e)?;
     if as_dwg {
-        let (d2, _) = dxf::read::read_tags(
-            &tags,
+        let (d2, _) = dxf::read::read_tags_owned(
+            tags,
             &dxf::read::ReadOptions {
                 version: Some(version),
                 dwg_out: true,

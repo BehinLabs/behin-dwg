@@ -254,8 +254,8 @@ fn convert_file(
         let (tags, report) = behin_dwg::dxf::write::write_tags_as(&drawing, v).map_err(fail)?;
         bar.clear();
         report_write(&report);
-        let (d, report) = behin_dwg::dxf::read::read_tags(
-            &tags,
+        let (d, report) = behin_dwg::dxf::read::read_tags_owned(
+            tags,
             &behin_dwg::dxf::read::ReadOptions {
                 version: Some(v),
                 dwg_out: true,

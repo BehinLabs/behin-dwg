@@ -537,8 +537,8 @@ pub fn build(
     match format {
         Format::Dxf => Ok(write_ascii(&tags, TextEncoding::Utf8)),
         Format::Dwg => {
-            let (drawing, _) = behin_dwg::dxf::read::read_tags(
-                &tags,
+            let (drawing, _) = behin_dwg::dxf::read::read_tags_owned(
+                tags,
                 &ReadOptions {
                     version: Some(version),
                     dwg_out: true,

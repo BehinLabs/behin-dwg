@@ -569,8 +569,8 @@ impl Drawing {
                     tags = behin_dwg::dxf::subset::keep_entities(&tags, g);
                 }
                 if format == "dwg" {
-                    let (d, _) = behin_dwg::dxf::read::read_tags(
-                        &tags,
+                    let (d, _) = behin_dwg::dxf::read::read_tags_owned(
+                        tags,
                         &behin_dwg::dxf::read::ReadOptions {
                             version: Some(v),
                             dwg_out: true,

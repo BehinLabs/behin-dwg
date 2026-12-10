@@ -12,7 +12,7 @@
 //! fields (some chosen by the options word), then the checksum.
 
 use crate::drawing::Drawing;
-use crate::dxf::read::{ReadOptions, read_tags};
+use crate::dxf::read::{ReadOptions, read_tags_owned};
 use crate::dxf::tags::{Tag, Value};
 use crate::error::{Error, Result};
 use crate::text::Codepage;
@@ -25,7 +25,7 @@ pub fn is_r12(file: &[u8]) -> bool {
 /// Read an R11/R12 DWG as a drawing (in the model of R2000).
 pub fn read(file: &[u8]) -> Result<Drawing> {
     let tags = to_tags(file)?;
-    let (drawing, _) = read_tags(&tags, &ReadOptions::default())?;
+    let (drawing, _) = read_tags_owned(tags, &ReadOptions::default())?;
     Ok(drawing)
 }
 
