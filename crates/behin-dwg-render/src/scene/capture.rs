@@ -9,6 +9,8 @@
 //! - [`EntityKey`]: per top-level entity, the count and the sum of the rounded
 //!   corners (in `f64`, as captured), which tell a copy left on top of another.
 
+use rayon::prelude::*;
+
 use super::WorldTri;
 
 /// `count` triangles in a row made from one object (`source`) of one
@@ -98,8 +100,15 @@ pub(super) fn keys_by_entity(
 
 /// The triangles captured so far, and what names and places them.
 pub(super) struct Capture {
-    pub tris: Vec<WorldTri>,
-    /// Count every triangle of `tris`, in order.
+    /// The triangles, in order, in chunks: a part's are taken whole, not
+    /// copied (they are copied once, into the scene: see [`join_runs`]).
+    chunks: Vec<Vec<WorldTri>>,
+    /// Whether the last chunk is this capture's own, which it adds to (a
+    /// part's could be large: growing it would copy it).
+    own_last: bool,
+    /// How many triangles the chunks hold.
+    n: usize,
+    /// Count every triangle, in order.
     pub runs: Vec<TriRun>,
     /// Per stretch of one top-level entity's triangles, in order.
     pub keys: Vec<(u64, EntityKey)>,
@@ -117,7 +126,9 @@ pub(super) struct Capture {
 impl Default for Capture {
     fn default() -> Self {
         Capture {
-            tris: Vec::new(),
+            chunks: Vec::new(),
+            own_last: false,
+            n: 0,
             runs: Vec::new(),
             keys: Vec::new(),
             origin: None,
@@ -174,7 +185,7 @@ impl Capture {
         let Some(o) = self.origin.filter(|_| self.shared) else {
             return false;
         };
-        if self.tris.is_empty() {
+        if self.n == 0 {
             return false;
         }
         let size = (0..3)
@@ -199,11 +210,31 @@ impl Capture {
     }
 
     pub fn len(&self) -> usize {
-        self.tris.len()
+        self.n
     }
 
-    pub fn reserve_exact(&mut self, n: usize) {
-        self.tris.reserve_exact(n);
+    /// The chunk this capture adds its triangles to.
+    fn own_chunk(&mut self) -> &mut Vec<WorldTri> {
+        if !self.own_last || self.chunks.is_empty() {
+            self.chunks.push(Vec::new());
+            self.own_last = true;
+        }
+        let last = self.chunks.len() - 1;
+        &mut self.chunks[last]
+    }
+
+    /// The triangles, chunk by chunk, in order (taken: the capture keeps its
+    /// runs and keys).
+    pub fn take_chunks(&mut self) -> Vec<Vec<WorldTri>> {
+        self.n = 0;
+        self.own_last = false;
+        std::mem::take(&mut self.chunks)
+    }
+
+    /// The triangles, in order.
+    #[cfg(test)]
+    pub fn tris(&self) -> Vec<WorldTri> {
+        self.chunks.concat()
     }
 
     /// A triangle with corners `q` (drawing coordinates) of object `source`
@@ -230,12 +261,27 @@ impl Capture {
         tri.p = q.map(|c| std::array::from_fn(|k| (c[k] - o[k]) as f32));
         push_run(&mut self.runs, top, source, o, 1);
         push_key(&mut self.keys, top, key);
-        self.tris.push(tri);
+        self.own_chunk().push(tri);
+        self.n += 1;
     }
 
     /// Takes `part`'s triangles after these (each keeps its own origin).
     pub fn append(&mut self, part: &mut Capture) {
-        self.tris.append(&mut part.tris);
+        let n = std::mem::take(&mut part.n);
+        if n < SMALL_PART {
+            // A few triangles: copied, so the chunks stay few.
+            let own = self.own_chunk();
+            for c in &mut part.chunks {
+                own.append(c);
+            }
+        } else {
+            self.chunks
+                .extend(part.chunks.drain(..).filter(|c| !c.is_empty()));
+            self.own_last = false;
+        }
+        part.chunks.clear();
+        part.own_last = false;
+        self.n += n;
         for r in part.runs.drain(..) {
             push_run(&mut self.runs, r.top, r.source, r.origin, r.count);
         }
@@ -255,8 +301,8 @@ impl Capture {
         let runs = &self.runs;
         let mut kept = vec![0usize; runs.len()];
         let (mut r, mut left) = (0usize, runs.first().map_or(0, |x| x.count));
-        // `retain` visits the items in order, once each.
-        self.tris.retain(|t| {
+        // `retain` visits the items in order, once each; the chunks in order.
+        let mut each = |t: &WorldTri| {
             while left == 0 && r + 1 < runs.len() {
                 r += 1;
                 left = runs[r].count;
@@ -267,7 +313,13 @@ impl Capture {
                 *n += 1;
             }
             k
-        });
+        };
+        for c in &mut self.chunks {
+            c.retain(&mut each);
+        }
+        self.chunks.retain(|c| !c.is_empty());
+        self.own_last = false;
+        self.n = self.chunks.iter().map(Vec::len).sum();
         let mut out = Vec::with_capacity(runs.len());
         for (run, n) in runs.iter().zip(kept) {
             push_run(&mut out, run.top, run.source, run.origin, n);
@@ -284,6 +336,118 @@ impl Capture {
             [0.0; 3]
         }
     }
+}
+
+/// A part with fewer triangles than this is copied into the capture it is
+/// appended to, not kept as chunks of its own.
+const SMALL_PART: usize = 4096;
+
+/// A join is copied in this many batches of chunks: while one is copied,
+/// it and the joined list are held, so a smaller batch holds less more.
+const JOIN_BATCHES: usize = 32;
+
+/// What one thread's stretch of a join gathered: handed to the join's list
+/// when the stretch is done.
+struct Stretch<'s, A> {
+    acc: Option<A>,
+    /// The chunk of the batch and the run (of all runs) last copied from.
+    chunk: usize,
+    run: usize,
+    sink: &'s std::sync::Mutex<Vec<A>>,
+}
+
+impl<A> Drop for Stretch<'_, A> {
+    fn drop(&mut self) {
+        if let Some(a) = self.acc.take() {
+            self.sink
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(a);
+        }
+    }
+}
+
+/// Joins `chunks` (in order; `runs` count their triangles) into one list.
+/// Each triangle is given to `each` as it is copied, with the index of its
+/// run, to change it and fold what is wanted of it into an `A` (one per
+/// stretch a thread copies, from `init`; `merge` joins them in any order).
+///
+/// Copying is limited by the memory's speed, not the processor's: making
+/// every triangle's changes as it is copied saves a pass over all of them.
+/// Every thread copies, a batch of chunks at a time, and a batch is let go
+/// once copied: the chunks and the joined list are not all held at once.
+pub(super) fn join_runs<A: Send>(
+    chunks: Vec<Vec<WorldTri>>,
+    runs: &[TriRun],
+    init: impl Fn() -> A + Sync + Send,
+    each: impl Fn(&mut A, usize, &mut WorldTri) + Sync + Send,
+    merge: impl Fn(A, A) -> A,
+) -> (Vec<WorldTri>, A) {
+    let total: usize = chunks.iter().map(Vec::len).sum();
+    // Where each run ends, counted from the first triangle.
+    let run_ends: Vec<usize> = runs
+        .iter()
+        .scan(0usize, |at, r| {
+            *at += r.count;
+            Some(*at)
+        })
+        .collect();
+    assert!(
+        run_ends.last().copied().unwrap_or(0) >= total,
+        "the runs must count every triangle"
+    );
+    let sink = std::sync::Mutex::new(Vec::new());
+    let mut out = Vec::with_capacity(total);
+    let batch = total.div_ceil(JOIN_BATCHES).max(1);
+    let mut chunks = chunks.into_iter().peekable();
+    while chunks.peek().is_some() {
+        let base = out.len();
+        let (mut group, mut starts) = (Vec::new(), vec![0usize]);
+        let mut n = 0;
+        while n < batch
+            && let Some(c) = chunks.next()
+        {
+            n += c.len();
+            starts.push(n);
+            group.push(c);
+        }
+        // A thread copies a stretch of indices in order: the chunk and the
+        // run of an index are found once per stretch, then followed.
+        out.par_extend((0..n).into_par_iter().map_init(
+            || Stretch {
+                acc: Some(init()),
+                chunk: 0,
+                run: 0,
+                sink: &sink,
+            },
+            |s, i| {
+                if i < starts[s.chunk] {
+                    s.chunk = starts.partition_point(|&e| e <= i) - 1;
+                }
+                while starts[s.chunk + 1] <= i {
+                    s.chunk += 1;
+                }
+                let at = base + i;
+                if s.run > 0 && at < run_ends[s.run - 1] {
+                    s.run = run_ends.partition_point(|&e| e <= at);
+                }
+                while run_ends[s.run] <= at {
+                    s.run += 1;
+                }
+                let mut t = group[s.chunk][i - starts[s.chunk]].clone();
+                if let Some(a) = s.acc.as_mut() {
+                    each(a, s.run, &mut t);
+                }
+                t
+            },
+        ));
+    }
+    let acc = sink
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .into_iter()
+        .fold(init(), &merge);
+    (out, acc)
 }
 
 /// The squared length of the longest edge of a triangle of corners relative
@@ -337,6 +501,107 @@ mod tests {
         assert_eq!(std::mem::size_of::<WorldTri>(), 64);
     }
 
+    /// A triangle telling where it was captured: part `p`, number `i`.
+    fn marked(p: usize, i: usize) -> WorldTri {
+        WorldTri {
+            p: [[p as f32, i as f32, 0.0]; 3],
+            ..tri()
+        }
+    }
+
+    /// Small parts (copied in) and big ones (taken as chunks), appended in
+    /// any mix, keep every triangle in order; so does keeping some after.
+    #[test]
+    fn parts_small_and_big_append_in_order() {
+        let sizes = [3, SMALL_PART + 1, 0, 1, SMALL_PART - 1, 2 * SMALL_PART, 5];
+        let mut c = Capture::default();
+        c.push(at(0.0), 1, 1, tri());
+        let mut want = c.tris();
+        assert_eq!(want[0].p[0], [0.0; 3], "the first corner is the origin");
+        for (p, &n) in sizes.iter().enumerate() {
+            let mut part = Capture::default();
+            for i in 0..n {
+                // Distinct corners (exact in `f32`), relative to the first.
+                part.push(at((p * 100_000 + i + 1) as f64), 2, p as u64, tri());
+            }
+            want.extend(part.tris());
+            c.append(&mut part);
+            assert_eq!((part.len(), part.tris().len()), (0, 0));
+            // The capture's own triangles go after the part's.
+            c.push(at((900_000 + p) as f64), 3, p as u64, tri());
+            want.extend(c.tris().last().cloned());
+        }
+        assert_eq!(c.tris(), want);
+        assert_eq!(c.len(), want.len());
+        let keep = |t: &WorldTri| t.p[0][0] as usize % 3 != 1;
+        assert!(want.iter().any(|t| !keep(t)) && want.iter().any(keep));
+        c.retain(keep);
+        want.retain(keep);
+        assert_eq!(c.tris(), want);
+        assert_eq!(c.len(), want.len());
+        assert_eq!(c.runs.iter().map(|r| r.count).sum::<usize>(), want.len());
+    }
+
+    /// Joined in parallel batches, the triangles come out in order, each
+    /// changed with its own run, and what is folded of them is all of them:
+    /// chunks of every size (empty ones too), across runs' ends.
+    #[test]
+    fn a_join_names_each_triangle_after_its_run() {
+        for sizes in [
+            vec![0usize],
+            vec![3, 0, 5],
+            vec![70_000, 0, 1, 20_000, 0, 17, 130_005],
+            vec![1; 3000],
+        ] {
+            let chunks: Vec<Vec<WorldTri>> = sizes
+                .iter()
+                .enumerate()
+                .map(|(p, &n)| (0..n).map(|i| marked(p, i)).collect())
+                .collect();
+            let total: usize = sizes.iter().sum();
+            // Runs of 1, 2, 3, ... triangles, the last cut to fit.
+            let mut runs = Vec::new();
+            let (mut at, mut len) = (0, 1);
+            while at < total {
+                let n = len.min(total - at);
+                runs.push(TriRun {
+                    top: runs.len() as u64,
+                    source: 0,
+                    origin: [0.0; 3],
+                    count: n,
+                });
+                (at, len) = (at + n, len + 1);
+            }
+            let want: Vec<WorldTri> = chunks
+                .concat()
+                .into_iter()
+                .zip(
+                    runs.iter()
+                        .enumerate()
+                        .flat_map(|(r, x)| std::iter::repeat_n(r, x.count)),
+                )
+                .map(|(mut t, r)| {
+                    t.ent = [r as u32, 7];
+                    t
+                })
+                .collect();
+            let (out, (count, sum)) = join_runs(
+                chunks,
+                &runs,
+                || (0usize, 0usize),
+                |a, r, t| {
+                    t.ent = [r as u32, 7];
+                    a.0 += 1;
+                    a.1 += r;
+                },
+                |x, y| (x.0 + y.0, x.1 + y.1),
+            );
+            assert_eq!(out, want, "{} chunks", sizes.len());
+            assert_eq!(count, total);
+            assert_eq!(sum, want.iter().map(|t| t.ent[0] as usize).sum::<usize>());
+        }
+    }
+
     #[test]
     fn runs_of_the_same_entity_source_and_origin_join_and_empty_ones_are_left_out() {
         let o = [0.0; 3];
@@ -367,10 +632,10 @@ mod tests {
         let mut b = Capture::default();
         b.push(at(-2.0), 8, 9, tri());
         a.append(&mut b);
-        assert!(b.tris.is_empty() && b.runs.is_empty() && b.keys.is_empty());
+        assert!(b.tris().is_empty() && b.runs.is_empty() && b.keys.is_empty());
         assert_eq!(a.runs, [run(7, 7, 1.0e6, 2), run(8, 9, -2.0, 1)]);
-        assert_eq!(a.tris[1].p[0], [3.0, 0.0, 0.0]);
-        assert_eq!(a.tris[2].p[1], [1.0, 0.0, 0.0]);
+        assert_eq!(a.tris()[1].p[0], [3.0, 0.0, 0.0]);
+        assert_eq!(a.tris()[2].p[1], [1.0, 0.0, 0.0]);
         assert_eq!((a.lo, a.hi), ([-2.0, 0.0, 0.0], [1.0e6 + 4.0, 1.0, 0.0]));
         assert_eq!(a.centre(), [(1.0e6 + 2.0) / 2.0, 0.5, 0.0]);
     }
@@ -383,7 +648,7 @@ mod tests {
         a.push(at(101.0), 1, 1, tri());
         let mut b = a.fork();
         b.push(at(99.0), 2, 2, tri());
-        assert_eq!(b.tris[0].p[0], [-1.0, 0.0, 0.0]);
+        assert_eq!(b.tris()[0].p[0], [-1.0, 0.0, 0.0]);
         a.append(&mut b);
         assert!(a.runs.iter().all(|r| r.origin == o));
         assert_eq!(a.scene_origin(), o);
@@ -421,7 +686,7 @@ mod tests {
             tri(),
         );
         assert_eq!(c.runs[0].origin, [4.0, 5.0, 6.0]);
-        assert_eq!(c.tris[0].p[2], [0.0, 1.0, 0.0]);
+        assert_eq!(c.tris()[0].p[2], [0.0, 1.0, 0.0]);
         assert_eq!(Capture::default().centre(), [0.0; 3]);
     }
 
@@ -474,7 +739,7 @@ mod tests {
         // Every triangle of entity 2 and the first of 3/4 are left out.
         let gone = [2.0, 3.0, 5.0];
         c.retain(|t| !gone.contains(&f64::from(t.p[0][0])));
-        let xs: Vec<f32> = c.tris.iter().map(|t| t.p[0][0]).collect();
+        let xs: Vec<f32> = c.tris().iter().map(|t| t.p[0][0]).collect();
         assert_eq!(xs, [0.0, 1.0, 4.0, 6.0, 7.0]);
         assert_eq!(
             c.runs,
@@ -483,7 +748,7 @@ mod tests {
         assert_eq!(c.keys, keys);
         // Nothing kept: no runs.
         c.retain(|_| false);
-        assert!(c.tris.is_empty() && c.runs.is_empty());
+        assert!(c.tris().is_empty() && c.runs.is_empty());
     }
 
     #[test]

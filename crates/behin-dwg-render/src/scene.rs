@@ -15,7 +15,7 @@ mod capture;
 mod modeller;
 mod octa;
 mod order;
-use capture::{Capture, TriRun, keys_by_entity, max_edge2_rel, push_run};
+use capture::{Capture, keys_by_entity, max_edge2_rel, push_run};
 
 use crate::shx::ShxFont;
 use behin_dwg::bits::{CmColor, Handle, HandleRef, Point3};
@@ -3526,58 +3526,26 @@ impl WorldScene {
             })
         }
         let origin = capture.scene_origin();
-        let Capture {
-            mut tris,
-            mut runs,
-            keys,
-            ..
-        } = capture;
+        let mut capture = capture;
+        let chunks = capture.take_chunks();
+        let captured: usize = chunks.iter().map(Vec::len).sum();
+        let Capture { mut runs, keys, .. } = capture;
         let named: usize = runs.iter().map(|r| r.count).sum();
-        if named != tris.len() {
+        if named != captured {
             // A bug in the capture: name the rest after nothing rather than
             // read past the runs.
-            debug_assert_eq!(named, tris.len(), "the runs must count every triangle");
+            debug_assert_eq!(named, captured, "the runs must count every triangle");
             eprintln!(
-                "behin-dwg-render: {} triangles, runs name {named}; the rest are named 0",
-                tris.len()
+                "behin-dwg-render: {captured} triangles, runs name {named}; the rest are named 0"
             );
-            if named > tris.len() {
+            if named > captured {
                 runs.clear();
-                push_run(&mut runs, 0, 0, origin, tris.len());
+                push_run(&mut runs, 0, 0, origin, captured);
             } else {
-                push_run(&mut runs, 0, 0, origin, tris.len() - named);
+                push_run(&mut runs, 0, 0, origin, captured - named);
             }
         }
         let runs = runs;
-        // Where each part of SCENE_CHUNK triangles starts: its run, and how
-        // many of that run's triangles come before the part.
-        let starts: Vec<(usize, usize)> = {
-            let mut v = Vec::with_capacity(tris.len().div_ceil(SCENE_CHUNK));
-            let (mut r, mut before) = (0usize, 0usize);
-            for at in (0..tris.len()).step_by(SCENE_CHUNK) {
-                while before + runs[r].count <= at {
-                    before += runs[r].count;
-                    r += 1;
-                }
-                v.push((r, at - before));
-            }
-            v
-        };
-        // Calls `f` with the run of each triangle of part `i`.
-        fn walk<T>(runs: &[TriRun], start: (usize, usize), c: T, mut f: impl FnMut(usize, T::Item))
-        where
-            T: IntoIterator,
-        {
-            let (mut r, mut used) = start;
-            for t in c {
-                while used == runs[r].count {
-                    r += 1;
-                    used = 0;
-                }
-                used += 1;
-                f(r, t);
-            }
-        }
         // Two entities with the very same surfaces (a copy left on top of the
         // original): depth cannot tell them apart, and AutoCAD shows the later
         // one. Only the last of each is kept: the others' triangles are marked
@@ -3664,43 +3632,42 @@ impl WorldScene {
                 (d != [0.0; 3]).then_some(d)
             })
             .collect();
-        // The box relative to `origin`, then moved to drawing coordinates.
-        let (gone, mut bbox) = tris
-            .par_chunks_mut(SCENE_CHUNK)
-            .zip(starts.par_iter())
-            .map(|(c, &start)| {
-                let (mut gone, mut b) = (0usize, EMPTY);
-                walk(&runs, start, c, |r, t| {
-                    t.ent = run_ents[r];
-                    if t.ent[0] == DROPPED {
-                        gone += 1;
-                        return;
-                    }
-                    if let Some(d) = run_shift[r] {
-                        for p in &mut t.p {
-                            for k in 0..3 {
-                                p[k] = (f64::from(p[k]) + d[k]) as f32;
-                            }
-                        }
-                    }
-                    for p in &t.p {
+        // The triangles joined into one list, and in the same pass named,
+        // moved to the scene's origin and boxed (relative to `origin`, then
+        // moved to drawing coordinates).
+        let (mut tris, (gone, mut bbox)) = capture::join_runs(
+            chunks,
+            &runs,
+            || (0usize, EMPTY),
+            |(gone, b), r, t| {
+                t.ent = run_ents[r];
+                if t.ent[0] == DROPPED {
+                    *gone += 1;
+                    return;
+                }
+                if let Some(d) = run_shift[r] {
+                    for p in &mut t.p {
                         for k in 0..3 {
-                            let v = f64::from(p[k]);
-                            b[k] = b[k].min(v);
-                            b[k + 3] = b[k + 3].max(v);
+                            p[k] = (f64::from(p[k]) + d[k]) as f32;
                         }
                     }
-                });
-                (gone, b)
-            })
-            .reduce(|| (0, EMPTY), |x, y| (x.0 + y.0, merge(x.1, y.1)));
+                }
+                for p in &t.p {
+                    for k in 0..3 {
+                        let v = f64::from(p[k]);
+                        b[k] = b[k].min(v);
+                        b[k + 3] = b[k + 3].max(v);
+                    }
+                }
+            },
+            |x, y| (x.0 + y.0, merge(x.1, y.1)),
+        );
         for k in 0..3 {
             bbox[k] += origin[k];
             bbox[k + 3] += origin[k];
         }
         drop(run_ents);
         drop(run_shift);
-        drop(starts);
         drop(runs);
         let line_box = lines
             .par_chunks(SCENE_CHUNK)
@@ -4974,10 +4941,8 @@ impl<'a> Builder<'a> {
                 })
                 .collect()
         };
-        // The joined list at its final size at once: growing it by doubling
-        // holds the old and the new while a big model's is copied.
-        self.capture
-            .reserve_exact(parts.iter().map(|p| p.capture.len()).sum());
+        // The parts' triangles are taken as they are: copied once, into the
+        // scene (see [`capture::join_runs`]).
         for part in parts {
             self.absorb(part);
         }
@@ -5642,8 +5607,6 @@ impl<'a> Builder<'a> {
                     c
                 })
                 .collect();
-            self.capture
-                .reserve_exact(parts.iter().map(Capture::len).sum());
             for mut p in parts {
                 self.capture.append(&mut p);
             }
@@ -10866,7 +10829,7 @@ mod solid_memo_tests {
                 "{origin:?}: {} kept",
                 one.len()
             );
-            assert_eq!(one.tris, parts.tris, "{origin:?}");
+            assert_eq!(one.tris(), parts.tris(), "{origin:?}");
             assert_eq!(one.runs, parts.runs, "{origin:?}");
             assert_eq!(one.keys, parts.keys, "{origin:?}");
             assert_eq!((one.lo, one.hi), (parts.lo, parts.hi), "{origin:?}");

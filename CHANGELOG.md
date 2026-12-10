@@ -16,6 +16,12 @@ may change the Rust API.
 - A solid's modeller data is found in the R2013+ AcDs section by an index
   instead of a search through every record, and is no longer copied.
 - Joining the seams of curved faces uses a faster hash.
+- The surface triangles of a shaded build are copied once, into the scene,
+  where they were joined into one list and then passed over again to be
+  named, moved to the scene's origin and boxed: now all in the one copy,
+  which every thread shares. About 100 ms less per 12.5 million triangles
+  (shaded builds 4 to 5% faster), with the same scene; peak memory is about
+  the same (under 1% more at the median).
 
 ## [0.2.0] - 2026-12-10
 
