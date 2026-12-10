@@ -64,6 +64,11 @@ may change the Rust API.
   in-place permutation. The order is the same; shaded builds of big models are
   1.1 to 1.25 times faster (6.0 s to 4.7 s and 17.8 s to 15.6 s), with no extra
   memory.
+- Faster edges of curved solids: a spline edge's points are evaluated without
+  allocating, its knot span is found by binary search, a span found flat is not
+  tested again in later refinement passes, and an edge shared by two faces is
+  worked out once. The points are the same; one model's shaded build is 8%
+  faster again (15.1 s to 13.9 s).
 - Faster shaded 3D views: the scene's duplicate check, handle slots and
   bounds work per run of an entity's triangles and in parallel, and a model
   made mostly of solids is shared among threads entity by entity, so a few

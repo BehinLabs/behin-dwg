@@ -1437,17 +1437,24 @@ impl Nurbs {
         let p = self.degree;
         let n = self.ctrl.len();
         let u = u.clamp(self.knots[p], self.knots[n]);
-        // The knot span.
-        let mut span = p;
-        while span + 1 < n && self.knots[span + 1] <= u {
-            span += 1;
+        // The knot span: the last of `p..n` whose knot is at or below `u`
+        // (the knots do not decrease).
+        let span = p + self.knots[p + 1..n].partition_point(|&k| k <= u);
+        // The weighted control points of the span, on the stack for any
+        // usual degree (this runs for every point of every edge).
+        const ON_STACK: usize = 16;
+        let mut stack = [[0.0; 4]; ON_STACK];
+        let mut heap = Vec::new();
+        let d: &mut [[f64; 4]] = if p < ON_STACK {
+            &mut stack[..=p]
+        } else {
+            heap.resize(p + 1, [0.0; 4]);
+            &mut heap
+        };
+        for (j, x) in d.iter_mut().enumerate() {
+            let c = self.ctrl[span - p + j];
+            *x = [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]];
         }
-        let mut d: Vec<[f64; 4]> = (0..=p)
-            .map(|j| {
-                let c = self.ctrl[span - p + j];
-                [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]
-            })
-            .collect();
         for r in 1..=p {
             for j in (r..=p).rev() {
                 let i = span - p + j;
@@ -1496,21 +1503,27 @@ impl Nurbs {
             ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
         let tol = 1e-4 * size;
         // Start with the control-point density, then bisect where the curve
-        // strays from the chord at the middle of a span.
+        // strays from the chord at the middle of a span. Each point carries
+        // whether the span it starts is settled: one that was not split keeps
+        // its ends, so it would not be split in a later pass either (the cap
+        // on points only tightens), and its middle is not evaluated again.
         let steps = 8 * (self.ctrl.len() - 1).clamp(2, 64);
-        let mut out: Vec<(f64, V3)> = (0..=steps)
+        let mut out: Vec<(f64, V3, bool)> = (0..=steps)
             .map(|i| {
                 let u = u0 + (u1 - u0) * i as f64 / steps as f64;
-                (u, at(u))
+                (u, at(u), false)
             })
             .collect();
         let mut depth = 0;
         while depth < MAX_DEPTH && out.len() < MAX_POINTS {
-            let mut next = Vec::with_capacity(out.len() * 2);
+            let mut next: Vec<(f64, V3, bool)> = Vec::with_capacity(out.len() * 2);
             let mut split = false;
             for w in out.windows(2) {
-                next.push(w[0]);
                 let (a, b) = (w[0], w[1]);
+                next.push(a);
+                if a.2 {
+                    continue;
+                }
                 let um = 0.5 * (a.0 + b.0);
                 let m = at(um);
                 let chord = [
@@ -1523,18 +1536,20 @@ impl Nurbs {
                     + (m[2] - chord[2]).powi(2))
                 .sqrt();
                 if dev > tol && next.len() + out.len() < MAX_POINTS {
-                    next.push((um, m));
+                    next.push((um, m, false));
                     split = true;
+                } else if let Some(last) = next.last_mut() {
+                    last.2 = true;
                 }
             }
-            next.push(*out.last().unwrap_or(&(u1, at(u1))));
+            next.push(*out.last().unwrap_or(&(u1, at(u1), false)));
             out = next;
             if !split {
                 break;
             }
             depth += 1;
         }
-        out.into_iter().map(|(_, p)| p).collect()
+        out.into_iter().map(|(_, p, _)| p).collect()
     }
 }
 
@@ -2054,6 +2069,19 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
     let scale = xf.map_or(1.0, |x| x.s);
     let colors = entity_colors(recs);
     let materials = entity_materials(recs);
+    // An edge between two faces is walked by both (a coedge each): its
+    // points are worked out at the first and kept for the second, which
+    // takes them (an edge of more faces is worked out again).
+    let mut edges: std::collections::HashMap<i64, Option<Vec<V3>>> =
+        std::collections::HashMap::new();
+    let mut points_of = |edge: i64, er: &Rec| match edges.remove(&edge) {
+        Some(kept) => kept,
+        None => {
+            let pts = edge_points(recs, er);
+            edges.insert(edge, pts.clone());
+            pts
+        }
+    };
     let mut out = Vec::new();
     for (fi, f) in recs.iter().enumerate().filter(|(_, r)| r.name == "face") {
         let p = f.ptrs();
@@ -2092,7 +2120,7 @@ pub fn faces_described(recs: &[Rec]) -> Vec<(Face, String)> {
                 };
                 if let Some(er) = rec_at(recs, edge)
                     && matches!(er.name.as_str(), "edge" | "tedge-edge")
-                    && let Some(mut e) = edge_points(recs, er)
+                    && let Some(mut e) = points_of(edge, er)
                 {
                     if sense_of(cr) {
                         e.reverse();
@@ -2679,6 +2707,207 @@ mod tests {
         assert!(
             (p[0] - 1.0).abs() < 1e-12 && (p[1] - 2.0).abs() < 1e-12 && (p[2] - 3.0).abs() < 1e-12
         );
+    }
+
+    /// `Nurbs::eval` as it was: the span by a linear scan, the points in a
+    /// `Vec`. The faster one must give the very same bits.
+    fn eval_by_scan(nb: &Nurbs, u: f64) -> V3 {
+        let p = nb.degree;
+        let n = nb.ctrl.len();
+        let u = u.clamp(nb.knots[p], nb.knots[n]);
+        let mut span = p;
+        while span + 1 < n && nb.knots[span + 1] <= u {
+            span += 1;
+        }
+        let mut d: Vec<[f64; 4]> = (0..=p)
+            .map(|j| {
+                let c = nb.ctrl[span - p + j];
+                [c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3]]
+            })
+            .collect();
+        for r in 1..=p {
+            for j in (r..=p).rev() {
+                let i = span - p + j;
+                let den = nb.knots[i + p - r + 1] - nb.knots[i];
+                let a = if den.abs() < 1e-300 {
+                    0.0
+                } else {
+                    (u - nb.knots[i]) / den
+                };
+                let prev = d[j - 1];
+                for (x, p) in d[j].iter_mut().zip(prev) {
+                    *x = (1.0 - a) * p + a * *x;
+                }
+            }
+        }
+        let w = d[p][3];
+        if w.abs() < 1e-300 {
+            [d[p][0], d[p][1], d[p][2]]
+        } else {
+            [d[p][0] / w, d[p][1] / w, d[p][2] / w]
+        }
+    }
+
+    #[test]
+    fn curve_points_match_the_linear_span_search_bit_for_bit() {
+        // Clamped knot vectors with inner knots repeated, rational weights,
+        // and a degree above what fits on the stack.
+        for (degree, inner) in [
+            (1usize, vec![0.25, 0.5, 0.5, 0.75]),
+            (2, vec![0.1, 0.4, 0.4, 0.9]),
+            (3, vec![0.2, 0.2, 0.2, 0.5, 0.6, 0.6, 0.8]),
+            (3, vec![]),
+            (17, vec![0.3, 0.7]),
+        ] {
+            let mut knots = vec![0.0; degree + 1];
+            knots.extend(&inner);
+            knots.extend(vec![1.0; degree + 1]);
+            let n = knots.len() - degree - 1;
+            let ctrl: Vec<[f64; 4]> = (0..n)
+                .map(|i| {
+                    let t = i as f64;
+                    [
+                        t.sin() * 3.0,
+                        t.cos() * 2.0 + t,
+                        t * 0.5,
+                        0.5 + (i % 3) as f64 * 0.25,
+                    ]
+                })
+                .collect();
+            let nb = Nurbs {
+                degree,
+                knots: knots.clone(),
+                ctrl,
+            };
+            let mut us: Vec<f64> = (0..=1000).map(|i| i as f64 / 1000.0).collect();
+            us.extend(&knots);
+            us.extend([-0.5, 1.5, -0.0, f64::MIN_POSITIVE]);
+            for u in us {
+                let (a, b) = (nb.eval(u), eval_by_scan(&nb, u));
+                assert_eq!(
+                    a.map(f64::to_bits),
+                    b.map(f64::to_bits),
+                    "degree {degree} u {u}"
+                );
+            }
+        }
+    }
+
+    /// `Nurbs::sample` as it was: every span's middle evaluated in every pass.
+    fn sample_every_pass(nb: &Nurbs, u0: f64, u1: f64) -> Vec<V3> {
+        const MAX_POINTS: usize = 2048;
+        const MAX_DEPTH: u32 = 12;
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for c in &nb.ctrl {
+            for k in 0..3 {
+                lo[k] = lo[k].min(c[k]);
+                hi[k] = hi[k].max(c[k]);
+            }
+        }
+        let size =
+            ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
+        let tol = 1e-4 * size;
+        let steps = 8 * (nb.ctrl.len() - 1).clamp(2, 64);
+        let mut out: Vec<(f64, V3)> = (0..=steps)
+            .map(|i| {
+                let u = u0 + (u1 - u0) * i as f64 / steps as f64;
+                (u, nb.eval(u))
+            })
+            .collect();
+        let mut depth = 0;
+        while depth < MAX_DEPTH && out.len() < MAX_POINTS {
+            let mut next = Vec::with_capacity(out.len() * 2);
+            let mut split = false;
+            for w in out.windows(2) {
+                next.push(w[0]);
+                let (a, b) = (w[0], w[1]);
+                let um = 0.5 * (a.0 + b.0);
+                let m = nb.eval(um);
+                let chord: V3 = std::array::from_fn(|k| (a.1[k] + b.1[k]) / 2.0);
+                let dev = ((m[0] - chord[0]).powi(2)
+                    + (m[1] - chord[1]).powi(2)
+                    + (m[2] - chord[2]).powi(2))
+                .sqrt();
+                if dev > tol && next.len() + out.len() < MAX_POINTS {
+                    next.push((um, m));
+                    split = true;
+                }
+            }
+            next.push(*out.last().unwrap_or(&(u1, nb.eval(u1))));
+            out = next;
+            if !split {
+                break;
+            }
+            depth += 1;
+        }
+        out.into_iter().map(|(_, p)| p).collect()
+    }
+
+    #[test]
+    fn settled_spans_are_not_refined_again_and_the_points_are_the_same() {
+        // A gentle curve (few passes), a tight one (many), and a long
+        // zigzag that reaches the cap on points.
+        let curve = |degree: usize, n: usize, f: &dyn Fn(f64) -> [f64; 4]| {
+            let inner = n - degree - 1;
+            let mut knots = vec![0.0; degree + 1];
+            knots.extend((1..=inner).map(|i| i as f64 / (inner + 1) as f64));
+            knots.extend(vec![1.0; degree + 1]);
+            Nurbs {
+                degree,
+                knots,
+                ctrl: (0..n).map(|i| f(i as f64)).collect(),
+            }
+        };
+        let gentle = curve(3, 6, &|t| [t, (t * 0.3).sin(), 0.0, 1.0]);
+        let tight = curve(3, 12, &|t| {
+            [
+                t.cos() * (1.0 + t),
+                t.sin() * (1.0 + t),
+                t * 0.1,
+                1.0 + (t * 0.7).sin() * 0.4,
+            ]
+        });
+        let zigzag = curve(2, 400, &|t| {
+            [
+                t,
+                if (t as usize).is_multiple_of(2) {
+                    0.0
+                } else {
+                    50.0
+                },
+                (t * 0.01).sin(),
+                1.0,
+            ]
+        });
+        for (name, nb) in [("gentle", gentle), ("tight", tight), ("zigzag", zigzag)] {
+            for (u0, u1) in [(0.0, 1.0), (0.2, 0.7), (0.9, 0.95)] {
+                let (a, b) = (nb.sample(u0, u1), sample_every_pass(&nb, u0, u1));
+                assert_eq!(a.len(), b.len(), "{name} {u0}..{u1}");
+                for (p, q) in a.iter().zip(&b) {
+                    assert_eq!(
+                        p.map(f64::to_bits),
+                        q.map(f64::to_bits),
+                        "{name} {u0}..{u1}"
+                    );
+                }
+            }
+        }
+        let zz = curve(2, 400, &|t| {
+            [
+                t,
+                if (t as usize).is_multiple_of(2) {
+                    0.0
+                } else {
+                    50.0
+                },
+                0.0,
+                1.0,
+            ]
+        });
+        // The cap counts the points of the pass before as well, so a pass
+        // stops short of 2048; 400 peaks would need several thousand.
+        let n = zz.sample(0.0, 1.0).len();
+        assert!((1900..2048).contains(&n), "the zigzag reaches the cap: {n}");
     }
 
     #[test]
