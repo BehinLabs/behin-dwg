@@ -12,6 +12,7 @@ use std::sync::Arc;
 use behin_dwg::Drawing;
 
 mod capture;
+mod octa;
 mod order;
 use capture::{Capture, TriRun, keys_by_entity, max_edge2_rel, push_run};
 
@@ -3347,8 +3348,9 @@ pub struct WorldTri {
     /// (see [`WorldScene::corners`] for drawing coordinates).
     pub p: [[f32; 3]; 3],
     /// The surface normal at each corner (the GPU lights per corner, so a
-    /// curved surface shades smoothly).
-    pub vn: [[f32; 3]; 3],
+    /// curved surface shades smoothly), packed in four bytes each (see
+    /// [`WorldTri::normals`] and [`WorldTri::pack_normal`]).
+    pub vn: [[i16; 2]; 3],
     /// The colour before shading and the opacity, 0xAARRGGBB: alpha 255 for
     /// a solid surface, less for glass (see [`WorldTri::rgb`],
     /// [`WorldTri::alpha`]).
@@ -3372,12 +3374,24 @@ impl WorldTri {
         (self.argb >> 24) as u8
     }
 
+    /// The unit normal at each corner.
+    pub fn normals(&self) -> [[f32; 3]; 3] {
+        self.vn.map(octa::unpack)
+    }
+
+    /// The direction `n` as [`WorldTri::vn`] stores it (octahedral, within
+    /// about 0.005°), or `None` when `n` has no direction (zero or not
+    /// finite).
+    pub fn pack_normal(n: [f64; 3]) -> Option<[i16; 2]> {
+        octa::pack(n)
+    }
+
     /// The face's normal for flat lighting (not of unit length): the mean of
     /// the corner normals (a flat face's are its own normal; a curved one's
     /// mean is its normal near the middle), else, when they cancel out, the
     /// normal the corners make.
     pub fn normal(&self) -> [f32; 3] {
-        let n = self.vn;
+        let n = self.normals();
         let m: [f32; 3] = std::array::from_fn(|k| n[0][k] + n[1][k] + n[2][k]);
         if m.iter().map(|v| v * v).sum::<f32>() > 1e-12 {
             return m;
@@ -4259,10 +4273,15 @@ fn split_long(tris: &mut Vec<WorldTri>) {
                 ((f64::from(t.p[i][m]) + f64::from(t.p[j][m])) / 2.0) as f32
             });
             // The normal at the middle: the mean of the two ends'.
-            let vm: [f32; 3] = {
-                let s: [f32; 3] = std::array::from_fn(|m| t.vn[i][m] + t.vn[j][m]);
+            let vm: [i16; 2] = {
+                let (a, b) = (octa::unpack(t.vn[i]), octa::unpack(t.vn[j]));
+                let s: [f64; 3] = std::array::from_fn(|m| f64::from(a[m]) + f64::from(b[m]));
                 let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
-                if l > 1e-12 { s.map(|x| x / l) } else { t.vn[i] }
+                if l > 1e-6 {
+                    octa::pack(s).unwrap_or(t.vn[i])
+                } else {
+                    t.vn[i]
+                }
             };
             for (pa, pb, na, nb) in [(t.p[i], mid, t.vn[i], vm), (mid, t.p[j], vm, t.vn[j])] {
                 stack.push(WorldTri {
@@ -5522,7 +5541,7 @@ impl<'a> Builder<'a> {
             look.source,
             WorldTri {
                 p: [[0.0; 3]; 3],
-                vn: vn.map(lin).map(|v| v.map(|x| x as f32)),
+                vn: octa::pack_corners(vn.map(lin), &q),
                 argb: (u32::from(alpha) << 24) | (base & 0x00FF_FFFF),
                 layer: look.layer,
                 ent: [0, 0],
@@ -9317,10 +9336,37 @@ mod tests {
     fn plain_tri() -> WorldTri {
         WorldTri {
             p: [[0.0; 3]; 3],
-            vn: [[0.0, 0.0, 1.0]; 3],
+            // +Z, packed.
+            vn: [[0, 0]; 3],
             argb: 0xFF00_0000,
             layer: 0,
             ent: [0, 0],
+        }
+    }
+
+    #[test]
+    fn cut_triangles_carry_their_corner_normals_between_the_ends() {
+        let pack = |n: [f64; 3]| WorldTri::pack_normal(n).expect("a direction");
+        let (z, x) = (pack([0.0, 0.0, 1.0]), pack([1.0, 0.0, 0.0]));
+        let mut tris = vec![WorldTri {
+            p: [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            vn: [z, x, z],
+            ..plain_tri()
+        }];
+        split_long(&mut tris);
+        assert!(tris.len() > 64, "{} pieces", tris.len());
+        for t in &tris {
+            for (c, n) in t.p.iter().zip(t.normals()) {
+                let l: f32 = n.iter().map(|v| v * v).sum::<f32>().sqrt();
+                assert!((l - 1.0).abs() < 1e-5, "{n:?}");
+                // Between +Z and +X, in their plane.
+                assert!(n[1].abs() < 1e-3 && n[0] > -1e-3 && n[2] > -1e-3, "{n:?}");
+                match c {
+                    [0.0, 0.0, 0.0] | [0.0, 1.0, 0.0] => assert_eq!(n, [0.0, 0.0, 1.0]),
+                    [100.0, 0.0, 0.0] => assert_eq!(n, [1.0, 0.0, 0.0]),
+                    _ => {}
+                }
+            }
         }
     }
 

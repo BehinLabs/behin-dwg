@@ -685,10 +685,11 @@ pub fn build_world(
             let mut col = color(t.rgb(), true);
             col[3] = t.alpha();
             let layer = layer_index(t.layer, n_layers);
+            let normals = t.normals();
             for (k, v) in out.iter_mut().enumerate() {
                 *v = WVtx {
                     pos: tri_rel(t.p[k]),
-                    aux: t.vn[k],
+                    aux: normals[k],
                     color: col,
                     layer,
                     ent: t.ent,

@@ -36,11 +36,19 @@ may change the Rust API.
   - surfaces lie exactly on top of each other in a different order;
   - smooth surfaces are lit by the mean of their corner normals rather than
     by one normal per facet, so they shade smoothly, as on the GPU.
+- `WorldTri` is 64 bytes (one cache line) instead of 88: `vn` holds each
+  corner normal as two `i16` (octahedral encoding, within 0.004° of the
+  direction) instead of three `f32`. `WorldTri::normals` gives the unit
+  normals and `WorldTri::pack_normal` packs one. Peak memory of shaded builds
+  of big models is 15 to 18% lower again (2.9 GB to 2.4 GB on one model, 7.5 GB
+  to 6.4 GB on another). Software renders differ by at most one colour level,
+  except where a scaled block made the old corner normals unequal in length.
 
 ### Added
 - `WorldScene::top_of` and `WorldScene::source_of`.
 - `WorldScene::origin`, `WorldScene::corners`, `WorldTri::rgb`,
-  `WorldTri::alpha` and `WorldTri::normal`.
+  `WorldTri::alpha`, `WorldTri::normal`, `WorldTri::normals` and
+  `WorldTri::pack_normal`.
 - `NurbsSurface::derivs`: the point and both partial derivatives at
   (u, v), from one pass over the control points.
 

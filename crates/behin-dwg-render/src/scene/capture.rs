@@ -290,7 +290,8 @@ mod tests {
     fn tri() -> WorldTri {
         WorldTri {
             p: [[0.0; 3]; 3],
-            vn: [[0.0, 0.0, 1.0]; 3],
+            // +Z, packed.
+            vn: [[0, 0]; 3],
             argb: 0xFF00_0000,
             layer: 0,
             ent: [0, 0],
@@ -316,8 +317,8 @@ mod tests {
     /// handles nor `f64` corners (the runs name and place them), and stays
     /// this small.
     #[test]
-    fn a_world_triangle_is_88_bytes() {
-        assert_eq!(std::mem::size_of::<WorldTri>(), 88);
+    fn a_world_triangle_is_64_bytes_one_cache_line() {
+        assert_eq!(std::mem::size_of::<WorldTri>(), 64);
     }
 
     #[test]
