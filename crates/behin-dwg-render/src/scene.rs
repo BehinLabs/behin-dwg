@@ -12,6 +12,7 @@ use std::sync::Arc;
 use behin_dwg::Drawing;
 
 mod capture;
+mod order;
 use capture::{Capture, TriRun, keys_by_entity, max_edge2_rel, push_run};
 
 use crate::shx::ShxFont;
@@ -3514,24 +3515,6 @@ const SCENE_CHUNK: usize = 1 << 16;
 /// Items per box of a [`WorldScene`]'s picking index.
 const PICK_CHUNK: usize = 256;
 
-/// Puts `v[order[k].1]` at `k`, in place: a gathered copy of a big list (the
-/// triangles of a large model are gigabytes) doubles the memory at its peak.
-fn permute<T>(v: &mut [T], order: &[(u32, u32)]) {
-    let mut done = vec![false; v.len()];
-    for start in 0..v.len() {
-        let mut j = start;
-        while !done[j] {
-            done[j] = true;
-            let s = order[j].1 as usize;
-            if s == start {
-                break;
-            }
-            v.swap(j, s);
-            j = s;
-        }
-    }
-}
-
 /// The `ent` of a triangle [`WorldScene::new`] drops, until it is cut off.
 /// Above every Morton code, so such triangles sort last.
 const DROPPED: u32 = u32::MAX;
@@ -3764,34 +3747,31 @@ impl WorldScene {
             std::array::from_fn(|k| lo[k] - origin[k]),
             std::array::from_fn(|k| hi[k] - origin[k]),
         );
-        // Sorted by key and index only (the items are big), then gathered.
-        let mut order: Vec<(u32, u32)> = tris
+        // In Morton order of their centres, ties in capture order.
+        let keys: Vec<u32> = tris
             .par_iter()
-            .enumerate()
-            .map(|(i, t)| {
+            .map(|t| {
                 if t.ent[0] == DROPPED {
-                    return (DROPPED, i as u32);
+                    return DROPPED;
                 }
                 let c: [f64; 3] = std::array::from_fn(|k| {
                     (f64::from(t.p[0][k]) + f64::from(t.p[1][k]) + f64::from(t.p[2][k])) / 3.0
                 });
-                (morton3(c, rlo, rhi), i as u32)
+                morton3(c, rlo, rhi)
             })
             .collect();
-        order.par_sort_unstable();
-        permute(&mut tris, &order);
-        drop(order);
+        order::sort_by_key(&mut tris, &keys);
+        drop(keys);
         tris.truncate(tris.len() - gone);
-        let mut order: Vec<(u32, u32)> = lines
+        let keys: Vec<u32> = lines
             .par_iter()
-            .enumerate()
-            .map(|(i, l)| {
+            .map(|l| {
                 let c: [f64; 3] = std::array::from_fn(|k| (l.a[k] + l.b[k]) / 2.0);
-                (morton3(c, lo, hi), i as u32)
+                morton3(c, lo, hi)
             })
             .collect();
-        order.par_sort_unstable();
-        permute(&mut lines, &order);
+        order::sort_by_key(&mut lines, &keys);
+        drop(keys);
         let boxes = |pts: &mut dyn Iterator<Item = [f64; 3]>| -> ([f64; 3], [f64; 3]) {
             let (mut mn, mut mx) = ([f64::MAX; 3], [f64::MIN; 3]);
             for p in pts {
@@ -10787,81 +10767,5 @@ mod tri_run_tests {
         }
         let o = scene.origin;
         assert!((o[0] - x0).abs() < 1.0 && (o[1] - y0).abs() < 1.0, "{o:?}");
-    }
-}
-
-#[cfg(test)]
-mod permute_tests {
-    use super::*;
-
-    /// A shuffled `0..n` (xorshift: the same every run).
-    fn shuffled(n: usize, mut seed: u64) -> Vec<u32> {
-        let mut v: Vec<u32> = (0..n as u32).collect();
-        for i in (1..n).rev() {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            v.swap(i, (seed % (i as u64 + 1)) as usize);
-        }
-        v
-    }
-
-    /// What `permute` must give: the gathered copy.
-    fn gathered(v: &[u64], order: &[(u32, u32)]) -> Vec<u64> {
-        order.iter().map(|&(_, s)| v[s as usize]).collect()
-    }
-
-    #[test]
-    fn permuting_gives_the_gathered_order() {
-        for n in [0, 1, 2, 7, 1000, 100_003] {
-            let src = shuffled(n, 0x9e37_79b9_7f4a_7c15 ^ n as u64);
-            let order: Vec<(u32, u32)> = src
-                .iter()
-                .enumerate()
-                .map(|(k, &s)| (k as u32, s))
-                .collect();
-            let v: Vec<u64> = (0..n as u64).map(|i| i * 31 + 7).collect();
-            let mut w = v.clone();
-            permute(&mut w, &order);
-            assert_eq!(w, gathered(&v, &order), "n {n}");
-        }
-    }
-
-    #[test]
-    fn permuting_a_sorted_morton_order_matches_the_gathered_one() {
-        // Keys with long runs of ties, as triangles of one small part have,
-        // and the dropped triangles' key, above every Morton code.
-        let n = 200_000usize;
-        let keys: Vec<u32> = (0..n)
-            .map(|i| match i % 1013 {
-                0..=5 => DROPPED,
-                _ => (((i / 97) as u32).wrapping_mul(2_654_435_761)) >> 12,
-            })
-            .collect();
-        let mut order: Vec<(u32, u32)> = keys
-            .iter()
-            .enumerate()
-            .map(|(i, &k)| (k, i as u32))
-            .collect();
-        order.sort_unstable();
-        let v: Vec<u64> = (0..n as u64).collect();
-        let mut w = v.clone();
-        permute(&mut w, &order);
-        assert_eq!(w, gathered(&v, &order));
-        let gone = keys.iter().filter(|&&k| k == DROPPED).count();
-        assert!(w[n - gone..].iter().all(|&i| keys[i as usize] == DROPPED));
-    }
-
-    #[test]
-    fn identity_and_reversal_are_put_in_place() {
-        let n = 50_000usize;
-        let v: Vec<u64> = (0..n as u64).collect();
-        let same: Vec<(u32, u32)> = (0..n as u32).map(|i| (i, i)).collect();
-        let back: Vec<(u32, u32)> = (0..n as u32).map(|i| (i, n as u32 - 1 - i)).collect();
-        let mut w = v.clone();
-        permute(&mut w, &same);
-        assert_eq!(w, v);
-        permute(&mut w, &back);
-        assert_eq!(w, gathered(&v, &back));
     }
 }

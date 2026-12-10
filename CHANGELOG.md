@@ -50,6 +50,12 @@ may change the Rust API.
   sections are decoded and decompressed in parallel, a batch at a time.
   Opening is 1.2 to 2 times faster; the decoded drawing is unchanged.
 - Faster writing of bit fields: up to a byte at a time instead of a bit.
+- Faster scene sorting: the scene puts its triangles in spatial order with an
+  in-place radix partition, one serial pass over the top bits of the keys and
+  the rest in parallel, instead of a parallel sort of the keys and a serial
+  in-place permutation. The order is the same; shaded builds of big models are
+  1.1 to 1.25 times faster (6.0 s to 4.7 s and 17.8 s to 15.6 s), with no extra
+  memory.
 - Faster shaded 3D views: the scene's duplicate check, handle slots and
   bounds work per run of an entity's triangles and in parallel, and a model
   made mostly of solids is shared among threads entity by entity, so a few
