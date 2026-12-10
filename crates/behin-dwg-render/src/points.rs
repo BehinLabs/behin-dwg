@@ -511,9 +511,11 @@ mod tests {
             decimals: 2,
             ..Default::default()
         };
+        // The bare POINT is described by its layer: 0, which the reader
+        // creates for a file without a LAYER table (as AutoCAD does).
         assert_eq!(
             points_csv(&pts, &o),
-            "1,200.25,100.50,10.00,\"Oak, big\"\n2,5.00,0.00,,\n3,2.00,1.00,3.14,MH\n"
+            "1,200.25,100.50,10.00,\"Oak, big\"\n2,5.00,0.00,,0\n3,2.00,1.00,3.14,MH\n"
         );
     }
 
@@ -603,9 +605,11 @@ mod tests {
             decimals: 0,
             ..Default::default()
         };
+        // The block is on layer 0, which the reader creates for a file
+        // without a LAYER table (as AutoCAD does).
         assert_eq!(
             points_csv(&survey_points(&d, 0), &o),
-            "9,2,1,,TR,tree,SVPT,\n"
+            "9,2,1,,TR,tree,SVPT,0\n"
         );
     }
 }

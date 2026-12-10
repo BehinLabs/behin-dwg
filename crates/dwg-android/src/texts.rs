@@ -72,8 +72,9 @@ mod tests {
         let hits = d.search_texts(0, "pit".into(), 10);
         assert_eq!(hits.len(), 1, "{hits:?}");
         assert_eq!(hits[0].text, "Hello Pit");
-        // The bare fixture has no layer table, so the layer is unresolved.
-        assert_eq!(hits[0].layer, "");
+        // The bare fixture has no LAYER table: the reader creates the layer the
+        // text is on (as AutoCAD does), so it is named.
+        assert_eq!(hits[0].layer, "0");
         // The whole string reads too.
         assert_eq!(d.search_texts(0, "hello pit".into(), 10).len(), 1);
     }

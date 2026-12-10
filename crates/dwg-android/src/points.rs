@@ -222,9 +222,12 @@ mod tests {
             handles: vec![0x401, 0x100],
         };
         assert_eq!(d.points_in_scope(0, only.clone()), 1);
+        // The bare fixture has no LAYER table: its points are on layer 0, which
+        // the reader creates (as AutoCAD does), and a bare POINT is described by
+        // its layer.
         assert_eq!(
             d.points_csv(0, only, csv_options(1.0), None).unwrap(),
-            "1;40.0;30.0;;\n"
+            "1;40.0;30.0;;0\n"
         );
         // A selection that is no point exports nothing, which is an error to show.
         assert!(
@@ -245,7 +248,10 @@ mod tests {
         let csv = two_points()
             .points_csv(0, PointScope::All, csv_options(2.0), None)
             .unwrap();
-        assert_eq!(csv, "1;40.0;20.0;10.0;\n2;80.0;60.0;;\n");
+        // The bare fixture has no LAYER table: its points are on layer 0, which
+        // the reader creates (as AutoCAD does), and a bare POINT is described by
+        // its layer.
+        assert_eq!(csv, "1;40.0;20.0;10.0;0\n2;80.0;60.0;;0\n");
     }
 
     #[test]
@@ -263,7 +269,10 @@ mod tests {
         let mut fine = csv_options(1.0);
         fine.decimals = 3;
         let csv = d.points_csv(0, PointScope::All, fine, Some(g)).unwrap();
-        assert_eq!(csv, "1;0.020;0.010;0.005;\n2;0.040;0.030;;\n");
+        // The bare fixture has no LAYER table: its points are on layer 0, which
+        // the reader creates (as AutoCAD does), and a bare POINT is described by
+        // its layer.
+        assert_eq!(csv, "1;0.020;0.010;0.005;0\n2;0.040;0.030;;0\n");
     }
 
     #[test]
