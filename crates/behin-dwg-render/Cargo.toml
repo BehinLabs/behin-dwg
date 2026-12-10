@@ -1,6 +1,6 @@
 [package]
 name = "behin-dwg-render"
-version = "0.2.0"
+version = "0.2.1"
 description = "Scene building, shading and vector export (SVG, PDF, GeoJSON, KML) for .dwg and .dxf drawings"
 edition.workspace = true
 license.workspace = true

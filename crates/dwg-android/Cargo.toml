@@ -1,6 +1,6 @@
 [package]
 name = "dwg-android"
-version = "0.2.0"
+version = "0.2.1"
 description = "Android bindings (UniFFI, Kotlin) for opening and drawing .dwg and .dxf files"
 edition.workspace = true
 license.workspace = true

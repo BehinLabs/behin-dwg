@@ -3,7 +3,7 @@
 # Builds the working tree this file lives in (packaging/arch/ of the
 # repository), not a release tarball:  cd packaging/arch && makepkg -f
 pkgname=behin-dwg-tools
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc='DWG/DXF reader and writer library, behin-dwg CLI and behin-dwg-view desktop viewer'
 arch=('x86_64')

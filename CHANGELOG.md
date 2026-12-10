@@ -7,6 +7,8 @@ may change the Rust API.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
 ### Changed
 - Faster shaded builds of models with very large solids: a solid's
   triangles (over 32,768) are made into the scene's in parallel parts, where
@@ -196,7 +198,8 @@ First public release.
 - A read-only GDAL/OGR driver (`gdal-plugin/`) and an Android app
   (`android/`), shipped outside crates.io.
 
-[Unreleased]: https://github.com/BehinLabs/behin-dwg/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/BehinLabs/behin-dwg/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/BehinLabs/behin-dwg/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/BehinLabs/behin-dwg/compare/v0.1.0...v0.1.1
