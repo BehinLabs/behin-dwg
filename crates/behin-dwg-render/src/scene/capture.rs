@@ -152,6 +152,22 @@ impl Capture {
         }
     }
 
+    /// Whether a corner has been given (else the first one sets the origin).
+    pub fn has_origin(&self) -> bool {
+        self.origin.is_some()
+    }
+
+    /// An empty capture for the triangles that come next in this one, made
+    /// apart: its corners are relative to this one's origin, as if pushed
+    /// here (a part of a capture with no origin yet takes its own).
+    pub fn part(&self) -> Capture {
+        Capture {
+            origin: self.origin,
+            shared: self.shared,
+            ..Default::default()
+        }
+    }
+
     /// Whether the corners are too far from a shared origin for `f32` to
     /// keep the model's detail (an origin from stale saved extents).
     pub fn far_from_origin(&self) -> bool {

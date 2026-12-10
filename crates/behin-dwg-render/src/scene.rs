@@ -12,6 +12,7 @@ use std::sync::Arc;
 use behin_dwg::Drawing;
 
 mod capture;
+mod modeller;
 mod octa;
 mod order;
 use capture::{Capture, TriRun, keys_by_entity, max_edge2_rel, push_run};
@@ -930,7 +931,7 @@ pub struct Document {
     material_alpha: HashMap<u64, u8>,
     /// The AcDs section (R2013+: the modeller data of solids), read on
     /// first use.
-    data_storage: std::sync::OnceLock<Option<behin_dwg::sections::datastorage::DataStorage>>,
+    modeller: std::sync::OnceLock<modeller::Modeller>,
     /// The triangles of each solid (by handle), which no view changes.
     tess_cache: std::sync::Mutex<HashMap<u64, Arc<Vec<crate::shade::Tri>>>>,
     /// The triangles in `tess_cache`: a big model's would be gigabytes, so
@@ -1555,7 +1556,7 @@ impl Document {
             materials,
             material_names,
             material_alpha,
-            data_storage: std::sync::OnceLock::new(),
+            modeller: std::sync::OnceLock::new(),
             tess_cache: Default::default(),
             tess_tris: Default::default(),
             tess_counts: Default::default(),
@@ -2571,16 +2572,19 @@ impl Document {
         })
     }
 
+    /// The drawing's modeller data, indexed on first use.
+    fn modeller(&self) -> &modeller::Modeller {
+        self.modeller
+            .get_or_init(|| modeller::Modeller::read(&self.drawing))
+    }
+
     /// The edges of a REGION, 3DSOLID or BODY as 3D polylines: from the
     /// AcDs section for R2013+, else from the object's own modeller data.
     /// The faces of a solid, region or surface (see [`behin_dwg::acis::faces`]).
     pub fn solid_faces(&self, o: &Object) -> Vec<behin_dwg::acis::Face> {
-        let ds = self
-            .data_storage
-            .get_or_init(|| self.drawing.data_storage().and_then(|r| r.ok()));
         match self
-            .drawing
-            .modeller_data(o, ds.as_ref())
+            .modeller()
+            .bytes(&self.drawing, o)
             .and_then(|b| behin_dwg::acis::parse(&b).ok())
         {
             Some(recs) => behin_dwg::acis::faces(&recs),
@@ -2694,12 +2698,9 @@ impl Document {
     /// The edges of a solid or surface: polylines of 3D points, each with the colour the model
     /// gives it (`None`: the entity's own).
     pub fn solid_wires(&self, o: &Object) -> Vec<(Vec<[f64; 3]>, Option<u32>)> {
-        let ds = self
-            .data_storage
-            .get_or_init(|| self.drawing.data_storage().and_then(|r| r.ok()));
         match self
-            .drawing
-            .modeller_data(o, ds.as_ref())
+            .modeller()
+            .bytes(&self.drawing, o)
             .and_then(|b| behin_dwg::acis::parse(&b).ok())
         {
             Some(recs) => behin_dwg::acis::wires(&recs),
@@ -3000,42 +3001,7 @@ impl Document {
         // what is drawn (checked after): else each part has its own origin.
         let hint = self.saved_extents_centre(block);
         let capture = |origin: Option<[f64; 3]>| {
-            let mut b = Builder {
-                view: Affine::IDENTITY,
-                reuse: None,
-                skip_world: false,
-                capture: origin.map_or_else(Capture::default, Capture::sharing),
-                lod: self.detail_lod(),
-                min_edge2: 0.0,
-                capturing: true,
-                capture_lines: Vec::new(),
-                fast: false,
-                gpu: false,
-                doc: self,
-                g: Geometry::default(),
-                unsupported: BTreeMap::new(),
-                missing_layer: 0,
-                missing_block: HashSet::new(),
-                stack: Vec::new(),
-                truncated: false,
-                degenerate: 0,
-                viewports,
-                model: None,
-                vp_warning: None,
-                uses_model: false,
-                dims_without_block: Vec::new(),
-                progress: None,
-                top_block: block,
-                shaded,
-                tris: Vec::new(),
-                line_z: Vec::new(),
-                keep_z: false,
-                heights: Vec::new(),
-                z_range: None,
-                cur_material: None,
-                cur_alpha: 255,
-                rec: None,
-            };
+            let mut b = Builder::capturing(self, block, viewports, shaded, origin);
             let top = Ctx {
                 layer: NO_LAYER,
                 color: FOREGROUND,
@@ -4373,6 +4339,71 @@ struct Builder<'a> {
 }
 
 /// One entity's resolved appearance and placement.
+/// A solid with at least twice this many triangles has them made into world
+/// triangles in parallel parts of this many (see
+/// [`Builder::shade_solid_tris`]).
+const PAR_CAPTURE: usize = 16 * 1024;
+
+/// What making a world triangle needs of the builder: a copy threads share.
+#[derive(Clone, Copy)]
+struct Paint<'p> {
+    doc: &'p Document,
+    xf: &'p Affine,
+    min_edge2: f64,
+    alpha: u8,
+    color: u32,
+    layer: u32,
+}
+
+impl Paint<'_> {
+    /// Triangle `p` (normals `vn` at its corners), in drawing coordinates,
+    /// and the world triangle it makes (corners not yet set): `None` when
+    /// every edge is shorter than the builder keeps.
+    fn tri(
+        &self,
+        p: [[f64; 3]; 3],
+        vn: [[f64; 3]; 3],
+        material: Option<u64>,
+        face_color: Option<u32>,
+    ) -> Option<([[f64; 3]; 3], WorldTri)> {
+        let xf = self.xf;
+        let lin = |n: [f64; 3]| {
+            [
+                xf.a * n[0] + xf.c * n[1] + xf.g * n[2],
+                xf.b * n[0] + xf.d * n[1] + xf.h * n[2],
+                xf.i * n[0] + xf.j * n[1] + xf.k * n[2],
+            ]
+        };
+        // In drawing coordinates (the view is the identity while capturing).
+        let q: [[f64; 3]; 3] = std::array::from_fn(|k| xf.apply3(p[k]));
+        if self.min_edge2 > 0.0 && max_edge2(&q) < self.min_edge2 {
+            return None;
+        }
+        // The material's diffuse colour, else the colour the model gives the
+        // face, else the entity's colour.
+        let base = match material.and_then(|h| self.doc.materials.get(&h)) {
+            Some(&rgb) => rgb,
+            None => match face_color.and_then(aci_rgb) {
+                Some(rgb) => rgb,
+                None if self.color == FOREGROUND || self.color == BACKGROUND => 0xB4BCCC,
+                None => self.color,
+            },
+        };
+        let alpha = match material.and_then(|h| self.doc.material_alpha.get(&h)) {
+            Some(&m) => (m as u32 * self.alpha as u32 / 255) as u8,
+            None => self.alpha,
+        };
+        let t = WorldTri {
+            p: [[0.0; 3]; 3],
+            vn: octa::pack_corners(vn.map(lin), &q),
+            argb: (u32::from(alpha) << 24) | (base & 0x00FF_FFFF),
+            layer: self.layer,
+            ent: [0, 0],
+        };
+        Some((q, t))
+    }
+}
+
 struct Look<'x> {
     layer: u32,
     color: u32,
@@ -4716,6 +4747,54 @@ impl<'a> Builder<'a> {
 
     /// A builder for a part of the top-level entities: the same settings, and
     /// nothing built yet.
+    /// A builder that captures `block`'s surfaces and lines for the world
+    /// scene, with corners relative to `origin` when given (see
+    /// [`Capture::sharing`]).
+    fn capturing(
+        doc: &'a Document,
+        block: u64,
+        viewports: bool,
+        shaded: bool,
+        origin: Option<[f64; 3]>,
+    ) -> Builder<'a> {
+        Builder {
+            view: Affine::IDENTITY,
+            reuse: None,
+            skip_world: false,
+            capture: origin.map_or_else(Capture::default, Capture::sharing),
+            lod: doc.detail_lod(),
+            min_edge2: 0.0,
+            capturing: true,
+            capture_lines: Vec::new(),
+            fast: false,
+            gpu: false,
+            doc,
+            g: Geometry::default(),
+            unsupported: BTreeMap::new(),
+            missing_layer: 0,
+            missing_block: HashSet::new(),
+            stack: Vec::new(),
+            truncated: false,
+            degenerate: 0,
+            viewports,
+            model: None,
+            vp_warning: None,
+            uses_model: false,
+            dims_without_block: Vec::new(),
+            progress: None,
+            top_block: block,
+            shaded,
+            tris: Vec::new(),
+            line_z: Vec::new(),
+            keep_z: false,
+            heights: Vec::new(),
+            z_range: None,
+            cur_material: None,
+            cur_alpha: 255,
+            rec: None,
+        }
+    }
+
     fn fork(&self) -> Builder<'a> {
         Builder {
             doc: self.doc,
@@ -5505,48 +5584,75 @@ impl<'a> Builder<'a> {
         if self.skip_world {
             return;
         }
-        let xf = look.xf;
-        let lin = |n: [f64; 3]| {
-            [
-                xf.a * n[0] + xf.c * n[1] + xf.g * n[2],
-                xf.b * n[0] + xf.d * n[1] + xf.h * n[2],
-                xf.i * n[0] + xf.j * n[1] + xf.k * n[2],
-            ]
-        };
-        // In drawing coordinates (the view is the identity while capturing).
-        let q: [[f64; 3]; 3] = std::array::from_fn(|k| xf.apply3(p[k]));
-        if self.min_edge2 > 0.0 && max_edge2(&q) < self.min_edge2 {
-            return;
+        if let Some((q, t)) = self.paint(look).tri(p, vn, self.cur_material, face_color) {
+            self.capture.push(q, look.top, look.source, t);
         }
-        // The material's diffuse colour, else the colour the model gives the
-        // face, else the entity's colour.
-        let base = match self.cur_material.and_then(|h| self.doc.materials.get(&h)) {
-            Some(&rgb) => rgb,
-            None => match face_color.and_then(aci_rgb) {
-                Some(rgb) => rgb,
-                None if look.color == FOREGROUND || look.color == BACKGROUND => 0xB4BCCC,
-                None => look.color,
-            },
+    }
+
+    /// What making a world triangle needs of this builder and `look`.
+    fn paint<'p>(&'p self, look: &'p Look) -> Paint<'p> {
+        Paint {
+            doc: self.doc,
+            xf: look.xf,
+            min_edge2: self.min_edge2,
+            alpha: self.cur_alpha,
+            color: look.color,
+            layer: look.layer,
+        }
+    }
+
+    /// A solid's (cached) triangles, as [`Builder::shade_tri_smooth`] gives
+    /// each one, the face's own material replacing `entity_material`. One
+    /// solid can have millions: past [`PAR_CAPTURE`] they are made in
+    /// parallel parts, joined in order, so the triangles, their runs and
+    /// keys are those of one serial pass.
+    fn shade_solid_tris(
+        &mut self,
+        tris: &[crate::shade::Tri],
+        look: &Look,
+        entity_material: Option<u64>,
+    ) {
+        let one = |b: &mut Builder, t: &crate::shade::Tri| {
+            b.cur_material = t.material.or(entity_material);
+            b.shade_tri_smooth(t.p, t.vn.unwrap_or([t.n; 3]), look, t.color);
         };
-        let alpha = match self
-            .cur_material
-            .and_then(|h| self.doc.material_alpha.get(&h))
-        {
-            Some(&m) => (m as u32 * self.cur_alpha as u32 / 255) as u8,
-            None => self.cur_alpha,
-        };
-        self.capture.push(
-            q,
-            look.top,
-            look.source,
-            WorldTri {
-                p: [[0.0; 3]; 3],
-                vn: octa::pack_corners(vn.map(lin), &q),
-                argb: (u32::from(alpha) << 24) | (base & 0x00FF_FFFF),
-                layer: look.layer,
-                ent: [0, 0],
-            },
-        );
+        let mut rest = tris;
+        if !self.skip_world && tris.len() >= 2 * PAR_CAPTURE {
+            // Until the capture has its origin, serially: every part then
+            // keeps its corners relative to the one a serial pass would.
+            while !self.capture.has_origin()
+                && let Some((t, r)) = rest.split_first()
+            {
+                one(self, t);
+                rest = r;
+            }
+            let (paint, cap) = (self.paint(look), &self.capture);
+            let parts: Vec<Capture> = rest
+                .par_chunks(PAR_CAPTURE)
+                .map(|chunk| {
+                    let mut c = cap.part();
+                    for t in chunk {
+                        let material = t.material.or(entity_material);
+                        if let Some((q, w)) =
+                            paint.tri(t.p, t.vn.unwrap_or([t.n; 3]), material, t.color)
+                        {
+                            c.push(q, look.top, look.source, w);
+                        }
+                    }
+                    c
+                })
+                .collect();
+            self.capture
+                .reserve_exact(parts.iter().map(Capture::len).sum());
+            for mut p in parts {
+                self.capture.append(&mut p);
+            }
+            rest = &[];
+        }
+        for t in rest {
+            one(self, t);
+        }
+        self.cur_material = entity_material;
     }
 
     fn note_z(&mut self, z: f64) {
@@ -5701,11 +5807,7 @@ impl<'a> Builder<'a> {
                 // colour (Global): such a face takes the entity's colour, as in
                 // FERRARI BLACK.dwg, whose spoiler is red by its layer.
                 let entity_material = self.cur_material;
-                for t in tris.iter() {
-                    self.cur_material = t.material.or(entity_material);
-                    self.shade_tri_smooth(t.p, t.vn.unwrap_or([t.n; 3]), look, t.color);
-                }
-                self.cur_material = entity_material;
+                self.shade_solid_tris(&tris, look, entity_material);
                 return;
             }
         }
@@ -10674,6 +10776,131 @@ mod solid_memo_tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/data/global_material_solid.dwg");
         Document::open(&path, &[], None).expect("opens")
+    }
+
+    /// A solid's triangles as the walk had them made, one at a time.
+    fn shade_serially(b: &mut Builder, tris: &[crate::shade::Tri], look: &Look) {
+        let entity_material = b.cur_material;
+        for t in tris {
+            b.cur_material = t.material.or(entity_material);
+            b.shade_tri_smooth(t.p, t.vn.unwrap_or([t.n; 3]), look, t.color);
+        }
+        b.cur_material = entity_material;
+    }
+
+    /// A solid big enough to be made in parallel parts: its first triangles
+    /// too small to keep (the origin comes later), materials and colours
+    /// varying, some corners with normals and some without.
+    fn heavy_solid(doc: &Document) -> Vec<crate::shade::Tri> {
+        let material = doc.materials.keys().next().copied().unwrap_or(0x4D);
+        (0..2 * PAR_CAPTURE + 777)
+            .map(|i| {
+                let x = i as f64 * 0.37 + 1234.5;
+                let size = if i < 5 { 1e-6 } else { 0.5 + (i % 7) as f64 };
+                let n = [0.0, (i as f64).sin(), (i as f64).cos()];
+                crate::shade::Tri {
+                    p: [
+                        [x, 2.0, -3.0],
+                        [x + size, 2.0, -3.0],
+                        [x, 2.0 + size, (i % 11) as f64],
+                    ],
+                    n,
+                    vn: (i % 3 == 0).then_some([n, [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]]),
+                    color: (i % 5 == 0).then_some(1 + (i % 250) as u32),
+                    material: (i % 4 == 0).then_some(material),
+                }
+            })
+            .collect()
+    }
+
+    /// Made in parallel parts or one at a time, a heavy solid gives the same
+    /// triangles, runs (names and origins), entity keys and box: with an
+    /// origin every part shares and with the capture's own.
+    #[test]
+    fn a_heavy_solid_made_in_parts_is_captured_as_one_at_a_time() {
+        let doc = solids_doc();
+        let tris = heavy_solid(&doc);
+        let xf = Affine {
+            a: 0.6,
+            b: 0.8,
+            c: -0.8,
+            d: 0.6,
+            e: 100.0,
+            f: -50.0,
+            ..Affine::IDENTITY
+        };
+        let look = Look {
+            layer: 3,
+            color: 0x00AB_CDEF,
+            top: 0x51,
+            source: 0x52,
+            xf: &xf,
+            dashing: None,
+        };
+        for origin in [None, Some([90.0, -40.0, 1.0])] {
+            let make = |parallel: bool| {
+                let mut b = Builder::capturing(&doc, 0, false, true, origin);
+                b.min_edge2 = 1e-6;
+                b.cur_material = Some(0x99);
+                b.cur_alpha = 200;
+                // Something captured before, from another entity.
+                b.shade_tri(
+                    [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                    [0.0, 0.0, 1.0],
+                    &Look {
+                        top: 0x50,
+                        ..look.clone_look()
+                    },
+                );
+                if parallel {
+                    b.shade_solid_tris(&tris, &look, Some(0x99));
+                } else {
+                    shade_serially(&mut b, &tris, &look);
+                }
+                assert_eq!(b.cur_material, Some(0x99), "the entity's material is back");
+                b.capture
+            };
+            let (one, parts) = (make(false), make(true));
+            assert!(
+                one.len() > 2 * PAR_CAPTURE,
+                "{origin:?}: {} kept",
+                one.len()
+            );
+            assert_eq!(one.tris, parts.tris, "{origin:?}");
+            assert_eq!(one.runs, parts.runs, "{origin:?}");
+            assert_eq!(one.keys, parts.keys, "{origin:?}");
+            assert_eq!((one.lo, one.hi), (parts.lo, parts.hi), "{origin:?}");
+        }
+    }
+
+    /// A solid whose every triangle is too small to keep sets no origin and
+    /// captures nothing, in parts as one at a time.
+    #[test]
+    fn a_heavy_solid_with_nothing_to_keep_captures_nothing() {
+        let doc = solids_doc();
+        let tris: Vec<_> = heavy_solid(&doc)
+            .into_iter()
+            .map(|mut t| {
+                t.p[1] = t.p[0];
+                t.p[2] = t.p[0];
+                t
+            })
+            .collect();
+        let xf = Affine::IDENTITY;
+        let look = Look {
+            layer: 0,
+            color: FOREGROUND,
+            top: 1,
+            source: 1,
+            xf: &xf,
+            dashing: None,
+        };
+        let mut b = Builder::capturing(&doc, 0, false, true, None);
+        b.min_edge2 = 1e-6;
+        b.shade_solid_tris(&tris, &look, None);
+        assert_eq!(b.capture.len(), 0);
+        assert!(b.capture.runs.is_empty() && b.capture.keys.is_empty());
+        assert!(!b.capture.has_origin());
     }
 
     fn solids(doc: &Document) -> Vec<&Object> {

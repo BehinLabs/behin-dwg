@@ -1007,6 +1007,37 @@ fn find_blend_surface(
     })
 }
 
+/// A fast hasher for keys of a few words (rounded points): SipHash, the
+/// standard one, was a twentieth of a heavy model's tessellation. Keys come
+/// from the model's own points, not from anyone choosing collisions.
+#[derive(Default, Clone, Copy)]
+struct Fx(u64);
+
+impl std::hash::Hasher for Fx {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    // An array of integers comes here as its bytes: taken a word at a time,
+    // a `[i64; 3]` key is three rounds instead of twenty-four.
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.write_u64(u64::from_ne_bytes(*w));
+        }
+        for b in rest {
+            self.write_u64(u64::from(*b));
+        }
+    }
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
+    }
+    fn write_u64(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type FxBuild = std::hash::BuildHasherDefault<Fx>;
+
 /// A face that crosses the seam of a surface of revolution has the seam as
 /// an edge, walked once out and once back, which joins loops that are apart
 /// (a hole across the seam, a hub, the outline) into one. The walk is cut
@@ -1021,7 +1052,7 @@ fn find_blend_surface(
 fn split_at_doubled_edges(pts: Vec<V3>, keep_single: bool) -> Vec<Vec<V3>> {
     let key = |p: &V3| p.map(|x| (x * 1e6).round() as i64);
     let mut stack: Vec<V3> = Vec::new();
-    let mut at: std::collections::HashMap<[i64; 3], usize> = std::collections::HashMap::new();
+    let mut at: std::collections::HashMap<[i64; 3], usize, FxBuild> = Default::default();
     let mut loops = Vec::new();
     let first = pts[0];
     for q in pts.iter().chain(std::iter::once(&first)) {
@@ -2423,6 +2454,34 @@ mod tests {
         walk.extend(down.iter().rev().skip(1).cloned());
         walk.extend(ring(1.0, upper, 16).into_iter().skip(1));
         walk
+    }
+
+    /// A rounded point is hashed as its length and three words, and keys that
+    /// differ in one coordinate (or by sign) hash apart.
+    #[test]
+    fn fx_hashes_a_rounded_point_a_word_at_a_time() {
+        use std::hash::{BuildHasher, Hash, Hasher};
+        let key: [i64; 3] = [1_500_000, -2_250_000, i64::MIN + 7];
+        let mut h = Fx::default();
+        key.hash(&mut h);
+        let mut want = Fx::default();
+        want.write_u64(3);
+        for w in key {
+            want.write_u64(w as u64);
+        }
+        assert_eq!(h.finish(), want.finish());
+        let b = FxBuild::default();
+        let hashes: std::collections::HashSet<u64> = [
+            key,
+            [1_500_001, -2_250_000, i64::MIN + 7],
+            [1_500_000, 2_250_000, i64::MIN + 7],
+            [1_500_000, -2_250_000, i64::MIN + 8],
+            [-2_250_000, 1_500_000, i64::MIN + 7],
+        ]
+        .iter()
+        .map(|k| b.hash_one(k))
+        .collect();
+        assert_eq!(hashes.len(), 5);
     }
 
     #[test]

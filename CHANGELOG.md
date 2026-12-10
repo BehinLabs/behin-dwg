@@ -7,6 +7,16 @@ may change the Rust API.
 
 ## [Unreleased]
 
+### Changed
+- Faster shaded builds of models with very large solids: a solid's
+  triangles (over 32,768) are made into the scene's in parallel parts, where
+  one thread did them all while the others waited at the end of the build.
+  The scene is the same. One model builds in 4.6 s instead of 5.1 s (9%),
+  another in 14.0 s instead of 14.5 s.
+- A solid's modeller data is found in the R2013+ AcDs section by an index
+  instead of a search through every record, and is no longer copied.
+- Joining the seams of curved faces uses a faster hash.
+
 ## [0.2.0] - 2026-12-10
 
 ### Changed (breaking)
