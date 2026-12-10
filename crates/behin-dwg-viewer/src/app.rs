@@ -43,6 +43,8 @@ struct Loaded {
     /// Set when `geom` is already the shaded view from the file's angle (a
     /// 3D drawing): that angle, so the UI thread has nothing left to build.
     shaded_at: Option<(f64, f64)>,
+    /// The GPU buffers of `geom`, built by the same worker.
+    gpu: Option<Box<Prebuilt>>,
 }
 
 /// The axis a Shift-drag is held to: across (horizontal) or up and down.
@@ -87,8 +89,9 @@ enum Msg {
     Compared(Box<Result<(String, behin_dwg::compare::Diff), String>>),
     /// The extents of the layouts other than the first (for the statistics).
     Extents(Vec<Option<[f64; 4]>>),
-    /// A view built on a worker: its generation, geometry and build time.
-    Built(u64, Box<Geometry>, f64),
+    /// A view built on a worker: its generation, geometry, GPU buffers (on
+    /// the GPU path) and build time.
+    Built(u64, Box<Geometry>, Option<Box<Prebuilt>>, f64),
     /// The CPU copy of a view (for picking, snapping and fitting) built on a worker.
     CpuBuilt(CpuKey, Box<Geometry>),
 }
@@ -1075,6 +1078,9 @@ pub struct App {
     /// Bumped only when the primitives change (not when fonts go live),
     /// which is all the GPU buffers depend on.
     scene_version: u64,
+    /// GPU buffers a worker built with the geometry shown, for `sync_gpu`
+    /// (see [`Prebuilt`]).
+    prebuilt: Option<Box<Prebuilt>>,
     last_view: ([f64; 2], f64),
     view_moved: std::time::Instant,
     /// The last frame drawn, kept on the GPU (see `paint`).
@@ -1347,6 +1353,7 @@ impl App {
                 }),
             geom_version: 0,
             scene_version: 0,
+            prebuilt: None,
             last_view: ([0.0; 2], 1.0),
             view_moved: std::time::Instant::now() - SETTLE,
             snapshot: None,
@@ -1890,9 +1897,9 @@ impl App {
         self.progress = Some(progress.clone());
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         let dirs = self.shx_dirs.clone();
-        let gpu = self.gpu.is_some();
+        let (gpu, dark) = (self.gpu.is_some(), self.dark);
         std::thread::spawn(move || {
-            let r = load_file(&path, &dirs, &progress, gpu);
+            let r = load_file(&path, &dirs, &progress, gpu, dark);
             let _ = tx.send(Msg::Loaded(path, Box::new(r)));
             ctx.request_repaint();
         });
@@ -1902,7 +1909,7 @@ impl App {
         // The dialog blocks, so it runs off the UI thread too.
         let (tx, ctx2) = (self.tx.clone(), ctx.clone());
         let dirs = self.shx_dirs.clone();
-        let gpu = self.gpu.is_some();
+        let (gpu, dark) = (self.gpu.is_some(), self.dark);
         self.loading = Some("…".into());
         let progress = Arc::new(LoadProgress::default());
         self.progress = Some(progress.clone());
@@ -1913,7 +1920,7 @@ impl App {
                 .pick_file();
             match picked {
                 Some(path) => {
-                    let r = load_file(&path, &dirs, &progress, gpu);
+                    let r = load_file(&path, &dirs, &progress, gpu, dark);
                     let _ = tx.send(Msg::Loaded(path, Box::new(r)));
                 }
                 None => {
@@ -1959,6 +1966,7 @@ impl App {
                 doc,
                 geom,
                 shaded_at,
+                gpu,
             }) => {
                 self.load_error = None;
                 self.layout_extents = Vec::new();
@@ -1988,7 +1996,7 @@ impl App {
                     self.shaded = true;
                     self.view_angle = angle;
                 }
-                self.set_geometry(geom);
+                self.set_geometry_with(geom, gpu);
                 // A 3D drawing opens shaded (surfaces are what it is made of).
                 // (DWGVIEW_WIREFRAME=1, for testing, keeps a 3D file as wireframe.)
                 if is_3d
@@ -2121,6 +2129,8 @@ impl App {
             self.orbit_pending.is_some(),
             self.gpu.is_some(),
         );
+        // The ink of the layout built (a new layout starts a new build).
+        let (ink, n_layers) = (self.ink_dark(), self.layer_visible.len());
         let gen_ = self.build_gen;
         let (tx, ctx) = (self.tx.clone(), self.repaint.clone());
         std::thread::spawn(move || {
@@ -2134,9 +2144,11 @@ impl App {
                     gpu,
                 )
             });
+            let pre = gpu.then(|| Box::new(Prebuilt::new(&g, n_layers, ink)));
             let _ = tx.send(Msg::Built(
                 gen_,
                 Box::new(g),
+                pre,
                 t.elapsed().as_secs_f64() * 1e3,
             ));
             if let Some(c) = ctx {
@@ -2396,8 +2408,15 @@ impl App {
     /// Take a built layout: the canvas's shapes, what can be selected, and
     /// the fonts and scripts the text needs.
     fn set_geometry(&mut self, geom: Geometry) {
+        self.set_geometry_with(geom, None);
+    }
+
+    /// [`Self::set_geometry`], with the GPU buffers a worker built for it.
+    fn set_geometry_with(&mut self, geom: Geometry, gpu: Option<Box<Prebuilt>>) {
         self.geom_version += 1;
         self.scene_version += 1;
+        // Before anything here builds again (and shows another geometry).
+        self.prebuilt = gpu.map(|p| p.shown_as(self.scene_version));
         let key = (
             geom.world.as_ref().map(|w| w.scene.id),
             geom.prims
@@ -7538,14 +7557,7 @@ impl App {
     /// The recording the shapes were turned from, when the GPU draws them
     /// lifted from it (see `gpu::Lifted`): a view of a 3D scene.
     fn lifted_template(&self) -> Option<&Arc<behin_dwg_render::turn::Template>> {
-        // DWGVIEW_NOLIFT (testing): turn by building again, as before.
-        if std::env::var_os("DWGVIEW_NOLIFT").is_some() {
-            return None;
-        }
-        self.geom
-            .turn
-            .as_ref()
-            .filter(|_| self.geom.world.is_some())
+        lifted_of(&self.geom)
     }
 
     /// What the GPU's flat buffers hold: the geometry (its version), or the
@@ -7561,21 +7573,24 @@ impl App {
     /// changed, and hand over the layer visibility and the selection.
     fn sync_gpu(&mut self) {
         let scene_key = self.gpu_scene_key();
-        let lifted = self.lifted_template().cloned();
-        let lifted =
-            lifted
-                .as_ref()
-                .zip(self.geom.world.as_ref())
-                .map(|(t, w)| crate::gpu::Lifted {
-                    template: t,
-                    centre: w.scene.centre(),
-                });
+        let ink_dark = self.ink_dark();
+        let n_layers = self.layer_visible.len();
+        let lifted = lifted_of(&self.geom)
+            .zip(self.geom.world.as_ref())
+            .map(|(t, w)| crate::gpu::Lifted {
+                template: t,
+                centre: w.scene.centre(),
+            });
         // Lifted, the buffers hold the recorded shapes (in the same order).
         let prims: &[crate::scene::Prim] = match &lifted {
             Some(l) => l.template.prims(),
             None => &self.geom.prims,
         };
-        let ink_dark = self.ink_dark();
+        // Buffers a worker built for the geometry shown, in this ink.
+        let mut pre = self
+            .prebuilt
+            .take()
+            .filter(|p| p.fits(self.scene_version, ink_dark, n_layers));
         let Some(g) = self.gpu.as_mut() else {
             return;
         };
@@ -7584,13 +7599,10 @@ impl App {
         if let Some(wv) = &self.geom.world {
             let want = (wv.scene.id, ink_dark);
             if g.world_for != Some(want) {
-                let dark = ink_dark;
-                let data = crate::gpu::build_world(
-                    &wv.scene,
-                    self.layer_visible.len(),
-                    wv.scene.id * 2 + dark as u64,
-                    &|rgb, fill| screen_color_for(dark, rgb, fill).to_array(),
-                );
+                let data = match pre.as_mut().and_then(|p| p.world.take()) {
+                    Some(data) => data,
+                    None => world_buffers(&wv.scene, n_layers, ink_dark),
+                };
                 g.shared.set_world(data);
                 g.world_for = Some(want);
                 g.world_sel = None;
@@ -7629,34 +7641,14 @@ impl App {
         let want = (scene_key, ink_dark);
         if g.built_for != Some(want) {
             let t = std::time::Instant::now();
-            g.version += 1;
-            let dark = ink_dark;
-            let (index, data) = match &lifted {
-                Some(l) => crate::gpu::build(
-                    prims,
-                    self.layer_visible.len(),
-                    g.version,
-                    None,
-                    (prims.len(), &[]),
-                    Some(l),
-                    &|rgb, fill| screen_color_for(dark, rgb, fill).to_array(),
-                ),
-                None => crate::gpu::build(
-                    prims,
-                    self.layer_visible.len(),
-                    g.version,
-                    self.geom.bounds.map(|b| (b[2] - b[0]).max(b[3] - b[1])),
-                    (self.geom.tri_start, &self.geom.tri_z),
-                    None,
-                    &|rgb, fill| screen_color_for(dark, rgb, fill).to_array(),
-                ),
+            let (index, data) = match pre.and_then(|p| p.flat) {
+                Some(built) => built,
+                None => flat_buffers(&self.geom, n_layers, next_gpu_version(), ink_dark),
             };
+            g.version = index.version;
             g.shared.set_data(data);
-            g.shared.set_pictures(
-                Arc::new(self.geom.pictures.clone()),
-                index.origin,
-                self.layer_visible.len(),
-            );
+            g.shared
+                .set_pictures(Arc::new(self.geom.pictures.clone()), index.origin, n_layers);
             g.index = Some(Arc::new(index));
             g.built_for = Some(want);
             g.sel = None;
@@ -7766,8 +7758,7 @@ impl App {
         let mut text_sel = MeshSet::default();
         let mut seg_text: Vec<(MeshSet, MeshSet)> = Vec::new();
         for (k, &from) in starts.iter().enumerate() {
-            let mut text = MeshSet::default();
-            let mut text_lines = MeshSet::default();
+            let mut laid: Vec<(bool, LaidText)> = Vec::new();
             for p in &self.geom.prims[from..end_of(k)] {
                 let Shape::Text(t) = &p.shape else {
                     continue;
@@ -7786,9 +7777,12 @@ impl App {
                 } else {
                     cx.screen_color(p.color, false)
                 };
-                let set = if is_sel { &mut text_sel } else { &mut text };
-                self.text_mesh(painter, rect, t, color, set, &mut text_lines);
+                if let Some(l) = self.text_layout(painter, rect, t, color) {
+                    laid.push((is_sel, l));
+                }
             }
+            let (text, sel, text_lines) = Self::place_texts(&laid);
+            text_sel.append(sel);
             seg_text.push((text, text_lines));
         }
         let mut all = Vec::new();
@@ -7881,8 +7875,7 @@ impl App {
         let mut text_sel = MeshSet::default();
         let mut seg_text: Vec<(MeshSet, MeshSet)> = Vec::new();
         for (k, &from) in starts.iter().enumerate() {
-            let mut text = MeshSet::default();
-            let mut text_lines = MeshSet::default();
+            let mut laid: Vec<(bool, LaidText)> = Vec::new();
             for i in slice(&index.text, from, end_of(k)) {
                 let p = &self.geom.prims[i as usize];
                 let Shape::Text(t) = &p.shape else {
@@ -7902,9 +7895,12 @@ impl App {
                 } else {
                     cx.screen_color(p.color, false)
                 };
-                let set = if is_sel { &mut text_sel } else { &mut text };
-                self.text_mesh(painter, rect, t, color, set, &mut text_lines);
+                if let Some(l) = self.text_layout(painter, rect, t, color) {
+                    laid.push((is_sel, l));
+                }
             }
+            let (text, sel, text_lines) = Self::place_texts(&laid);
+            text_sel.append(sel);
             seg_text.push((text, text_lines));
         }
         let atlas = painter.ctx().fonts(|f| f.font_image_size());
@@ -8094,31 +8090,32 @@ impl App {
         starts
     }
 
-    /// Text as glyph meshes, scaled by the exact ratio between the wanted size
-    /// and the integer size it was laid out at. egui rasterises glyphs at
-    /// whole-pixel sizes, so asking for a continuously changing size makes the
-    /// text hop while zooming; this keeps it smooth.
+    /// Text laid out for glyph meshes, scaled by the exact ratio between the
+    /// wanted size and the integer size it was laid out at. egui rasterises
+    /// glyphs at whole-pixel sizes, so asking for a continuously changing
+    /// size makes the text hop while zooming; this keeps it smooth. `None`
+    /// when nothing of it is drawn.
     ///
     /// A text is one or more runs (a font or height change starts a new one)
-    /// placed one after another on the baseline.
-    fn text_mesh(
+    /// placed one after another on the baseline. Laying out needs the
+    /// painter's fonts, one text after another; placing the glyphs
+    /// ([`place_text`]) does not, and is most of the work.
+    fn text_layout(
         &self,
         painter: &egui::Painter,
         rect: Rect,
         t: &TextShape,
         color: Color32,
-        glyphs: &mut MeshSet,
-        lines: &mut MeshSet,
-    ) {
+    ) -> Option<LaidText> {
         // Capital height in pixels, and the em size that gives it.
         let cap = (t.height * self.view.scale) as f32;
         let em = cap / 0.72;
         let anchor = self.view.to_screen(rect, t.pos);
         if !(em.is_finite() && anchor.x.is_finite() && anchor.y.is_finite()) {
-            return;
+            return None;
         }
         if em > 1500.0 || !rect.expand(em * 60.0).contains(anchor) {
-            return;
+            return None;
         }
         let phi = -t.rotation as f32;
         let (sn, cs) = phi.sin_cos();
@@ -8133,23 +8130,14 @@ impl App {
             let w = n as f32 * em * 0.5;
             let a = anchor - rot(Vec2::new(fx * w, 0.0));
             let b = a + rot(Vec2::new(w, 0.0));
-            add_polyline(lines, &[a, b], 0.5, color.gamma_multiply(0.55));
-            return;
+            return Some(LaidText::Bar([a, b], color.gamma_multiply(0.55)));
         }
 
         // Lay out every run first: the total width places the block.
-        struct Laid {
-            galley: std::sync::Arc<egui::Galley>,
-            r: f32,
-            wf: f32,
-            shear: f32,
-            baseline: f32,
-            cap: f32,
-        }
-        let mut laid: Vec<Laid> = Vec::with_capacity(1 + t.extra.len());
-        let runs = std::iter::once((&t.text, t.height, t.style))
+        let mut runs: Vec<LaidRun> = Vec::with_capacity(1 + t.extra.len());
+        let parts = std::iter::once((&t.text, t.height, t.style))
             .chain(t.extra.iter().map(|r| (&r.text, r.height, r.style)));
-        for (text, height, style) in runs {
+        for (text, height, style) in parts {
             let cap_i = (height * self.view.scale) as f32;
             let em_i = (cap_i / 0.72).max(1.0);
             let q = em_i.round().clamp(8.0, 400.0);
@@ -8175,7 +8163,7 @@ impl App {
             // Shear (x per unit above the baseline): the oblique angle, or an
             // upright face standing in for an italic.
             let shear = style.oblique.tan() as f32 + if synth { 0.21 } else { 0.0 };
-            laid.push(Laid {
+            runs.push(LaidRun {
                 galley,
                 r,
                 wf,
@@ -8184,44 +8172,240 @@ impl App {
                 cap: cap_i,
             });
         }
-        let total: f32 = laid.iter().map(|l| l.galley.size().x * l.r * l.wf).sum();
-        let mut cursor = -fx * total;
-        for l in &laid {
-            let size = l.galley.size();
-            let ref_y = match t.v {
-                0 => l.baseline * l.r,
-                1 => l.baseline * l.r - l.cap / 2.0,
-                2 => l.baseline * l.r - l.cap,
-                _ => size.y * l.r,
-            };
-            // Top-left of this run's galley on screen.
-            let origin = anchor + rot(Vec2::new(cursor, -ref_y));
-            cursor += size.x * l.r * l.wf;
-            for row in &l.galley.rows {
-                let mesh = &row.row.visuals.mesh;
-                if mesh.is_empty() {
-                    continue;
+        let total: f32 = runs.iter().map(|l| l.galley.size().x * l.r * l.wf).sum();
+        Some(LaidText::Runs {
+            runs,
+            anchor,
+            sn,
+            cs,
+            cursor: -fx * total,
+            v: t.v,
+            color,
+        })
+    }
+
+    /// The glyph meshes of laid-out texts, in their order: `(glyphs,
+    /// selected glyphs, bars)` from `(selected, text)` pairs. Texts are
+    /// placed in parallel, in runs whose meshes are then joined in order.
+    fn place_texts(items: &[(bool, LaidText)]) -> (MeshSet, MeshSet, MeshSet) {
+        use rayon::prelude::*;
+        const RUN: usize = 256;
+        let parts: Vec<(MeshSet, MeshSet, MeshSet)> = items
+            .par_chunks(RUN)
+            .map(|run| {
+                let (mut text, mut sel, mut lines) = Default::default();
+                for (is_sel, l) in run {
+                    let set = if *is_sel { &mut sel } else { &mut text };
+                    place_text(l, set, &mut lines);
                 }
-                let m = glyphs.cur();
-                let base = m.vertices.len() as u32;
-                for v in &mesh.vertices {
-                    let g = row.pos.to_vec2() + v.pos.to_vec2();
-                    let local =
-                        Vec2::new((g.x + (l.baseline - g.y) * l.shear) * l.r * l.wf, g.y * l.r);
-                    let c = if v.color == Color32::PLACEHOLDER {
-                        color
-                    } else {
-                        v.color
-                    };
-                    m.vertices.push(egui::epaint::Vertex {
-                        pos: origin + rot(local),
-                        uv: v.uv,
-                        color: c,
-                    });
-                }
-                m.indices.extend(mesh.indices.iter().map(|i| i + base));
-            }
+                (text, sel, lines)
+            })
+            .collect();
+        let (mut text, mut sel, mut lines) =
+            (MeshSet::default(), MeshSet::default(), MeshSet::default());
+        for (t, s, l) in parts {
+            text.append(t);
+            sel.append(s);
+            lines.append(l);
         }
+        (text, sel, lines)
+    }
+}
+
+/// One run of a text, laid out ([`App::text_layout`]).
+struct LaidRun {
+    galley: std::sync::Arc<egui::Galley>,
+    /// The wanted size over the size laid out at.
+    r: f32,
+    wf: f32,
+    shear: f32,
+    baseline: f32,
+    cap: f32,
+}
+
+/// A text laid out for the screen: what placing its glyphs needs.
+enum LaidText {
+    /// Too small to read: a faint bar, and its colour.
+    Bar([Pos2; 2], Color32),
+    Runs {
+        runs: Vec<LaidRun>,
+        anchor: Pos2,
+        /// Sine and cosine of the on-screen rotation.
+        sn: f32,
+        cs: f32,
+        /// Where the first run starts along the baseline.
+        cursor: f32,
+        /// The vertical alignment.
+        v: u8,
+        color: Color32,
+    },
+}
+
+/// The glyphs of a laid-out text into `glyphs`, or its bar into `lines`.
+fn place_text(l: &LaidText, glyphs: &mut MeshSet, lines: &mut MeshSet) {
+    let (runs, anchor, sn, cs, mut cursor, v, color) = match l {
+        LaidText::Bar(ab, color) => {
+            add_polyline(lines, ab, 0.5, *color);
+            return;
+        }
+        LaidText::Runs {
+            runs,
+            anchor,
+            sn,
+            cs,
+            cursor,
+            v,
+            color,
+        } => (runs, *anchor, *sn, *cs, *cursor, *v, *color),
+    };
+    let rot = |v: Vec2| Vec2::new(v.x * cs - v.y * sn, v.x * sn + v.y * cs);
+    for l in runs {
+        let size = l.galley.size();
+        let ref_y = match v {
+            0 => l.baseline * l.r,
+            1 => l.baseline * l.r - l.cap / 2.0,
+            2 => l.baseline * l.r - l.cap,
+            _ => size.y * l.r,
+        };
+        // Top-left of this run's galley on screen.
+        let origin = anchor + rot(Vec2::new(cursor, -ref_y));
+        cursor += size.x * l.r * l.wf;
+        for row in &l.galley.rows {
+            let mesh = &row.row.visuals.mesh;
+            if mesh.is_empty() {
+                continue;
+            }
+            let m = glyphs.cur();
+            let base = m.vertices.len() as u32;
+            for v in &mesh.vertices {
+                let g = row.pos.to_vec2() + v.pos.to_vec2();
+                let local = Vec2::new((g.x + (l.baseline - g.y) * l.shear) * l.r * l.wf, g.y * l.r);
+                let c = if v.color == Color32::PLACEHOLDER {
+                    color
+                } else {
+                    v.color
+                };
+                m.vertices.push(egui::epaint::Vertex {
+                    pos: origin + rot(local),
+                    uv: v.uv,
+                    color: c,
+                });
+            }
+            m.indices.extend(mesh.indices.iter().map(|i| i + base));
+        }
+    }
+}
+
+/// The recording a geometry's flat shapes are drawn from, lifted to the
+/// drawing on the GPU, when it has one (and a shaded scene to turn with).
+fn lifted_of(geom: &Geometry) -> Option<&Arc<behin_dwg_render::turn::Template>> {
+    // DWGVIEW_NOLIFT (testing): turn by building again, as before.
+    if std::env::var_os("DWGVIEW_NOLIFT").is_some() {
+        return None;
+    }
+    geom.turn.as_ref().filter(|_| geom.world.is_some())
+}
+
+/// A new version for GPU buffers, from the UI thread or a worker.
+fn next_gpu_version() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The flat GPU buffers of `geom` in `dark` ink: of its recording, lifted,
+/// when it has one (see [`lifted_of`]).
+fn flat_buffers(
+    geom: &Geometry,
+    n_layers: usize,
+    version: u64,
+    dark: bool,
+) -> (crate::gpu::GpuIndex, crate::gpu::GpuData) {
+    let color = move |rgb, fill| screen_color_for(dark, rgb, fill).to_array();
+    let lifted = lifted_of(geom)
+        .zip(geom.world.as_ref())
+        .map(|(t, w)| crate::gpu::Lifted {
+            template: t,
+            centre: w.scene.centre(),
+        });
+    match &lifted {
+        // Lifted, the buffers hold the recorded shapes (in the same order).
+        Some(l) => {
+            let prims = l.template.prims();
+            crate::gpu::build(
+                prims,
+                n_layers,
+                version,
+                None,
+                (prims.len(), &[]),
+                Some(l),
+                &color,
+            )
+        }
+        None => crate::gpu::build(
+            &geom.prims,
+            n_layers,
+            version,
+            geom.bounds.map(|b| (b[2] - b[0]).max(b[3] - b[1])),
+            (geom.tri_start, &geom.tri_z),
+            None,
+            &color,
+        ),
+    }
+}
+
+/// The GPU buffers of a shaded scene's surfaces in `dark` ink.
+fn world_buffers(
+    scene: &behin_dwg_render::scene::WorldScene,
+    n_layers: usize,
+    dark: bool,
+) -> crate::gpu::WorldGpu {
+    crate::gpu::build_world(scene, n_layers, scene.id * 2 + dark as u64, &|rgb, fill| {
+        screen_color_for(dark, rgb, fill).to_array()
+    })
+}
+
+/// GPU buffers built by the worker that built a geometry, so the UI thread
+/// does not stop to build them when it shows it. `sync_gpu` takes them when
+/// they are for the geometry shown, in its ink, with its layers; else it
+/// builds them itself, as for a change of colours.
+struct Prebuilt {
+    /// The `scene_version` of the geometry they are for, once shown.
+    scene_version: u64,
+    dark: bool,
+    n_layers: usize,
+    flat: Option<(crate::gpu::GpuIndex, crate::gpu::GpuData)>,
+    world: Option<crate::gpu::WorldGpu>,
+}
+
+impl Prebuilt {
+    fn new(geom: &Geometry, n_layers: usize, dark: bool) -> Prebuilt {
+        let (flat, world) = rayon::join(
+            || flat_buffers(geom, n_layers, next_gpu_version(), dark),
+            || {
+                geom.world
+                    .as_ref()
+                    .map(|w| world_buffers(&w.scene, n_layers, dark))
+            },
+        );
+        Prebuilt {
+            scene_version: 0,
+            dark,
+            n_layers,
+            flat: Some(flat),
+            world,
+        }
+    }
+
+    /// Whether they are for the geometry shown as `scene_version`, drawn in
+    /// `dark` ink with `n_layers` layers.
+    fn fits(&self, scene_version: u64, dark: bool, n_layers: usize) -> bool {
+        self.scene_version == scene_version && self.dark == dark && self.n_layers == n_layers
+    }
+
+    /// For the geometry shown as `scene_version`.
+    fn shown_as(mut self: Box<Self>, scene_version: u64) -> Box<Self> {
+        self.scene_version = scene_version;
+        self
     }
 }
 
@@ -8598,6 +8782,15 @@ struct MeshSet {
 impl MeshSet {
     const MAX_VERTICES: usize = 60_000;
 
+    /// `other`'s meshes after these.
+    fn append(&mut self, mut other: MeshSet) {
+        if !self.cur.is_empty() {
+            self.done.push(std::mem::take(&mut self.cur));
+        }
+        self.done.append(&mut other.done);
+        self.cur = other.cur;
+    }
+
     fn cur(&mut self) -> &mut egui::Mesh {
         if self.cur.vertices.len() > Self::MAX_VERTICES {
             self.done.push(std::mem::take(&mut self.cur));
@@ -8922,6 +9115,7 @@ fn load_file(
     dirs: &[PathBuf],
     progress: &LoadProgress,
     gpu: bool,
+    dark: bool,
 ) -> Result<Loaded, String> {
     let t0 = std::time::Instant::now();
     let doc = Document::open(path, dirs, Some(progress))?;
@@ -8953,11 +9147,14 @@ fn load_file(
             t1.elapsed() - t_geom
         );
     }
+    // Model space is drawn in the theme's ink (see `App::ink_dark`).
+    let gpu = (gpu && start == 0).then(|| Box::new(Prebuilt::new(&geom, doc.layers.len(), dark)));
     progress.set(LoadStep::Done, 1, 1);
     Ok(Loaded {
         doc,
         geom,
         shaded_at,
+        gpu,
     })
 }
 
@@ -8988,14 +9185,14 @@ impl eframe::App for App {
                     self.finishing = Some((path, *r));
                     ctx.request_repaint();
                 }
-                Msg::Built(gen_, g, ms) => {
+                Msg::Built(gen_, g, pre, ms) => {
                     if std::env::var_os("DWGVIEW_PROFILE").is_some() {
                         eprintln!("built on a worker: {ms:.0} ms");
                     }
                     if gen_ == self.build_gen {
                         self.last_build_ms = ms;
                         self.building = false;
-                        self.set_geometry(*g);
+                        self.set_geometry_with(*g, pre);
                         if let Some(c) = self.turn_center.take() {
                             self.apply_center(c);
                         }
@@ -9367,5 +9564,100 @@ impl LayerSort {
             LayerSort::Name => "By name",
             LayerSort::Count => "By count",
         }
+    }
+}
+
+#[cfg(test)]
+mod place_text_tests {
+    use super::*;
+
+    /// Every vertex of a set's meshes, with indices into the whole list.
+    fn flat(set: MeshSet) -> (Vec<egui::epaint::Vertex>, Vec<u32>) {
+        let (mut vs, mut is) = (Vec::new(), Vec::new());
+        for s in set.finish() {
+            let EShape::Mesh(m) = s else {
+                panic!("a mesh");
+            };
+            let base = vs.len() as u32;
+            vs.extend_from_slice(&m.vertices);
+            is.extend(m.indices.iter().map(|i| i + base));
+        }
+        (vs, is)
+    }
+
+    /// Texts placed in parallel give the glyphs, bars and selection that
+    /// placing them one after another gives, in the same order.
+    #[test]
+    fn texts_placed_in_parallel_are_placed_in_order() {
+        let ctx = egui::Context::default();
+        let mut items: Vec<(bool, LaidText)> = Vec::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            for i in 0..1500 {
+                let k = i as f32;
+                let l = if i % 7 == 0 {
+                    LaidText::Bar([Pos2::new(k, 1.0), Pos2::new(k + 9.0, 4.0)], Color32::GRAY)
+                } else {
+                    let galley = painter.layout_no_wrap(
+                        format!("T{i} ÄBC"),
+                        FontId::proportional(8.0 + (i % 30) as f32),
+                        Color32::PLACEHOLDER,
+                    );
+                    LaidText::Runs {
+                        runs: vec![LaidRun {
+                            galley,
+                            r: 1.0 + k * 1e-4,
+                            wf: 0.9,
+                            shear: 0.1,
+                            baseline: 10.0,
+                            cap: 7.0,
+                        }],
+                        anchor: Pos2::new(k, -k),
+                        sn: (k * 0.01).sin(),
+                        cs: (k * 0.01).cos(),
+                        cursor: -k * 0.5,
+                        v: (i % 4) as u8,
+                        color: Color32::from_rgb(i as u8, 2, 3),
+                    }
+                };
+                items.push((i % 5 == 0, l));
+            }
+        });
+        let (mut text, mut sel, mut lines) =
+            (MeshSet::default(), MeshSet::default(), MeshSet::default());
+        for (is_sel, l) in &items {
+            place_text(l, if *is_sel { &mut sel } else { &mut text }, &mut lines);
+        }
+        let (pt, ps, pl) = App::place_texts(&items);
+        for (name, one, par) in [
+            ("text", text, pt),
+            ("selected", sel, ps),
+            ("bars", lines, pl),
+        ] {
+            let (a, b) = (flat(one), flat(par));
+            assert!(!a.0.is_empty(), "{name}: something placed");
+            assert!(a == b, "{name}: placed differently");
+        }
+    }
+}
+
+#[cfg(test)]
+mod prebuilt_tests {
+    use super::*;
+
+    /// Buffers a worker built are taken only for the geometry, ink and
+    /// layers they were built for; each build has its own version.
+    #[test]
+    fn prebuilt_buffers_fit_only_what_they_were_built_for() {
+        let g = Geometry::default();
+        let a = Box::new(Prebuilt::new(&g, 3, true)).shown_as(7);
+        assert!(a.fits(7, true, 3));
+        assert!(!a.fits(8, true, 3), "another geometry");
+        assert!(!a.fits(7, false, 3), "another ink");
+        assert!(!a.fits(7, true, 4), "other layers");
+        assert!(a.world.is_none(), "no shaded scene");
+        let b = Prebuilt::new(&g, 3, true);
+        let version = |p: &Prebuilt| p.flat.as_ref().map(|f| f.0.version);
+        assert!(version(&a).is_some() && version(&a) != version(&b));
     }
 }

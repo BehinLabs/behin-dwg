@@ -7,6 +7,7 @@
 //! not decoded; what a drawing exports as a block with attributes is read.
 
 use behin_dwg::objects::{Common, ObjectData};
+use rayon::prelude::*;
 
 use crate::scene::Document;
 
@@ -105,21 +106,24 @@ const DESC_TAGS: &[&str] = &[
     "LABEL",
 ];
 
-/// A tag compared loosely: upper case, without spaces, dots and dashes
-/// (`Point No.` and `POINT_NO` both read as number tags).
+/// A tag compared loosely: upper case, without spaces, dots, dashes and
+/// underscores (`Point No.` and `POINT_NO` both read as number tags).
 fn key(tag: &str) -> String {
     tag.chars()
-        .filter(|c| !matches!(c, ' ' | '.' | '-'))
+        .filter(|c| !matches!(c, ' ' | '.' | '-' | '_'))
         .flat_map(char::to_uppercase)
         .collect()
 }
 
-fn find(attrs: &[(String, String)], tags: &[&str]) -> Option<String> {
+/// The trimmed value of the first of `tags` among `attrs` with a value;
+/// `keys` are the attributes' tags as [`key`] gives them.
+fn find(attrs: &[(String, String)], keys: &[String], tags: &[&str]) -> Option<String> {
     for t in tags {
-        if let Some((_, v)) = attrs
+        let mut with_value = attrs
             .iter()
-            .find(|(k, v)| key(k).replace('_', "") == t.replace('_', "") && !v.trim().is_empty())
-        {
+            .zip(keys)
+            .filter(|(_, k)| k.chars().eq(t.chars().filter(|&c| c != '_')));
+        if let Some(((_, v), _)) = with_value.find(|((_, v), _)| !v.trim().is_empty()) {
             return Some(v.trim().to_string());
         }
     }
@@ -144,8 +148,11 @@ pub fn survey_points(doc: &Document, layout: usize) -> Vec<SurveyPoint> {
     let Some(l) = doc.layouts.get(layout) else {
         return Vec::new();
     };
-    doc.children_of(l.block)
-        .filter_map(|o| point_of(doc, o.handle.value))
+    // Points are read independently of each other: in parallel, in order.
+    let handles: Vec<u64> = doc.children_of(l.block).map(|o| o.handle.value).collect();
+    handles
+        .par_iter()
+        .filter_map(|&h| point_of(doc, h))
         .collect()
 }
 
@@ -187,7 +194,9 @@ pub fn point_of(doc: &Document, handle: u64) -> Option<SurveyPoint> {
             if attributes.is_empty() {
                 return None;
             }
-            let z = find(&attributes, ELEVATION_TAGS)
+            let keys: Vec<String> = attributes.iter().map(|(k, _)| key(k)).collect();
+            let find = |tags| find(&attributes, &keys, tags);
+            let z = find(ELEVATION_TAGS)
                 .and_then(|s| number(&s))
                 .or_else(|| flat(i.insertion.z));
             Some(SurveyPoint {
@@ -196,9 +205,9 @@ pub fn point_of(doc: &Document, handle: u64) -> Option<SurveyPoint> {
                 x: i.insertion.x,
                 y: i.insertion.y,
                 z,
-                number: find(&attributes, NUMBER_TAGS).unwrap_or_default(),
-                code: find(&attributes, CODE_TAGS).unwrap_or_default(),
-                description: find(&attributes, DESC_TAGS).unwrap_or_default(),
+                number: find(NUMBER_TAGS).unwrap_or_default(),
+                code: find(CODE_TAGS).unwrap_or_default(),
+                description: find(DESC_TAGS).unwrap_or_default(),
                 block: doc.table_name(i.block_header, handle).unwrap_or_default(),
                 layer,
                 layer_index,
@@ -459,6 +468,56 @@ mod tests {
         let p = &survey_points(&d, 0)[0];
         assert_eq!(p.number, "7");
         assert_eq!(p.z, None);
+    }
+
+    /// Tags are found as they were when each was normalised per tag
+    /// compared: the first attribute with a value under the first tag of
+    /// the list that has one.
+    #[test]
+    fn tags_are_found_as_compared_one_by_one() {
+        fn before(attrs: &[(String, String)], tags: &[&str]) -> Option<String> {
+            let key = |tag: &str| -> String {
+                tag.chars()
+                    .filter(|c| !matches!(c, ' ' | '.' | '-'))
+                    .flat_map(char::to_uppercase)
+                    .collect()
+            };
+            tags.iter().find_map(|t| {
+                attrs
+                    .iter()
+                    .find(|(k, v)| {
+                        key(k).replace('_', "") == t.replace('_', "") && !v.trim().is_empty()
+                    })
+                    .map(|(_, v)| v.trim().to_string())
+            })
+        }
+        let sets: [&[(&str, &str)]; 5] = [
+            &[("Point No.", "7"), ("Ele", "x"), ("elev", " 12.5 ")],
+            &[("PT_NO", "  "), ("pt-no", "8"), ("Point_Number", "9")],
+            &[("desc", ""), ("Remarks", "kerb"), ("D.E.S.C", "tree")],
+            &[("straße", "a"), ("Z_Value", "3"), ("_C_O_D_E_", "TR")],
+            &[("NAME", "n"), ("ID", "i"), ("feature code", "fc")],
+        ];
+        for set in sets {
+            let attrs: Vec<(String, String)> = set
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            let keys: Vec<String> = attrs.iter().map(|(k, _)| key(k)).collect();
+            for tags in [
+                NUMBER_TAGS,
+                ELEVATION_TAGS,
+                CODE_TAGS,
+                DESC_TAGS,
+                &["STRASSE"],
+            ] {
+                assert_eq!(
+                    find(&attrs, &keys, tags),
+                    before(&attrs, tags),
+                    "{set:?} {tags:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -79,13 +79,13 @@ pub fn vector_export(
     let g = background_pool()
         .install(|| doc.build_view(layout, &Affine::view(angle.0, angle.1), false, false, false))
         .expand_shx();
+    let pictures = selected_pictures(&g, group);
+    // The geometry is ours: its prims are kept by moving them, not copied.
     let prims: Vec<Prim> = g
         .prims
-        .iter()
+        .into_iter()
         .filter(|p| group.is_none_or(|gr| gr.contains(&p.entity) || gr.contains(&p.source)))
-        .cloned()
         .collect();
-    let pictures = selected_pictures(&g, group);
     let bounds = window.or_else(|| {
         prims
             .iter()
@@ -255,4 +255,88 @@ fn picture_box(p: &Picture) -> [f64; 4] {
                 b[3].max(c[1]),
             ]
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A vector export writes exactly the view's shapes of the group, as the
+    /// writer gives them from a copy of those shapes.
+    #[test]
+    fn a_vector_export_writes_the_group_it_is_given() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/balloon_gores.dwg");
+        let doc = Document::open(&path, &[], None).unwrap();
+        let g = doc
+            .build_view(0, &Affine::view(0.0, 90.0), false, false, false)
+            .expand_shx();
+        // The entity of the first shape; the drawing has others.
+        let one = g.prims[0].entity;
+        let group: HashSet<u64> = [one].into();
+        let kept: Vec<Prim> = g
+            .prims
+            .iter()
+            .filter(|p| p.entity == one || p.source == one)
+            .cloned()
+            .collect();
+        assert!(
+            !kept.is_empty() && kept.len() < g.prims.len(),
+            "a proper part: {} of {}",
+            kept.len(),
+            g.prims.len()
+        );
+        let (svg, n) = vector_export(
+            &doc,
+            0,
+            (0.0, 90.0),
+            Some(&group),
+            true,
+            Vec::new(),
+            doc.font_specs(),
+            None,
+            None,
+        )
+        .expect("written");
+        assert_eq!(n, kept.len());
+        let bounds = kept
+            .iter()
+            .map(|p| p.bbox)
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
+            .unwrap();
+        let want = crate::svg::write(
+            &kept,
+            bounds,
+            &crate::svg::SvgOptions {
+                width: 1600.0,
+                dark: true,
+                background: true,
+                layer_visible: Vec::new(),
+                fonts: doc.font_specs(),
+                color: screen_rgb,
+                pictures: selected_pictures(&g, Some(&group)),
+            },
+        );
+        assert!(svg == want.into_bytes(), "the SVGs differ");
+        let (_, all) = vector_export(
+            &doc,
+            0,
+            (0.0, 90.0),
+            None,
+            true,
+            Vec::new(),
+            doc.font_specs(),
+            None,
+            None,
+        )
+        .expect("written");
+        assert_eq!(all, g.prims.len());
+    }
 }

@@ -22,6 +22,29 @@ may change the Rust API.
   which every thread shares. About 100 ms less per 12.5 million triangles
   (shaded builds 4 to 5% faster), with the same scene; peak memory is about
   the same (under 1% more at the median).
+- Faster saving: objects are encoded in parallel, and the pages of R2004 to
+  R2018 sections are compressed (R2007: packed and RS encoded) in parallel, a
+  batch at a time. Saving a large drawing in its own version is 2.8 to 4
+  times faster (13.7 s to 3.7 s on one), and saving as R2007 1.1 to 2.8
+  times; the files are the same, byte for byte. Peak memory is within 2%,
+  except when a model of many solids is saved in an older version (one:
+  20% more, and 22% faster).
+- SVG and PDF export keep the shapes they write by moving them out of the
+  view instead of copying them: peak memory 8 to 10% lower, the same files.
+- The world scene of a shaded view no longer decodes the drawing's OLE
+  pictures, which it does not keep.
+- SHX text: each character's strokes are worked out once per font and
+  shared, instead of running the shape's program for every character drawn.
+- Survey points: attribute tags are normalised once per point instead of
+  once per tag compared, and the points of a layout are read in parallel.
+- Viewer: the glyphs of the texts shown are placed in parallel (laying them
+  out stays on the UI thread). A view built on a worker (an opened file, a
+  slow rebuild) comes with its GPU buffers, built by that worker: the window
+  no longer stops to build them when it shows the view (up to 1.2 s on a
+  large model).
+
+### Added
+- `ShxFont::glyph_shared`: a character's strokes, worked out once and shared.
 
 ## [0.2.0] - 2026-12-10
 

@@ -10,6 +10,7 @@
 //! numbers shapes by Unicode code point.
 
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 /// A point `[x, y]` in font units.
 pub type P = [f64; 2];
@@ -23,6 +24,9 @@ pub struct Glyph {
     pub end: P,
 }
 
+/// A font's glyphs by code, each worked out when first asked for.
+type GlyphTable = Box<[OnceLock<Option<Arc<Glyph>>>]>;
+
 /// A parsed SHX font: shapes by character code, with the height above and below the baseline.
 #[derive(Debug)]
 pub struct ShxFont {
@@ -33,6 +37,9 @@ pub struct ShxFont {
     pub below: f64,
     /// Subshape numbers are two bytes (unifont) rather than one.
     wide: bool,
+    /// Glyphs already worked out, by code (see [`ShxFont::glyph_shared`]),
+    /// shared by the threads that draw with the font.
+    glyphs: OnceLock<GlyphTable>,
 }
 
 /// `(dx, dy)` per unit of length for the 16 vector directions.
@@ -130,6 +137,7 @@ impl ShxFont {
             above,
             below,
             wide,
+            glyphs: OnceLock::new(),
         })
     }
 
@@ -162,6 +170,19 @@ impl ShxFont {
             strokes: pen.strokes,
             end: pen.pos,
         })
+    }
+
+    /// [`ShxFont::glyph`], worked out once per code and then shared: a font
+    /// draws the same characters over and over.
+    pub fn glyph_shared(&self, code: u16) -> Option<Arc<Glyph>> {
+        let table = self.glyphs.get_or_init(|| {
+            let n = self.shapes.keys().max().map_or(0, |&k| usize::from(k) + 1);
+            (0..n).map(|_| OnceLock::new()).collect()
+        });
+        table
+            .get(usize::from(code))?
+            .get_or_init(|| self.glyph(code).map(Arc::new))
+            .clone()
     }
 
     fn run(&self, def: &[u8], pen: &mut Pen, depth: usize) {
@@ -532,6 +553,34 @@ mod tests {
         let min_y = g.strokes[0].iter().map(|p| p[1]).fold(f64::MAX, f64::min);
         assert!((min_y + 2.0).abs() < 1e-6, "{min_y}");
         assert_eq!(g.end, [4.0, 0.0]);
+    }
+
+    /// A shared glyph is the glyph, worked out once and then the same one
+    /// for every thread that asks; codes without a shape have none.
+    #[test]
+    fn shared_glyphs_are_worked_out_once() {
+        let f = ShxFont::parse(&file(&[
+            (65, "A", vec![0x30, 0x24, 2, 0x10]),
+            (69, "E", vec![0x0C, 4, 0, 127]),
+        ]))
+        .unwrap();
+        for code in [65, 69] {
+            let a = f.glyph_shared(code).unwrap();
+            assert_eq!(*a, f.glyph(code).unwrap());
+            let others: Vec<Arc<Glyph>> = std::thread::scope(|s| {
+                let hs: Vec<_> = (0..4)
+                    .map(|_| s.spawn(|| f.glyph_shared(code).unwrap()))
+                    .collect();
+                hs.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            assert!(
+                others.iter().all(|o| Arc::ptr_eq(o, &a)),
+                "{code}: one glyph"
+            );
+        }
+        for code in [0, 66, 70, u16::MAX] {
+            assert!(f.glyph_shared(code).is_none(), "{code}");
+        }
     }
 
     #[test]

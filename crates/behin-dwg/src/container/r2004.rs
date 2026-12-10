@@ -867,25 +867,41 @@ fn write_pass(c: &Container, version: Version, replace: &[(&str, Vec<u8>)]) -> R
         desc.size = data.len() as u64;
         desc.pages.clear();
         let page_len = desc.max_page_size.max(1) as usize;
-        for (k, chunk) in data.chunks(page_len).enumerate() {
-            let mut page = chunk.to_vec();
-            page.resize(page_len, 0); // pages are stored whole (§4.5)
-            let stored = if desc.compressed == 2 {
-                lz_r18::compress(&page)?
-            } else {
-                page
-            };
-            let address = file.len() as u64;
-            let bytes = data_page(address, desc.id, (k * page_len) as u64, &stored);
-            first_page_addr.entry(desc.name.clone()).or_insert(address);
-            desc.pages.push(PageRef {
-                number: next_page,
-                data_size: stored.len() as u32,
-                start_offset: (k * page_len) as u64,
-            });
-            pages.push((next_page, bytes.len() as u32));
-            next_page += 1;
-            file.extend_from_slice(&bytes);
+        // Pages compress independently of each other, so in parallel, a
+        // batch at a time (only a batch is held compressed); they are then
+        // laid out one after another, in order.
+        let compressed = desc.compressed == 2;
+        let batch = page_len * rayon::current_num_threads().max(1) * 4;
+        let mut k = 0usize;
+        for group in data.chunks(batch) {
+            let stored: Vec<Vec<u8>> = group
+                .par_chunks(page_len)
+                .map(|chunk| {
+                    let mut page = chunk.to_vec();
+                    page.resize(page_len, 0); // pages are stored whole (§4.5)
+                    if compressed {
+                        lz_r18::compress(&page)
+                    } else {
+                        Ok(page)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .collect::<Result<_>>()?;
+            for stored in stored {
+                let address = file.len() as u64;
+                let bytes = data_page(address, desc.id, (k * page_len) as u64, &stored);
+                first_page_addr.entry(desc.name.clone()).or_insert(address);
+                desc.pages.push(PageRef {
+                    number: next_page,
+                    data_size: stored.len() as u32,
+                    start_offset: (k * page_len) as u64,
+                });
+                pages.push((next_page, bytes.len() as u32));
+                next_page += 1;
+                k += 1;
+                file.extend_from_slice(&bytes);
+            }
         }
     }
     let data_pages = next_page - 1;

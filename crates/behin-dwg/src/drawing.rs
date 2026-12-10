@@ -323,15 +323,21 @@ impl Drawing {
             .map(|&(h, l)| (l, h))
             .collect();
         order.sort();
-        let mut out = Vec::with_capacity(order.len());
-        for (_, h) in order {
-            if let Some(o) = self.object(h) {
-                out.push((h, o.encode(ctx)?));
-            } else if let Some(raw) = self.raw_errors.get(&h.0) {
-                out.push((h, raw.clone()));
-            }
-        }
-        Ok(out)
+        // Objects encode independently of each other, so they are encoded in
+        // parallel; the first error in file order is the one returned, as
+        // when they were encoded one after another.
+        let encoded: Vec<Option<Result<Vec<u8>>>> = order
+            .par_iter()
+            .map(|&(_, h)| match self.object(h) {
+                Some(o) => Some(o.encode(ctx)),
+                None => self.raw_errors.get(&h.0).map(|raw| Ok(raw.clone())),
+            })
+            .collect();
+        order
+            .iter()
+            .zip(encoded)
+            .filter_map(|(&(_, h), e)| e.map(|bytes| bytes.map(|b| (h, b))))
+            .collect()
     }
 
     /// Whether a REGION, 3DSOLID, BODY or surface holds ACIS data that a DWG
@@ -501,5 +507,42 @@ pub fn preview_images(file: &[u8]) -> Result<Vec<crate::sections::preview::Previ
     match crate::sections::preview::base_of(data) {
         Some(base) => crate::sections::preview::read(data, base),
         None => Ok(Vec::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Objects encoded in parallel come out as one after another would give
+    /// them: each object's bytes, in file order; and the file written from
+    /// them reads back and writes the same bytes again.
+    #[test]
+    fn objects_encode_in_file_order() {
+        for name in ["subset_entities.dwg", "ole_pictures.dwg"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/data")
+                .join(name);
+            let d = Drawing::open(&path).unwrap();
+            let ctx = d.ctx();
+            let mut order: Vec<(u64, Handle)> =
+                d.object_map.entries.iter().map(|&(h, l)| (l, h)).collect();
+            order.sort();
+            let serial: Vec<(Handle, Vec<u8>)> = order
+                .iter()
+                .filter_map(|&(_, h)| match d.object(h) {
+                    Some(o) => Some((h, o.encode(ctx).unwrap())),
+                    None => d.raw_errors.get(&h.0).map(|r| (h, r.clone())),
+                })
+                .collect();
+            assert!(serial.len() > 10, "{name}: {} objects", serial.len());
+            assert!(
+                d.encoded_objects().unwrap() == serial,
+                "{name}: objects differ"
+            );
+            let bytes = d.to_bytes().unwrap();
+            let again = Drawing::from_bytes(&bytes).unwrap().to_bytes().unwrap();
+            assert!(bytes == again, "{name}: the rewritten file differs");
+        }
     }
 }

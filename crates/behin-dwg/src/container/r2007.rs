@@ -490,16 +490,19 @@ struct DataPage {
     stored: usize,
 }
 
-/// §5.4: a data page, compressed when `compress` is set and that is shorter,
-/// RS encoded, padded to 0x20 with zeros.
-fn data_page(
-    data: &[u8],
-    compress: bool,
-    interleaved: bool,
-    shortened: bool,
-    rng: &mut RandomEncoder,
-) -> DataPage {
-    let code = Code::data_pages();
+/// A data page's stored bytes before RS encoding: compressed when `compress`
+/// is set and that is shorter, padded to 8; with the checksum of the data and
+/// the CRC and size of what is stored. Pages pack independently of each
+/// other, so in parallel.
+struct Packed {
+    buf: Vec<u8>,
+    checksum: u64,
+    crc: u64,
+    stored: usize,
+}
+
+/// §5.4: packs one page's `data`.
+fn pack_page(data: &[u8], compress: bool) -> Packed {
     // The checksum covers the page's data, the CRC what is stored.
     let checksum = page_checksum_r21(CRC_SEED, data) as u64;
     let packed = if compress {
@@ -515,28 +518,48 @@ fn data_page(
     let crc = crc64_mirrored(update_seed1(CRC_SEED, stored.len() as u32), stored);
     let mut buf = stored.to_vec();
     buf.resize(stored.len().div_ceil(8) * 8, 0);
+    Packed {
+        buf,
+        checksum,
+        crc,
+        stored: stored.len(),
+    }
+}
+
+/// Fills a packed page up to whole RS blocks from `rng`, unless it is
+/// `shortened`. The padding depends on the pages before it, so pages are
+/// padded one after another, in file order.
+fn pad_page(p: &mut Packed, shortened: bool, rng: &mut RandomEncoder) {
+    if !shortened {
+        let blocks = p.buf.len().div_ceil(K_DATA).max(1);
+        let fill = blocks * K_DATA - p.buf.len();
+        p.buf.extend(rng.padding(fill));
+    }
+}
+
+/// §5.4: a padded page RS encoded and padded to 0x20 with zeros.
+fn encode_page(p: Packed, interleaved: bool, shortened: bool) -> DataPage {
+    let code = Code::data_pages();
     let mut bytes;
     if !shortened {
-        let blocks = buf.len().div_ceil(K_DATA).max(1);
-        let fill = blocks * K_DATA - buf.len();
-        buf.extend(rng.padding(fill));
-        bytes = rs_encode(&code, &buf, blocks, K_DATA, interleaved);
+        let blocks = p.buf.len().div_ceil(K_DATA).max(1);
+        bytes = rs_encode(&code, &p.buf, blocks, K_DATA, interleaved);
     } else {
         // Not interleaved: the data as it is (padded to 8), then the parity of
         // each 251-byte block, the last one covering what is left. Padding the
         // data to whole blocks, as for interleaved pages, puts the parity where
         // the ODA does not look for it.
-        bytes = buf.clone();
-        for chunk in buf.chunks(K_DATA) {
+        bytes = p.buf.clone();
+        for chunk in p.buf.chunks(K_DATA) {
             bytes.extend_from_slice(&code.parity(chunk));
         }
     }
     bytes.resize(bytes.len().div_ceil(0x20) * 0x20, 0);
     DataPage {
         bytes,
-        checksum,
-        crc,
-        stored: stored.len(),
+        checksum: p.checksum,
+        crc: p.crc,
+        stored: p.stored,
     }
 }
 
@@ -741,31 +764,43 @@ fn write_pass(c: &Container, _version: Version, replace: &[(&str, Vec<u8>)]) -> 
         s.data_size = data.len() as u64;
         s.pages.clear();
         let max = s.max_size.max(1) as usize;
-        for (k, chunk) in data.chunks(max).enumerate() {
-            // Encoding 4: compressed, interleaved full codewords; encoding 1:
-            // the data as it is followed by its parity (§5.4).
-            let page = data_page(
-                chunk,
-                s.encoding == 4,
-                s.encoding == 4,
-                s.encoding != 4,
-                &mut rng,
-            );
-            first_page_of
-                .entry(s.name.clone())
-                .or_insert(pages_bytes.len());
-            s.pages.push(PageRef {
-                data_offset: (k * max) as u64,
-                // The page size: the section's page size (as the ODA writes it).
-                size: (max as u64).max(chunk.len() as u64),
-                id: next_id,
-                uncompressed_size: chunk.len() as u64,
-                compressed_size: page.stored as u64,
-                checksum: page.checksum,
-                crc: page.crc,
-            });
-            pages_bytes.push((next_id, page.bytes));
-            next_id += 1;
+        // Encoding 4: compressed, interleaved full codewords; encoding 1:
+        // the data as it is followed by its parity (§5.4).
+        let (compress, shortened) = (s.encoding == 4, s.encoding != 4);
+        // Pages are packed and RS encoded in parallel, a batch at a time;
+        // the padding between, one page after another (see `pad_page`).
+        let batch = max * rayon::current_num_threads().max(1) * 4;
+        let mut k = 0usize;
+        for group in data.chunks(batch) {
+            let mut packed: Vec<Packed> = group
+                .par_chunks(max)
+                .map(|chunk| pack_page(chunk, compress))
+                .collect();
+            for p in &mut packed {
+                pad_page(p, shortened, &mut rng);
+            }
+            let encoded: Vec<DataPage> = packed
+                .into_par_iter()
+                .map(|p| encode_page(p, compress, shortened))
+                .collect();
+            for (chunk, page) in group.chunks(max).zip(encoded) {
+                first_page_of
+                    .entry(s.name.clone())
+                    .or_insert(pages_bytes.len());
+                s.pages.push(PageRef {
+                    data_offset: (k * max) as u64,
+                    // The page size: the section's page size (as the ODA writes it).
+                    size: (max as u64).max(chunk.len() as u64),
+                    id: next_id,
+                    uncompressed_size: chunk.len() as u64,
+                    compressed_size: page.stored as u64,
+                    checksum: page.checksum,
+                    crc: page.crc,
+                });
+                pages_bytes.push((next_id, page.bytes));
+                next_id += 1;
+                k += 1;
+            }
         }
     }
     let smap = system_page(&section_map_bytes(&sections), &mut rng);

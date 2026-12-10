@@ -86,7 +86,9 @@ pub(crate) fn strokes(
             let Some(code) = shx_code(font, ch) else {
                 continue;
             };
-            let Some(g) = font.glyph(code) else { continue };
+            let Some(g) = font.glyph_shared(code) else {
+                continue;
+            };
             for s in &g.strokes {
                 local.push(
                     s.iter()

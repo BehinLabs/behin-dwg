@@ -7047,6 +7047,11 @@ impl<'a> Builder<'a> {
     /// An OLE frame's picture, at the frame's corners through the entity's
     /// transform. A frame that holds no decodable picture draws nothing.
     fn picture(&mut self, frame: &behin_dwg::objects::entities::Ole2Frame, look: &Look) {
+        // A capture keeps only the world scene's surfaces and lines: the
+        // picture would be decoded for nothing.
+        if self.capturing {
+            return;
+        }
         let Ok(Some(p)) = frame.picture() else {
             return;
         };
@@ -11003,5 +11008,33 @@ mod tri_run_tests {
         }
         let o = scene.origin;
         assert!((o[0] - x0).abs() < 1.0 && (o[1] - y0).abs() < 1.0, "{o:?}");
+    }
+}
+
+#[cfg(test)]
+mod capture_picture_tests {
+    use super::*;
+
+    /// A capture walk (the world scene's) decodes no pictures; the drawing's
+    /// own build still has them.
+    #[test]
+    fn a_capture_walk_decodes_no_pictures() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../behin-dwg/tests/data/ole_pictures.dwg");
+        let doc = Document::open(&path, &[], None).unwrap();
+        let g = doc.build_view(0, &Affine::IDENTITY, false, false, false);
+        assert!(!g.pictures.is_empty(), "the drawing has pictures");
+        let block = doc.layouts[0].block;
+        let mut b = Builder::capturing(&doc, block, false, true, None);
+        let top = Ctx {
+            layer: NO_LAYER,
+            color: FOREGROUND,
+            top: 0,
+            depth: 0,
+            dashing: None,
+            material: None,
+        };
+        b.block_entities(block, &Affine::IDENTITY, &top);
+        assert!(b.g.pictures.is_empty(), "{} pictures", b.g.pictures.len());
     }
 }
